@@ -3,15 +3,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
 
 const call = (cwd, script, ...args) => {
   const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', input: '{}', env: { ...process.env, OPENAI_API_KEY: '' } });
@@ -19,12 +20,13 @@ const call = (cwd, script, ...args) => {
 };
 const planning = (cwd, ...args) => call(cwd, 'planning.mjs', ...args);
 
-/** A repository with a started release. */
+/** A repository on the agile path, with its folder. */
 function started(t) {
   const root = scratch('cad-agile-runs-', t);
   execFileSync('git', ['-C', root, 'init', '-q', '-b', 'work']);
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(call(root, 'agile.mjs', 'start', '--design', FIXTURE).ok, true);
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(agileDir(dir));
   return { root, dir };
 }
 
