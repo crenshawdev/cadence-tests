@@ -321,13 +321,16 @@ test('a held switch lock, an archive that is a link or a file, and a path in bot
 });
 
 
-/** The lines that commit a switch: the marker and the new ignore file, with the paths stage-switch named on the commit line alone. @param {string[]} paths */
+/** The lines agile.md's commit step runs, its stage-switch paths put where it says. @param {string[]} paths */
 function commitStep(paths) {
-  const own = ['.planning/records/state.json', '.planning/records/.gitignore'];
-  return `git add -- ${own.join(' ')}\ngit --literal-pathspecs commit -m "docs: move to the agile path" -- ${own.join(' ')} ${paths.map((p) => `'${p}'`).join(' ')}\n`;
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const block = md.split('```').find((b) => b.includes('commit -m "docs: move to the agile path"'));
+  assert.ok(block, 'agile.md has the commit step');
+  assert.match(block, / '<each path stage-switch named>'\n$/, 'its paths go on the commit line alone');
+  return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
 }
 
-test('a switch commits each file git tracked at its archived place and the marker, and nothing else', (t) => {
+test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
   const { dir } = richProject(t);
   const root = dirname(dir);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
@@ -501,4 +504,19 @@ test('two starts at once on a new folder both end on the same marked project', a
   for (const r of rs) assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(Object.keys(tree(dir)), ['agile/', 'records/', 'records/.gitignore', 'records/state.json']);
   assert.equal(readState(dir).reason, 'agile-path');
+});
+
+test('a switch whose commit never happened is committed by the commit step\'s next run, though that run\'s start changes nothing', (t) => {
+  const { dir, root, env, git } = switchedTracked(t);
+  assert.equal(start(dir).action, 'switch');
+  // the run stopped before its commit; the list is gone, so the next start has nothing to move
+  const again = start(dir);
+  assert.deepEqual([again.ok, again.action], [true, 'already'], JSON.stringify(again));
+  const staged = run(dir, ['stage-switch']);
+  assert.ok(staged.paths.includes('.planning/PROJECT.md') && staged.paths.includes('.planning/_archive-old-path'), JSON.stringify(staged.paths));
+  const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
+  assert.equal(committed.status, 0, committed.stderr);
+  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
+  for (const p of ['.planning/PROJECT.md', '.planning/_archive-old-path/PROJECT.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
 });
