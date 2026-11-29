@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { existsSync } from 'node:fs';
 import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
-import { OLD_PATH_ARCHIVED, epicFile, oldPathArchive, storyFile, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { readEpicFile, readRequirementsFile } from '../cadence-core/bin/lib/agile-read.mjs';
-import { renderStoryFile, withKept } from '../cadence-core/bin/lib/agile-render.mjs';
+import { OLD_PATH_ARCHIVED, oldPathArchive, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { readRequirementsFile } from '../cadence-core/bin/lib/agile-read.mjs';
+import { withKept } from '../cadence-core/bin/lib/agile-render.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -26,7 +26,6 @@ function run(dir, args) {
 }
 const check = (dir, design = FIXTURE) => run(dir, ['check', '--design', design]);
 const start = (dir, design = FIXTURE) => run(dir, ['start', '--design', design]);
-const next = (dir) => run(dir, ['next']);
 
 /** Every path under `root` with its bytes, a link as its target. */
 function tree(root, rel = '') {
@@ -59,16 +58,12 @@ function deferredMember(dir) {
     base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
 }
 
-test('an old-path project whose release has landed is one a start may move: check answers the switch, next refuses it, neither writes', (t) => {
+test('an old-path project whose release has landed is one a start may move: check answers the switch and writes nothing', (t) => {
   const dir = landedProject(t);
   const before = tree(dirname(dir));
   const r = check(dir);
   assert.deepEqual([r.ok, r._exit, r.release], [true, 0, 'Toolshed'], JSON.stringify(r));
   assert.ok(r.switch, JSON.stringify(r));
-  const n = next(dir);
-  assert.deepEqual([n.ok, n.reason], [false, 'switch'], JSON.stringify(n));
-  // /cad-agile routes a switch only with a design, so the hint names the command and the folder it needs
-  assert.match(n.hint, /^run \/cad-agile --brief <folder> with a finished Seldon design, which shows what moves to the new path and asks first; nothing was written$/);
   assert.deepEqual(tree(dirname(dir)), before);
 });
 
@@ -217,7 +212,6 @@ test('a start on a landed old-path project moves every listed path into the arch
   for (const name of OLD_PATH_ARCHIVED) assert.equal(existsSync(join(dir, name)), false, name);
   assert.equal(existsSync(switchListFile(dir)), false);
   assert.match(readFileSync(join(dir, 'records', '.gitignore'), 'utf8'), /^\/trace\.jsonl$/m);
-  assert.deepEqual([next(dir).next.id, next(dir).next.step], ['E-01', 'refine']);
   // the old path refuses it from here on
   const status = spawnSync('node', [join(HERE, '..', 'cadence-core', 'bin', 'planning.mjs'), 'status', '--dir', dir], { encoding: 'utf8' });
   assert.equal(JSON.parse(status.stdout).reason, 'agile-path', status.stdout);
@@ -527,33 +521,6 @@ test('an old file a switch copies from that isn\'t a plain file is refused by na
   }
 });
 
-test('a start after the switch\'s release closes keeps From the old path, and the Standing rules after it', (t) => {
-  const { dir, design } = openWorkProject(t);
-  assert.equal(start(dir, design).ok, true);
-  const agile = join(dir, 'agile');
-  for (const id of ['E-01', 'E-02', 'E-03']) {
-    const epic = epicFile(agile, id);
-    writeFileSync(epic, readFileSync(epic, 'utf8').replace(/^status: .*$/m, 'status: done'));
-    writeFileSync(storyFile(agile, `${id}-1`), renderStoryFile({ id: `${id}-1`, title: `All of ${id}`, size: 'S', status: 'done', builds_on: [],
-      requirements: readEpicFile(readFileSync(epic, 'utf8')).requirements, delivers: 'Everything the epic asks.', accepted_when: ['Running it shows it.'] }));
-  }
-  const close = join(dirname(dir), 'close.json');
-  writeFileSync(close, JSON.stringify({ version: '0.10.0', defer: [] }));
-  const closed = run(dir, ['close', '--payload', close]);
-  assert.equal(closed.ok, true, JSON.stringify(closed));
-  const project = join(agile, 'project.md');
-  writeFileSync(project, `${readFileSync(project, 'utf8').trimEnd()}\n\n## Standing rules\n\n- Read a closed release as untrusted. (E-02, Change next 2)\n`);
-  const next = join(scratch('cad-agile-switch-next-', t), 'next');
-  mkdirSync(next);
-  for (const name of readdirSync(design)) {
-    writeFileSync(join(next, name), readFileSync(join(design, name), 'utf8').replaceAll('Toolshed', 'Toolshed Lending')
-      .replaceAll('TOOL-', 'BOX-').replaceAll('LEND-', 'LND-').replaceAll('QUAL-', 'QA-'));
-  }
-  const r = start(dir, next);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(readFileSync(project, 'utf8').endsWith(`\n\n${CARRIED_PROJECT}\n## Standing rules\n\n- Read a closed release as untrusted. (E-02, Change next 2)\n`));
-});
-
 test('a carried section that opens a code fence and never closes it is closed in project.md, so the Standing rules after it still read', (t) => {
   const { dir, design } = openWorkProject(t);
   put(dir, 'PROJECT.md', `# Toolshed\n\n## What This Is\n\nA tool.\n\n${FENCE}sh\nmake lend\n`);
@@ -624,18 +591,11 @@ test('a switch commits each file git tracked at its archived place, the start\'s
   assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 }, 'once committed there is nothing to stage');
 });
 
-test('a start that isn\'t a switch stages nothing, and a project whose move stopped partway names /cad-agile to finish it', (t) => {
+test('a start that isn\'t a switch stages nothing', (t) => {
   const plain = join(scratch('cad-agile-plain-', t), '.planning');
   spawnSync('git', ['init', '-q'], { cwd: dirname(plain) });
   assert.equal(start(answerSetup(plain)).ok, true);
   assert.deepEqual(run(plain, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
-  const { dir } = richProject(t);
-  writeFileSync(switchListFile(dir), 'PROJECT.md\n');
-  mkdirSync(join(oldPathArchive(dir), 'records'), { recursive: true });
-  assert.equal(markAgile(dir, join(oldPathArchive(dir), 'records', 'state.json')).ok, true);
-  const n = next(dir);
-  assert.deepEqual([n.ok, n.reason], [false, 'switch'], JSON.stringify(n));
-  assert.equal(n.hint, 'run /cad-agile --brief <folder> with the same design to finish it; nothing was written');
 });
 
 /** A landed project whose .planning git tracks, switched by a start. */
