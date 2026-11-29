@@ -6,11 +6,14 @@
 // heading, an overwrite, and the round and task homes landing wrong.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureRoadmap, scratch } from './planning.test.mjs';
+import { answerSetup, ensureRoadmap, scratch } from './planning.test.mjs';
+import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const HEADINGS = ['What breaks', 'Why I should care', 'What triggers it', 'What proves it',
@@ -226,4 +229,73 @@ test('review-file --mark: a second mark, an unknown number and a bad payload are
   }
   assert.equal(mark(dir, 0, { ruling: 'refuted', found: 'y' }).reason, 'bad-args');
   assert.equal(mark(dir, 1, { ruling: 'refuted', found: 'y' }, ['--round', '2']).reason, 'no-review-file');
+});
+
+// the agile path: a sprint and a story stand where review-file takes --phase and --task
+const SPRINT = '.planning/agile/sprint-1.md';
+const STORY = '.planning/agile/epics/E-01/E-01-1.md';
+const HOME = join('agile', 'epics', 'E-01', 'E-01-1.md.records');
+
+/** An agile project with a sprint, a story and a two-commit repository, gone when test `t` ends. */
+function storyProject(t) {
+  const root = scratch('cad-rf-story-', t);
+  const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'work');
+  const dir = answerSetup(join(root, '.planning'));
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(join(agileDir(dir), 'epics', 'E-01'), { recursive: true });
+  writeFileSync(join(agileDir(dir), 'sprint-1.md'), '# Sprint\n');
+  writeFileSync(join(agileDir(dir), 'epics', 'E-01', 'E-01-1.md'), '# Story\n');
+  writeFileSync(join(root, 'src.js'), 'let x = 1;\n');
+  git('add', 'src.js');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  writeFileSync(join(root, 'src.js'), 'let x = 2;\n');
+  git('add', 'src.js');
+  git('commit', '-q', '-m', 'head');
+  return { root, dir, base, head: git('rev-parse', 'HEAD') };
+}
+
+const planning = (root, ...args) => JSON.parse(spawnSync('node', [PLANNING, ...args], { cwd: root, encoding: 'utf8' }).stdout);
+const storyFire = (p, payload, flags = ['--sprint', SPRINT, '--story', STORY]) => [...flags, '--trigger', 'diff', '--discriminator', 'd-1',
+  '--base', p.base, '--head', p.head, '--payload', payload];
+
+test("review-file: a story's REVIEW file lands in its records folder beside its adjudication, and --mark marks it there", (t) => {
+  const p = storyProject(t);
+  const pf = join(p.root, 'survivors.json');
+  writeFileSync(pf, JSON.stringify({ raised: 1, survivors: [survivor()] }));
+  const r = planning(p.root, 'review-file', ...storyFire(p, pf));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.review, join(HOME, 'REVIEW-diff-d-1.md'));
+  assert.equal(r.phase, 'agile/sprint-1.md');
+  const adj = planning(p.root, 'adjudication', ...storyFire(p, adjPayloadFile(p.root, adjPayload())));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  assert.deepEqual(readdirSync(join(p.dir, HOME)).sort(), ['ADJUDICATION-diff-d-1.json', 'REVIEW-diff-d-1.md']);
+  // a story's fire is no task's: the tasks folder was never made
+  assert.equal(existsSync(join(p.dir, 'agile', 'tasks')), false);
+
+  const markFile = join(p.root, 'mark.json');
+  writeFileSync(markFile, JSON.stringify({ ruling: 'refuted', found: 'The bound is checked at src.js:1.' }));
+  const m = planning(p.root, 'review-file', ...storyFire(p, markFile), '--mark', '1');
+  assert.equal(m.ok, true, JSON.stringify(m));
+  assert.equal(m.review, r.review);
+  assert.match(readOut(p.dir, r.review), /^Re-ruled: refuted\. What the check found:$/m);
+});
+
+test('review-file: a story file the judge refuses writes nothing', (t) => {
+  const p = storyProject(t);
+  const pf = join(p.root, 'survivors.json');
+  writeFileSync(pf, JSON.stringify({ raised: 1, survivors: [survivor()] }));
+  const stray = join(p.root, 'src.js');
+  for (const [flags, detail] of [
+    [['--sprint', SPRINT, '--story', stray], /not inside/],
+    [['--sprint', SPRINT, '--story', '.planning/agile/epics/E-01/gone.md'], /not a file/],
+    [['--sprint', SPRINT], /--sprint needs --story/],
+    [['--sprint', SPRINT, '--story', STORY, '--phase', '1'], /so --phase/],
+  ]) {
+    const r = planning(p.root, 'review-file', ...storyFire(p, pf, flags));
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
+    assert.match(r.detail, detail);
+  }
+  assert.deepEqual(readdirSync(join(p.dir, 'agile', 'epics', 'E-01')), ['E-01-1.md']);
 });
