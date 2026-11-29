@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
-import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { markAgile, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -180,6 +180,53 @@ test("a story whose declared files touch a risk surface raises the floor, and a 
   assert.ok(risky.reason.some((x) => /story agile\/s1\/t-1\.md: src\/load\.mjs touches secrets/.test(x)), JSON.stringify(risky.reason));
   const clean = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', '.planning/agile/s1/t-2.md');
   assert.equal(clean.verify, 'off');
+});
+
+const provider = (root, ...flags) => call(root, 'review-provider.mjs', 'review', '--provider', 'openai', '--model', 'gpt-5', '--key-file', join(root, 'absent.env'), ...flags);
+const requests = (dir) => (existsSync(traceFile(dir)) ? events(dir) : []).filter((e) => e.family === 'provider');
+
+test('an outside reviewer on an agile project records under the sprint and story it names', (t) => {
+  const { root, dir } = started(t);
+  withStory(dir);
+  assert.equal(provider(root, '--sprint', SPRINT, '--story', STORY).reason, 'no-key');
+  assert.equal(provider(root, '--sprint', SPRINT).reason, 'no-key');
+  assert.deepEqual(requests(dir).map((e) => [e.event, e.phase, e.plan, e.corr, e.outcome]), [
+    ['request', 'agile/s1.md', STORY_REL, 'agile/s1.md', 'no-key'],
+    ['request', 'agile/s1.md', undefined, 'agile/s1.md', 'no-key']]);
+});
+
+test('an outside reviewer on an agile project given no sprint records nothing', (t) => {
+  const { root, dir } = started(t);
+  assert.equal(provider(root).reason, 'no-key');
+  assert.equal(existsSync(traceFile(dir)), false);
+});
+
+test("a sprint or story the judge refuses is refused with the judge's sentence, and nothing is recorded", (t) => {
+  const { root, dir } = started(t);
+  withStory(dir);
+  writeFileSync(join(dir, 'outside.md'), '# Not in the agile folder\n');
+  for (const [flags, re] of [
+    [['--sprint', SPRINT, '--story', join(dir, 'outside.md')], /--story .*is not inside/],
+    [['--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md'], /--story .*is not a file/],
+    [['--story', STORY], /--story needs --sprint/]]) {
+    const out = provider(root, ...flags);
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'bad-args');
+    assert.match(out.detail, re);
+  }
+  const consult = call(root, 'review-provider.mjs', 'consult', '--provider', 'openai', '--model', 'gpt-5', '--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md');
+  assert.equal(consult.reason, 'bad-args');
+  assert.equal(existsSync(traceFile(dir)), false);
+});
+
+test("an old-path project's outside reviewer still records under its cursor's phase, with no plan key", (t) => {
+  const root = scratch('cad-agile-runs-cursor-', t);
+  const dir = answerSetup(join(root, '.planning'));
+  assert.equal(writeState(dir, { cycleOpen: true, cursor: { phase: 3, status: 'planned', next: '/cad-execute 3', updated: '2026-01-01' }, phases: [], requirements: [] }).ok, true);
+  assert.equal(provider(root).reason, 'no-key');
+  const [e] = requests(dir);
+  assert.equal(e.phase, 3);
+  assert.equal('plan' in e, false);
 });
 
 test("an agent id seen only before this close's own dispatch is a reused one, and doesn't move the close", (t) => {
