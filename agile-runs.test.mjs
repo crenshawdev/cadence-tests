@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
@@ -92,15 +92,94 @@ test('a close with no dispatch of its plan, or with --anchor, takes the run it t
   assert.equal(close(root, 'later', 'cad-task', '--anchor', 'aaaaaaa-1').corr, first);
 });
 
-test('the router and an outside reviewer record under phase 0 on an agile project with no --phase', (t) => {
+// A story's file holds its plan, so its `files:` frontmatter is what the router floors on. The secret is assembled, as
+// route.test.mjs does, so this file doesn't carry a line the detector reads.
+const SECRET_BODY = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
+const SPRINT = '.planning/agile/s1.md';
+const STORY = '.planning/agile/s1/t-1.md';
+const STORY_REL = 'agile/s1/t-1.md';
+
+/** A sprint file and a story file in the agile folder, the story declaring `files`. */
+function withStory(dir, files = ['docs/README.md'], name = 't-1.md') {
+  mkdirSync(join(agileDir(dir), 's1'), { recursive: true });
+  writeFileSync(join(agileDir(dir), 's1.md'), '# Sprint\n');
+  writeFileSync(join(agileDir(dir), 's1', name), `---\nfiles:\n${files.map((f) => `  - ${f}\n`).join('')}---\n\n# Story\n`);
+}
+const traceFile = (dir) => join(recordsDir(dir), 'trace.jsonl');
+const resolveStory = (root, ...more) => call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', STORY, ...more);
+
+test('the router records a resolve under the sprint and story it names, and says a sprint alone computes no floor', (t) => {
   const { root, dir } = started(t);
-  const run = open(root, 'aaaaaaa-1');
-  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-reviewer', '--bracket-read', 'a.diff', '--bracket-plan', 'e-01-1-review').ok, true);
-  const out = call(root, 'review-provider.mjs', 'review', '--provider', 'openai', '--model', 'gpt-5', '--key-file', join(root, 'absent.env'));
-  assert.equal(out.reason, 'no-key');
-  const got = events(dir).filter((e) => ['routing/resolve', 'lifecycle/dispatch', 'provider/request'].includes(`${e.family}/${e.event}`));
-  assert.deepEqual(got.map((e) => [`${e.family}/${e.event}`, String(e.phase), e.corr]), [
-    ['lifecycle/dispatch', '0', run], ['routing/resolve', '0', run], ['provider/request', '0', run]]);
+  withStory(dir);
+  assert.equal(resolveStory(root, '--bracket-read', 'a.diff').ok, true);
+  const got = events(dir);
+  assert.deepEqual(got.map((e) => [`${e.family}/${e.event}`, e.phase, e.plan, e.corr]), [
+    ['lifecycle/dispatch', 'agile/s1.md', STORY_REL, 'agile/s1.md'],
+    ['routing/resolve', 'agile/s1.md', STORY_REL, 'agile/s1.md']]);
+  const alone = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT);
+  assert.equal(alone.ok, true);
+  assert.ok(alone.reason.some((x) => /no risk-floor computation: a sprint with no story names no plan/.test(x)), JSON.stringify(alone.reason));
+  const lone = events(dir).slice(2);
+  assert.deepEqual(lone.map((e) => [`${e.family}/${e.event}`, e.phase, 'plan' in e]), [['routing/resolve', 'agile/s1.md', false]]);
+});
+
+test('the router records nothing on an agile project given neither a sprint nor a phase', (t) => {
+  const { root, dir } = started(t);
+  const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-reviewer', '--bracket-read', 'a.diff', '--bracket-plan', 'e-01-1-review');
+  assert.equal(out.ok, true);
+  assert.equal(existsSync(traceFile(dir)), false);
+});
+
+test('a sprint or story the judge refuses is refused as usage, and nothing is recorded', (t) => {
+  const { root, dir } = started(t);
+  withStory(dir);
+  writeFileSync(join(dir, 'outside.md'), '# Not in the agile folder\n');
+  symlinkSync(join(agileDir(dir), 's1', 't-1.md'), join(agileDir(dir), 's1', 'link.md'));
+  withStory(dir, ['docs/README.md'], 'has space.md');
+  withStory(dir, ['docs/README.md'], 'has,comma.md');
+  const refused = (re, ...flags) => {
+    const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', ...flags);
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'usage');
+    assert.match(out.detail, re);
+  };
+  refused(/is not inside/, '--sprint', SPRINT, '--story', join(dir, 'outside.md'));
+  refused(/is a link/, '--sprint', SPRINT, '--story', '.planning/agile/s1/link.md');
+  refused(/whitespace or a comma/, '--sprint', SPRINT, '--story', '.planning/agile/s1/has space.md');
+  refused(/whitespace or a comma/, '--sprint', SPRINT, '--story', '.planning/agile/s1/has,comma.md');
+  refused(/is not a file/, '--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md');
+  refused(/--bracket-plan/, '--sprint', SPRINT, '--story', STORY, '--bracket-plan', 'e-01-1');
+  refused(/needs --sprint/, '--story', STORY);
+  refused(/can't be given with them/, '--sprint', SPRINT, '--phase', '2');
+  refused(/can't be given with them/, '--sprint', SPRINT, '--story', STORY, '--plan', '1');
+  assert.equal(existsSync(traceFile(dir)), false);
+});
+
+test('a sprint or story on an old-path project is refused, and nothing is recorded', (t) => {
+  const root = scratch('cad-agile-runs-old-', t);
+  const dir = answerSetup(join(root, '.planning'));
+  mkdirSync(join(dir, 'agile'));
+  writeFileSync(join(dir, 'agile', 's1.md'), '# Sprint\n');
+  const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT);
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'usage');
+  assert.match(out.detail, /is not on the agile path/);
+  assert.equal(existsSync(traceFile(dir)), false);
+});
+
+test("a story whose declared files touch a risk surface raises the floor, and a clean story doesn't", (t) => {
+  const { root, dir } = started(t);
+  withStory(dir, ['src/load.mjs'], 't-1.md');
+  withStory(dir, ['docs/README.md'], 't-2.md');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, 'src', 'load.mjs'), SECRET_BODY);
+  writeFileSync(join(root, 'docs', 'README.md'), '# Readme\n');
+  const risky = resolveStory(root);
+  assert.equal(risky.verify, 'on');
+  assert.ok(risky.reason.some((x) => /story agile\/s1\/t-1\.md: src\/load\.mjs touches secrets/.test(x)), JSON.stringify(risky.reason));
+  const clean = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', '.planning/agile/s1/t-2.md');
+  assert.equal(clean.verify, 'off');
 });
 
 test("an agent id seen only before this close's own dispatch is a reused one, and doesn't move the close", (t) => {
