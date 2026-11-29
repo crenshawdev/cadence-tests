@@ -29,6 +29,8 @@ import { fileURLToPath } from 'node:url';
 import { closeForStop } from '../cadence-core/bin/lib/subagent-trace.mjs';
 import { appendEvent, renderTrace } from '../cadence-core/bin/lib/trace.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { stampState, treeOf, v40Project } from './planning.test.mjs';
 
 /** One `unpaired[]` row, the shape `renderTrace(...)` returns. */
@@ -922,48 +924,76 @@ test('stop: the same stop with an ordinary transcript path still closes the one 
   }
 });
 
-// On an agile project every run is phase 0 and more than one can be live, so the newest run is no scope there.
+// On an agile project several stories' runs can be live in one sprint, so the newest run is no scope there. A row carries the
+// sprint's file where the old path puts the phase and the story's where it puts the plan, as the router records them.
 const AGILE = (transcriptText) => ({ transcript: transcriptText, agile: true });
 const REVIEWER = { agent_type: 'cadence:cad-reviewer', agent_id: 'a1' };
-const inRun = (corr, plan, ts) => ({ corr, phase: '0', plan, ts, role: 'cad-reviewer' });
-const closedIn = (corr, plan, ts, id) => ({ ...bracket('cad-reviewer', plan), corr, phase: '0', ts, end: ts, agent_id: id });
+const SPRINT = 'agile/s1.md';
+const story = (n) => `agile/s1/t-${n}.md`;
+const inRun = (corr, plan, ts) => ({ corr, phase: SPRINT, plan, ts, role: 'cad-reviewer' });
+const closedIn = (corr, plan, ts, id) => ({ ...bracket('cad-reviewer', plan), corr, phase: SPRINT, ts, end: ts, agent_id: id });
 /** A worker that started at `from` and stopped at `to`. */
 const ran = (from, to) => [['tool_use', from], ['end_turn', to]].map(([stop, timestamp], i) => JSON.stringify({
   type: 'assistant', agentId: 'a1', timestamp, message: { id: `msg_0${i}`, role: 'assistant', content: [], stop_reason: stop },
 })).join('\n');
 
-test('agile stop: each of two live runs\' reviewers closes its own dispatch, where the newest run would take both', () => {
-  const r = render([inRun('0-aaaa-1', 'e-01-1-review', T(1)), inRun('0-bbbb-2', 'e-01-2-review', T(3))]);
-  assert.equal(closeForStop(REVIEWER, r, AGILE(ran(T(2), T(5))))[0].corr, '0-aaaa-1');
-  assert.equal(closeForStop(REVIEWER, r, AGILE(ran(T(4), T(5))))[0].corr, '0-bbbb-2');
+test('agile stop: each of two stories\' runs in one sprint has its reviewer close its own story\'s dispatch, where the newest run would take both', () => {
+  const r = render([inRun('agile/s1.md-aaaa', story(1), T(1)), inRun('agile/s1.md-bbbb', story(2), T(3))]);
+  assert.equal(closeForStop(REVIEWER, r, AGILE(ran(T(2), T(5))))[0].corr, 'agile/s1.md-aaaa');
+  assert.equal(closeForStop(REVIEWER, r, AGILE(ran(T(4), T(5))))[0].corr, 'agile/s1.md-bbbb');
   // the old path's rule, for the first worker, takes the newest run's row
-  assert.equal(closeForStop(REVIEWER, r, { transcript: ran(T(2), T(5)) })[0].corr, '0-bbbb-2');
+  assert.equal(closeForStop(REVIEWER, r, { transcript: ran(T(2), T(5)) })[0].corr, 'agile/s1.md-bbbb');
+});
+
+test("agile stop: the real hook, on a sprint's trace with two stories' runs live, closes each story's own dispatch", (t) => {
+  const project = mkdtempSync(join(tmpdir(), 'cad-agile-stop-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const planning = join(project, '.planning');
+  mkdirSync(planning, { recursive: true });
+  stampState(planning);
+  assert.equal(markAgile(planning).ok, true);
+  mkdirSync(agileDir(planning));
+  // each story's run opens its own anchor on the one sprint, so its dispatch takes that run's corr
+  for (const [n, sha, at] of [[1, 'aaaaaaa', 1], [2, 'bbbbbbb', 3]]) {
+    appendEvent(planning, { phase: SPRINT, family: 'lifecycle', event: 'phase_start', sha, ts: T(at) });
+    appendEvent(planning, { phase: SPRINT, family: 'lifecycle', event: 'dispatch', plan: story(n), role: 'cad-reviewer', ts: T(at) });
+  }
+  const stopAt = (id, from) => {
+    const file = join(project, `${id}.jsonl`);
+    writeFileSync(file, ran(T(from), T(from + 2)));
+    return runHook(JSON.stringify({ cwd: project, agent_type: 'cadence:cad-reviewer', agent_id: id, agent_transcript_path: file }));
+  };
+  assert.deepEqual([stopAt('a1', 2).status, stopAt('b2', 4).status], [0, 0]);
+  const got = events(join(recordsDir(planning), 'trace.jsonl')).filter((e) => e.event === 'return');
+  assert.deepEqual(got.map((e) => [e.agent_id, e.phase, e.plan]), [['a1', SPRINT, story(1)], ['b2', SPRINT, story(2)]]);
+  assert.notEqual(got[0].corr, got[1].corr);
+  assert.deepEqual(renderTrace(planning).unpaired, []);
 });
 
 test("agile stop: a dead run's stranded dispatch of the role doesn't keep the hook from closing a live one", () => {
-  const r = render([inRun('0-aaaa-1', 'e-01-1-review', T(1)), inRun('0-bbbb-2', 'e-01-2-review', T(10))]);
+  const r = render([inRun('agile/s1.md-aaaa', story(1), T(1)), inRun('agile/s1.md-bbbb', story(2), T(10))]);
   const [e] = closeForStop(REVIEWER, r, AGILE(ran(T(11), T(12))));
-  assert.deepEqual([e.event, e.corr, e.plan], ['return', '0-bbbb-2', 'e-01-2-review']);
+  assert.deepEqual([e.event, e.corr, e.plan, e.phase], ['return', 'agile/s1.md-bbbb', story(2), SPRINT]);
 });
 
 test("agile stop: an old bracket carrying a reused id is passed over for this worker's own open dispatch", () => {
-  const r = withBrackets([inRun('0-bbbb-2', 'e-01-2-review', T(10))], [closedIn('0-aaaa-1', 'e-01-1-review', T(1), 'a1')]);
+  const r = withBrackets([inRun('agile/s1.md-bbbb', story(2), T(10))], [closedIn('agile/s1.md-aaaa', story(1), T(1), 'a1')]);
   const [e] = closeForStop(REVIEWER, r, AGILE(ran(T(11), T(12))));
-  assert.deepEqual([e.event, e.corr], ['return', '0-bbbb-2']);
+  assert.deepEqual([e.event, e.corr], ['return', 'agile/s1.md-bbbb']);
 });
 
 test('agile stop: a worker its own close already carries states only its figures, onto that bracket', () => {
-  const r = withBrackets([inRun('0-bbbb-2', 'e-01-2-review', T(3))], [closedIn('0-aaaa-1', 'e-01-1-review', T(1), 'a1')]);
+  const r = withBrackets([inRun('agile/s1.md-bbbb', story(2), T(3))], [closedIn('agile/s1.md-aaaa', story(1), T(1), 'a1')]);
   const events = closeForStop(REVIEWER, r, AGILE(billedStop('end_turn').replace(/"timestamp":"[^"]*"/, `"timestamp":"${T(2)}"`)));
-  assert.deepEqual(events.map((e) => [e.event, e.corr]), [['worker_cache', '0-aaaa-1']]);
+  assert.deepEqual(events.map((e) => [e.event, e.corr]), [['worker_cache', 'agile/s1.md-aaaa']]);
 });
 
 test('agile stop: two open in one run, or with no start to go by two open anywhere, close nothing', () => {
-  const sameRun = render([inRun('0-aaaa-1', 'e-01-1-review', T(1)), { ...inRun('0-aaaa-1', 'e-01-2-review', T(2)) }]);
+  const sameRun = render([inRun('agile/s1.md-aaaa', story(1), T(1)), { ...inRun('agile/s1.md-aaaa', story(2), T(2)) }]);
   assert.deepEqual(closeForStop(REVIEWER, sameRun, AGILE(ran(T(3), T(4)))), []);
   // no close, but the figures keep their run, where the hand-written close's id folds them in
-  assert.deepEqual(closeForStop(REVIEWER, sameRun, AGILE(billedStop('end_turn'))).map((e) => [e.event, e.corr]), [['worker_cache', '0-aaaa-1']]);
-  const twoRuns = render([inRun('0-aaaa-1', 'e-01-1-review', T(1)), inRun('0-bbbb-2', 'e-01-2-review', T(3))]);
+  assert.deepEqual(closeForStop(REVIEWER, sameRun, AGILE(billedStop('end_turn'))).map((e) => [e.event, e.corr]), [['worker_cache', 'agile/s1.md-aaaa']]);
+  const twoRuns = render([inRun('agile/s1.md-aaaa', story(1), T(1)), inRun('agile/s1.md-bbbb', story(2), T(3))]);
   assert.deepEqual(closeForStop(REVIEWER, twoRuns, AGILE(undefined)), []);
-  assert.equal(closeForStop(REVIEWER, render([inRun('0-bbbb-2', 'e-01-2-review', T(3))]), AGILE(undefined))[0].corr, '0-bbbb-2');
+  assert.equal(closeForStop(REVIEWER, render([inRun('agile/s1.md-bbbb', story(2), T(3))]), AGILE(undefined))[0].corr, 'agile/s1.md-bbbb');
 });
