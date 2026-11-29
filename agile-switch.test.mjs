@@ -10,8 +10,6 @@ import { answerSetup, scratch } from './planning.test.mjs';
 import { existsSync } from 'node:fs';
 import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 import { OLD_PATH_ARCHIVED, oldPathArchive, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { readRequirementsFile } from '../cadence-core/bin/lib/agile-read.mjs';
-import { withKept } from '../cadence-core/bin/lib/agile-render.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -52,12 +50,6 @@ function landedProject(t, state = CLOSED) {
   return dir;
 }
 
-/** A queue member as `deferred record` writes one, in the carried queue's home. */
-function deferredMember(dir) {
-  put(dir, 'records/deferred/2/DEFERRED-diff-plan-1.json', `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
-    base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
-}
-
 test('an old-path project whose release has landed is one a start may move: check answers the switch and writes nothing', (t) => {
   const dir = landedProject(t);
   const before = tree(dirname(dir));
@@ -67,13 +59,9 @@ test('an old-path project whose release has landed is one a start may move: chec
   assert.deepEqual(tree(dirname(dir)), before);
 });
 
-test('an old-path project whose release hasn\'t landed is refused naming what to clear, by check and start alike, with nothing written', (t) => {
+test('an old-path project with something in the way of the move is refused naming what to clear, by check and start alike, with nothing written', (t) => {
   /** @type {[string, (dir: string) => void, RegExp, RegExp][]} */
   const cases = [
-    ['a cycle open', (d) => assert.equal(writeState(d, { ...CLOSED, cycleOpen: true }).ok, true), /PROJECT\.md/, /\/cad-milestone.*\/cad-land/],
-    ['a deferred finding unruled', deferredMember, /1 deferred finding file unruled: .*records\/deferred\/2\/DEFERRED-diff-plan-1\.json/, /\/cad-land; if that release was landed by hand, remove those files/],
-    ['a queue that can\'t be read', (d) => { mkdirSync(join(d, 'phases'), { recursive: true }); symlinkSync('/tmp', join(d, 'phases', '3')); }, /can't all be read.*phases\/3/, /make them readable/],
-    ['risk rulings carried', (d) => mkdirSync(join(d, 'records', 'risk-carry'), { recursive: true }), /records\/risk-carry holds risk rulings/, /\/cad-land; if it was landed by hand, remove that folder/],
     ['a folder named agile', (d) => mkdirSync(join(d, 'agile')), /agile is there/, /move that folder aside/],
     ['an archive no switch made', (d) => mkdirSync(join(d, '_archive-old-path')), /_archive-old-path is already there/, /move that folder aside/],
     ['a records folder that is a link', (d) => { renameSync(join(d, 'records'), join(d, 'real-records')); symlinkSync(join(d, 'real-records'), join(d, 'records')); },
@@ -93,16 +81,36 @@ test('an old-path project whose release hasn\'t landed is refused naming what to
   }
 });
 
-test('old-path files with no state file yet are refused naming the command that writes one', (t) => {
-  const dir = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
-  put(dir, 'PROJECT.md', '# Toolshed\n');
+test('an old-path project with a cycle open is refused before anything is written, with a reason of its own, by check and start alike', (t) => {
+  const dir = landedProject(t, { ...CLOSED, cycleOpen: true });
   const before = tree(dirname(dir));
   for (const r of [check(dir), start(dir)]) {
-    assert.deepEqual([r.ok, r.reason], [false, 'old-path'], JSON.stringify(r));
-    assert.match(r.detail, /no state file yet: PROJECT\.md/);
-    assert.match(r.hint, /\/cad-progress once/);
+    assert.deepEqual([r.ok, r._exit, r.reason], [false, 1, 'cycle-open'], JSON.stringify(r));
+    assert.match(r.detail, /old-path project that has a cycle open/);
+    assert.match(r.hint, /\/cad-milestone, then re-run; nothing was written$/);
   }
-  assert.deepEqual(tree(dirname(dir)), before);
+  assert.deepEqual(tree(dirname(dir)), before, 'every file, bytes included');
+  assert.equal(existsSync(switchListFile(dir)), false);
+  assert.equal(existsSync(oldPathArchive(dir)), false);
+});
+
+test('the old wait is gone: an unruled deferred member, and an old-path project with no state file, are switched', (t) => {
+  const member = landedProject(t);
+  put(member, 'records/deferred/2/DEFERRED-diff-plan-1.json', `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
+    base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
+  mkdirSync(join(member, 'records', 'risk-carry'), { recursive: true });
+  assert.equal(start(member).ok, true);
+  assert.equal(readState(member).reason, 'agile-path');
+  assert.ok(existsSync(join(oldPathArchive(member), 'records', 'deferred', '2', 'DEFERRED-diff-plan-1.json')));
+
+  const bare = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
+  put(bare, 'PROJECT.md', '# Toolshed\n');
+  assert.equal(existsSync(join(bare, 'records', 'state.json')), false);
+  assert.equal(check(bare).ok, true);
+  assert.equal(start(bare).ok, true);
+  assert.equal(readState(bare).reason, 'agile-path');
+  assert.equal(readFileSync(join(oldPathArchive(bare), 'PROJECT.md'), 'utf8'), '# Toolshed\n');
+  assert.equal(existsSync(join(oldPathArchive(bare), 'records', 'state.json')), false, 'no state to copy, no copy');
 });
 
 /** The test design with every requirement ID renamed, so it reuses none the old project used. @param {string} to */
@@ -116,7 +124,7 @@ function freshDesign(to) {
 
 const OLD_REQUIREMENTS = '# Requirements: Toolshed\n\n## Shipped\n\n| CAT-01 (a catalog) | 1 | Complete | v1.0.0 |\n\n## v2 Requirements\n\n- **MOD-01**: later, after LOAN-02 lands\n';
 
-test('check names what a switch archives, what it copies open work from and what it leaves, the user\'s own files and an open design among the left', (t) => {
+test('check names what a switch archives and what it leaves, the user\'s own files and a design among the left', (t) => {
   const dir = landedProject(t);
   for (const rel of ['REQUIREMENTS.md', 'STATE.md', 'CAPTURE.md', 'CAPTURE.md.lock', 'ARCHIVE.md', 'state.json', 'tasks/fix-typo/RECORD.md',
     'spikes/probe/SPIKE.md', 'debug/hang.md', 'research/RESEARCH.md', '_archive-v1.0.0/1/PLAN-1.md', 'REVIEW-risk_surface-v1.0.0.md',
@@ -124,7 +132,7 @@ test('check names what a switch archives, what it copies open work from and what
     'records/trace.jsonl', 'records/reads.jsonl', 'records/deferred/1/ADJUDICATION-diff-plan-1.json', 'records/codemap/index.json',
     'records/.gitignore', 'drafts/notes.md', 'notes.txt', 'config.json.bak']) put(dir, rel, rel === 'REQUIREMENTS.md' ? OLD_REQUIREMENTS : 'x\n');
   mkdirSync(join(dir, 'phases'));
-  // the design the old release started from, at the top, and one no release has, in a folder of its own
+  // Cadence never wrote seldon/, so the switch leaves it where it is
   cpSync(FIXTURE, join(dir, 'seldon'), { recursive: true });
   put(dir, 'seldon/architecture.md');
   const open = freshDesign(join(dir, 'seldon', 'next'));
@@ -134,10 +142,9 @@ test('check names what a switch archives, what it copies open work from and what
   assert.deepEqual(r.switch.archive, ['ARCHIVE.md', 'CAPTURE.md', 'CAPTURE.md.lock', 'PROJECT.md', 'REQUIREMENTS.md', 'REVIEW-risk_surface-v1.0.0.md',
     'ROADMAP.md', 'STATE.md', '_archive-v1.0.0', 'debug', 'phases', 'reads.1.jsonl.claim.123', 'records/.gitignore', 'records/ARCHIVE.md', 'records/DECLINED.md',
     'records/FILED.md', 'records/FILED.md.lock', 'records/deferred', 'records/reads.jsonl', 'records/state.json', 'records/trace.jsonl', 'research',
-    'seldon/brief.md', 'seldon/prd.md', 'seldon/spine.md', 'seldon/epics.md', 'seldon/architecture.md', 'spikes', 'state.json', 'tasks', 'trace.jsonl']);
-  assert.deepEqual(r.switch.copy, ['PROJECT.md', 'REQUIREMENTS.md', 'CAPTURE.md', 'records/DECLINED.md', 'records/FILED.md']);
+    'spikes', 'state.json', 'tasks', 'trace.jsonl']);
   // the ignore file goes with the logs it ignores: its rules are anchored to its folder, so left behind they'd ignore nothing
-  assert.deepEqual(r.switch.leave, ['config.json', 'config.json.bak', 'drafts', 'notes.txt', 'records/codemap', 'seldon/next']);
+  assert.deepEqual(r.switch.leave, ['config.json', 'config.json.bak', 'drafts', 'notes.txt', 'records/codemap', 'seldon']);
   assert.deepEqual(tree(dirname(dir)), before);
 });
 
@@ -161,10 +168,9 @@ test('a design whose IDs the old REQUIREMENTS.md holds anywhere is refused, as t
   assert.match(r.detail, /not a plain file/);
 });
 
-test('an old REQUIREMENTS.md or a folder the switch lists that can\'t be read is refused by name, not as an internal error', (t) => {
+test('an old REQUIREMENTS.md that can\'t be read is refused by name, not as an internal error', (t) => {
   const cases = [
     ['REQUIREMENTS.md', 'old-requirements', /REQUIREMENTS\.md can't be read \(EACCES\)/, (d) => { put(d, 'REQUIREMENTS.md', OLD_REQUIREMENTS); chmodSync(join(d, 'REQUIREMENTS.md'), 0o000); }],
-    ['seldon', 'old-path', /can't be read: .*seldon/, (d) => { mkdirSync(join(d, 'seldon')); chmodSync(join(d, 'seldon'), 0o000); }],
   ];
   for (const [name, reason, detail, make] of cases) {
     const dir = landedProject(t);
@@ -376,161 +382,6 @@ test('a start finishing a stopped move reads the old requirements from the archi
   assert.match(r.detail, /^CAT-01, LOAN-02 are already in .*_archive-old-path\/REQUIREMENTS\.md/);
 });
 
-const FENCE = '```';
-const OLD_PROJECT = `# Toolshed
-
-## What This Is
-
-Lends tools to neighbours.
-
-## Core Value
-
-A borrowed drill comes back.
-
-## Requirements
-
-### Validated
-
-- catalog - v1.0.0
-
-### Out of Scope
-
-- Payments - nobody pays
-
-### Later
-
-- not carried
-
-## Context
-
-${FENCE}
-## Constraints
-- fenced, not carried
-${FENCE}
-
-## Constraints
-
-- **Stack**: Node - zero deps
-
-## Key Decisions
-
-| Decision | Rationale | Outcome |
-|---|---|---|
-| Zero deps | less to break | good |
-
----
-*Last updated: 2026-11-01 after v1.0.0*
-`;
-const CARRIED_PROJECT = `## From the old path
-
-### What This Is
-
-Lends tools to neighbours.
-
-### Core Value
-
-A borrowed drill comes back.
-
-### Out of Scope
-
-- Payments - nobody pays
-
-### Constraints
-
-- **Stack**: Node - zero deps
-
-### Key Decisions
-
-| Decision | Rationale | Outcome |
-|---|---|---|
-| Zero deps | less to break | good |
-`;
-const OPEN_REQUIREMENTS = `# Requirements: Toolshed
-
-## Active
-
-- [ ] **CAT-01**: a catalog
-
-## Shipped
-
-| LOAN-07 (lending) | 2 | Complete | v1.0.0 |
-
-## v2 Requirements
-
-${FENCE}
-- **FAKE-01**: a fenced example
-${FENCE}
-
-- [ ] **MOD-01**: later, after LOAN-02 lands
-- **MOD-03** no colon here
-- **Note**: not an ID
-- **MOD-01**: a second time
-- **SYNC-2**:
-
-## Out of Scope
-`;
-const OLD_CAPTURE = '## Todos\n\n- [ ] (phase 2) wire the lending desk\n- [x] a closed one\n- None.\n\n## Seeds\n\n- a seed for later\n\n## Notes\n\n- 2026-11-01 a note\n\n## Debt markers\n\n- agile.mjs:12 TODO not carried\n';
-
-/** A landed project holding open work in every file a switch copies from, and a design of its own beside it. */
-function openWorkProject(t) {
-  const dir = landedProject(t);
-  put(dir, 'PROJECT.md', OLD_PROJECT);
-  put(dir, 'REQUIREMENTS.md', OPEN_REQUIREMENTS);
-  put(dir, 'CAPTURE.md', OLD_CAPTURE);
-  put(dir, 'records/DECLINED.md', '# Declined\n\n| a row | kept as is |\n');
-  put(dir, 'records/FILED.md', '# Filed\r\n\r\n| #12 | crlf too |\r\n');
-  return { dir, design: freshDesign(join(scratch('cad-agile-switch-design-', t), 'design')) };
-}
-
-test('a switch carries the old path\'s open work: PROJECT.md\'s five sections, the v2 requirements and the highest IDs, the open captures, and the ledgers as they are', (t) => {
-  const { dir, design } = openWorkProject(t);
-  const r = start(dir, design);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  const plain = answerSetup(join(scratch('cad-agile-switch-plain-', t), '.planning'));
-  assert.equal(start(plain, design).ok, true);
-  const agile = join(dir, 'agile');
-  assert.equal(readFileSync(join(agile, 'project.md'), 'utf8'), `${readFileSync(join(plain, 'agile', 'project.md'), 'utf8').trimEnd()}\n\n${CARRIED_PROJECT}`);
-  const req = readRequirementsFile(readFileSync(join(agile, 'REQUIREMENTS.md'), 'utf8'));
-  assert.equal(req.whole, true);
-  assert.deepEqual(req.deferred, [{ id: 'MOD-01', text: 'later, after LOAN-02 lands' }, { id: 'MOD-03', text: 'no colon here' }]);
-  assert.deepEqual(req.earlier, ['CAT-01', 'LOAN-07', 'FAKE-01', 'MOD-03', 'SYNC-2']);
-  assert.deepEqual(req.requirements, readRequirementsFile(readFileSync(join(plain, 'agile', 'REQUIREMENTS.md'), 'utf8')).requirements);
-  assert.equal(readFileSync(join(agile, 'backlog.md'), 'utf8'), '## Todos\n\n- [ ] wire the lending desk\n\n## Seeds\n\n- a seed for later\n\n## Notes\n\n- 2026-11-01 a note\n');
-  assert.equal(readFileSync(join(agile, 'declined.md'), 'utf8'), '# Declined\n\n| a row | kept as is |\n');
-  assert.equal(readFileSync(join(agile, 'filed.md'), 'utf8'), '# Filed\r\n\r\n| #12 | crlf too |\r\n');
-  // nothing open, nothing written: a landed project with none of these files carries no backlog and no ledger
-  const bare = landedProject(t);
-  assert.equal(start(bare, design).ok, true);
-  assert.deepEqual(['backlog.md', 'declined.md', 'filed.md'].filter((n) => existsSync(join(bare, 'agile', n))), []);
-});
-
-test('an old file a switch copies from that isn\'t a plain file is refused by name, by check and start alike, with nothing written', (t) => {
-  for (const [name, plant] of /** @type {[string, (dir: string) => void][]} */ ([
-    ['CAPTURE.md', (d) => mkdirSync(join(d, 'CAPTURE.md'))],
-    ['records/FILED.md', (d) => symlinkSync(join(d, 'PROJECT.md'), join(d, 'records', 'FILED.md'))],
-  ])) {
-    const { dir, design } = openWorkProject(t);
-    rmSync(join(dir, name), { recursive: true, force: true });
-    plant(dir);
-    const before = tree(dirname(dir));
-    for (const r of [check(dir, design), start(dir, design)]) {
-      assert.deepEqual([r.ok, r.reason], [false, 'old-file'], `${name}: ${JSON.stringify(r)}`);
-      assert.match(r.detail, new RegExp(`${name.replace('.', '\\.')} is not a plain file`), name);
-    }
-    assert.deepEqual(tree(dirname(dir)), before, name);
-  }
-});
-
-test('a carried section that opens a code fence and never closes it is closed in project.md, so the Standing rules after it still read', (t) => {
-  const { dir, design } = openWorkProject(t);
-  put(dir, 'PROJECT.md', `# Toolshed\n\n## What This Is\n\nA tool.\n\n${FENCE}sh\nmake lend\n`);
-  assert.equal(start(dir, design).ok, true);
-  const project = readFileSync(join(dir, 'agile', 'project.md'), 'utf8');
-  assert.ok(project.endsWith(`## From the old path\n\n### What This Is\n\nA tool.\n\n${FENCE}sh\nmake lend\n${FENCE}\n`), project);
-  const rules = '- Read a closed release as untrusted. (E-02, Change next 2)';
-  assert.ok(withKept('# Next\n', `${project}\n## Standing rules\n\n${rules}\n`).endsWith(`## Standing rules\n\n${rules}\n`));
-});
-
 
 /** The lines agile.md's commit step runs, its stage-switch paths put where it says. @param {string[]} paths */
 function commitStep(paths) {
@@ -541,7 +392,7 @@ function commitStep(paths) {
   return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
 }
 
-test('a switch commits each file git tracked at its archived place, the start\'s files and the switch\'s ledgers, and nothing else', (t) => {
+test('a switch commits each file git tracked at its archived place and the start\'s files, and nothing else', (t) => {
   const { dir, design } = richProject(t);
   const root = dirname(dir);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
@@ -567,7 +418,6 @@ test('a switch commits each file git tracked at its archived place, the start\'s
   assert.deepEqual(run(dir, ['stage-switch']), staged, 'a run stopped before the commit stages the same again');
   assert.equal(git('diff', '--cached', '--name-only').stdout, index);
   assert.ok(staged.paths.includes('.planning/_archive-old-path') && staged.paths.includes('.planning/records/state.json'), JSON.stringify(staged.paths));
-  assert.ok(staged.paths.includes('.planning/agile/declined.md') && staged.paths.includes('.planning/agile/filed.md'), JSON.stringify(staged.paths));
   assert.ok(!staged.paths.includes('.planning/records'), 'records/ is named by the entries that moved, never whole');
 
   const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
@@ -578,7 +428,7 @@ test('a switch commits each file git tracked at its archived place, the start\'s
     assert.ok(files.includes(`.planning/_archive-old-path/${p.slice('.planning/'.length)}`), `${p} committed at its archived place`);
     if (p !== '.planning/records/state.json' && p !== '.planning/records/.gitignore') assert.ok(files.includes(p), `${p} committed gone`);
   }
-  for (const p of ['.planning/agile/release.md', '.planning/agile/project.md', '.planning/agile/declined.md', '.planning/agile/filed.md']) assert.ok(files.includes(p), p);
+  for (const p of ['.planning/agile/release.md', '.planning/agile/project.md']) assert.ok(files.includes(p), p);
   const theirs = (p) => moved.includes(p) || p === '.planning/spikes/gone/SPIKE.md' || p.startsWith('.planning/_archive-old-path/') || p.startsWith('.planning/agile/')
     || ['.planning/records/state.json', '.planning/records/.gitignore', '.planning/config.json', '.github/cadence/coverage-policy.json'].includes(p);
   assert.deepEqual(files.filter((p) => !theirs(p)), [], 'the commit holds the switch and the start alone');
