@@ -187,3 +187,11 @@ test('of two starts at once one writes the release and the other finds it open',
   assert.deepEqual(files(dir), FILES);
   assert.deepEqual(readdirSync(dir).sort(), ['agile', 'config.json', 'records']);
 });
+
+test('an open release\'s refusal sends the user to the run agile.md finishes a cut-short start with', (t) => {
+  const r = (() => { const dir = answerSetup(planning(t)); assert.equal(start(dir).ok, true); return start(dir); })();
+  assert.equal(r.reason, 'release-open');
+  assert.match(r.hint, /run \/cad-agile with no --brief to commit it/);
+  const flow = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  assert.match(flow, /Without it, and `\.planning\/agile\/release\.md` there[^\n]*\n[^\n]*go to `commit`/);
+});
