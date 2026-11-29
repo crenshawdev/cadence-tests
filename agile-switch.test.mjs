@@ -520,3 +520,34 @@ test('a switch whose commit never happened is committed by the commit step\'s ne
   for (const p of ['.planning/PROJECT.md', '.planning/_archive-old-path/PROJECT.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
 });
+
+test('a tracked link among the old path\'s files is committed at its archived place with the rest of the move', (t) => {
+  const { dir, root, env, git } = switchedTracked(t, (d) => { rmSync(join(d, 'REQUIREMENTS.md')); symlinkSync('PROJECT.md', join(d, 'REQUIREMENTS.md')); });
+  assert.equal(start(dir).ok, true);
+  const staged = run(dir, ['stage-switch']);
+  assert.ok(staged.paths.includes('.planning/REQUIREMENTS.md'), JSON.stringify(staged));
+  assert.equal(spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  assert.equal(git('ls-tree', 'HEAD', '.planning/_archive-old-path/REQUIREMENTS.md').stdout.split(' ')[0], '120000', 'committed as a link');
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no old place is left deleted');
+});
+
+test('a start told what the check showed refuses a project that has changed since, and writes nothing', (t) => {
+  const dir = answerSetup(join(scratch('cad-agile-expect-', t), '.planning'));
+  const marking = check(dir);
+  assert.equal(marking.action, 'mark');
+  put(dir, 'PROJECT.md', '# written after the check\n');
+  const before = tree(dirname(dir));
+  const r = run(dir, ['start', '--expect', marking.digest]);
+  assert.deepEqual([r.ok, r.reason], [false, 'changed'], JSON.stringify(r));
+  assert.deepEqual(tree(dirname(dir)), before);
+
+  const shown = check(dir);
+  put(dir, 'ROADMAP.md', '# added after the list was approved\n');
+  const wider = run(dir, ['start', '--expect', shown.digest]);
+  assert.deepEqual([wider.ok, wider.reason], [false, 'changed'], JSON.stringify(wider));
+  assert.equal(existsSync(oldPathArchive(dir)), false);
+
+  const now = check(dir);
+  const last = run(dir, ['start', '--expect', now.digest]);
+  assert.equal(last.action, 'switch', `${JSON.stringify(last)} the digest of what is there now lets the start through`);
+});
