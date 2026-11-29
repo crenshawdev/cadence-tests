@@ -235,3 +235,23 @@ test("a ruling clears a story's member only for its own sprint, and a sprint fil
   assert.deepEqual(listed.members.map((m) => m.discriminator), ['same', 'torn'], JSON.stringify(listed));
   assert.equal(listed.ok, true);
 });
+
+test("a story's gate_pass receipt is recounted against the story's own record: a disagreeing figure is refused and nothing is appended", (t) => {
+  const p = project(t);
+  const range = `${p.base.slice(0, 7)}-${p.head.slice(0, 7)}`;
+  const adj = planning(p.root, 'adjudication', '--sprint', SPRINT, '--story', STORY1, '--trigger', 'risk_surface', '--discriminator', range,
+    '--base', p.base, '--head', p.head, '--payload', adjPayloadFile(p.root, adjPayload()));
+  assert.equal(adj.record, `${HOME1}/ADJUDICATION-risk_surface-${range}.json`, JSON.stringify(adj));
+  const receipt = (survivors) => planning(p.root, 'trace', 'append', '--sprint', SPRINT, '--story', STORY1, '--family', 'outcome', '--event', 'gate_pass',
+    '--trigger', 'risk_surface', '--base', p.base, '--sha', p.head, '--survivors', survivors, '--downgraded', '0', '--refuted', '0');
+  const trace = join(p.dir, 'records', 'trace.jsonl');
+  const bytes = () => (existsSync(trace) ? readFileSync(trace, 'utf8') : null);
+  const before = bytes();
+  const bad = receipt('0');
+  assert.deepEqual([bad.ok, bad.reason], [false, 'count-disagreement'], JSON.stringify(bad));
+  assert.ok(bad.detail.includes(HOME1), bad.detail);
+  assert.equal(bytes(), before);
+  const good = receipt('1');
+  assert.equal(good.ok, true, JSON.stringify(good));
+  assert.notEqual(bytes(), before);
+});
