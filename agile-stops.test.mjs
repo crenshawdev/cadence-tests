@@ -60,7 +60,6 @@ test('each old command opens its process with the stop, before it can read or wr
   }
 });
 
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
 const seam = (script, ...args) => JSON.parse(spawnSync('node', [join(CORE, 'bin', script), ...args], { encoding: 'utf8' }).stdout);
 
 test('an agile project whose marker is gone or unreadable is neither stamped nor rebuilt by an old-path call', (t) => {
@@ -70,11 +69,10 @@ test('an agile project whose marker is gone or unreadable is neither stamped nor
     ['the marker is gone', (d) => rmSync(statePath(d))],
     ['the records folder is gone', (d) => rmSync(dirname(statePath(d)), { recursive: true })],
     ['the marker is damaged', damage],
-    ['the marker is damaged and release.md is gone', (d) => { damage(d); rmSync(join(d, 'agile', 'release.md')); }],
   ];
   for (const [name, spoil] of cases) {
     const dir = join(scratch('cad-stray-', t), '.planning');
-    assert.equal(seam('agile.mjs', 'start', '--design', FIXTURE, '--dir', answerSetup(dir)).ok, true);
+    assert.equal(seam('agile.mjs', 'start', '--dir', answerSetup(dir)).ok, true);
     spoil(dir);
     const link = join(scratch('cad-stray-link-', t), '.planning');
     symlinkSync(dir, link);

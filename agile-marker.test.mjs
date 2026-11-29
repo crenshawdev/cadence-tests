@@ -2,7 +2,7 @@
 // Run: node --test tests/agile-marker.test.mjs
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { markAgile, statePath } from '../cadence-core/bin/lib/project-state.mjs';
 
 const TAG = 'v4.5.1';
+const AGILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'agile.mjs');
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LIB = 'cadence-core/bin/lib';
 const TMP = mkdtempSync(join(tmpdir(), 'cad-marker-'));
@@ -52,4 +53,21 @@ test('Cadence 4.5.1 refuses the marker markAgile writes today as a newer layout,
   assert.equal(old.markAgile(root).ok, false);
   assert.equal(old.recordsReady(root).ok, false);
   assert.equal(readFileSync(statePath(root), 'utf8'), marker);
+});
+
+test('Cadence 4.5.1 refuses what agile.mjs start leaves, on a switched project and in a folder with no .planning', async () => {
+  const old = await oldCadence();
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  const begin = (dir) => JSON.parse(spawnSync('node', [AGILE, 'start', '--dir', dir], { encoding: 'utf8', env }).stdout);
+  const landed = join(mkdtempSync(join(TMP, 'landed-')), '.planning');
+  mkdirSync(join(landed, 'records'), { recursive: true });
+  writeFileSync(join(landed, 'PROJECT.md'), '# Toolshed\n');
+  writeFileSync(statePath(landed), `${JSON.stringify({ layout: 1, cycleOpen: false, cursor: null, phases: [], requirements: [] }, null, 2)}\n`);
+  const bare = join(mkdtempSync(join(TMP, 'bare-')), '.planning');
+  for (const [dir, action] of [[landed, 'switch'], [bare, 'mark']]) {
+    assert.equal(begin(dir).action, action);
+    const read = old.readState(dir);
+    assert.deepEqual([read.kind, read.reason], ['invalid', 'newer-layout'], dir);
+    assert.equal(JSON.parse(readFileSync(statePath(dir), 'utf8')).layout, 3);
+  }
 });
