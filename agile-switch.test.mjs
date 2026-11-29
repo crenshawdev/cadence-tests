@@ -220,7 +220,7 @@ test('a start stopped after each of its writes is finished by the next to the tr
 });
 
 test('a list left by a stopped move that names a path no switch moves is refused, and nothing moves', (t) => {
-  for (const wrong of ['drafts', 'records/codemap', '../outside', 'seldon/a/b', 'agile.switch', 'seldon/next', '']) {
+  for (const wrong of ['drafts', 'records/codemap', '../outside', 'seldon/a/b', 'agile.switch', 'seldon/next', 'records/..\\..\\..\\victim.txt', '_archive-x\\..\\..\\victim.txt', '']) {
     const { dir } = richProject(t);
     writeFileSync(switchListFile(dir), `PROJECT.md\n${wrong}\n`);
     mkdirSync(join(oldPathArchive(dir), 'records'), { recursive: true });
