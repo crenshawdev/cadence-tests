@@ -192,3 +192,46 @@ test('an old-path phase fire in a sibling project lands where it always did', (t
   assert.equal(bare.reason, 'bad-args');
   assert.doesNotMatch(bare.hint, /agile story/);
 });
+
+test('a story under a records folder, a differently cased folder and a file at a records name are all read, or refused', (t) => {
+  const p = project(t);
+  const payload = queuePayload(p.root);
+  // a story file inside another records folder: the writer takes it, so the lister must reach its folder
+  const nested = 'agile/import.records/E-01-3.md';
+  mkdirSync(join(p.dir, 'agile', 'import.records'));
+  writeFileSync(join(p.dir, nested), '# Story\n');
+  const rec = planning(p.root, 'deferred', 'record', ...fire(p, `.planning/${nested}`, payload));
+  assert.equal(rec.record, `${nested}.records/DEFERRED-risk_surface-rs-1.json`, JSON.stringify(rec));
+  // a folder spelled .RECORDS is a records folder too, wherever the filesystem folds case
+  const upper = join(p.dir, 'agile/epics/E-01/E-01-2.md.RECORDS');
+  mkdirSync(upper);
+  writeFileSync(join(upper, 'DEFERRED-risk_surface-up.json'), JSON.stringify({ phase: SPRINT_REL, trigger: 'risk_surface', discriminator: 'up', round: 1, findings: [] }));
+  assert.deepEqual(planning(p.root, 'deferred', 'list').members.map((m) => m.path),
+    ['agile/epics/E-01/E-01-2.md.RECORDS/DEFERRED-risk_surface-up.json', rec.record]);
+  // a file where a story's records folder belongs can't be proven empty, so the list refuses and the writer does too
+  writeFileSync(join(p.dir, HOME1), 'left by a bad merge\n');
+  const listed = planning(p.root, 'deferred', 'list');
+  assert.deepEqual([listed.reason, listed.unreadable.map((u) => u.path)], ['unprovable-queue', [`${HOME1}/`]], JSON.stringify(listed));
+  assert.equal(planning(p.root, 'deferred', 'record', ...fire(p, STORY1, payload)).reason, 'records-unusable');
+});
+
+test("a ruling clears a story's member only for its own sprint, and a sprint file gone doesn't hide a ruling", (t) => {
+  const p = project(t);
+  writeFileSync(join(p.dir, 'agile', 'sprint-2.md'), '# Sprint\n');
+  const home = join(p.dir, HOME1);
+  mkdirSync(home, { recursive: true });
+  const file = (stem, disc, phase) => writeFileSync(join(home, `${stem}-risk_surface-${disc}.json`),
+    JSON.stringify({ phase, trigger: 'risk_surface', discriminator: disc, round: 1, findings: [] }));
+  // sprint 1 settled this fire outright; sprint 2 then deferred the same name, so the ruling is not its own
+  file('ADJUDICATION', 'same', SPRINT_REL);
+  file('DEFERRED', 'same', 'agile/sprint-2.md');
+  // a ruling whose sprint file has since moved away still clears its member
+  file('ADJUDICATION', 'moved', 'agile/archived-sprint.md');
+  file('DEFERRED', 'moved', 'agile/archived-sprint.md');
+  // an unreadable ruling clears nothing
+  writeFileSync(join(home, 'ADJUDICATION-risk_surface-torn.json'), '{');
+  file('DEFERRED', 'torn', SPRINT_REL);
+  const listed = planning(p.root, 'deferred', 'list');
+  assert.deepEqual(listed.members.map((m) => m.discriminator), ['same', 'torn'], JSON.stringify(listed));
+  assert.equal(listed.ok, true);
+});
