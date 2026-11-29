@@ -679,6 +679,8 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // approved with the phase.
 // The executor contract was re-pinned when story E-01-3 of 4.5 gave it an arm for a suite red only where the plan's
 // base is red, proven on the base with just those tests - a deliberate change, made with the story.
+// The planner, plan-checker, executor and reviewer contracts were re-pinned when plan 1-11 made them read the same for a
+// phase and a sprint, each pinned rule kept word for word (D-06, D-17, D-20) - a deliberate change, made with the phase.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '28de11d2f99891fda6a35f57e8cf9b60e28493fa29d05b51fc76791c4ead6c8d',
@@ -714,10 +716,10 @@ const CONTRACT_SURFACE_DIGESTS = {
   'cadence-core/references/reviewer-brief.md': '6974d26ea29421e245cf335cc973103abf4f65098c7b73255b5aa1aa4de085ad',
   'cadence-core/templates/PLAN.md': '198575472986a5f81469d2ee8306442d8cfa9f2ac971016517eb648e59e389ee',
   'skills/cad-assumptions-analyzer-contract/SKILL.md': 'd566cf8317ac5e82627ee3fb3f1023279cc8225067489abfd903ea0ab6001515',
-  'skills/cad-executor-contract/SKILL.md': 'a091dc814eee7f60524cb60d6fa1677dac3cbf7c4e91ababae2727cb6d9a0792',
-  'skills/cad-plan-checker-contract/SKILL.md': '329ee090555cd3f9e7d46d13a1aef7f3651bedce653c23756909debf874d5168',
-  'skills/cad-planner-contract/SKILL.md': '5fab25824fd354e7547d49c8c32b37d1dd0a50ff6b8aca657757f779762cb440',
-  'skills/cad-reviewer-contract/SKILL.md': 'c00b2a5ec5bea8304620081582d5fd90be4852b7a8143bcc25d072a78d71b23b',
+  'skills/cad-executor-contract/SKILL.md': 'e591f1ad095513f9e3e6830e6d1c1fdb97d3ac482715c2d04c18c74094d935d4',
+  'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
+  'skills/cad-planner-contract/SKILL.md': '6cd911661eaf33f5b7ce8ff212497b1be219c6223cdfd930f24ef78836107138',
+  'skills/cad-reviewer-contract/SKILL.md': '08a769e7b9d078f7888fa4696a23140ecd1083048690c5718fc9c3df9b04aad6',
   'skills/cad-verifier-contract/SKILL.md': 'c3d717df40483894629f0015d94ab671a3f4c6565e2e9aaf80e9b729559975f9',
 };
 

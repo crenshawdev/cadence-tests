@@ -3327,10 +3327,9 @@ const BRACKETING = new Map([
  * dispatch a `cad-executor`, and THAT close has a return to read, so it stays
  * under the rule.
  */
-// the run's own close, written by the session that did the work: /cad-task's and an agile story build's
+// the run's own close, written by the session that did the work: /cad-task's
 const COORDINATOR_BILLED_CLOSES = [
   { where: join('cadence-core', 'workflows', 'task.md'), role: 'cad-task' },
-  { where: join('cadence-core', 'workflows', 'agile-build.md'), role: 'cad-agile' },
 ];
 
 /**

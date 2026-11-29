@@ -22,7 +22,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
-  mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync,
+  mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync, chmodSync, symlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -1222,6 +1222,21 @@ test('a DECLINED.md row never stops `file` creating what the user just accepted'
   assert.equal(envelope.ok, true);
   assert.equal(createCalls(calls).length, 1, calls.join('\n'));
   assert.deepEqual(envelope.suppressed, []);
+});
+
+test('a 4.5.1 agile project is refused by `file` and `unfixed` before any forge call, and no old-path ledger is made', (t) => {
+  const marker = '{\n  "layout": 2,\n  "path": "agile"\n}\n';
+  const payload = dispositions(t, [[FIVE[0], 'accept']]);
+  for (const sub of ['file', 'unfixed']) {
+    const { status, envelope, calls, dir } = run(t, [sub, '--payload', payload], {
+      prepare: (d) => plantFile(join(d, '.planning', 'records', 'state.json'), marker),
+    });
+    assert.deepEqual([status, envelope.ok, envelope.reason], [1, false, 'agile-needs-converting'], JSON.stringify(envelope));
+    assert.match(envelope.hint, /needs converting/);
+    assert.deepEqual(calls, [], calls.join('\n'));
+    assert.deepEqual(readdirSync(join(dir, '.planning', 'records')), ['state.json']);
+    assert.equal(readFileSync(join(dir, '.planning', 'records', 'state.json'), 'utf8'), marker);
+  }
 });
 
 test('`unfixed` writes nothing at all - the ask is not a filing', (t) => {

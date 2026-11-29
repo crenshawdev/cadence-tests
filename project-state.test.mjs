@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AGILE_LAYOUT, CURSOR_WORDS, STAMP_KEY, STATE_LAYOUT, markAgile, readState, rebuildState, statePath, updateState, writeState,
+  AGILE_LAYOUT, CURSOR_WORDS, STAMP_KEY, STATE_LAYOUT, markAgile, readState, rebuildState, recordsReady, statePath, updateState, writeState,
 } from '../cadence-core/bin/lib/project-state.mjs';
 import { CURSOR_STATUSES } from '../cadence-core/bin/lib/planning-files.mjs';
 
@@ -134,7 +134,9 @@ test('a marked project reads as on the agile path, and nothing the old path does
   const root = tmp();
   assert.deepEqual(markAgile(root), { ok: true, changed: true });
   const marker = readFileSync(statePath(root), 'utf8');
-  assert.equal(JSON.parse(marker)[STAMP_KEY], AGILE_LAYOUT);
+  // the number is pinned: 4.5.1 reads layout 2 as its own agile marker, so a new path's marker must sit above it
+  assert.equal(AGILE_LAYOUT, 3);
+  assert.equal(marker, '{\n  "layout": 3,\n  "path": "agile"\n}\n');
   assert.equal(readState(root).reason, 'agile-path');
   assert.deepEqual(markAgile(root), { ok: true, changed: false });
   assert.equal(writeState(root, sample()).reason, 'agile-path');
@@ -160,8 +162,27 @@ test('a state that holds nothing is no old-path project, so marking replaces it'
   assert.equal(readState(root).reason, 'agile-path');
 });
 
-test('an old-path save never takes the marker\'s layout number', () => {
-  assert.notEqual(STATE_LAYOUT, AGILE_LAYOUT);
+test('an old-path save never takes either agile marker\'s layout number', () => {
+  assert.ok(![2, AGILE_LAYOUT].includes(STATE_LAYOUT));
+});
+
+test('a layout-2 agile marker is a 4.5.1 project that needs converting: its own reason, never replaced, never ready for the logs', () => {
+  const root = tmp();
+  mkdirSync(join(root, 'records'));
+  const legacy = '{\n  "layout": 2,\n  "path": "agile"\n}\n';
+  writeFileSync(statePath(root), legacy);
+  const got = readState(root);
+  assert.deepEqual([got.kind, got.reason], ['invalid', 'agile-needs-converting']);
+  assert.match(got.detail, /needs converting/);
+  assert.equal(writeState(root, sample()).reason, 'agile-needs-converting');
+  assert.deepEqual([updateState(root, (s) => s).reason, updateState(root, (s) => s).why], ['state-invalid', 'agile-needs-converting']);
+  assert.equal(rebuildState(root, sample()).reason, 'agile-needs-converting');
+  assert.equal(markAgile(root).reason, 'state-present');
+  assert.equal(recordsReady(root).ok, false);
+  assert.equal(readFileSync(statePath(root), 'utf8'), legacy);
+  // layout 2 without the path word is not 4.5.1's marker
+  writeFileSync(statePath(root), '{"layout": 2}');
+  assert.equal(readState(root).reason, 'newer-layout');
 });
 
 test('a damaged file is replaced by a write, which is how it is rebuilt', () => {

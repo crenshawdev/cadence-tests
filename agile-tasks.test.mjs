@@ -8,10 +8,10 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { markAgile, statePath } from '../cadence-core/bin/lib/project-state.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
 
 const call = (cwd, script, args, env = {}) => {
   const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
@@ -20,12 +20,13 @@ const call = (cwd, script, args, env = {}) => {
 const planning = (cwd, ...args) => call(cwd, 'planning.mjs', args);
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
 
-/** A started release and one task commit, with the task's folder made as `--plan` makes it. */
+/** An agile project with its folder and one task commit, with the task's folder made as `--plan` makes it. */
 function taskRun(t) {
   const root = scratch('cad-agile-tasks-', t);
   git(root, 'init', '-q', '-b', 'work');
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(call(root, 'agile.mjs', ['start', '--design', FIXTURE]).ok, true);
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(agileDir(dir));
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'start');
   const base = git(root, 'rev-parse', 'HEAD');
@@ -59,7 +60,6 @@ test('a task\'s record lands in the release\'s folder, recall and why find it th
   assert.deepEqual([why.entries[0].join.state, why.entries[0].join.slug, why.entries[0].join.label], ['resolved', 'lend-ladder', 'agile/tasks/lend-ladder']);
   assert.deepEqual(readdirSync(dir).sort(), top);
   assert.equal(readFileSync(statePath(dir), 'utf8'), marker);
-  assert.equal(call(root, 'agile.mjs', ['next']).next.id, 'E-01', 'the release still reads');
 });
 
 test('a task\'s review and rulings land beside its plan, and a receipt is counted against the rulings there', (t) => {
@@ -210,7 +210,7 @@ test('a todo, a seed and a note land in the backlog under their own headings wit
   assert.deepEqual(readdirSync(dir).sort(), top);
 });
 
-test('a project marked with no release refuses each write and makes nothing, so the next start still finishes', (t) => {
+test('a project marked with no release refuses each write and makes nothing, ', (t) => {
   const { root, dir, base } = taskRun(t);
   rmSync(join(dir, 'agile'), { recursive: true });
   const top = readdirSync(dir).sort();
@@ -227,7 +227,6 @@ test('a project marked with no release refuses each write and makes nothing, so 
   }
   assert.equal(readFileSync(log, 'utf8'), '', 'the tracker was asked for something');
   assert.deepEqual(readdirSync(dir).sort(), top);
-  assert.equal(call(root, 'agile.mjs', ['start', '--design', FIXTURE]).ok, true);
 });
 
 test('a linked release folder or tasks folder is written through by nothing', (t) => {

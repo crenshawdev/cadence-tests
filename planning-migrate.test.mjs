@@ -453,7 +453,7 @@ test('the converting call says a commit is due, or not, and no other call carrie
 });
 
 /** The seams an agile project runs too; agile-calls.test.mjs drives each of them there. */
-const AGILE_CALLS = ['adjudication', 'capture', 'codemap', 'detect-commands', 'detect-surfaces', 'recall', 'review-file', 'risk-check',
+const AGILE_CALLS = ['adjudication', 'capture', 'codemap', 'detect-commands', 'detect-surfaces', 'lease-check', 'recall', 'review-file', 'risk-check',
   'task-record', 'test-policy', 'trace', 'workflow-run'];
 
 test('on a marked project every other seam refuses agile-path naming /cad-agile, through a link too, and the marker stays', (t) => {
@@ -473,6 +473,28 @@ test('on a marked project every other seam refuses agile-path naming /cad-agile,
       const r = run(args, at);
       assert.deepEqual([r.ok, r.reason], [false, 'agile-path'], `${args.join(' ')} at ${at}`);
       assert.match(r.hint, /\/cad-agile/, args.join(' '));
+    }
+  }
+  assert.equal(readFileSync(statePath(dir), 'utf8'), marker);
+  assert.deepEqual(readdirSync(dir), ['records']);
+});
+
+test('on a 4.5.1 agile project every other seam refuses with its own reason saying it needs converting, through a link too, and the marker stays', (t) => {
+  const dir = join(scratch('cad-migrate-legacy-', t), '.planning');
+  mkdirSync(join(dir, 'records'), { recursive: true });
+  const marker = '{\n  "layout": 2,\n  "path": "agile"\n}\n';
+  writeFileSync(statePath(dir), marker);
+  const link = join(scratch('cad-migrate-legacy-link-', t), '.planning');
+  symlinkSync(dir, link);
+  const seams = run([], dir).detail.match(/subcommand: (.*) \(got/)[1].split(' | ');
+  // the new path's shared seams are refused here too: only a layout-3 marker lets them through
+  const refused = seams.filter((s) => s !== 'design-read');
+  assert.ok(refused.includes('status') && refused.includes('state-rebuild') && refused.includes('trace'));
+  for (const args of [...refused.map((s) => [s]), ['trace', 'ignore'], ['trace', 'ignore', '--check']]) {
+    for (const at of [dir, link]) {
+      const r = run(args, at);
+      assert.deepEqual([r.ok, r.reason], [false, 'agile-needs-converting'], `${args.join(' ')} at ${at}: ${JSON.stringify(r)}`);
+      assert.match(r.hint, /convert/, args.join(' '));
     }
   }
   assert.equal(readFileSync(statePath(dir), 'utf8'), marker);

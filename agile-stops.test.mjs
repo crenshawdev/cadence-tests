@@ -22,17 +22,22 @@ const check = (root) => {
 const tree = (root) => readdirSync(root, { recursive: true }).map(String).sort()
   .map((p) => [p, statSync(join(root, p)).mtimeMs, statSync(join(root, p)).isFile() ? readFileSync(join(root, p), 'utf8') : '']);
 
-test('the check refuses a marked project naming /cad-agile, passes any other, and writes nothing in either', (t) => {
+test('the check refuses a marked project and a 4.5.1 agile one, passes any other, and writes nothing in any', (t) => {
   const marked = scratch('cad-stop-marked-', t);
   mkdirSync(join(marked, '.planning'));
   assert.equal(markAgile(join(marked, '.planning')).ok, true);
+  const legacy = scratch('cad-stop-legacy-', t);
+  mkdirSync(join(legacy, '.planning', 'records'), { recursive: true });
+  writeFileSync(statePath(join(legacy, '.planning')), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
   const seldon = scratch('cad-stop-seldon-', t);
   mkdirSync(join(seldon, '.planning', 'seldon'), { recursive: true });
-  for (const [root, reason] of [[marked, 'agile-path'], [seldon, undefined], [scratch('cad-stop-empty-', t), undefined]]) {
+  const cases = [[marked, 'agile-path', /\/cad-agile/], [legacy, 'agile-needs-converting', /convert/],
+    [seldon, undefined], [scratch('cad-stop-empty-', t), undefined]];
+  for (const [root, reason, hint] of cases) {
     const before = tree(root);
     const r = check(root);
     assert.deepEqual([r.ok, r.reason], [reason === undefined, reason], JSON.stringify(r));
-    if (reason) assert.match(r.hint, /\/cad-agile/);
+    if (reason) assert.match(r.hint, hint);
     assert.deepEqual(tree(root), before);
   }
 });
@@ -42,7 +47,8 @@ test('/cad-new-project and /cad-adopt run the check in their first stop, before 
     const prose = workflow(name);
     const at = prose.indexOf(CHECK);
     const stop = prose.slice(prose.lastIndexOf('1. If `.planning/PROJECT.md` exists, stop', at), at).replace(/\s+/g, ' ');
-    assert.match(stop, /when `\.planning\/agile\/` exists or the call below, which writes nothing, answers reason `agile-path`, stop:.*\/cad-agile/, name);
+    assert.match(stop, /Then, when the call below, which writes nothing, answers reason `agile-path`, stop: "This project is on the agile path, where this command doesn't run\." On reason `agile-needs-converting`, stop with the answer's `detail` and `hint`, one line each\./, name);
+    assert.ok(!stop.includes('.planning/agile/'), `${name}: the stop tests for the agile folder`);
     for (const write of writes) {
       assert.ok(prose.indexOf(write) > at, `${name}: ${JSON.stringify(write)} comes before the check, or is gone`);
     }
@@ -52,15 +58,16 @@ test('/cad-new-project and /cad-adopt run the check in their first stop, before 
   assert.ok(item > 0 && item < design.indexOf('design-read --design'), 'the design route reads the design before that stop');
 });
 
-test('each old command opens its process with the stop, before it can read or write anything', () => {
+test('each old command opens its process with the probe and the stop, before it can read or write anything', () => {
   for (const name of ['audit', 'context', 'coverage', 'execute', 'health', 'milestone', 'pause', 'phase', 'plan', 'progress', 'report', 'suggest', 'undo', 'verify']) {
     const process = readFileSync(join(HERE, '..', 'skills', `cad-${name}`, 'SKILL.md'), 'utf8').split('<process>')[1].replace(/\s+/g, ' ');
-    assert.ok(process.startsWith(' On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md` doesn\'t), stop before anything else, '
-      + 'with this line and nothing after it: "This project is on the agile path. /cad-agile shows what comes next."'), name);
+    assert.ok(process.startsWith(` Before anything else, run the read-only probe, which asks which path the project is on: \`\`\` node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" ${CHECK} \`\`\` `
+      + 'On reason `agile-path`, stop with this line and nothing after it: "This project is on the agile path, where this command doesn\'t run." '
+      + "On reason `agile-needs-converting`, stop with the answer's `detail` and `hint`, one line each, and nothing after them. Any other answer goes on."), name);
+    assert.ok(!process.includes('.planning/agile/'), `${name}: the stop tests for the agile folder`);
   }
 });
 
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
 const seam = (script, ...args) => JSON.parse(spawnSync('node', [join(CORE, 'bin', script), ...args], { encoding: 'utf8' }).stdout);
 
 test('an agile project whose marker is gone or unreadable is neither stamped nor rebuilt by an old-path call', (t) => {
@@ -70,11 +77,10 @@ test('an agile project whose marker is gone or unreadable is neither stamped nor
     ['the marker is gone', (d) => rmSync(statePath(d))],
     ['the records folder is gone', (d) => rmSync(dirname(statePath(d)), { recursive: true })],
     ['the marker is damaged', damage],
-    ['the marker is damaged and release.md is gone', (d) => { damage(d); rmSync(join(d, 'agile', 'release.md')); }],
   ];
   for (const [name, spoil] of cases) {
     const dir = join(scratch('cad-stray-', t), '.planning');
-    assert.equal(seam('agile.mjs', 'start', '--design', FIXTURE, '--dir', answerSetup(dir)).ok, true);
+    assert.equal(seam('agile.mjs', 'start', '--dir', answerSetup(dir)).ok, true);
     spoil(dir);
     const link = join(scratch('cad-stray-link-', t), '.planning');
     symlinkSync(dir, link);
