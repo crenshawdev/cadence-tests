@@ -30,74 +30,15 @@ function started(t) {
   return { root, dir };
 }
 
-const events = (dir) => readFileSync(join(recordsDir(dir), 'trace.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-const open = (root, sha) => planning(root, 'trace', 'append', '--phase', '0', '--family', 'lifecycle', '--event', 'phase_start', '--sha', sha).corr;
-const dispatch = (root, plan, role) => planning(root, 'trace', 'append', '--phase', '0', '--family', 'lifecycle', '--event', 'dispatch', '--plan', plan, '--role', role);
-const close = (root, plan, role, ...more) => planning(root, 'trace', 'close', '--phase', '0', '--plan', plan, '--role', role, ...more);
-// the SubagentStop hook itself, for a worker that stopped with no transcript to read
-const stop = (root, id) => spawnSync('node', [join(BIN, 'subagent-trace.mjs')],
-  { input: JSON.stringify({ cwd: root, agent_type: 'cadence:cad-reviewer', agent_id: id }), encoding: 'utf8' });
-
-test('two pieces of work open at once each close under their own run, and nothing is left unpaired', (t) => {
-  const { root } = started(t);
-  const first = open(root, 'aaaaaaa-1');
-  dispatch(root, 'e-01-1', 'cad-task');
-  dispatch(root, 'e-01-1-review', 'cad-reviewer');
-  const second = open(root, 'bbbbbbb-2');
-  dispatch(root, 'fix-typo', 'cad-task');
-  assert.equal(close(root, 'e-01-1-review', 'cad-reviewer', '--tokens', '100').corr, first);
-  assert.equal(close(root, 'e-01-1', 'cad-task').corr, first);
-  assert.equal(close(root, 'fix-typo', 'cad-task').corr, second);
-  const render = planning(root, 'trace', 'render', '--phase', '0');
-  assert.deepEqual(render.unpaired, []);
-  assert.equal(render.roles['cad-reviewer'].tokens, 100);
-});
-
-test('two live runs each sending a reviewer: the real stop hook and the hand-written closes give each its own bracket', (t) => {
-  const { root, dir } = started(t);
-  const first = open(root, 'aaaaaaa-1');
-  dispatch(root, 'e-01-1-review', 'cad-reviewer');
-  const second = open(root, 'bbbbbbb-2');
-  dispatch(root, 'e-01-2-review', 'cad-reviewer');
-  stop(root, 'a1');
-  assert.equal(close(root, 'e-01-1-review', 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100').corr, first);
-  stop(root, 'b2');
-  assert.equal(close(root, 'e-01-2-review', 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
-  const render = planning(root, 'trace', 'render', '--phase', '0');
-  assert.deepEqual(render.unpaired, []);
-  assert.deepEqual(render.brackets.map((b) => [b.corr, b.plan, b.agent_id, b.tokens]),
-    [[first, 'e-01-1-review', 'a1', 100], [second, 'e-01-2-review', 'b2', 200]]);
-  // the hook stayed out of the first stop, where two runs each held an open reviewer, and closed the second
-  assert.deepEqual(events(dir).filter((e) => e.event === 'return' && e.tokens === undefined).map((e) => e.agent_id), ['b2']);
-});
-
-test("a close whose own dispatch never landed stays on its own run, leaving an earlier run's finished bracket alone", (t) => {
-  const { root } = started(t);
-  const first = open(root, 'aaaaaaa-1');
-  dispatch(root, 'cad-reviewer', 'cad-reviewer');
-  close(root, 'cad-reviewer', 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100');
-  const before = planning(root, 'trace', 'render', '--phase', '0').brackets;
-  const second = open(root, 'bbbbbbb-2');
-  assert.equal(close(root, 'cad-reviewer', 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
-  const after = planning(root, 'trace', 'render', '--phase', '0').brackets.filter((b) => b.corr === first);
-  assert.deepEqual(after.map((b) => [b.end, b.tokens]), before.map((b) => [b.end, b.tokens]));
-});
-
-test('a close with no dispatch of its plan, or with --anchor, takes the run it took before', (t) => {
-  const { root } = started(t);
-  const first = open(root, 'aaaaaaa-1');
-  const second = open(root, 'bbbbbbb-2');
-  assert.equal(close(root, 'never-sent', 'cad-task').corr, second);
-  dispatch(root, 'later', 'cad-task');
-  assert.equal(close(root, 'later', 'cad-task', '--anchor', 'aaaaaaa-1').corr, first);
-});
-
 // A story's file holds its plan, so its `files:` frontmatter is what the router floors on. The secret is assembled, as
 // route.test.mjs does, so this file doesn't carry a line the detector reads.
 const SECRET_BODY = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
 const SPRINT = '.planning/agile/s1.md';
+const SPRINT_REL = 'agile/s1.md';
 const STORY = '.planning/agile/s1/t-1.md';
 const STORY_REL = 'agile/s1/t-1.md';
+const STORY2 = '.planning/agile/s1/t-2.md';
+const STORY2_REL = 'agile/s1/t-2.md';
 
 /** A sprint file and a story file in the agile folder, the story declaring `files`. */
 function withStory(dir, files = ['docs/README.md'], name = 't-1.md') {
@@ -106,6 +47,153 @@ function withStory(dir, files = ['docs/README.md'], name = 't-1.md') {
   writeFileSync(join(agileDir(dir), 's1', name), `---\nfiles:\n${files.map((f) => `  - ${f}\n`).join('')}---\n\n# Story\n`);
 }
 const traceFile = (dir) => join(recordsDir(dir), 'trace.jsonl');
+
+/** An agile project holding a sprint and two stories. */
+function withStories(t) {
+  const made = started(t);
+  withStory(made.dir);
+  withStory(made.dir, ['docs/README.md'], 't-2.md');
+  return made;
+}
+
+const events = (dir) => readFileSync(traceFile(dir), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const open = (root, sha) => planning(root, 'trace', 'append', '--sprint', SPRINT, '--family', 'lifecycle', '--event', 'phase_start', '--sha', sha).corr;
+const dispatch = (root, story, role) => planning(root, 'trace', 'append', '--sprint', SPRINT, '--story', story, '--family', 'lifecycle', '--event', 'dispatch', '--role', role);
+const close = (root, story, role, ...more) => planning(root, 'trace', 'close', '--sprint', SPRINT, '--story', story, '--role', role, ...more);
+const render = (root) => planning(root, 'trace', 'render');
+// the SubagentStop hook itself, for a worker that stopped with no transcript to read
+const stop = (root, id) => spawnSync('node', [join(BIN, 'subagent-trace.mjs')],
+  { input: JSON.stringify({ cwd: root, agent_type: 'cadence:cad-reviewer', agent_id: id }), encoding: 'utf8' });
+
+for (const [name, order] of [['in the order they opened', [1, 2]], ['in the reverse order', [2, 1]]]) {
+  test(`two stories of one sprint open at once, closed ${name}, each close pairs with its own dispatch`, (t) => {
+    const { root } = withStories(t);
+    const first = open(root, 'aaaaaaa-1');
+    dispatch(root, STORY, 'cad-executor');
+    const second = open(root, 'bbbbbbb-2');
+    dispatch(root, STORY2, 'cad-executor');
+    const closes = {
+      1: () => assert.equal(close(root, STORY, 'cad-executor', '--tokens', '100').corr, first),
+      2: () => assert.equal(close(root, STORY2, 'cad-executor').corr, second),
+    };
+    for (const n of order) closes[n]();
+    const rendered = render(root);
+    assert.deepEqual(rendered.unpaired, []);
+    assert.equal(rendered.roles['cad-executor'].tokens, 100);
+  });
+}
+
+test("a story close whose own dispatch never landed doesn't take another story's run", (t) => {
+  const { root } = withStories(t);
+  const first = open(root, 'aaaaaaa-1');
+  dispatch(root, STORY, 'cad-executor');
+  const second = open(root, 'bbbbbbb-2');
+  assert.equal(close(root, STORY2, 'cad-executor').corr, second);
+  const waiting = render(root).unpaired;
+  assert.deepEqual(waiting.map((b) => [b.corr, b.plan, b.role]), [[first, STORY_REL, 'cad-executor']]);
+});
+
+test("two live stories each sending a reviewer: the real stop hook and the hand-written closes give each its own bracket", (t) => {
+  const { root, dir } = withStories(t);
+  const first = open(root, 'aaaaaaa-1');
+  dispatch(root, STORY, 'cad-reviewer');
+  const second = open(root, 'bbbbbbb-2');
+  dispatch(root, STORY2, 'cad-reviewer');
+  stop(root, 'a1');
+  assert.equal(close(root, STORY, 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100').corr, first);
+  stop(root, 'b2');
+  assert.equal(close(root, STORY2, 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
+  const rendered = render(root);
+  assert.deepEqual(rendered.unpaired, []);
+  assert.deepEqual(rendered.brackets.map((b) => [b.corr, b.plan, b.agent_id, b.tokens]),
+    [[first, STORY_REL, 'a1', 100], [second, STORY2_REL, 'b2', 200]]);
+  // the hook stayed out of the first stop, where two runs each held an open reviewer, and closed the second
+  assert.deepEqual(events(dir).filter((e) => e.event === 'return' && e.tokens === undefined).map((e) => e.agent_id), ['b2']);
+});
+
+test("a close whose own dispatch never landed stays on its own run, leaving an earlier run's finished bracket alone", (t) => {
+  const { root } = withStories(t);
+  const first = open(root, 'aaaaaaa-1');
+  dispatch(root, STORY, 'cad-reviewer');
+  close(root, STORY, 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100');
+  const before = render(root).brackets;
+  const second = open(root, 'bbbbbbb-2');
+  assert.equal(close(root, STORY, 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
+  const after = render(root).brackets.filter((b) => b.corr === first);
+  assert.deepEqual(after.map((b) => [b.end, b.tokens]), before.map((b) => [b.end, b.tokens]));
+});
+
+test('a close with no dispatch of its story, or with --anchor, takes the run it took before', (t) => {
+  const { root } = withStories(t);
+  const first = open(root, 'aaaaaaa-1');
+  const second = open(root, 'bbbbbbb-2');
+  assert.equal(close(root, STORY, 'cad-executor').corr, second);
+  dispatch(root, STORY2, 'cad-executor');
+  assert.equal(close(root, STORY2, 'cad-executor', '--anchor', 'aaaaaaa-1').corr, first);
+});
+
+test("a dispatch the router recorded for a story pairs with that story's close", (t) => {
+  const { root, dir } = withStories(t);
+  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', STORY, '--bracket-read', 'a.diff').ok, true);
+  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', STORY2, '--bracket-read', 'a.diff').ok, true);
+  assert.equal(close(root, STORY2, 'cad-executor').corr, SPRINT_REL);
+  const waiting = render(root).unpaired;
+  assert.deepEqual(waiting.map((b) => [b.corr, b.plan]), [[SPRINT_REL, STORY_REL]]);
+  assert.equal(close(root, STORY, 'cad-executor').corr, SPRINT_REL);
+  assert.deepEqual(render(root).unpaired, []);
+  assert.deepEqual(events(dir).filter((e) => e.event === 'return').map((e) => [e.phase, e.plan]),
+    [[SPRINT_REL, STORY2_REL], [SPRINT_REL, STORY_REL]]);
+});
+
+test('an append naming a link, a file outside the agile folder, or an old-path project is refused, and the record is unchanged', (t) => {
+  const { root, dir } = withStories(t);
+  writeFileSync(join(dir, 'outside.md'), '# Not in the agile folder\n');
+  symlinkSync(join(agileDir(dir), 's1', 't-1.md'), join(agileDir(dir), 's1', 'link.md'));
+  open(root, 'aaaaaaa-1');
+  const bytes = readFileSync(traceFile(dir), 'utf8');
+  const refused = (re, sub, ...flags) => {
+    const out = planning(root, 'trace', sub, ...flags, '--role', 'cad-executor');
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, 'bad-args');
+    assert.match(out.detail, re);
+    assert.equal(readFileSync(traceFile(dir), 'utf8'), bytes);
+  };
+  const append = ['--family', 'lifecycle', '--event', 'dispatch'];
+  refused(/is a link/, 'append', ...append, '--sprint', SPRINT, '--story', '.planning/agile/s1/link.md');
+  refused(/is not inside/, 'append', ...append, '--sprint', join(dir, 'outside.md'));
+  refused(/is not a file/, 'close', '--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md');
+  refused(/needs --sprint/, 'append', ...append, '--story', STORY);
+  refused(/can't be given with them/, 'append', ...append, '--sprint', SPRINT, '--phase', '2');
+  refused(/can't be given with them/, 'close', '--sprint', SPRINT, '--story', STORY, '--plan', '1');
+  const old = scratch('cad-agile-runs-old-', t);
+  const oldDir = answerSetup(join(old, '.planning'));
+  const out = planning(old, 'trace', 'append', '--sprint', SPRINT, '--family', 'lifecycle', '--event', 'dispatch');
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'bad-args');
+  assert.match(out.detail, /is not on the agile path/);
+  assert.equal(existsSync(traceFile(oldDir)), false);
+});
+
+// /cad-task keeps phase 0 as its task number, so its runs are phase 0 with a slug on both paths
+const taskCall = (root, sub, ...more) => planning(root, 'trace', sub, '--phase', '0', ...more);
+const twoTaskRuns = (root) => {
+  const first = taskCall(root, 'append', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'aaaaaaa-1').corr;
+  taskCall(root, 'append', '--family', 'lifecycle', '--event', 'dispatch', '--plan', 'fix-typo', '--role', 'cad-task');
+  const second = taskCall(root, 'append', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'bbbbbbb-2').corr;
+  taskCall(root, 'append', '--family', 'lifecycle', '--event', 'dispatch', '--plan', 'add-flag', '--role', 'cad-task');
+  assert.equal(taskCall(root, 'close', '--plan', 'fix-typo', '--role', 'cad-task').corr, first);
+  assert.equal(taskCall(root, 'close', '--plan', 'add-flag', '--role', 'cad-task').corr, second);
+  assert.deepEqual(planning(root, 'trace', 'render', '--phase', '0').unpaired, []);
+};
+
+test('two /cad-task runs on an agile project, the first closing after the second opens, each close pairs with its own dispatch', (t) => {
+  twoTaskRuns(started(t).root);
+});
+
+test('two /cad-task runs on an old-path project pair the same way', (t) => {
+  twoTaskRuns(dirname(answerSetup(join(scratch('cad-agile-runs-old-', t), '.planning'))));
+});
+
 const resolveStory = (root, ...more) => call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', STORY, ...more);
 
 test('the router records a resolve under the sprint and story it names, and says a sprint alone computes no floor', (t) => {
@@ -230,25 +318,25 @@ test("an old-path project's outside reviewer still records under its cursor's ph
 });
 
 test("an agent id seen only before this close's own dispatch is a reused one, and doesn't move the close", (t) => {
-  const { root } = started(t);
+  const { root } = withStories(t);
   const first = open(root, 'aaaaaaa-1');
-  dispatch(root, 'e-01-1-review', 'cad-reviewer');
-  close(root, 'e-01-1-review', 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100');
+  dispatch(root, STORY, 'cad-reviewer');
+  close(root, STORY, 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100');
   const second = open(root, 'bbbbbbb-2');
-  dispatch(root, 'e-01-1-review', 'cad-reviewer');
+  dispatch(root, STORY, 'cad-reviewer');
   assert.notEqual(first, second);
-  assert.equal(close(root, 'e-01-1-review', 'cad-reviewer', '--agent-id', 'a1', '--tokens', '200').corr, second);
-  assert.deepEqual(planning(root, 'trace', 'render', '--phase', '0').unpaired, []);
+  assert.equal(close(root, STORY, 'cad-reviewer', '--agent-id', 'a1', '--tokens', '200').corr, second);
+  assert.deepEqual(render(root).unpaired, []);
 });
 
 test("another session's dispatch of the same key between this worker's stop and its close doesn't take the close", (t) => {
-  const { root } = started(t);
+  const { root } = withStories(t);
   const first = open(root, 'aaaaaaa-1');
-  dispatch(root, '1', 'cad-reviewer');
+  dispatch(root, STORY, 'cad-reviewer');
   stop(root, 'a1');
   const second = open(root, 'bbbbbbb-2');
-  dispatch(root, '1', 'cad-reviewer');
-  assert.equal(close(root, '1', 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100').corr, first);
-  assert.equal(close(root, '1', 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
-  assert.deepEqual(planning(root, 'trace', 'render', '--phase', '0').unpaired, []);
+  dispatch(root, STORY, 'cad-reviewer');
+  assert.equal(close(root, STORY, 'cad-reviewer', '--agent-id', 'a1', '--tokens', '100').corr, first);
+  assert.equal(close(root, STORY, 'cad-reviewer', '--agent-id', 'b2', '--tokens', '200').corr, second);
+  assert.deepEqual(render(root).unpaired, []);
 });
