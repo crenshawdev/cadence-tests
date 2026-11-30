@@ -30,7 +30,7 @@ function started(t) {
   return { root, dir };
 }
 
-// A story's file holds its plan, so its `files:` frontmatter is what the router floors on. The secret is assembled, as
+// A story's record holds its files list, which is what the router floors on. The secret is assembled, as
 // route.test.mjs does, so this file doesn't carry a line the detector reads.
 const SECRET_BODY = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
 const SPRINT = '.planning/agile/s1.md';
@@ -255,19 +255,39 @@ test('a sprint or story on an old-path project is refused, and nothing is record
   assert.equal(existsSync(traceFile(dir)), false);
 });
 
-test("a story whose declared files touch a risk surface raises the floor, and a clean story doesn't", (t) => {
+/** One agile.mjs call that must succeed, its payload written to a file beside the planning folder. */
+function made(dir, ...args) {
+  const file = join(dirname(dir), 'record-payload.json');
+  writeFileSync(file, JSON.stringify(args.pop()));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') };
+  const r = JSON.parse(spawnSync('node', [join(BIN, 'agile.mjs'), ...args, '--payload', file, '--dir', dir], { encoding: 'utf8', env }).stdout);
+  assert.equal(r.ok, true, JSON.stringify(r));
+}
+
+test("a story whose record declares files that touch a risk surface raises the floor, and a clean story doesn't", (t) => {
   const { root, dir } = started(t);
-  withStory(dir, ['src/load.mjs'], 't-1.md');
-  withStory(dir, ['docs/README.md'], 't-2.md');
+  for (const files of [['src/load.mjs'], ['docs/README.md']]) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files, builds_on: [] });
+  made(dir, 'sprint', 'add', { stories: ['ST-1', 'ST-2'] });
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'docs'));
   writeFileSync(join(root, 'src', 'load.mjs'), SECRET_BODY);
   writeFileSync(join(root, 'docs', 'README.md'), '# Readme\n');
-  const risky = resolveStory(root);
+  const sprint = '.planning/agile/sprints/1/sprint.json';
+  const floor = (story) => call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', sprint, '--story', story);
+  const risky = floor('.planning/agile/stories/ST-1.json');
   assert.equal(risky.verify, 'on');
-  assert.ok(risky.reason.some((x) => /story agile\/s1\/t-1\.md: src\/load\.mjs touches secrets/.test(x)), JSON.stringify(risky.reason));
-  const clean = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT, '--story', '.planning/agile/s1/t-2.md');
-  assert.equal(clean.verify, 'off');
+  assert.ok(risky.reason.some((x) => /story agile\/stories\/ST-1\.json: src\/load\.mjs touches secrets/.test(x)), JSON.stringify(risky.reason));
+  assert.equal(floor('.planning/agile/stories/ST-2.json').verify, 'off');
+
+  // a record that doesn't read, and a markdown story file, are no lease: the floor is raised and a warning names the file
+  writeFileSync(join(agileDir(dir), 'stories', 'ST-2.json'), '{ not json');
+  const broken = floor('.planning/agile/stories/ST-2.json');
+  assert.equal(broken.verify, 'on');
+  assert.ok(broken.warnings.some((x) => x.includes('ST-2.json')), JSON.stringify(broken.warnings));
+  withStory(dir, ['docs/README.md'], 't-2.md');
+  const markdown = floor('.planning/agile/s1/t-2.md');
+  assert.equal(markdown.verify, 'on');
+  assert.ok(markdown.warnings.some((x) => x.includes('t-2.md')), JSON.stringify(markdown.warnings));
 });
 
 const provider = (root, ...flags) => call(root, 'review-provider.mjs', 'review', '--provider', 'openai', '--model', 'gpt-5', '--key-file', join(root, 'absent.env'), ...flags);

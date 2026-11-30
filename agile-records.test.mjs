@@ -1,0 +1,305 @@
+// Zero-dep tests for the epic and story records: what the library writes, what it reads back, and what it refuses.
+// Run: node --test tests/agile-records.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { answerSetup, scratch } from './planning.test.mjs';
+import { agileDir, epicFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from '../cadence-core/bin/lib/agile-records.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const LIB = pathToFileURL(join(HERE, '..', 'cadence-core', 'bin', 'lib', 'agile-records.mjs')).href;
+
+/** An agile project's agile folder, marked and made, as a start leaves it. */
+function project(t) {
+  const dir = answerSetup(join(scratch('cad-records-', t), '.planning'));
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(agileDir(dir), { recursive: true });
+  return agileDir(dir);
+}
+
+/** Every path under `root`, relative, sorted. */
+function walk(root, rel = '') {
+  const out = [];
+  for (const name of readdirSync(join(root, rel)).sort()) {
+    const p = rel ? `${rel}/${name}` : name;
+    out.push(p);
+    if (lstatSync(join(root, p)).isDirectory()) out.push(...walk(root, p));
+  }
+  return out;
+}
+
+const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
+const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02' };
+
+test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
+  const agile = project(t);
+  const epic = makeEpic(agile, EPIC);
+  assert.deepEqual(epic, { ok: true, record: { ...EPIC, status: 'open' } });
+  assert.deepEqual(readEpic(agile, 'E-02'), epic);
+  const story = makeStory(agile, STORY);
+  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, plan: '', result: '', status: 'backlog' } });
+  assert.deepEqual(readStory(agile, 'ST-1'), story);
+  assert.equal(readFileSync(epicFile(agile, 'E-02'), 'utf8').endsWith('}\n'), true);
+  assert.equal(readFileSync(storyRecord(agile, 'ST-1'), 'utf8').startsWith('{\n  "id": "ST-1"'), true);
+  assert.equal(makeStory(agile, { ...STORY, epic: '' }).record.id, 'ST-2');
+  assert.deepEqual(walk(agile).filter((p) => p.endsWith('.md')), []);
+  assert.deepEqual(walk(agile), ['epics', 'epics/E-02', 'epics/E-02/epic.json', 'stories', 'stories/ST-1.json', 'stories/ST-2.json']);
+});
+
+test('a story naming an epic with no record is refused naming it, and a standalone one is made', (t) => {
+  const agile = project(t);
+  const before = walk(agile);
+  const got = makeStory(agile, { ...STORY, epic: 'E-09' });
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /E-09/);
+  assert.deepEqual(walk(agile), before);
+  assert.equal(makeStory(agile, { ...STORY, epic: '' }).ok, true);
+});
+
+test('an epic is made once, and edit replaces content while the ID, epic and status stay', (t) => {
+  const agile = project(t);
+  assert.equal(makeEpic(agile, EPIC).ok, true);
+  assert.equal(makeEpic(agile, EPIC).reason, 'exists');
+  assert.equal(makeEpic(agile, { ...EPIC, id: 'E-2' }).reason, 'bad-id');
+  makeStory(agile, STORY);
+  const edited = editStory(agile, 'ST-1', { delivers: 'Changed', files: ['c.mjs'] });
+  assert.deepEqual(edited.record, { id: 'ST-1', ...STORY, delivers: 'Changed', files: ['c.mjs'], plan: '', result: '', status: 'backlog' });
+  for (const key of ['id', 'epic', 'status']) assert.equal(editStory(agile, 'ST-1', { [key]: 'ST-9' }).ok, false, key);
+  assert.deepEqual(readStory(agile, 'ST-1'), edited);
+});
+
+test('a record edited by hand into something invalid is refused when read, naming the file', (t) => {
+  const agile = project(t);
+  makeEpic(agile, EPIC);
+  makeStory(agile, STORY);
+  const file = storyRecord(agile, 'ST-1');
+  const good = JSON.parse(readFileSync(file, 'utf8'));
+  const cases = [
+    ['{not json', /isn't JSON/],
+    [JSON.stringify({ ...good, extra: 1 }), /extra/],
+    [JSON.stringify({ ...good, status: 'doing' }), /status/],
+    [JSON.stringify({ ...good, id: 'ST-2' }), /ST-2/],
+  ];
+  for (const [text, why] of cases) {
+    writeFileSync(file, text);
+    const got = readStory(agile, 'ST-1');
+    assert.equal(got.ok, false);
+    assert.equal(got.detail.includes(file), true, got.detail);
+    assert.match(got.detail, why);
+  }
+});
+
+test('two processes making ten stories each never share an ID', async (t) => {
+  const agile = project(t);
+  const child = () => new Promise((res) => {
+    const code = `import { makeStory } from ${JSON.stringify(LIB)};
+      for (let i = 0; i < 10; i++) { const r = makeStory(process.argv[1], ${JSON.stringify({ ...STORY, epic: '' })}); if (!r.ok) { console.error(r.detail); process.exit(1); } }`;
+    const p = spawn('node', ['--input-type=module', '-e', code, agile], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (status) => res({ status, err }));
+  });
+  const both = [child(), child()];
+  for (const r of await Promise.all(both)) assert.deepEqual(r, { status: 0, err: '' });
+  const want = Array.from({ length: 20 }, (_, i) => `ST-${i + 1}.json`).sort();
+  assert.deepEqual(readdirSync(join(agile, 'stories')).sort(), want);
+  for (let i = 1; i <= 20; i++) assert.equal(readStory(agile, `ST-${i}`).ok, true);
+});
+
+const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+
+/** One agile.mjs call with no user-global config and none of this machine's git settings. */
+function cli(dir, ...args) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO };
+  const r = spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env });
+  return JSON.parse(r.stdout);
+}
+
+/** A payload file beside the planning folder; `body` is written as given when it's text. */
+function payload(dir, name, body) {
+  const file = join(dirname(dir), name);
+  writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
+  return file;
+}
+
+/** A project started through agile.mjs start. */
+function started(t) {
+  const dir = answerSetup(join(scratch('cad-records-cli-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  return dir;
+}
+
+test('epic add and story add, then show, return every field written', (t) => {
+  const dir = started(t);
+  const added = cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  assert.deepEqual(added, { ok: true, record: { ...EPIC, status: 'open' } });
+  assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-02'), added);
+  const story = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, plan: '', result: '', status: 'backlog' } });
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), story);
+});
+
+test('story edit replaces the content fields and leaves the ID, epic and status', (t) => {
+  const dir = started(t);
+  cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  const change = { delivers: 'New', acceptance: ['x'], files: ['y.mjs'], builds_on: [], plan: 'p', result: 'r' };
+  const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', change));
+  assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', status: 'backlog' });
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), edited);
+  const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
+  assert.equal(epicChange.ok, false);
+});
+
+test('a project that is not on the agile path refuses a record call and makes no agile folder', (t) => {
+  const dir = answerSetup(join(scratch('cad-records-old-', t), '.planning'));
+  const got = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  assert.equal(got.ok, false);
+  assert.match(got.hint, /nothing was written/);
+  assert.equal(lstatSync(join(dir, 'agile'), { throwIfNoEntry: false }), undefined);
+});
+
+test('a missing payload, a payload that is not JSON and a bad ID are refused with nothing written', (t) => {
+  const dir = started(t);
+  const stories = join(agileDir(dir), 'stories');
+  const before = readdirSync(agileDir(dir)).sort();
+  for (const args of [
+    ['story', 'add', '--payload', join(dirname(dir), 'gone.json')],
+    ['story', 'add', '--payload', payload(dir, 'bad.json', '{nope')],
+    ['story', 'show', '--id', 'ST-01'],
+  ]) {
+    const got = cli(dir, ...args);
+    assert.equal(got.ok, false, args.join(' '));
+    assert.match(got.hint, /nothing was written/);
+  }
+  assert.equal(lstatSync(stories, { throwIfNoEntry: false }), undefined);
+  assert.deepEqual(readdirSync(agileDir(dir)).sort(), before);
+});
+
+/** The stories folder's bytes, file by file. */
+const storiesBytes = (agile) => Object.fromEntries(readdirSync(join(agile, 'stories')).sort().map((n) => [n, readFileSync(join(agile, 'stories', n), 'utf8')]));
+
+test('a story whose builds_on names a story with no record is refused naming it, and the stories folder is unchanged', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  const before = storiesBytes(agile);
+  const got = makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-9'] });
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /ST-9/);
+  assert.deepEqual(storiesBytes(agile), before);
+});
+
+test('replacing a story so its builds_on closes a cycle, or names itself, is refused and its bytes are unchanged', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  assert.equal(makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1'] }).ok, true);
+  const before = storiesBytes(agile);
+  const cycle = editStory(agile, 'ST-1', { builds_on: ['ST-2'] });
+  assert.equal(cycle.ok, false);
+  assert.match(cycle.detail, /ST-1.*ST-2|ST-2.*ST-1/);
+  const self = editStory(agile, 'ST-1', { builds_on: ['ST-1'] });
+  assert.equal(self.ok, false);
+  assert.match(self.detail, /ST-1/);
+  assert.deepEqual(storiesBytes(agile), before);
+});
+
+test('story edit closing a cycle is refused through the CLI with the record unchanged', (t) => {
+  const dir = started(t);
+  const body = { ...STORY, epic: '' };
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's1.json', body));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's2.json', { ...body, builds_on: ['ST-1'] }));
+  const before = readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8');
+  const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { builds_on: ['ST-2'] }));
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /cycle/);
+  assert.equal(readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8'), before);
+});
+
+test('a builds_on naming only existing stories with no cycle is written, and a story that does not read valid refuses the write', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1'] });
+  const made = makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1', 'ST-2'] });
+  assert.deepEqual(made.record.builds_on, ['ST-1', 'ST-2']);
+  assert.deepEqual(editStory(agile, 'ST-1', { builds_on: [] }).record.builds_on, []);
+  writeFileSync(storyRecord(agile, 'ST-2'), '{not json');
+  const before = storiesBytes(agile);
+  const blocked = editStory(agile, 'ST-1', { builds_on: ['ST-3'] });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.detail, /ST-2/);
+  assert.equal(makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-2'] }).ok, false);
+  assert.deepEqual(storiesBytes(agile), before);
+});
+
+test('the library refuses a bad ID, a bad payload and a record with no file, each by reason, on every call', (t) => {
+  const agile = project(t);
+  makeEpic(agile, EPIC);
+  makeStory(agile, STORY);
+  const reasons = (...calls) => calls.map((c) => c.reason);
+  assert.deepEqual(reasons(readEpic(agile, 'E-2'), readStory(agile, 'ST-01'), readSprint(agile, 0), moveStory(agile, 'x', 'ready'), moveSprint(agile, 0, 'building'),
+    closeEpic(agile, 'E-2'), addStoryToSprint(agile, 0, 'ST-1'), addStoryToSprint(agile, 1, 'x'), editStory(agile, 'x', { plan: 'p' })),
+  Array(9).fill('bad-id'));
+  assert.deepEqual(reasons(moveStory(agile, 'ST-9', 'ready'), moveSprint(agile, 9, 'building'), closeEpic(agile, 'E-09'), addStoryToSprint(agile, 9, 'ST-1'), editStory(agile, 'ST-9', { plan: 'p' }),
+    readStory(agile, 'ST-9')), Array(6).fill('no-record'));
+  assert.deepEqual(reasons(moveStory(agile, 'ST-1', 'doing'), moveSprint(agile, 1, 'doing')), ['bad-move', 'bad-move']);
+  for (const got of [makeEpic(agile, 'x'), makeEpic(agile, { ...EPIC, name: 3 }), makeStory(agile, []), makeStory(agile, { ...STORY, acceptance: 'x' }), makeSprint(agile, 'x'), makeSprint(agile, { stories: 'ST-1' }),
+    editStory(agile, 'ST-1', {}), editStory(agile, 'ST-1', { files: ['/abs'] })]) assert.equal(got.reason, 'invalid');
+  assert.equal(makeSprint(agile, { epic: 'E-02' }).ok, true);
+});
+
+test('a record that is not an object, lacks a field or is a link is refused when read, and a missing sprint is named', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  const file = storyRecord(agile, 'ST-1');
+  writeFileSync(file, '[]');
+  assert.match(readStory(agile, 'ST-1').detail, /not a JSON object/);
+  writeFileSync(file, JSON.stringify({ id: 'ST-1' }));
+  assert.match(readStory(agile, 'ST-1').detail, /lacks the field/);
+  rmSync(file);
+  mkdirSync(file);
+  assert.match(readStory(agile, 'ST-1').detail, /not a record/);
+});
+
+test('the move refusals name every story that is not done, and a sprint outcome that is not sent-back', (t) => {
+  const agile = project(t);
+  for (let i = 0; i < 3; i++) makeStory(agile, { ...STORY, epic: '' });
+  makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1', 'ST-2'] });
+  for (const id of ['ST-1', 'ST-2', 'ST-4']) moveStory(agile, id, 'ready');
+  const waiting = moveStory(agile, 'ST-4', 'in-progress');
+  assert.equal(waiting.reason, 'waiting');
+  assert.match(waiting.detail, /ST-1.*ST-2.*aren't done/);
+  const sprint = makeSprint(agile, { stories: ['ST-1', 'ST-2'] });
+  assert.equal(sprint.ok, true);
+  assert.equal(moveSprint(agile, 1, 'building').ok, true);
+  assert.match(moveSprint(agile, 1, 'in-review').detail, /ST-1.*ST-2.*aren't done/);
+  const rec = readSprint(agile, 1).record;
+  writeFileSync(storyRecord(agile, 'ST-1'), JSON.stringify({ ...readStory(agile, 'ST-1').record, status: 'done' }));
+  for (const [status, review] of [['in-review', 'accepted'], ['in-review', '']]) {
+    writeFileSync(sprintFile(agile, 1), JSON.stringify({ ...rec, status, review }));
+    assert.match(moveStory(agile, 'ST-1', 'ready', 1).detail, /outcome is (accepted|none), not sent-back/);
+  }
+  mkdirSync(join(agile, 'sprints', '1', 'retro.json'));
+  writeFileSync(sprintFile(agile, 1), JSON.stringify({ ...rec, status: 'in-review', review: 'accepted' }));
+  assert.equal(moveSprint(agile, 1, 'closed').reason, 'no-retro');
+  writeFileSync(storyRecord(agile, 'ST-3'), '{not json');
+  assert.equal(moveSprint(agile, 1, 'building').ok, true);
+  writeFileSync(sprintFile(agile, 1), JSON.stringify({ ...rec, status: 'in-review', stories: ['ST-1', 'ST-3'] }));
+  assert.equal(moveSprint(agile, 1, 'building').reason, 'invalid-record');
+});
+
+test('an epic close names every unfinished story and is refused while a story record does not read valid', (t) => {
+  const agile = project(t);
+  makeEpic(agile, EPIC);
+  for (let i = 0; i < 2; i++) makeStory(agile, STORY);
+  const open = closeEpic(agile, 'E-02');
+  assert.equal(open.reason, 'not-done');
+  assert.match(open.detail, /ST-1.*ST-2.*aren't done/);
+  writeFileSync(storyRecord(agile, 'ST-2'), '{not json');
+  assert.equal(closeEpic(agile, 'E-02').reason, 'invalid-record');
+});

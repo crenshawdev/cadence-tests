@@ -1,0 +1,85 @@
+// Zero-dep tests for the user's close of an epic: refused while a story of it is unfinished, and nothing else closes one.
+// Run: node --test tests/agile-epics.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { answerSetup, scratch } from './planning.test.mjs';
+import { agileDir, epicFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+
+/** One agile.mjs call, answered as the JSON object it prints. */
+function cli(dir, ...args) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO };
+  const r = spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env });
+  return JSON.parse(r.stdout);
+}
+
+let seq = 0;
+function payload(dir, body) {
+  const file = join(dirname(dir), `payload-${seq++}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
+}
+
+/** Epics E-02 and E-03, with ST-1 and ST-2 in E-02 and ST-3 in E-03. */
+function world(t) {
+  const dir = answerSetup(join(scratch('cad-epics-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
+  for (const epic of ['E-02', 'E-02', 'E-03']) {
+    assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic })).ok, true);
+  }
+  return dir;
+}
+
+function walkTo(dir, id, to) {
+  for (const step of ['ready', 'in-progress', 'review', 'done']) {
+    assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', step).ok, true, `${id} to ${step}`);
+    if (step === to) return;
+  }
+}
+
+const epicBytes = (dir, id) => readFileSync(epicFile(agileDir(dir), id), 'utf8');
+const epicStatus = (dir, id) => cli(dir, 'epic', 'show', '--id', id).record.status;
+const close = (dir, id) => cli(dir, 'epic', 'close', '--id', id);
+
+test('an epic closes only once every one of its stories is done, and a story reaching done leaves it open', (t) => {
+  const dir = world(t);
+  walkTo(dir, 'ST-1', 'done');
+  walkTo(dir, 'ST-2', 'review');
+  const before = epicBytes(dir, 'E-02');
+  const refused = close(dir, 'E-02');
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /ST-2/);
+  assert.doesNotMatch(refused.detail, /ST-1/);
+  assert.equal(epicBytes(dir, 'E-02'), before);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'done').ok, true);
+  assert.equal(epicStatus(dir, 'E-02'), 'open');
+  const closed = close(dir, 'E-02');
+  assert.deepEqual([closed.ok, closed.before, closed.after], [true, 'open', 'done']);
+  assert.equal(epicStatus(dir, 'E-02'), 'done');
+});
+
+test("another epic's unfinished story does not block the close", (t) => {
+  const dir = world(t);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-3').record.status, 'backlog');
+  assert.equal(close(dir, 'E-02').ok, true);
+});
+
+test('closing an epic that is already done is refused', (t) => {
+  const dir = world(t);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(close(dir, 'E-02').ok, true);
+  const before = epicBytes(dir, 'E-02');
+  const again = close(dir, 'E-02');
+  assert.equal(again.ok, false);
+  assert.match(again.detail, /already done/);
+  assert.equal(epicBytes(dir, 'E-02'), before);
+});

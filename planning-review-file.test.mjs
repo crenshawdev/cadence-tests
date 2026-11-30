@@ -232,9 +232,20 @@ test('review-file --mark: a second mark, an unknown number and a bad payload are
 });
 
 // the agile path: a sprint and a story stand where review-file takes --phase and --task
-const SPRINT = '.planning/agile/sprint-1.md';
-const STORY = '.planning/agile/epics/E-01/E-01-1.md';
-const HOME = join('agile', 'epics', 'E-01', 'E-01-1.md.records');
+const SPRINT = '.planning/agile/sprints/1/sprint.json';
+const STORY = '.planning/agile/stories/ST-1.json';
+const HOME = join('agile', 'stories', 'ST-1.json.records');
+const AGILE_BIN = join(dirname(PLANNING), 'agile.mjs');
+
+/** One agile.mjs call that must succeed, its payload written to a file beside the planning folder. */
+function made(dir, ...args) {
+  const body = args.pop();
+  const file = join(dirname(dir), 'record-payload.json');
+  writeFileSync(file, JSON.stringify(body));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') };
+  const r = JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--payload', file, '--dir', dir], { encoding: 'utf8', env }).stdout);
+  assert.equal(r.ok, true, JSON.stringify(r));
+}
 
 /** An agile project with a sprint, a story and a two-commit repository, gone when test `t` ends. */
 function storyProject(t) {
@@ -243,9 +254,10 @@ function storyProject(t) {
   git('init', '-q', '-b', 'work');
   const dir = answerSetup(join(root, '.planning'));
   assert.equal(markAgile(dir).ok, true);
-  mkdirSync(join(agileDir(dir), 'epics', 'E-01'), { recursive: true });
-  writeFileSync(join(agileDir(dir), 'sprint-1.md'), '# Sprint\n');
-  writeFileSync(join(agileDir(dir), 'epics', 'E-01', 'E-01-1.md'), '# Story\n');
+  mkdirSync(agileDir(dir), { recursive: true });
+  made(dir, 'epic', 'add', { id: 'E-01', name: 'e', outcome: 'o' });
+  made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files: ['src.js'], builds_on: [], epic: 'E-01' });
+  made(dir, 'sprint', 'add', { epic: 'E-01', stories: ['ST-1'] });
   writeFileSync(join(root, 'src.js'), 'let x = 1;\n');
   git('add', 'src.js');
   git('commit', '-q', '-m', 'base');
@@ -267,7 +279,7 @@ test("review-file: a story's REVIEW file lands in its records folder beside its 
   const r = planning(p.root, 'review-file', ...storyFire(p, pf));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.review, join(HOME, 'REVIEW-diff-d-1.md'));
-  assert.equal(r.phase, 'agile/sprint-1.md');
+  assert.equal(r.phase, 'agile/sprints/1/sprint.json');
   const adj = planning(p.root, 'adjudication', ...storyFire(p, adjPayloadFile(p.root, adjPayload())));
   assert.equal(adj.ok, true, JSON.stringify(adj));
   assert.deepEqual(readdirSync(join(p.dir, HOME)).sort(), ['ADJUDICATION-diff-d-1.json', 'REVIEW-diff-d-1.md']);
@@ -289,7 +301,7 @@ test('review-file: a story file the judge refuses writes nothing', (t) => {
   const stray = join(p.root, 'src.js');
   for (const [flags, detail] of [
     [['--sprint', SPRINT, '--story', stray], /not inside/],
-    [['--sprint', SPRINT, '--story', '.planning/agile/epics/E-01/gone.md'], /not a file/],
+    [['--sprint', SPRINT, '--story', '.planning/agile/stories/ST-9.json'], /not a file/],
     [['--sprint', SPRINT], /--sprint needs --story/],
     [['--sprint', SPRINT, '--story', STORY, '--phase', '1'], /so --phase/],
   ]) {
@@ -297,5 +309,5 @@ test('review-file: a story file the judge refuses writes nothing', (t) => {
     assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
     assert.match(r.detail, detail);
   }
-  assert.deepEqual(readdirSync(join(p.dir, 'agile', 'epics', 'E-01')), ['E-01-1.md']);
+  assert.deepEqual(readdirSync(join(p.dir, 'agile', 'stories')), ['ST-1.json']);
 });
