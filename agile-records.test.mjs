@@ -358,6 +358,35 @@ test('a journal that is not JSON or leaves the agile folder refuses the next loc
   }
 });
 
+test('a journal whose text is not a valid backlog or story is refused whole, writes nothing and stays', (t) => {
+  const dir = started(t);
+  const agile = agileDir(dir);
+  const good = `${JSON.stringify(JOURNALED, null, 2)}\n`;
+  const first = cli(dir, 'backlog', 'add', '--payload', payload(dir, 'p.json', { name: 'kept' }));
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const cases = [
+    [{ path: 'backlog.json', text: '{}' }, /backlog\.json.*valid backlog.*order/],
+    [{ path: 'backlog.json', text: 'not json' }, /backlog\.json.*JSON/],
+    [{ path: 'stories/ST-1.json', text: '{}' }, /ST-1\.json.*valid story/],
+    [{ path: 'stories/ST-2.json', text: good }, /ST-2\.json.*valid story.*ST-1/],
+    [{ path: 'stories/./ST-1.json', text: '[]' }, /valid story/],
+  ];
+  for (const [bad, shown] of cases) {
+    journal(agile, { writes: [{ path: 'stories/ST-3.json', text: good.replace('ST-1', 'ST-3') }, bad] });
+    const before = snapshot(agile);
+    const r = cli(dir, 'backlog', 'add', '--payload', payload(dir, 'p.json', { name: 'x' }));
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.match(r.detail, /pending\.json/);
+    assert.match(r.detail, shown);
+    assert.deepEqual(snapshot(agile), before);
+    assert.equal(existsSync(pendingFile(agile)), true);
+    assert.equal(existsSync(storyRecord(agile, 'ST-3')), false);
+  }
+  const w = writeTogether(agile, [{ path: backlogFile(agile), text: '{}' }]);
+  assert.equal(w.ok, false);
+  assert.equal(JSON.parse(readFileSync(backlogFile(agile), 'utf8')).items[0].name, 'kept');
+});
+
 test('a journal write through a link inside the agile folder is refused, and nothing lands outside it', (t) => {
   const dir = started(t);
   const agile = agileDir(dir);
