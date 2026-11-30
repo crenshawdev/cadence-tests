@@ -1,0 +1,49 @@
+// Zero-dep tests for the agile record layout and ID rules: where each record sits, and which spellings are IDs.
+// Run: node --test tests/agile-paths.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import {
+  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  storyRecord, storyRecordsDir, validEpicId, validSprintNumber, validStoryId,
+} from '../cadence-core/bin/lib/agile-paths.mjs';
+
+const AGILE = join('/p', '.planning', 'agile');
+
+test('each record sits where D-06 puts it', () => {
+  assert.equal(storyRecord(AGILE, 'ST-3'), join(AGILE, 'stories', 'ST-3.json'));
+  assert.equal(epicFile(AGILE, 'E-02'), join(AGILE, 'epics', 'E-02', 'epic.json'));
+  assert.equal(sprintFile(AGILE, 4), join(AGILE, 'sprints', '4', 'sprint.json'));
+  assert.equal(sprintRetroFile(AGILE, '4'), join(AGILE, 'sprints', '4', 'retro.json'));
+  assert.equal(agileLockFile(AGILE), join(AGILE, 'agile'));
+});
+
+test('a story record\'s fire records stay beside it', () => {
+  const file = storyRecord(AGILE, 'ST-3');
+  assert.equal(storyRecordsDir(file), `${file}.records`);
+});
+
+test('the story rule: ST- and a positive integer with no leading zero', () => {
+  for (const ok of ['ST-1', 'ST-12']) assert.equal(validStoryId(ok), true, ok);
+  for (const bad of ['ST-0', 'ST-01', 'ST-', 'st-1', 'E-03-2', 'ST-1.5', 1, null]) assert.equal(validStoryId(bad), false, String(bad));
+  assert.equal(storyId(7), 'ST-7');
+  assert.equal(storyIdNumber('ST-12'), 12);
+  assert.equal(storyIdNumber('ST-01'), null);
+});
+
+test('the epic rule: E- and two or more digits', () => {
+  for (const ok of ['E-02', 'E-123']) assert.equal(validEpicId(ok), true, ok);
+  for (const bad of ['E-2', 'E-02-1', 'e-02', '']) assert.equal(validEpicId(bad), false, bad);
+});
+
+test('the sprint rule: a positive integer with no leading zero', () => {
+  for (const ok of ['1', '12', 3]) assert.equal(validSprintNumber(ok), true, String(ok));
+  for (const bad of ['0', '01', '-1', '1.5', '', 0, 1.5]) assert.equal(validSprintNumber(bad), false, String(bad));
+});
+
+test('a file name carries a story ID and a sprint folder\'s name carries a number, or neither', () => {
+  assert.equal(storyIdOfFile('ST-3.json'), 'ST-3');
+  for (const bad of ['ST-3.md', 'ST-03.json', 'sprint.json', 'ST-3.json.records']) assert.equal(storyIdOfFile(bad), null, bad);
+  assert.equal(sprintNumberOfDir('12'), 12);
+  for (const bad of ['0', '01', 'x', '']) assert.equal(sprintNumberOfDir(bad), null, bad);
+});
