@@ -68,6 +68,21 @@ test('a split uses the rev of a story show run right before it, a changed record
   assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
 });
 
+test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s step 7, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+  const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
+  const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
+  const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['next.md step 7', flat(step('commit'))]]) {
+    assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
+    assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
+  }
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move]]) {
+    assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
+    assert.match(text, /When it is false, make no commit/, name);
+  }
+});
+
 test('the skill includes the workflow, and a failing write or move sends the run to the commit step, which commits the stories folder', () => {
   assert.match(SKILL, /@\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/next\.md/);
   for (const name of ['write', 'ready']) assert.match(flat(step(name)), /ok:false[^.]*go to step 7/, name);
