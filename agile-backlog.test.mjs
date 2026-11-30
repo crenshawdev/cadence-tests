@@ -339,3 +339,97 @@ test('a cut that names a story, a cut item, no story, a later place or an unknow
     assert.equal(existsSync(pendingFile(agileDir(dir))), false);
   }
 });
+
+const revOf = (dir, id) => cli(dir, 'story', 'show', '--id', id).rev;
+const split = (dir, id, stories, rev = revOf(dir, id)) => cli(dir, 'story', 'split', '--id', id, '--payload', payload(dir, { rev, stories }));
+const listing = (dir) => readdirSync(join(agileDir(dir), 'stories')).sort();
+const storyBytes = (dir, id) => readFileSync(storyRecord(agileDir(dir), id), 'utf8');
+
+test('BACKLOG-05: a story split in place keeps its ID as the first part, the rest follow it with its item and epic, and a third part builds on the first', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  add(dir, { name: 'one', epic: 'E-02' });
+  assert.equal(cut(dir, 'BL-1', { stories: [part('whole')] }).ok, true);
+  add(dir, { name: 'two' });
+  const got = split(dir, 'ST-1', [{ ...part('first'), size: 'S' }, { ...part('second'), size: 'M' }, part('third', [1])]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
+  assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
+  const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog' });
+  for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
+  assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
+  assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('a standalone story split in two gives two standalone stories, the second right after the first', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  add(dir, { name: 'after' });
+  const got = split(dir, 'ST-1', [part('a'), part('b')]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => [r.id, r.item, r.epic]), [['ST-1', '', ''], ['ST-2', '', '']]);
+  assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'BL-1']);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('a split that names an item, a ready story, a list of one, a later place or an item field is refused with nothing written', (t) => {
+  const dir = started(t);
+  add(dir, { name: 'item' });
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('waiting'))).ok, true);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { ...part('refined'), size: 'S' })).ok, true);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'ready').ok, true);
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const before = state();
+  const refused = [
+    ['BL-1', [part('a'), part('b')], /backlog item/, /backlog cut/],
+    ['ST-2', [part('a'), part('b')], /only a story in backlog/, /nothing was written/],
+    ['ST-1', [part('a')], /at least two/, /story edit/],
+    ['ST-1', [part('a'), part('b', [3])], /place 3/, /nothing was written/],
+    ['ST-1', [part('a'), { ...part('b'), item: 'BL-1' }], /item/, /nothing was written/],
+    ['ST-1', [part('a'), part('b', ['ST-99'])], /ST-99/, /nothing was written/],
+  ];
+  for (const [id, stories, why, hint] of refused) {
+    const r = split(dir, id, stories);
+    assert.equal(r.ok, false, JSON.stringify(stories));
+    assert.match(r.detail, why);
+    assert.match(r.hint, hint);
+    assert.deepEqual(state(), before, JSON.stringify(stories));
+    assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+  }
+});
+
+test('a split from a stale read is refused, after an edit and after a first split from the same read, and writes nothing', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const first = revOf(dir, 'ST-1');
+  assert.equal(cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, { delivers: 'changed' })).ok, true);
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  let before = state();
+  const stale = split(dir, 'ST-1', [part('a'), part('b')], first);
+  assert.equal(stale.ok, false);
+  assert.equal(stale.reason, 'stale');
+  assert.match(stale.hint, /show the story again/);
+  assert.deepEqual(state(), before);
+  const second = revOf(dir, 'ST-1');
+  assert.notEqual(second, first);
+  assert.equal(split(dir, 'ST-1', [part('a'), part('b')], second).ok, true);
+  before = state();
+  const again = split(dir, 'ST-1', [part('c'), part('d')], second);
+  assert.equal(again.reason, 'stale');
+  assert.deepEqual(state(), before);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('story show lists the stories that build on it, and its rev is the one backlog show gives', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('base'))).ok, true);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('top', ['ST-1']))).ok, true);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('other'))).ok, true);
+  const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual(shown.built_on_by, ['ST-2']);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').built_on_by, []);
+  assert.match(shown.rev, /^[0-9a-f]{16}$/);
+  assert.equal(cli(dir, 'backlog', 'show').record.find((e) => e.id === 'ST-1').rev, shown.rev);
+});
