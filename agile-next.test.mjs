@@ -57,6 +57,14 @@ test('a split names the rev, the sizes step names built_on_by, and the re-pointi
   assert.match(NEXT.slice(edit, move), /built_on_by/);
 });
 
+test('a split uses the rev step 1 gave, a differing rev in the sizes step redoes the drafting, each split re-points right after it, and a re-pointed story is not moved', () => {
+  assert.match(flat(step('write')), /`rev` that step 1's show gave, never one from a later show/);
+  assert.match(flat(step('sizes')), /must be the one step 1 gave[^.]*differs[^.]*redo step 3 for that story and ask again before splitting/);
+  assert.match(flat(step('write')), /Right after each split succeeds, and before the next call, run the `story edit`/);
+  assert.doesNotMatch(step('write'), /After the splits/);
+  assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
+});
+
 test('the skill includes the workflow, and a failing write or move sends the run to the commit step, which commits the stories folder', () => {
   assert.match(SKILL, /@\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/next\.md/);
   for (const name of ['write', 'ready']) assert.match(flat(step(name)), /ok:false[^.]*go to step 7/, name);
