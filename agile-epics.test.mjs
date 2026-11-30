@@ -83,3 +83,33 @@ test('closing an epic that is already done is refused', (t) => {
   assert.match(again.detail, /already done/);
   assert.equal(epicBytes(dir, 'E-02'), before);
 });
+
+/** Epics E-02 and E-03, the item BL-1 of E-02 and the item BL-2 of E-03, no stories. */
+function itemsWorld(t) {
+  const dir = answerSetup(join(scratch('cad-epics-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
+  for (const epic of ['E-02', 'E-03']) assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: `item of ${epic}`, epic })).ok, true);
+  return dir;
+}
+
+test('an epic is not closed while the backlog lists one of its items', (t) => {
+  const dir = itemsWorld(t);
+  const before = epicBytes(dir, 'E-02');
+  const refused = close(dir, 'E-02');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'not-done');
+  assert.match(refused.detail, /BL-1/);
+  assert.doesNotMatch(refused.detail, /BL-2/);
+  assert.equal(epicBytes(dir, 'E-02'), before);
+});
+
+test('once its item is cut and the story is done the epic closes, with another epic\'s item still uncut', (t) => {
+  const dir = itemsWorld(t);
+  const cut = cli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payload(dir, { stories: [{ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], size: 'S' }] }));
+  assert.equal(cut.ok, true, JSON.stringify(cut));
+  assert.equal(close(dir, 'E-02').ok, false);
+  walkTo(dir, cut.record[0].id, 'done');
+  assert.equal(close(dir, 'E-02').ok, true);
+  assert.equal(epicStatus(dir, 'E-02'), 'done');
+});
