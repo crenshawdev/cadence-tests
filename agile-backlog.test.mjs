@@ -2,11 +2,13 @@
 // Run: node --test tests/agile-backlog.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { scratch } from './planning.test.mjs';
+import { agileDir, backlogFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
 
@@ -82,4 +84,122 @@ test('a backlog edited by hand into something invalid is refused, naming the fil
     assert.equal(r.detail.includes(file), true, r.detail);
     assert.match(r.detail, why);
   }
+});
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+const envFor = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
+
+/** One agile.mjs call, answered as the JSON object it prints. */
+function cli(dir, ...args) {
+  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: envFor(dir) }).stdout);
+}
+
+let seq = 0;
+function payload(dir, body) {
+  const file = join(dirname(dir), `payload-${seq++}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
+}
+
+function started(t) {
+  const dir = answerSetup(join(scratch('cad-backlog-cli-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  return dir;
+}
+
+const add = (dir, body) => cli(dir, 'backlog', 'add', '--payload', payload(dir, body));
+const order = (dir) => cli(dir, 'backlog', 'show').record.map((e) => e.id);
+const bytes = (dir) => readFileSync(backlogFile(agileDir(dir)), 'utf8');
+
+test('items are added at the bottom and moved one entry per call, and show reads each order back', (t) => {
+  const dir = started(t);
+  for (const name of ['one', 'two', 'three']) assert.equal(add(dir, { name, done_when: [`${name} works`] }).ok, true);
+  const shown = cli(dir, 'backlog', 'show');
+  assert.deepEqual(shown.record.map((e) => [e.id, e.kind]), [['BL-1', 'item'], ['BL-2', 'item'], ['BL-3', 'item']]);
+  assert.deepEqual(shown.record[2].record, { id: 'BL-3', name: 'three', epic: '', done_when: ['three works'] });
+  const steps = [
+    [['--id', 'BL-3', '--to', 'top'], ['BL-3', 'BL-1', 'BL-2']],
+    [['--id', 'BL-1', '--to', '2'], ['BL-3', 'BL-1', 'BL-2']],
+    [['--id', 'BL-2', '--before', 'BL-3'], ['BL-2', 'BL-3', 'BL-1']],
+    [['--id', 'BL-3', '--after', 'BL-1'], ['BL-2', 'BL-1', 'BL-3']],
+  ];
+  for (const [flags, want] of steps) {
+    const moved = cli(dir, 'backlog', 'move', ...flags);
+    assert.equal(moved.ok, true, JSON.stringify(moved));
+    assert.deepEqual(order(dir), want, flags.join(' '));
+  }
+});
+
+test('a move naming no entry, no target, a position past the end or not one placement is refused and the file stays as it was', (t) => {
+  const dir = started(t);
+  for (const name of ['one', 'two', 'three']) add(dir, { name });
+  const before = bytes(dir);
+  const refused = [
+    ['--id', 'BL-9', '--to', 'top'],
+    ['--id', 'BL-1', '--before', 'ST-4'],
+    ['--id', 'BL-1', '--to', '4'],
+    ['--id', 'BL-1', '--to', '0'],
+    ['--id', 'BL-1', '--to', 'top', '--after', 'BL-2'],
+    ['--id', 'BL-1'],
+  ];
+  for (const flags of refused) {
+    const r = cli(dir, 'backlog', 'move', ...flags);
+    assert.equal(r.ok, false, flags.join(' '));
+    assert.equal(bytes(dir), before, flags.join(' '));
+  }
+});
+
+test('an item names an epic that has a record, and one that has none is refused', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'x' }).ok, true);
+  const before = bytes(dir);
+  const gone = add(dir, { name: 'y', epic: 'E-09' });
+  assert.equal(gone.ok, false);
+  assert.match(gone.detail, /E-09/);
+  assert.equal(bytes(dir), before);
+  assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(add(dir, { name: 'y', epic: 'E-02' }).record.epic, 'E-02');
+});
+
+test('a story in the order shows with its record, and one that no longer reads valid refuses the show', (t) => {
+  const dir = started(t);
+  add(dir, { name: 'x' });
+  const story = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [] }));
+  assert.equal(story.ok, true);
+  const file = backlogFile(agileDir(dir));
+  const had = readBacklog(file).backlog;
+  writeBacklog(file, { ...had, order: [...had.order, 'ST-1'] });
+  const shown = cli(dir, 'backlog', 'show');
+  assert.deepEqual(shown.record.map((e) => [e.id, e.kind]), [['BL-1', 'item'], ['ST-1', 'story']]);
+  assert.deepEqual(shown.record[1].record, story.record);
+  writeFileSync(storyRecord(agileDir(dir), 'ST-1'), '{broken');
+  const broken = cli(dir, 'backlog', 'show');
+  assert.equal(broken.ok, false);
+  assert.match(broken.detail, /ST-1/);
+});
+
+test('a project that is not on the agile path is refused and no agile folder is made', (t) => {
+  const dir = answerSetup(join(scratch('cad-backlog-old-', t), '.planning'));
+  const r = add(dir, { name: 'x' });
+  assert.equal(r.ok, false);
+  assert.equal(existsSync(agileDir(dir)), false);
+});
+
+test('two processes adding ten items each never share a BL number', async (t) => {
+  const dir = started(t);
+  const file = payload(dir, { name: 'x' });
+  const child = () => new Promise((res) => {
+    const code = `const { spawnSync } = require('node:child_process');
+      for (let i = 0; i < 10; i++) { const r = spawnSync('node', [process.argv[1], 'backlog', 'add', '--payload', process.argv[2], '--dir', process.argv[3]], { encoding: 'utf8' });
+        if (!JSON.parse(r.stdout).ok) { console.error(r.stdout); process.exit(1); } }`;
+    const p = spawn('node', ['-e', code, AGILE_BIN, file, dir], { stdio: ['ignore', 'ignore', 'pipe'], env: envFor(dir) });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (status) => res({ status, err }));
+  });
+  const both = [child(), child()];
+  for (const r of await Promise.all(both)) assert.deepEqual(r, { status: 0, err: '' });
+  assert.deepEqual(order(dir), Array.from({ length: 20 }, (_, i) => `BL-${i + 1}`));
 });
