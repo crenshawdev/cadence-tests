@@ -185,9 +185,6 @@ test('a story in the order shows with its record, and one that no longer reads v
   add(dir, { name: 'x' });
   const story = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [] }));
   assert.equal(story.ok, true);
-  const file = backlogFile(agileDir(dir));
-  const had = readBacklog(file).backlog;
-  writeBacklog(file, { ...had, order: [...had.order, 'ST-1'] });
   const shown = cli(dir, 'backlog', 'show');
   assert.deepEqual(shown.record.map((e) => [e.id, e.kind]), [['BL-1', 'item'], ['ST-1', 'story']]);
   assert.deepEqual(shown.record[1].record, story.record);
@@ -292,7 +289,7 @@ test('a cut puts its stories in the item\'s place in order, each naming the item
   const got = cut(dir, 'BL-2', { stories: [part('a'), part('b'), part('c', [1, 'ST-1'])] });
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(got.record.map((r) => r.id), ['ST-2', 'ST-3', 'ST-4']);
-  assert.deepEqual(order(dir).filter((id) => id !== 'ST-1'), ['BL-1', 'ST-2', 'ST-3', 'ST-4', 'BL-3']);
+  assert.deepEqual(order(dir), ['BL-1', 'ST-2', 'ST-3', 'ST-4', 'BL-3', 'ST-1']);
   for (const r of got.record) assert.deepEqual([r.epic, r.item, r.status], ['E-02', 'BL-2', 'backlog']);
   assert.deepEqual(got.record[2].builds_on, ['ST-2', 'ST-1']);
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-4').record, got.record[2]);

@@ -48,7 +48,7 @@ test('a made epic and story read back every field written, as JSON files and not
   assert.equal(readFileSync(storyRecord(agile, 'ST-1'), 'utf8').startsWith('{\n  "id": "ST-1"'), true);
   assert.equal(makeStory(agile, { ...STORY, epic: '' }).record.id, 'ST-2');
   assert.deepEqual(walk(agile).filter((p) => p.endsWith('.md')), []);
-  assert.deepEqual(walk(agile), ['epics', 'epics/E-02', 'epics/E-02/epic.json', 'stories', 'stories/ST-1.json', 'stories/ST-2.json']);
+  assert.deepEqual(walk(agile), ['backlog.json', 'epics', 'epics/E-02', 'epics/E-02/epic.json', 'stories', 'stories/ST-1.json', 'stories/ST-2.json']);
 });
 
 test('a story naming an epic with no record is refused naming it, and a standalone one is made', (t) => {
