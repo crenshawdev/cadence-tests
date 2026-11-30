@@ -7,7 +7,7 @@ import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -131,4 +131,139 @@ test('two sprint adds started at once get sprints 1 and 2', async (t) => {
   assert.deepEqual(got.map((g) => g.ok), [true, true]);
   assert.deepEqual(got.map((g) => g.record.number).sort(), [1, 2]);
   assert.deepEqual(sprintDirs(dir), ['1', '2']);
+});
+
+// ---- the sprint's state moves ----
+
+const storyMove = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id, '--to', to, ...more);
+const sprintMove = (dir, n, to) => cli(dir, 'sprint', 'move', '--id', String(n), '--to', to);
+const sprintStatus = (dir, n) => cli(dir, 'sprint', 'show', '--id', String(n)).record.status;
+
+/** A story walked to `to` through the script. */
+function walkTo(dir, id, to) {
+  for (const step of ['ready', 'in-progress', 'review', 'done']) {
+    assert.equal(storyMove(dir, id, step).ok, true, `${id} to ${step}`);
+    if (step === to) return;
+  }
+}
+
+/** A sprint's review outcome, set by hand: E-08 owns the writer. */
+function setReview(dir, n, review) {
+  writeFileSync(sprintFile(agileDir(dir), n), JSON.stringify({ ...JSON.parse(bytes(dir, n)), review }, null, 2) + '\n');
+}
+
+/** A sprint's retrospective, written by hand: E-09 owns the writer. */
+function writeRetro(dir, n) {
+  writeFileSync(sprintRetroFile(agileDir(dir), n), '{}\n');
+}
+
+/** Sprint 1 of ST-1 and ST-2 (E-02), moved to building. */
+function building(dir) {
+  assert.equal(sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', 'ST-2'] }).ok, true);
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+}
+
+test('a building sprint moves to in review only once every story it lists is done, naming the ones that are not', (t) => {
+  const dir = world(t);
+  building(dir);
+  walkTo(dir, 'ST-1', 'done');
+  walkTo(dir, 'ST-2', 'review');
+  const before = bytes(dir, 1);
+  const got = sprintMove(dir, 1, 'in-review');
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /ST-2/);
+  assert.doesNotMatch(got.detail, /ST-1/);
+  assert.equal(bytes(dir, 1), before);
+  assert.equal(storyMove(dir, 'ST-2', 'done').ok, true);
+  const moved = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
+});
+
+test('closing is refused without an outcome and a retrospective, and goes through with both', (t) => {
+  const dir = world(t);
+  building(dir);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  const before = bytes(dir, 1);
+  const refuse = () => { assert.equal(sprintMove(dir, 1, 'closed').ok, false); assert.equal(bytes(dir, 1), before); };
+  refuse();
+  setReview(dir, 1, 'accepted');
+  const outcomeOnly = bytes(dir, 1);
+  assert.equal(sprintMove(dir, 1, 'closed').ok, false);
+  assert.equal(bytes(dir, 1), outcomeOnly);
+  setReview(dir, 1, '');
+  writeRetro(dir, 1);
+  refuse();
+  setReview(dir, 1, 'accepted');
+  const closed = sprintMove(dir, 1, 'closed');
+  assert.deepEqual([closed.ok, closed.after], [true, 'closed']);
+  assert.equal(sprintStatus(dir, 1), 'closed');
+});
+
+test('a sprint sent back returns ST-1 to ready, and an outcome rewritten to accepted then cannot close it', (t) => {
+  const dir = world(t);
+  building(dir);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  setReview(dir, 1, 'sent-back');
+  assert.equal(storyMove(dir, 'ST-1', 'ready', '--sprint', '1').ok, true);
+  setReview(dir, 1, 'accepted');
+  writeRetro(dir, 1);
+  const before = bytes(dir, 1);
+  const got = sprintMove(dir, 1, 'closed');
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /ST-1/);
+  assert.equal(bytes(dir, 1), before);
+});
+
+test('an in-review sprint goes back to building, and the moves the table lacks are refused', (t) => {
+  const dir = world(t);
+  assert.equal(sprintAdd(dir, { epic: 'E-02', stories: [] }).ok, true);
+  const planned = bytes(dir, 1);
+  for (const to of ['in-review', 'closed', 'planned', 'doing']) assert.equal(sprintMove(dir, 1, to).ok, false, `planned to ${to}`);
+  assert.equal(bytes(dir, 1), planned);
+  for (const to of ['building', 'in-review']) assert.equal(sprintMove(dir, 1, to).ok, true, to);
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+  assert.equal(sprintStatus(dir, 1), 'building');
+  setReview(dir, 1, 'accepted');
+  writeRetro(dir, 1);
+  for (const to of ['in-review', 'closed']) assert.equal(sprintMove(dir, 1, to).ok, true, to);
+  const closed = bytes(dir, 1);
+  assert.equal(sprintMove(dir, 1, 'building').ok, false);
+  assert.equal(bytes(dir, 1), closed);
+});
+
+test('a story added to a sprint in review or closed is refused naming the status, and a kept-open sprint takes adds again', (t) => {
+  const dir = world(t);
+  assert.equal(sprintAdd(dir, { epic: 'E-02', stories: [] }).ok, true);
+  for (const to of ['building', 'in-review']) sprintMove(dir, 1, to);
+  const review = bytes(dir, 1);
+  const inReview = addStory(dir, 1, 'ST-4');
+  assert.equal(inReview.ok, false);
+  assert.match(inReview.detail, /in-review/);
+  assert.equal(bytes(dir, 1), review);
+  setReview(dir, 1, 'accepted');
+  writeRetro(dir, 1);
+  assert.equal(sprintMove(dir, 1, 'closed').ok, true);
+  const closed = bytes(dir, 1);
+  const shut = addStory(dir, 1, 'ST-4');
+  assert.equal(shut.ok, false);
+  assert.match(shut.detail, /closed/);
+  assert.equal(bytes(dir, 1), closed);
+  assert.equal(sprintAdd(dir, { epic: 'E-02', stories: [] }).record.number, 2);
+  for (const to of ['building', 'in-review', 'building']) assert.equal(sprintMove(dir, 2, to).ok, true);
+  assert.deepEqual(addStory(dir, 2, 'ST-4').record.stories, ['ST-4']);
+});
+
+test('a story of a sprint closed as sent-back goes into a new sprint', (t) => {
+  const dir = world(t);
+  building(dir);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  setReview(dir, 1, 'sent-back');
+  assert.equal(storyMove(dir, 'ST-1', 'ready', '--sprint', '1').ok, true);
+  writeRetro(dir, 1);
+  assert.equal(sprintMove(dir, 1, 'closed').ok, true);
+  const again = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  assert.deepEqual([again.ok, again.record.number, again.record.stories], [true, 2, ['ST-1']]);
 });
