@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
-  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -58,4 +58,8 @@ test('the item rule: BL- and a positive integer with no leading zero', () => {
 
 test('the backlog sits in the agile folder as backlog.json', () => {
   assert.equal(backlogFile(AGILE), join(AGILE, 'backlog.json'));
+});
+
+test('the redo journal sits in the agile folder as pending.json', () => {
+  assert.equal(pendingFile(AGILE), join(AGILE, 'pending.json'));
 });
