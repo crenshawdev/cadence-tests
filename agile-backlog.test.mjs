@@ -35,6 +35,23 @@ test('a cut item left out of the order keeps its number taken', () => {
   assert.equal(nextItemId(b), 'BL-3');
 });
 
+test('a counter that cannot advance refuses the add, and nothing is written', (t) => {
+  for (const n of ['9007199254740992', '1000000000000000000000']) {
+    const b = { order: [], items: [{ id: `BL-${n}`, ...NEW }] };
+    assert.equal(nextItemId(b), null);
+    assert.equal(addItem(b, NEW).ok, false);
+  }
+  assert.equal(nextItemId({ order: [], items: [{ id: 'BL-9007199254740990', ...NEW }] }), 'BL-9007199254740991');
+  const dir = started(t);
+  const file = backlogFile(agileDir(dir));
+  writeBacklog(file, { order: ['BL-9007199254740993'], items: [{ id: 'BL-9007199254740993', ...NEW }] });
+  const before = bytes(dir);
+  const r = add(dir, { name: 'x' });
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /too large/);
+  assert.equal(bytes(dir), before);
+});
+
 const four = { order: ['BL-1', 'ST-4', 'BL-2', 'ST-5'], items: [{ id: 'BL-1', ...NEW }, { id: 'BL-2', ...NEW }] };
 const moved = (entry, where) => {
   const r = moveEntry(four, entry, where);
