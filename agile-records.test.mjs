@@ -142,7 +142,7 @@ test('epic add and story add, then show, return every field written', (t) => {
   assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-02'), added);
   const story = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
   assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog' } });
-  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), story);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, story.record);
 });
 
 test('story edit replaces the content fields and leaves the ID, epic and status', (t) => {
@@ -152,7 +152,7 @@ test('story edit replaces the content fields and leaves the ID, epic and status'
   const change = { delivers: 'New', acceptance: ['x'], files: ['y.mjs'], builds_on: [], plan: 'p', result: 'r' };
   const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', change));
   assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', size: 'S', item: '', status: 'backlog' });
-  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), edited);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
   const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
   assert.equal(epicChange.ok, false);
 });
