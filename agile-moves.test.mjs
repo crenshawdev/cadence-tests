@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { STORY_STATUSES } from '../cadence-core/bin/lib/agile-records.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +39,8 @@ function world(t, count = 1, lists = {}) {
 }
 
 const move = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id, '--to', to, ...more);
+/** A planned sprint with no epic that lists `ids`: only a sprint's build moves a story to in-progress. */
+const sprintOf = (dir, ...ids) => assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: '', stories: ids })).ok, true);
 const status = (dir, id) => cli(dir, 'story', 'show', '--id', id).record.status;
 const file = (dir, id) => storyRecord(agileDir(dir), id);
 const bytes = (dir, id) => readFileSync(file(dir, id), 'utf8');
@@ -59,6 +61,7 @@ test('a story walks backlog, ready, in-progress, review, back to in-progress, re
   assert.equal(status(dir, 'ST-1'), 'backlog');
   let before = 'backlog';
   for (const to of ['ready', 'in-progress', 'review', 'in-progress', 'review', 'done']) {
+    if (to === 'in-progress' && before === 'ready') sprintOf(dir, 'ST-1');
     const got = move(dir, 'ST-1', to);
     assert.equal(got.ok, true, `${before} to ${to}: ${got.detail}`);
     assert.deepEqual([got.before, got.after], [before, to]);
@@ -114,6 +117,7 @@ test('a sent-back sprint in review returns a story to ready from done, naming th
 test('a story waits for the stories it builds on, and a story that builds on nothing moves on its own', (t) => {
   const dir = world(t, 3, { 2: ['ST-1'] });
   for (const id of ['ST-1', 'ST-2', 'ST-3']) assert.equal(move(dir, id, 'ready').ok, true);
+  sprintOf(dir, 'ST-1', 'ST-2', 'ST-3');
   const kept = bytes(dir, 'ST-2');
   const waiting = move(dir, 'ST-2', 'in-progress');
   assert.equal(waiting.ok, false);
@@ -123,6 +127,20 @@ test('a story waits for the stories it builds on, and a story that builds on not
   assert.equal(status(dir, 'ST-2'), 'ready');
   for (const to of ['in-progress', 'review', 'done']) assert.equal(move(dir, 'ST-1', to).ok, true);
   assert.equal(move(dir, 'ST-2', 'in-progress').ok, true);
+});
+
+test('a ready story no open sprint holds is refused its move to in-progress with the record and the backlog untouched, and moves once a sprint takes it', (t) => {
+  const dir = world(t);
+  assert.equal(move(dir, 'ST-1', 'ready').ok, true);
+  sprintByHand(dir, 1, ['ST-1'], 'sent-back', 'closed');
+  const [record, backlog] = [bytes(dir, 'ST-1'), readFileSync(backlogFile(agileDir(dir)), 'utf8')];
+  const got = move(dir, 'ST-1', 'in-progress');
+  assert.deepEqual([got.ok, got.reason], [false, 'no-sprint']);
+  assert.equal(bytes(dir, 'ST-1'), record);
+  assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), backlog);
+  sprintOf(dir, 'ST-1');
+  assert.equal(move(dir, 'ST-1', 'in-progress').ok, true);
+  assert.equal(status(dir, 'ST-1'), 'in-progress');
 });
 
 test('two story moves to review started at once on an in-progress story give one success and one refusal', async (t) => {

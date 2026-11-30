@@ -38,8 +38,13 @@ function world(t) {
   return dir;
 }
 
+/** A story walked to `to`; a sprint of its own takes it before it starts, since only a sprint's build moves a story to in-progress. */
 function walkTo(dir, id, to) {
   for (const step of ['ready', 'in-progress', 'review', 'done']) {
+    if (step === 'in-progress') {
+      const epic = cli(dir, 'story', 'show', '--id', id).record.epic;
+      assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic, stories: [id] })).ok, true, `${id} into a sprint`);
+    }
     assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', step).ok, true, `${id} to ${step}`);
     if (step === to) return;
   }

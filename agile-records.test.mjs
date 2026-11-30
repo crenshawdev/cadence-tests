@@ -271,11 +271,11 @@ test('the move refusals name every story that is not done, and a sprint outcome 
   for (let i = 0; i < 3; i++) makeStory(agile, { ...STORY, epic: '' });
   makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1', 'ST-2'] });
   for (const id of ['ST-1', 'ST-2', 'ST-4']) moveStory(agile, id, 'ready');
+  const sprint = makeSprint(agile, { stories: ['ST-1', 'ST-2', 'ST-4'] });
+  assert.equal(sprint.ok, true);
   const waiting = moveStory(agile, 'ST-4', 'in-progress');
   assert.equal(waiting.reason, 'waiting');
   assert.match(waiting.detail, /ST-1.*ST-2.*aren't done/);
-  const sprint = makeSprint(agile, { stories: ['ST-1', 'ST-2'] });
-  assert.equal(sprint.ok, true);
   assert.equal(moveSprint(agile, 1, 'building').ok, true);
   assert.match(moveSprint(agile, 1, 'in-review').detail, /ST-1.*ST-2.*aren't done/);
   const rec = readSprint(agile, 1).record;
