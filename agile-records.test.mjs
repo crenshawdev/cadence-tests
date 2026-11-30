@@ -2,7 +2,7 @@
 // Run: node --test tests/agile-records.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -109,4 +109,75 @@ test('two processes making ten stories each never share an ID', async (t) => {
   const want = Array.from({ length: 20 }, (_, i) => `ST-${i + 1}.json`).sort();
   assert.deepEqual(readdirSync(join(agile, 'stories')).sort(), want);
   for (let i = 1; i <= 20; i++) assert.equal(readStory(agile, `ST-${i}`).ok, true);
+});
+
+const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+
+/** One agile.mjs call with no user-global config and none of this machine's git settings. */
+function cli(dir, ...args) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO };
+  const r = spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env });
+  return JSON.parse(r.stdout);
+}
+
+/** A payload file beside the planning folder; `body` is written as given when it's text. */
+function payload(dir, name, body) {
+  const file = join(dirname(dir), name);
+  writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
+  return file;
+}
+
+/** A project started through agile.mjs start. */
+function started(t) {
+  const dir = answerSetup(join(scratch('cad-records-cli-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  return dir;
+}
+
+test('epic add and story add, then show, return every field written', (t) => {
+  const dir = started(t);
+  const added = cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  assert.deepEqual(added, { ok: true, record: { ...EPIC, status: 'open' } });
+  assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-02'), added);
+  const story = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, plan: '', result: '', status: 'backlog' } });
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), story);
+});
+
+test('story edit replaces the content fields and leaves the ID, epic and status', (t) => {
+  const dir = started(t);
+  cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  const change = { delivers: 'New', acceptance: ['x'], files: ['y.mjs'], builds_on: [], plan: 'p', result: 'r' };
+  const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', change));
+  assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', status: 'backlog' });
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1'), edited);
+  const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
+  assert.equal(epicChange.ok, false);
+});
+
+test('a project that is not on the agile path refuses a record call and makes no agile folder', (t) => {
+  const dir = answerSetup(join(scratch('cad-records-old-', t), '.planning'));
+  const got = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  assert.equal(got.ok, false);
+  assert.match(got.hint, /nothing was written/);
+  assert.equal(lstatSync(join(dir, 'agile'), { throwIfNoEntry: false }), undefined);
+});
+
+test('a missing payload, a payload that is not JSON and a bad ID are refused with nothing written', (t) => {
+  const dir = started(t);
+  const stories = join(agileDir(dir), 'stories');
+  const before = readdirSync(agileDir(dir)).sort();
+  for (const args of [
+    ['story', 'add', '--payload', join(dirname(dir), 'gone.json')],
+    ['story', 'add', '--payload', payload(dir, 'bad.json', '{nope')],
+    ['story', 'show', '--id', 'ST-01'],
+  ]) {
+    const got = cli(dir, ...args);
+    assert.equal(got.ok, false, args.join(' '));
+    assert.match(got.hint, /nothing was written/);
+  }
+  assert.equal(lstatSync(stories, { throwIfNoEntry: false }), undefined);
+  assert.deepEqual(readdirSync(agileDir(dir)).sort(), before);
 });
