@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { agileDir, backlogFile, oldCaptureFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, oldCaptureFile, pendingFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
@@ -274,5 +274,52 @@ test('a link or folder at the old capture path is refused naming it, and the old
     assert.equal(bytes(dir), before, kind);
     assert.equal(lstatSync(old).isSymbolicLink(), kind === 'link');
     rmSync(old, { recursive: true });
+  }
+});
+
+const part = (delivers, builds_on = []) => ({ delivers, acceptance: [`${delivers} works`], files: [`${delivers}.mjs`], builds_on });
+const cut = (dir, id, body) => cli(dir, 'backlog', 'cut', '--id', id, '--payload', payload(dir, body));
+
+test('a cut puts its stories in the item\'s place in order, each naming the item, and the item record is unchanged', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  add(dir, { name: 'one' });
+  add(dir, { name: 'two', epic: 'E-02', done_when: ['first line', 'second line'] });
+  add(dir, { name: 'three' });
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('existing'))).record.id, 'ST-1');
+  const item = () => cli(dir, 'backlog', 'show').record.find((e) => e.id === 'BL-2').record;
+  const before = item();
+  const got = cut(dir, 'BL-2', { stories: [part('a'), part('b'), part('c', [1, 'ST-1'])] });
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.id), ['ST-2', 'ST-3', 'ST-4']);
+  assert.deepEqual(order(dir).filter((id) => id !== 'ST-1'), ['BL-1', 'ST-2', 'ST-3', 'ST-4', 'BL-3']);
+  for (const r of got.record) assert.deepEqual([r.epic, r.item, r.status], ['E-02', 'BL-2', 'backlog']);
+  assert.deepEqual(got.record[2].builds_on, ['ST-2', 'ST-1']);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-4').record, got.record[2]);
+  assert.deepEqual(readBacklog(backlogFile(agileDir(dir))).backlog.items[1], { id: 'BL-2', name: 'two', epic: 'E-02', done_when: ['first line', 'second line'] });
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('a cut that names a story, a cut item, no story, a later place or an unknown story is refused with nothing written', (t) => {
+  const dir = started(t);
+  add(dir, { name: 'one' });
+  add(dir, { name: 'two' });
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('existing'))).ok, true);
+  assert.equal(cut(dir, 'BL-2', { stories: [part('a')] }).ok, true);
+  const listing = () => readdirSync(join(agileDir(dir), 'stories')).sort();
+  const before = [bytes(dir), listing()];
+  const refused = [
+    ['BL-2', { stories: [part('again')] }, /already cut/],
+    ['ST-1', { stories: [part('x')] }, /only a backlog item is cut/],
+    ['BL-1', { stories: [] }, /no story/],
+    ['BL-1', { stories: [part('x', [2]), part('y')] }, /place 2/],
+    ['BL-1', { stories: [part('x', ['ST-99'])] }, /ST-99/],
+  ];
+  for (const [id, body, why] of refused) {
+    const r = cut(dir, id, body);
+    assert.equal(r.ok, false, JSON.stringify(body));
+    assert.match(r.detail, why);
+    assert.deepEqual([bytes(dir), listing()], before, JSON.stringify(body));
+    assert.equal(existsSync(pendingFile(agileDir(dir))), false);
   }
 });
