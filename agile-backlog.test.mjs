@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { agileDir, backlogFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, oldCaptureFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
@@ -219,4 +219,60 @@ test('two processes adding ten items each never share a BL number', async (t) =>
   const both = [child(), child()];
   for (const r of await Promise.all(both)) assert.deepEqual(r, { status: 0, err: '' });
   assert.deepEqual(order(dir), Array.from({ length: 20 }, (_, i) => `BL-${i + 1}`));
+});
+
+// what 4.5.0 and 4.5.1 wrote on the agile path: a todo with its phase tag, a seed, a dated note, and a placeholder
+const OLD_CAPTURES = '## Todos\n\n- None.\n- [ ] (phase 2) fix the door\n\n## Seeds\n\n- a seed idea\n\n## Notes\n\n- 2026-11-20 a note to keep\n';
+const names = (dir) => cli(dir, 'backlog', 'show').record.map((e) => [e.id, e.record.name]);
+
+test('a backlog add moves the old capture file into the backlog as items in file order, then adds the new one, and removes the old file', (t) => {
+  const dir = started(t);
+  const old = oldCaptureFile(agileDir(dir));
+  writeFileSync(old, OLD_CAPTURES);
+  const r = add(dir, { name: 'the new one' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.record.id, 'BL-4');
+  assert.deepEqual(names(dir), [['BL-1', 'fix the door'], ['BL-2', 'a seed idea'], ['BL-3', 'a note to keep'], ['BL-4', 'the new one']]);
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [] });
+  assert.equal(existsSync(old), false);
+});
+
+test('a backlog move moves the old capture file in at the bottom of what the backlog holds, then moves, and removes the old file', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'already here' }).ok, true);
+  const old = oldCaptureFile(agileDir(dir));
+  writeFileSync(old, OLD_CAPTURES);
+  const r = cli(dir, 'backlog', 'move', '--id', 'BL-3', '--to', 'top');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.record, ['BL-3', 'BL-1', 'BL-2', 'BL-4']);
+  assert.deepEqual(names(dir), [['BL-3', 'a seed idea'], ['BL-1', 'already here'], ['BL-2', 'fix the door'], ['BL-4', 'a note to keep']]);
+  assert.equal(existsSync(old), false);
+});
+
+test('an old capture file with no bullets is removed and adds no items', (t) => {
+  const dir = started(t);
+  const old = oldCaptureFile(agileDir(dir));
+  writeFileSync(old, '## Todos\n\n- None.\n\n## Seeds\n\n- None.\n\n## Notes\n\n- None.\n');
+  assert.equal(cli(dir, 'backlog', 'show').ok, true);
+  assert.equal(existsSync(backlogFile(agileDir(dir))), false);
+  assert.equal(add(dir, { name: 'x' }).record.id, 'BL-1');
+  assert.deepEqual(order(dir), ['BL-1']);
+  assert.equal(existsSync(old), false);
+});
+
+test('a link or folder at the old capture path is refused naming it, and the old path and the backlog stay as they were', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'x' }).ok, true);
+  const before = bytes(dir);
+  const old = oldCaptureFile(agileDir(dir));
+  for (const [kind, make] of [['link', () => symlinkSync(backlogFile(agileDir(dir)), old)], ['folder', () => mkdirSync(old)]]) {
+    make();
+    for (const r of [add(dir, { name: 'y' }), cli(dir, 'backlog', 'move', '--id', 'BL-1', '--to', 'top')]) {
+      assert.equal(r.ok, false, kind);
+      assert.equal(r.detail.includes(old), true, r.detail);
+    }
+    assert.equal(bytes(dir), before, kind);
+    assert.equal(lstatSync(old).isSymbolicLink(), kind === 'link');
+    rmSync(old, { recursive: true });
+  }
 });
