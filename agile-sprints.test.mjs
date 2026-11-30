@@ -267,3 +267,23 @@ test('a story of a sprint closed as sent-back goes into a new sprint', (t) => {
   const again = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
   assert.deepEqual([again.ok, again.record.number, again.record.stories], [true, 2, ['ST-1']]);
 });
+
+test('a sprint sent back to building drops its review outcome, so the next round needs its own before it closes or sends back', (t) => {
+  const dir = world(t);
+  building(dir);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  setReview(dir, 1, 'sent-back');
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+  assert.equal(cli(dir, 'sprint', 'show', '--id', '1').record.review, '');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  writeRetro(dir, 1);
+  const before = bytes(dir, 1);
+  const staleSendBack = storyMove(dir, 'ST-1', 'ready', '--sprint', '1');
+  assert.equal(staleSendBack.ok, false);
+  assert.match(staleSendBack.detail, /not sent-back/);
+  const staleClose = sprintMove(dir, 1, 'closed');
+  assert.equal(staleClose.ok, false);
+  assert.equal(staleClose.reason, 'not-reviewed');
+  assert.equal(bytes(dir, 1), before);
+});
