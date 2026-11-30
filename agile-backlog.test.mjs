@@ -246,6 +246,25 @@ test('a backlog move moves the old capture file in at the bottom of what the bac
   assert.equal(existsSync(old), false);
 });
 
+test('a backlog show moves the old capture file in as BL items, so refinement sees them, and removes the old file', (t) => {
+  const dir = started(t);
+  const old = oldCaptureFile(agileDir(dir));
+  writeFileSync(old, OLD_CAPTURES);
+  assert.equal(existsSync(backlogFile(agileDir(dir))), false);
+  assert.deepEqual(names(dir), [['BL-1', 'fix the door'], ['BL-2', 'a seed idea'], ['BL-3', 'a note to keep']]);
+  assert.equal(existsSync(old), false);
+});
+
+test('a backlog cut of a BL item the old capture file holds moves the file in and cuts that item', (t) => {
+  const dir = started(t);
+  writeFileSync(oldCaptureFile(agileDir(dir)), OLD_CAPTURES);
+  const got = cli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payload(dir, { stories: [{ delivers: 'a', acceptance: ['a works'], files: ['a.mjs'], builds_on: [] }] }));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([got.record[0].id, got.record[0].item], ['ST-1', 'BL-1']);
+  assert.deepEqual(order(dir), ['ST-1', 'BL-2', 'BL-3']);
+  assert.equal(existsSync(oldCaptureFile(agileDir(dir))), false);
+});
+
 test('an old capture file with no bullets is removed and adds no items', (t) => {
   const dir = started(t);
   const old = oldCaptureFile(agileDir(dir));
@@ -264,7 +283,7 @@ test('a link or folder at the old capture path is refused naming it, and the old
   const old = oldCaptureFile(agileDir(dir));
   for (const [kind, make] of [['link', () => symlinkSync(backlogFile(agileDir(dir)), old)], ['folder', () => mkdirSync(old)]]) {
     make();
-    for (const r of [add(dir, { name: 'y' }), cli(dir, 'backlog', 'move', '--id', 'BL-1', '--to', 'top')]) {
+    for (const r of [add(dir, { name: 'y' }), cli(dir, 'backlog', 'move', '--id', 'BL-1', '--to', 'top'), cli(dir, 'backlog', 'show')]) {
       assert.equal(r.ok, false, kind);
       assert.equal(r.detail.includes(old), true, r.detail);
     }
