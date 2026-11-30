@@ -330,6 +330,14 @@ function commitStep(paths) {
   return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
 }
 
+test('/cad-agile\'s report ends by saying adding an epic isn\'t built yet', () => {
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const block = md.split('```').find((b) => b.includes('Switched: {N of start\'s switched.archive}'));
+  assert.ok(block, 'agile.md has the report step');
+  // a stopgap line: when adding an epic gets built, this test changes with it
+  assert.match(block, /\nAdding an epic isn't built yet\.\n$/, 'the report\'s last line says adding an epic isn\'t built yet');
+});
+
 test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
   const { dir } = richProject(t);
   const root = dirname(dir);
