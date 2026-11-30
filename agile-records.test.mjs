@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
@@ -356,4 +356,21 @@ test('a journal that is not JSON or leaves the agile folder refuses the next loc
     assert.deepEqual(snapshot(agile), before);
     assert.equal(existsSync(join(agile, '..', 'outside.json')), false);
   }
+});
+
+test('a journal write through a link inside the agile folder is refused, and nothing lands outside it', (t) => {
+  const dir = started(t);
+  const agile = agileDir(dir);
+  const outside = join(scratch('cad-outside-', t), 'target');
+  mkdirSync(outside, { recursive: true });
+  rmSync(join(agile, 'stories'), { recursive: true, force: true });
+  symlinkSync(outside, join(agile, 'stories'), 'dir');
+  journal(agile, { writes: [{ path: 'stories/ST-1.json', text: 'x' }] });
+  const r = cli(dir, 'backlog', 'add', '--payload', payload(dir, 'p.json', { name: 'x' }));
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /pending\.json.*stories.*link/);
+  assert.deepEqual(readdirSync(outside), []);
+  const w = writeTogether(agile, [{ path: join(agile, 'stories', 'ST-1.json'), text: 'x' }]);
+  assert.equal(w.ok, false);
+  assert.deepEqual(readdirSync(outside), []);
 });
