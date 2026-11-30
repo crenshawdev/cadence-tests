@@ -422,6 +422,50 @@ test('a split from a stale read is refused, after an edit and after a first spli
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
+test('a split replayed with the same payload and rev is refused as stale and adds nothing, even when part 1 rewrites the story with the same bytes', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const rev = revOf(dir, 'ST-1');
+  const parts = [part('whole'), part('rest')];
+  const before = storyBytes(dir, 'ST-1');
+  assert.equal(split(dir, 'ST-1', parts, rev).ok, true);
+  assert.equal(storyBytes(dir, 'ST-1'), before);
+  const state = () => [bytes(dir), listing(dir)];
+  const after = state();
+  const again = split(dir, 'ST-1', parts, rev);
+  assert.equal(again.ok, false);
+  assert.equal(again.reason, 'stale');
+  assert.deepEqual(state(), after);
+});
+
+test('a builds-on link another story gains after the show makes the split refuse as stale and write nothing', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('other'))).ok, true);
+  const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual(shown.built_on_by, []);
+  assert.equal(cli(dir, 'story', 'edit', '--id', 'ST-2', '--payload', payload(dir, { builds_on: ['ST-1'] })).ok, true);
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const before = state();
+  const r = split(dir, 'ST-1', [part('a'), part('b')], shown.rev);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'stale');
+  assert.deepEqual(state(), before);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').built_on_by, ['ST-2']);
+});
+
+test('story show gives the record its rev was taken from, the same rev backlog show gives', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual(shown.record, cli(dir, 'backlog', 'show').record.find((e) => e.id === 'ST-1').record);
+  assert.equal(shown.record.delivers, 'whole');
+  assert.equal(cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, { delivers: 'changed' })).ok, true);
+  const next = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.equal(next.record.delivers, 'changed');
+  assert.notEqual(next.rev, shown.rev);
+});
+
 test('story show lists the stories that build on it, and its rev is the one backlog show gives', (t) => {
   const dir = started(t);
   assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('base'))).ok, true);
