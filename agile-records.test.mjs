@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, backlogFile, epicFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether } from '../cadence-core/bin/lib/agile-records.mjs';
+import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -373,4 +373,19 @@ test('a journal write through a link inside the agile folder is refused, and not
   const w = writeTogether(agile, [{ path: join(agile, 'stories', 'ST-1.json'), text: 'x' }]);
   assert.equal(w.ok, false);
   assert.deepEqual(readdirSync(outside), []);
+});
+
+test('a folder that became a link after the journal was checked is refused at the write, and nothing lands outside', (t) => {
+  const agile = project(t);
+  const outside = join(scratch('cad-outside-', t), 'target');
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(agile, 'stories'), 'dir');
+  const r = applyJournal(agile, [{ path: 'stories/ST-1.json', text: 'x' }]);
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /pending\.json.*stories.*link/);
+  assert.deepEqual(readdirSync(outside), []);
+  mkdirSync(join(agile, 'epics'));
+  journal(agile, { writes: [] });
+  assert.equal(applyJournal(agile, [{ path: 'epics/a/x.json', text: 'x' }]), null);
+  assert.equal(readFileSync(join(agile, 'epics', 'a', 'x.json'), 'utf8'), 'x');
 });
