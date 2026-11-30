@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
@@ -28,7 +28,7 @@ function payload(dir, body) {
   return file;
 }
 
-const story = (builds_on = []) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on, epic: '' });
+const story = (builds_on = []) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on, epic: '', size: 'S' });
 
 /** A started project holding `count` standalone stories, ST-1 ... ST-count, with the builds-on lists `lists` names by number. */
 function world(t, count = 1, lists = {}) {
@@ -162,4 +162,88 @@ test('two processes moving twenty in-progress stories to review in lockstep give
   const both = [child(), child()];
   const got = (await Promise.all(both)).flat().sort((a, b) => a - b);
   assert.deepEqual(got, Array.from({ length: 20 }, (_, i) => i + 1));
+});
+
+const add = (dir, body) => cli(dir, 'story', 'add', '--payload', payload(dir, body));
+const edit = (dir, id, body) => cli(dir, 'story', 'edit', '--id', id, '--payload', payload(dir, body));
+const stories = (dir) => readdirSync(join(agileDir(dir), 'stories')).sort();
+
+test('a backlog story short of D-24 is refused the move to ready, naming each gap, with its file byte-identical', (t) => {
+  const dir = world(t);
+  const gaps = [
+    [{ acceptance: [] }, [/no acceptance line/]],
+    [{ files: [] }, [/files list is empty/]],
+    [{ size: '' }, [/no size/]],
+    [{ size: 'L' }, [/size is L/]],
+    [{ acceptance: [], files: [], size: 'L' }, [/no acceptance line/, /files list is empty/, /size is L/]],
+  ];
+  for (const [gap, shown] of gaps) {
+    const made = add(dir, { ...story(), ...gap });
+    assert.equal(made.ok, true, JSON.stringify(made));
+    const before = bytes(dir, made.record.id);
+    const got = move(dir, made.record.id, 'ready');
+    assert.deepEqual([got.ok, got.reason], [false, 'not-refined'], JSON.stringify(gap));
+    for (const re of shown) assert.match(got.detail, re);
+    assert.equal(bytes(dir, made.record.id), before);
+  }
+  const last = add(dir, story(['ST-1'])).record.id;
+  writeFileSync(file(dir, 'ST-1'), '{not json');
+  const kept = bytes(dir, last);
+  const got = move(dir, last, 'ready');
+  assert.deepEqual([got.ok, got.reason], [false, 'not-refined']);
+  assert.match(got.detail, /ST-1/);
+  assert.equal(bytes(dir, last), kept);
+});
+
+test('a story with an acceptance line, a file, size M and builds-on that is empty or a real story moves to ready', (t) => {
+  const dir = world(t);
+  const base = { ...story(), size: 'M' };
+  const alone = add(dir, base).record.id;
+  const onOne = add(dir, { ...base, builds_on: ['ST-1'] }).record.id;
+  for (const id of [alone, onOne]) assert.equal(move(dir, id, 'ready').ok, true, id);
+});
+
+test('size L is accepted on a backlog story, and XL or an item in the payload is refused by add and edit with nothing written', (t) => {
+  const dir = world(t);
+  const made = add(dir, { ...story(), size: 'L' });
+  assert.equal(made.record.size, 'L');
+  assert.equal(cli(dir, 'story', 'show', '--id', made.record.id).record.size, 'L');
+  assert.equal(edit(dir, 'ST-1', { size: 'L' }).record.size, 'L');
+  const listed = stories(dir);
+  const kept = bytes(dir, 'ST-1');
+  for (const bad of [{ size: 'XL' }, { item: 'BL-1' }]) {
+    const got = edit(dir, 'ST-1', bad);
+    assert.equal(got.ok, false, JSON.stringify(bad));
+    assert.equal(add(dir, { ...story(), ...bad }).ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(stories(dir), listed);
+  assert.equal(bytes(dir, 'ST-1'), kept);
+});
+
+test('a ready story edited to size L or to an empty files list is refused, and a backlog story takes the same L', (t) => {
+  const dir = world(t, 2);
+  assert.equal(move(dir, 'ST-1', 'ready').ok, true);
+  const kept = bytes(dir, 'ST-1');
+  for (const bad of [{ size: 'L' }, { files: [] }]) {
+    const got = edit(dir, 'ST-1', bad);
+    assert.deepEqual([got.ok, got.reason], [false, 'not-refined'], JSON.stringify(bad));
+    assert.equal(bytes(dir, 'ST-1'), kept);
+  }
+  assert.equal(edit(dir, 'ST-2', { size: 'L' }).record.size, 'L');
+});
+
+test('a story file with every field but size and item reads with both empty, an edit writes both, and a file short of another field is refused', (t) => {
+  const dir = world(t, 2);
+  const old = (id) => { const { size, item, ...rest } = JSON.parse(bytes(dir, id)); return rest; };
+  writeFileSync(file(dir, 'ST-1'), JSON.stringify(old('ST-1'), null, 2) + '\n');
+  const read = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual([read.ok, read.record.size, read.record.item], [true, '', '']);
+  const edited = edit(dir, 'ST-1', { plan: 'p' });
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  const written = JSON.parse(bytes(dir, 'ST-1'));
+  assert.deepEqual([written.size, written.item, written.plan], ['', '', 'p']);
+  const { delivers, ...short } = old('ST-2');
+  writeFileSync(file(dir, 'ST-2'), JSON.stringify(short));
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-2').ok, false);
+  assert.equal(edit(dir, 'ST-2', { plan: 'p' }).ok, false);
 });

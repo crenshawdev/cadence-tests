@@ -28,7 +28,7 @@ function payload(dir, body) {
   return file;
 }
 
-const story = (epic) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic });
+const story = (epic) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic, size: 'S' });
 const sprintAdd = (dir, body) => cli(dir, 'sprint', 'add', '--payload', payload(dir, body));
 const addStory = (dir, sprint, id) => cli(dir, 'sprint', 'add-story', '--id', String(sprint), '--story', id);
 

@@ -33,7 +33,7 @@ function world(t) {
   assert.equal(cli(dir, 'start').ok, true);
   for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   for (const epic of ['E-02', 'E-02', 'E-03']) {
-    assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic })).ok, true);
+    assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic, size: 'S' })).ok, true);
   }
   return dir;
 }
