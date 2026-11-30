@@ -184,25 +184,24 @@ test('a finding said no to lands in declined.md and one filed in filed.md, and n
   for (const name of ['DECLINED.md', 'FILED.md']) assert.equal(existsSync(join(dir, 'records', name)), false, name);
 });
 
-test('a todo, a seed and a note land in the backlog under their own headings with no phase, and recall finds them', (t) => {
+test('capture on an agile project is refused and makes no backlog.md, recall finds the backlog items, and --cadence still writes its queue', (t) => {
   const { root, dir, top } = taskRun(t);
   const capture = (...args) => planning(root, 'capture', ...args);
-  for (const [kind, text] of [['todo', 'weigh the marquee poles'], ['seed', 'lend a marquee'], ['note', 'the marquee is in the shed']]) {
-    const r = capture('--kind', kind, '--text', text);
-    assert.deepEqual([r.ok, r.file], [true, join('.planning', 'agile', 'backlog.md')], JSON.stringify(r));
-  }
-  const text = readFileSync(join(dir, 'agile', 'backlog.md'), 'utf8');
-  const under = (heading) => text.slice(text.indexOf(heading)).split('\n## ')[0];
-  assert.match(under('## Todos'), /^- \[ \] weigh the marquee poles$/m);
-  assert.match(under('## Seeds'), /^- lend a marquee$/m);
-  assert.match(under('## Notes'), /^- \d{4}-\d\d-\d\d the marquee is in the shed$/m);
-  const found = planning(root, 'recall', 'marquee').results;
-  assert.deepEqual([found.length, new Set(found.map((h) => h.source))], [3, new Set(['agile/backlog.md'])]);
   for (const kind of ['todo', 'seed', 'note']) {
-    const phased = capture('--kind', kind, '--text', 'x', '--phase', '2');
-    assert.deepEqual([phased.ok, phased.reason, /backlog/.test(phased.hint)], [false, 'bad-args', true], JSON.stringify(phased));
+    const r = capture('--kind', kind, '--text', 'x');
+    assert.deepEqual([r.ok, r.reason, /\/cad-capture/.test(r.hint)], [false, 'bad-args', true], JSON.stringify(r));
   }
-  assert.equal(readFileSync(join(dir, 'agile', 'backlog.md'), 'utf8'), text);
+  assert.equal(existsSync(join(dir, 'agile', 'backlog.md')), false);
+  assert.deepEqual(readdirSync(dir).sort(), top);
+  const add = (name, done_when) => {
+    const payload = file(root, `${name.length}.json`, { name, done_when });
+    const r = call(root, 'agile.mjs', ['backlog', 'add', '--payload', payload]);
+    assert.equal(r.ok, true, JSON.stringify(r));
+  };
+  add('weigh the marquee poles', []);
+  add('lend a tent', ['the marquee stands']);
+  const found = planning(root, 'recall', 'marquee').results;
+  assert.deepEqual([found.length, new Set(found.map((h) => h.source))], [2, new Set(['agile/backlog.json'])]);
   // the --cadence queue is nobody's project
   const queue = join(root, 'queue', 'CAPTURE.md');
   assert.equal(capture('--kind', 'note', '--text', 'a Cadence note', '--file', queue).ok, true);

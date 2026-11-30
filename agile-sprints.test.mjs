@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, sprintFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -28,7 +28,7 @@ function payload(dir, body) {
   return file;
 }
 
-const story = (epic) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic });
+const story = (epic) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic, size: 'S' });
 const sprintAdd = (dir, body) => cli(dir, 'sprint', 'add', '--payload', payload(dir, body));
 const addStory = (dir, sprint, id) => cli(dir, 'sprint', 'add-story', '--id', String(sprint), '--story', id);
 
@@ -286,4 +286,69 @@ test('a sprint sent back to building drops its review outcome, so the next round
   assert.equal(staleClose.ok, false);
   assert.equal(staleClose.reason, 'not-reviewed');
   assert.equal(bytes(dir, 1), before);
+});
+
+// ---- the backlog's membership follows the stories' moves ----
+
+/** A started project with the item BL-1 and the standalone stories ST-1 and ST-2. */
+function waiting(t) {
+  const dir = answerSetup(join(scratch('cad-sprints-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'rough' })).ok, true);
+  for (let n = 0; n < 2; n++) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(''))).ok, true);
+  return dir;
+}
+const order = (dir) => cli(dir, 'backlog', 'show').record.map((e) => e.id);
+const storyFiles = (dir) => readdirSync(join(agileDir(dir), 'stories')).sort();
+
+test('a story made with story add goes to the bottom of the backlog', (t) => {
+  assert.deepEqual(order(waiting(t)), ['BL-1', 'ST-1', 'ST-2']);
+});
+
+test('a sprint that takes a story removes it from the backlog, whether it is made with it or adds it later', (t) => {
+  const dir = waiting(t);
+  assert.equal(sprintAdd(dir, { epic: '', stories: ['ST-1'] }).ok, true);
+  assert.deepEqual(order(dir), ['BL-1', 'ST-2']);
+  assert.equal(addStory(dir, 1, 'ST-2').ok, true);
+  assert.deepEqual(order(dir), ['BL-1']);
+});
+
+test('a story a sent-back sprint returns to ready goes to the top of the backlog', (t) => {
+  const dir = waiting(t);
+  assert.equal(sprintAdd(dir, { epic: '', stories: ['ST-1'] }).ok, true);
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+  walkTo(dir, 'ST-1', 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  setReview(dir, 1, 'sent-back');
+  assert.equal(storyMove(dir, 'ST-1', 'ready', '--sprint', '1').ok, true);
+  assert.deepEqual(order(dir), ['ST-1', 'BL-1', 'ST-2']);
+});
+
+test('a backlog broken by hand refuses story add and sprint add-story naming the file, and writes nothing', (t) => {
+  const dir = waiting(t);
+  assert.equal(sprintAdd(dir, { epic: '', stories: ['ST-1'] }).ok, true);
+  writeFileSync(backlogFile(agileDir(dir)), '{broken');
+  const [stories, sprint] = [storyFiles(dir), bytes(dir, 1)];
+  for (const got of [cli(dir, 'story', 'add', '--payload', payload(dir, story(''))), addStory(dir, 1, 'ST-2')]) {
+    assert.equal(got.ok, false);
+    assert.equal(got.detail.includes(backlogFile(agileDir(dir))), true, got.detail);
+  }
+  assert.deepEqual([storyFiles(dir), bytes(dir, 1)], [stories, sprint]);
+  assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), '{broken');
+});
+
+test('with no backlog.json the stories already waiting are listed, and the first write saves that order', (t) => {
+  const dir = waiting(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(''))).ok, true);
+  rmSync(backlogFile(agileDir(dir)));
+  const hand = (id, status) => { const { size, item, ...old } = JSON.parse(readFileSync(storyRecord(agileDir(dir), id), 'utf8')); writeFileSync(storyRecord(agileDir(dir), id), JSON.stringify({ ...old, status })); };
+  hand('ST-1', 'backlog');
+  hand('ST-2', 'ready');
+  hand('ST-3', 'ready');
+  mkdirSync(dirname(sprintFile(agileDir(dir), 1)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(dir), 1), JSON.stringify({ number: 1, epic: '', stories: ['ST-3'], status: 'planned', review: '' }));
+  assert.deepEqual(order(dir), ['ST-1', 'ST-2']);
+  assert.equal(lstatSync(backlogFile(agileDir(dir)), { throwIfNoEntry: false }), undefined);
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'rough' })).ok, true);
+  assert.deepEqual(JSON.parse(readFileSync(backlogFile(agileDir(dir)), 'utf8')).order, ['ST-1', 'ST-2', 'BL-1']);
 });

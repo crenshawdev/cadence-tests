@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
-  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
-  storyRecord, storyRecordsDir, validEpicId, validSprintNumber, validStoryId,
+  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const AGILE = join('/p', '.planning', 'agile');
@@ -46,4 +46,20 @@ test('a file name carries a story ID and a sprint folder\'s name carries a numbe
   for (const bad of ['ST-3.md', 'ST-03.json', 'sprint.json', 'ST-3.json.records']) assert.equal(storyIdOfFile(bad), null, bad);
   assert.equal(sprintNumberOfDir('12'), 12);
   for (const bad of ['0', '01', 'x', '']) assert.equal(sprintNumberOfDir(bad), null, bad);
+});
+
+test('the item rule: BL- and a positive integer with no leading zero', () => {
+  for (const ok of ['BL-1', 'BL-12']) assert.equal(validItemId(ok), true, ok);
+  for (const bad of ['BL-0', 'BL-01', 'BL-', 'bl-1', 'ST-1', 'BL-1.5', 1, null]) assert.equal(validItemId(bad), false, String(bad));
+  assert.equal(itemId(7), 'BL-7');
+  assert.equal(itemIdNumber('BL-12'), 12);
+  assert.equal(itemIdNumber('BL-01'), null);
+});
+
+test('the backlog sits in the agile folder as backlog.json', () => {
+  assert.equal(backlogFile(AGILE), join(AGILE, 'backlog.json'));
+});
+
+test('the redo journal sits in the agile folder as pending.json', () => {
+  assert.equal(pendingFile(AGILE), join(AGILE, 'pending.json'));
 });
