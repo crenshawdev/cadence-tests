@@ -181,3 +181,58 @@ test('a missing payload, a payload that is not JSON and a bad ID are refused wit
   assert.equal(lstatSync(stories, { throwIfNoEntry: false }), undefined);
   assert.deepEqual(readdirSync(agileDir(dir)).sort(), before);
 });
+
+/** The stories folder's bytes, file by file. */
+const storiesBytes = (agile) => Object.fromEntries(readdirSync(join(agile, 'stories')).sort().map((n) => [n, readFileSync(join(agile, 'stories', n), 'utf8')]));
+
+test('a story whose builds_on names a story with no record is refused naming it, and the stories folder is unchanged', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  const before = storiesBytes(agile);
+  const got = makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-9'] });
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /ST-9/);
+  assert.deepEqual(storiesBytes(agile), before);
+});
+
+test('replacing a story so its builds_on closes a cycle, or names itself, is refused and its bytes are unchanged', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  assert.equal(makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1'] }).ok, true);
+  const before = storiesBytes(agile);
+  const cycle = editStory(agile, 'ST-1', { builds_on: ['ST-2'] });
+  assert.equal(cycle.ok, false);
+  assert.match(cycle.detail, /ST-1.*ST-2|ST-2.*ST-1/);
+  const self = editStory(agile, 'ST-1', { builds_on: ['ST-1'] });
+  assert.equal(self.ok, false);
+  assert.match(self.detail, /ST-1/);
+  assert.deepEqual(storiesBytes(agile), before);
+});
+
+test('story edit closing a cycle is refused through the CLI with the record unchanged', (t) => {
+  const dir = started(t);
+  const body = { ...STORY, epic: '' };
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's1.json', body));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's2.json', { ...body, builds_on: ['ST-1'] }));
+  const before = readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8');
+  const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { builds_on: ['ST-2'] }));
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /cycle/);
+  assert.equal(readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8'), before);
+});
+
+test('a builds_on naming only existing stories with no cycle is written, and a story that does not read valid refuses the write', (t) => {
+  const agile = project(t);
+  makeStory(agile, { ...STORY, epic: '' });
+  makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1'] });
+  const made = makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-1', 'ST-2'] });
+  assert.deepEqual(made.record.builds_on, ['ST-1', 'ST-2']);
+  assert.deepEqual(editStory(agile, 'ST-1', { builds_on: [] }).record.builds_on, []);
+  writeFileSync(storyRecord(agile, 'ST-2'), '{not json');
+  const before = storiesBytes(agile);
+  const blocked = editStory(agile, 'ST-1', { builds_on: ['ST-3'] });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.detail, /ST-2/);
+  assert.equal(makeStory(agile, { ...STORY, epic: '', builds_on: ['ST-2'] }).ok, false);
+  assert.deepEqual(storiesBytes(agile), before);
+});
