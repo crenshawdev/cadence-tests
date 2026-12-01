@@ -1054,7 +1054,7 @@ function editFixture(root, rel, edit) {
 
 test('check 8c: an agent file with LSP taken out of its tools files a problem naming it', (t) => {
   const root = fullFixture(t);
-  editFixture(root, 'agents/cad-mapper.md', (t) => t.replace(/^(tools:.*), LSP$/m, '$1'));
+  editFixture(root, 'agents/cad-mapper.md', (t) => t.replace(/^(tools:.*), LSP, REPL$/m, '$1, REPL'));
   const r = run(['--root', root]);
   assert.equal(r.ok, false);
   assert.ok(r.problems.some((x) => x.kind === 'agent-file-render' && x.file === 'agents/cad-mapper.md'),
