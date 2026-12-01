@@ -211,6 +211,13 @@ test('commit on a protected branch asks by default, silent on a task branch', (t
   assert.equal(guard('git commit -m "x"', project(t, 'improve/thing')), null);
 });
 
+test('a merge into an agile release branch is neither asked about nor refused, and a merge into main still is (D-09)', (t) => {
+  const release = project(t, 'release/5.0', { git: { release_branch_name: 'release/5.0' } });
+  assert.equal(guard('git merge cadence/sprint-1', release), null);
+  assert.equal(guard('git merge main', release), null);
+  assert.equal(guard('git merge cadence/fix-login', project(t, 'main', { git: { release_branch_name: 'release/5.0' } })).permissionDecision, 'ask');
+});
+
 test('git.on_protected=refuse denies; =allow stays silent', (t) => {
   const refuse = guard('git commit -m "x"',
     project(t, 'main', { git: { on_protected: 'refuse' } }));

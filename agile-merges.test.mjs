@@ -4,9 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, scratch } from './planning.test.mjs';
+import { WHO, agileCli, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -14,7 +15,7 @@ Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: 
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const put = (root, file, text) => { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), text); };
 const lines = (mid) => `one\n${mid}\nthree\n`;
-const save = (root, msg) => { git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', msg); };
+const save = (root, msg) => { git(root, 'add', '-A', '--', '.', ':(exclude).planning'); git(root, 'commit', '-q', '-m', msg); };
 const sha = (root, ref) => git(root, 'rev-parse', ref);
 const merge = (root, into = 'release', ref = 'topic') => mergeInto(root, { into, sha: sha(root, ref), name: ref });
 
@@ -124,4 +125,83 @@ test('a commit that cannot be made is answered as a git failure, not a collision
   assert.equal(status(root), '');
   assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
   assert.equal(existsSync(join(root, 'f3.txt')), false);
+});
+
+// --- the merge-back call, on a started agile project ---
+
+const gd = (dir, ...args) => git(dirname(dir), ...args);
+
+/** A started agile project in a repository on main, with the release branch made and sprint 1 planned and its branch made; HEAD ends on the release branch. */
+function sprintProject(t, { sprint = () => {}, release = () => {} } = {}) {
+  const dir = startedAgile('cad-mergeback-', t);
+  const root = dirname(dir);
+  gd(dir, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  gd(dir, 'add', 'f1.txt');
+  gd(dir, 'commit', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  sprint(root);
+  gd(dir, 'switch', '-q', 'release/5.0');
+  release(root);
+  return dir;
+}
+const workOn = (r) => { put(r, 'sprint.txt', 'sprint work\n'); save(r, 'sprint work'); };
+/** Writes the sprint's status and review straight into its record, since the call that records an acceptance is a later phase's. */
+function setSprint(dir, status, review) {
+  const file = sprintFile(join(dir, 'agile'), 1);
+  const rec = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, `${JSON.stringify({ ...rec, status, review }, null, 2)}\n`);
+}
+const back = (dir) => agileCli(dir, 'sprint', 'merge-back', '--id', '1');
+
+test('merge-back refuses a sprint that is not in review and accepted, and the release branch does not move', (t) => {
+  for (const [status, review] of [['building', ''], ['in-review', ''], ['in-review', 'sent-back']]) {
+    const dir = sprintProject(t, { sprint: workOn });
+    setSprint(dir, status, review);
+    const before = gd(dir, 'rev-parse', 'release/5.0');
+    const r = back(dir);
+    assert.deepEqual([r.ok, r.reason], [false, 'not-accepted'], `${status}/${review}: ${JSON.stringify(r)}`);
+    assert.ok(r.detail && r.hint);
+    assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+  }
+});
+
+test('merge-back merges an accepted sprint into the release branch, and a second call has nothing to merge', (t) => {
+  const dir = sprintProject(t, { sprint: workOn });
+  setSprint(dir, 'in-review', 'accepted');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.branch, r.release_branch], [true, true, 'cadence/sprint-1', 'release/5.0'], JSON.stringify(r));
+  gd(dir, 'merge-base', '--is-ancestor', gd(dir, 'rev-parse', 'cadence/sprint-1'), 'release/5.0');
+  const again = back(dir);
+  assert.deepEqual([again.ok, again.merged], [true, false]);
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), r.commit);
+});
+
+test('merge-back from any other branch refuses and names the release branch to switch to', (t) => {
+  const dir = sprintProject(t, { sprint: workOn });
+  setSprint(dir, 'in-review', 'accepted');
+  gd(dir, 'switch', '-q', 'main');
+  const before = gd(dir, 'rev-parse', 'release/5.0');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'wrong-branch']);
+  assert.match(r.hint, /git switch release\/5\.0/);
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+});
+
+test('merge-back answers a collision with exactly the conflicted path, and the release branch does not move', (t) => {
+  const dir = sprintProject(t, {
+    sprint: (r) => { put(r, 'f1.txt', lines('sprint')); save(r, 'sprint edit'); },
+    release: (r) => { put(r, 'f1.txt', lines('release')); save(r, 'release edit'); },
+  });
+  setSprint(dir, 'in-review', 'accepted');
+  const before = gd(dir, 'rev-parse', 'release/5.0');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']]);
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+  assert.equal(gd(dir, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(existsSync(join(dirname(dir), '.git', 'MERGE_HEAD')), false);
 });
