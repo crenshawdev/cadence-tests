@@ -234,3 +234,28 @@ test('--brief with --payload, with neither, or with a path that is not a folder 
   assert.deepEqual([file.ok, file.reason], [false, 'no-design-dir']);
   assert.deepEqual(tree(dir), before);
 });
+
+// agile-epic.md: the workflow /cad-agile reads to add the epic. Plan 1's tests cover the call; these hold the prose to it.
+const EPIC_MD = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile-epic.md'), 'utf8');
+
+test('agile-epic.md makes no agile.mjs call but the epic call, from a design folder or a payload file', () => {
+  const calls = [...EPIC_MD.matchAll(/agile\.mjs" (.*)$/gm)].map((m) => m[1]);
+  assert.deepEqual(calls, ["epic intake --brief '<folder>'", 'epic intake --payload <D>/payload.json']);
+});
+
+test('agile-epic.md commits the epic file the call made, the backlog and the removed capture file, and not when commit_docs is false', (t) => {
+  const commit = EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
+  assert.match(commit, /Make no commit when `planning\.commit_docs` is false/);
+  for (const p of ['.planning/agile/backlog.json', '.planning/agile/backlog.md', 'git ls-files --deleted']) assert.ok(commit.includes(p), p);
+  // the epic file's path as the workflow spells it is where the call put it
+  const dir = started(t);
+  const added = intake(dir, TWO);
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const spelled = commit.match(/`(\.planning\/agile\/epics\/<epic ID>\/epic\.json)`/)[1].replace('<epic ID>', added.record.id);
+  assert.ok(lstatSync(join(dirname(dir), spelled)).isFile(), spelled);
+});
+
+test('agile-epic.md reports /cad-next as the next step', () => {
+  const report = EPIC_MD.slice(EPIC_MD.indexOf('<step name="report">'));
+  assert.match(report, /\nNext: \/cad-next\n/);
+});
