@@ -1,187 +1,141 @@
-// Zero-dep tests for agile.mjs next - what the project's agile release does next, read from its files and changing none.
+// Zero-dep tests for /cad-next: what next.md does with the step call's answer, the order of refinement's steps in refine.md, that refinement starts no other step, and the end state of the calls it names.
 // Run: node --test tests/agile-next.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { markAgile, statePath } from '../cadence-core/bin/lib/project-state.mjs';
-import { epicFile, releaseFile, storyFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { readEpicFile } from '../cadence-core/bin/lib/agile-read.mjs';
-import { renderStoryFile } from '../cadence-core/bin/lib/agile-render.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
+const ROOT = join(HERE, '..');
+const NEXT = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'next.md'), 'utf8');
+const REFINE = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'refine.md'), 'utf8');
+const SKILL = readFileSync(join(ROOT, 'skills', 'cad-next', 'SKILL.md'), 'utf8');
 
-const run = (dir, ...args) => {
-  const r = spawnSync('node', [AGILE, ...args, '--dir', dir], { encoding: 'utf8' });
-  return { ...JSON.parse(r.stdout), _exit: r.status };
+/** One of refine.md's steps, by its name. */
+const step = (name) => {
+  const m = new RegExp(`<step name="${name}">([\\s\\S]*?)</step>`).exec(REFINE);
+  assert.ok(m, `refine.md has no step ${name}`);
+  return m[1];
 };
-const planning = (t) => join(scratch('cad-agile-next-', t), '.planning');
-const agile = (dir) => join(dir, 'agile');
-const status = (dir, epic, word) => {
-  const file = epicFile(agile(dir), epic);
-  writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, `status: ${word}`));
+const flat = (s) => s.replace(/\s+/g, ' ');
+const WRITES = /backlog cut|story edit|story split|story move/;
+
+test('the count step states the number and asks before any line names a write, and the sizes ask comes before the first cut', () => {
+  const count = REFINE.indexOf('<step name="count">');
+  assert.ok(count > 0 && /- header: /.test(step('count')), 'the count step asks');
+  assert.ok(/how many/i.test(step('count')), 'the count step says how many');
+  assert.ok(count < REFINE.search(WRITES), 'a line names a write before the count step');
+  const sizes = REFINE.indexOf('- header: "Sizes"');
+  assert.ok(sizes > 0, 'there is no sizes ask');
+  assert.ok(sizes < REFINE.indexOf('backlog cut'), 'the first cut comes before the sizes ask');
+});
+
+test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
+  const calls = REFINE.split('\n').filter((l) => l.includes('agile.mjs'));
+  assert.ok(calls.length >= 6, 'refine.md names too few calls to be read');
+  const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move']);
+  for (const line of calls) {
+    const m = /agile\.mjs" ([a-z-]+ [a-z-]+)/.exec(line);
+    assert.ok(m && allowed.has(m[1]), `not a call refinement may make: ${line.trim()}`);
+    if (m[1] === 'story move') assert.match(line, /--to ready\b/, line.trim());
+    assert.doesNotMatch(line, /sprint/i, line.trim());
+  }
+  assert.deepEqual([...new Set([...REFINE.matchAll(/--to (\S+)/g)].map((m) => m[1]))], ['ready']);
+  assert.doesNotMatch(REFINE, /agile\.mjs" sprint/);
+});
+
+test('a split names the rev, the sizes step names built_on_by, and the re-pointing edit follows the first split and comes before the first move', () => {
+  assert.match(step('write'), /`rev`[^]{0,200}story split/);
+  assert.match(step('sizes'), /built_on_by/);
+  const split = REFINE.indexOf('story split');
+  const move = REFINE.indexOf('story move');
+  const edit = REFINE.indexOf('story edit', split);
+  assert.ok(split > 0 && edit > split && edit < move, 'the re-pointing edit is not between the first split and the first move');
+  assert.match(REFINE.slice(edit, move), /built_on_by/);
+});
+
+test('a split uses the rev of a story show run right before it, a changed record redoes the drafting, each split re-points right after it, and a re-pointed story is not moved', () => {
+  assert.match(flat(step('write')), /`rev` from a `story show` run right before that split/);
+  assert.match(flat(step('write')), /`record` differs from the one step 4 showed, redo step 3 for that story and ask again/);
+  assert.match(flat(step('write')), /`built_on_by` lists a story step 4 didn't show, ask which of the new parts it needs/);
+  assert.match(flat(step('sizes')), /`record` differs from the one step 1 gave[^.]*redo step 3 for that story and ask again before splitting/);
+  assert.doesNotMatch(REFINE, /never one from a later show/);
+  assert.match(flat(step('write')), /Right after each split succeeds, and before the next call, run the `story edit`/);
+  assert.doesNotMatch(step('write'), /After the splits/);
+  assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
+});
+
+test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s refinement commit step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+  const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
+  const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
+  const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))]]) {
+    assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
+    assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
+  }
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move]]) {
+    assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
+    assert.match(text, /When it is false, make no commit/, name);
+  }
+});
+
+test('the skill includes the workflow, and a failing write or move sends the run to the commit step, which commits the stories folder', () => {
+  assert.match(SKILL, /@\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/next\.md/);
+  for (const name of ['write', 'ready']) assert.match(flat(step(name)), /ok:false[^.]*go to step 7/, name);
+  assert.match(step('commit'), /\.planning\/agile\/stories\//);
+});
+
+test('next.md makes the one read-only step call, names no write call, and acts on the answer\'s step', () => {
+  const calls = NEXT.split('\n').filter((l) => l.includes('agile.mjs'));
+  assert.equal(calls.length, 1, calls.join('\n'));
+  assert.match(calls[0], /agile\.mjs" step$/);
+  assert.doesNotMatch(NEXT, /backlog cut|story edit|story split|story move|backlog (add|move)|sprint (add|move)|story add|epic (add|intake|close)/);
+  assert.match(flat(NEXT), /Act on the answer's `step`, never on your own reading of the records/);
+});
+
+test('next.md names the four steps that are not built with "isn\'t built yet", ends with nothing written, and reads refine.md only on refinement', () => {
+  const act = flat(NEXT);
+  assert.match(act, /`sprint-planning`, `build`, `review` or `retrospective`: name the step[^.]*say it isn't built yet, and end with nothing written/);
+  const reads = [...NEXT.matchAll(/refine\.md/g)];
+  assert.equal(reads.length, 1);
+  assert.match(act, /- `refinement`: Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/refine\.md` and follow it/);
+  assert.doesNotMatch(NEXT, /Refinement is the only step/);
+  assert.doesNotMatch(REFINE, /Refinement is the only step/);
+  assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture`, and end/);
+});
+
+const ENV = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') });
+const cli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), ...args, '--dir', dir], { encoding: 'utf8', env: ENV(dir) }).stdout);
+let seq = 0;
+const payload = (dir, body) => {
+  const file = join(dirname(dir), `payload-${seq++}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
 };
 
-/** Every file under `root` with its bytes and when it last changed. */
-const tree = (root) => readdirSync(root, { recursive: true }).map(String).sort()
-  .map((p) => [p, statSync(join(root, p)).mtimeMs, statSync(join(root, p)).isFile() ? readFileSync(join(root, p), 'utf8') : '']);
-
-test('with no release, next says so and makes nothing, and a start cut short before its files reads the same', (t) => {
-  const dir = planning(t);
-  const none = { ok: true, release: null, next: null, _exit: 0 };
-  assert.deepEqual(run(dir, 'next'), none);
-  assert.deepEqual(readdirSync(dirname(dir)), []);
-  mkdirSync(dir);
-  assert.equal(markAgile(dir).ok, true);
-  const before = tree(dir);
-  assert.deepEqual(run(dir, 'next'), none);
-  assert.deepEqual(tree(dir), before);
-});
-
-test('next is the first epic in build order that is not done, which a start already answers', (t) => {
-  const dir = answerSetup(planning(t));
-  const first = { id: 'E-01', name: 'Catalog', status: 'backlog', step: 'refine' };
-  assert.deepEqual(run(dir, 'start', '--design', FIXTURE).next, first);
-  const before = tree(dir);
-  assert.deepEqual(run(dir, 'next'), { ok: true, release: 'Toolshed', next: first, _exit: 0 });
-  assert.deepEqual(tree(dir), before);
-  status(dir, 'E-01', 'done');
-  assert.deepEqual(run(dir, 'next').next, { id: 'E-02', name: 'Lending', status: 'backlog', step: 'refine' });
-  status(dir, 'E-02', 'review');
-  assert.deepEqual(run(dir, 'next').next, { id: 'E-02', name: 'Lending', status: 'review', step: 'accept' });
-  status(dir, 'E-02', 'done');
-  status(dir, 'E-03', 'done');
-  // every epic done is the close, and with no story on any of them nothing is done
-  const close = run(dir, 'next');
-  assert.equal(close.next.step, 'close');
-  assert.deepEqual([...new Set(close.next.requirements.map((q) => q.status))], ['open']);
-  assert.deepEqual(tree(dir).filter(([p]) => !p.startsWith('agile/epics')), before.filter(([p]) => !p.startsWith('agile/epics')));
-});
-
-/** A release whose every epic is accepted, each with one done story carrying all its requirements. */
-function finished(t) {
-  const dir = answerSetup(planning(t));
-  assert.equal(run(dir, 'start', '--design', FIXTURE).ok, true);
-  for (const id of ['E-01', 'E-02', 'E-03']) {
-    status(dir, id, 'done');
-    const requirements = readEpicFile(readFileSync(epicFile(agile(dir), id), 'utf8')).requirements;
-    writeFileSync(storyFile(agile(dir), `${id}-1`), renderStoryFile({ id: `${id}-1`, title: `All of ${id}`, size: 'S', status: 'done', builds_on: [],
-      requirements, delivers: 'Everything the epic asks.', accepted_when: ['Running it shows it.'] }));
+test('the calls next.md names, run on two items, end with four ready stories in the items\' places, each naming its item, and no sprint', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'in an epic', epic: 'E-02', done_when: ['it works'] })).ok, true);
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
+  const shown = cli(dir, 'backlog', 'show');
+  assert.deepEqual(shown.record.map((e) => [e.id, e.kind]), [['BL-1', 'item'], ['BL-2', 'item']]);
+  const half = (name, size, builds_on) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size, builds_on });
+  for (const id of ['BL-1', 'BL-2']) {
+    const cut = cli(dir, 'backlog', 'cut', '--id', id, '--payload', payload(dir, { stories: [half(`${id} first`, 'S', []), half(`${id} second`, 'M', [1])] }));
+    assert.equal(cut.ok, true, JSON.stringify(cut));
+    for (const r of cut.record) assert.equal(cli(dir, 'story', 'move', '--id', r.id, '--to', 'ready').ok, true);
   }
-  return dir;
-}
-const statuses = (dir) => Object.fromEntries(run(dir, 'next').next.requirements.map((q) => [q.id, q.status]));
-
-test('once every epic is done, next answers close with each requirement done, deferred or open, and writes nothing', (t) => {
-  const dir = finished(t);
-  const before = tree(dir);
-  const r = run(dir, 'next');
-  assert.equal(r.next.step, 'close');
-  const requirements = readFileSync(join(agile(dir), 'REQUIREMENTS.md'), 'utf8').match(/^- \*\*[^*]+\*\*/gm).map((l) => l.slice(4, -2));
-  assert.deepEqual(r.next.requirements.map((q) => [q.id, q.status]), requirements.map((id) => [id, 'done']));
-  assert.deepEqual(r.next.requirements[0], { id: 'CAT-01', text: r.next.requirements[0].text, status: 'done', stories: ['E-01-1'] });
-  assert.deepEqual(tree(dir), before);
-  // one under Deferred is deferred, one on no story and one on a story not done are open, though their epics read done
-  const file = join(agile(dir), 'REQUIREMENTS.md');
-  const text = readFileSync(file, 'utf8');
-  const line = text.match(/^- \*\*LOAN-02\*\*: .*$/m)[0];
-  writeFileSync(file, text.replace(`${line}\n`, '').replace('## Deferred\n\nNone.', `## Deferred\n\n${line}`));
-  const story = storyFile(agile(dir), 'E-01-1');
-  writeFileSync(story, readFileSync(story, 'utf8').replace('requirements: CAT-01, CAT-02', 'requirements: CAT-01'));
-  const e3 = storyFile(agile(dir), 'E-03-1');
-  writeFileSync(e3, readFileSync(e3, 'utf8').replace('status: done', 'status: in-progress'));
-  const got = statuses(dir);
-  assert.equal(got['LOAN-02'], 'deferred');
-  assert.equal(got['CAT-02'], 'open');
-  for (const id of readEpicFile(readFileSync(epicFile(agile(dir), 'E-03'), 'utf8')).requirements) assert.equal(got[id], 'open', id);
-  assert.equal(got['CAT-01'], 'done');
-});
-
-test('a requirements file the close can\'t count whole, or an ID it lists nowhere, is refused naming the file', (t) => {
-  const file = (dir) => join(agile(dir), 'REQUIREMENTS.md');
-  const story = (dir) => storyFile(agile(dir), 'E-02-1');
-  for (const [damage, words] of [
-    [(dir) => writeFileSync(file(dir), readFileSync(file(dir), 'utf8').replace(/^# Requirements: .*\n/, '')), /REQUIREMENTS\.md does not hold only its writer's lines/],
-    [(dir) => writeFileSync(file(dir), readFileSync(file(dir), 'utf8').replace('## Requirements', '## Requirement')), /REQUIREMENTS\.md does not hold only its writer's lines/],
-    [(dir) => writeFileSync(file(dir), readFileSync(file(dir), 'utf8').replace('- **LOAN-01**', '  - **LOAN-01**')), /REQUIREMENTS\.md does not hold only its writer's lines/],
-    [(dir) => writeFileSync(story(dir), readFileSync(story(dir), 'utf8').replace(/^requirements: (.*)$/m, 'requirements: $1, ZZZ-09')), /E-02-1\.md names ZZZ-09, which .*REQUIREMENTS\.md lists nowhere/],
-    [(dir) => { const e = epicFile(agile(dir), 'E-03'); writeFileSync(e, readFileSync(e, 'utf8').replace(/^requirements: (.*)$/m, 'requirements: $1, ZZZ-09')); }, /E-03\/epic\.md names ZZZ-09/],
-  ]) {
-    const dir = finished(t);
-    damage(dir);
-    const before = tree(dir);
-    const r = run(dir, 'next');
-    assert.equal(r.reason, 'release-damaged', JSON.stringify(r));
-    assert.match(r.detail, words);
-    assert.deepEqual(tree(dir), before);
-  }
-});
-
-
-test('next refuses an old-path project as a start does, and changes nothing in it', (t) => {
-  const dir = planning(t);
-  mkdirSync(dir);
-  writeFileSync(join(dir, 'PROJECT.md'), '# Old\n');
-  const before = tree(dir);
-  const r = run(dir, 'next');
-  assert.deepEqual([r.ok, r.reason, r._exit], [false, 'old-path', 1]);
-  assert.match(r.hint, /\/cad-progress once/);
-  assert.deepEqual(tree(dir), before);
-});
-
-test('a release file that does not read back is refused naming the file, and no epic is skipped over', (t) => {
-  const edit = (file, from, to) => writeFileSync(file, readFileSync(file, 'utf8').replace(from, to));
-  const release = (dir) => releaseFile(agile(dir));
-  const epic = (dir) => epicFile(agile(dir), 'E-01');
-  /** @type {[string, (dir: string) => string, (dir: string) => void][]} */
-  const breaks = [
-    ['a release with no title', release, (d) => edit(release(d), /^# Release: .*$/m, '# Toolshed')],
-    ['a release with no epic list', release, (d) => edit(release(d), /^## Epics$/m, '## Epic list')],
-    ['an epic line that lost its ID', release, (d) => edit(release(d), /^- E-01: .*$/m, '- Catalog')],
-    ['a release that lists no epic', release, (d) => edit(release(d), /^- E-.*$/gm, '')],
-    ['no release file', release, (d) => rmSync(release(d))],
-    ['an epic with a status that is not one', epic, (d) => status(d, 'E-01', 'started')],
-    ['an epic whose frontmatter is gone', epic, (d) => edit(epic(d), /^---$/gm, '')],
-    ['no epic file', epic, (d) => rmSync(epic(d))],
-  ];
-  for (const [name, file, spoil] of breaks) {
-    const dir = planning(t);
-    assert.equal(run(answerSetup(dir), 'start', '--design', FIXTURE).ok, true);
-    spoil(dir);
-    const before = tree(dir);
-    const r = run(dir, 'next');
-    assert.deepEqual([r.ok, r.reason, r._exit], [false, 'release-damaged', 1], name);
-    assert.ok(r.detail.includes(file(dir)), `${name}: ${r.detail}`);
-    assert.ok(r.hint, name);
-    assert.deepEqual(tree(dir), before, name);
-  }
-});
-
-test('a marker too damaged to read is refused as this path\'s own, and state-rebuild leaves it alone', (t) => {
-  for (const text of ['<<<<\n', '{"path":"agile"}\n', '{"layout":1,"path":"agile"}\n']) {
-    const dir = planning(t);
-    assert.equal(run(answerSetup(dir), 'start', '--design', FIXTURE).ok, true);
-    writeFileSync(statePath(dir), text);
-    const before = tree(dir);
-    for (const args of [['next'], ['start', '--design', FIXTURE]]) {
-      const r = run(dir, ...args);
-      assert.deepEqual([r.ok, r.reason], [false, 'unmarked'], `${text}${args[0]}`);
-      assert.match(r.hint, /git or your backup/);
-      assert.doesNotMatch(r.hint, /state-rebuild/);
-    }
-    const rebuilt = spawnSync('node', [join(dirname(AGILE), 'planning.mjs'), 'state-rebuild', '--dir', dir], { encoding: 'utf8' });
-    assert.equal(JSON.parse(rebuilt.stdout).reason, 'agile-path', rebuilt.stdout);
-    assert.deepEqual(tree(dir), before);
-  }
-});
-
-test('the reports name the close and show each requirement still open', () => {
-  const workflow = (name) => readFileSync(join(HERE, '..', 'cadence-core', 'workflows', name), 'utf8').replace(/\s+/g, ' ');
-  assert.ok(workflow('agile-close.md').includes('Show `Requirements: {N} done, {N} deferred, {N} open` from `next.requirements`, then `Open: {id}: {text}` for each one open'));
-  for (const name of ['agile-close.md', 'agile-accept.md']) assert.ok(workflow(name).includes('"Next: close the release, with /cad-agile"'), name);
+  const done = cli(dir, 'backlog', 'show');
+  assert.deepEqual(done.record.map((e) => [e.id, e.record.status, e.record.item, e.record.epic, e.record.size]), [
+    ['ST-1', 'ready', 'BL-1', 'E-02', 'S'], ['ST-2', 'ready', 'BL-1', 'E-02', 'M'],
+    ['ST-3', 'ready', 'BL-2', '', 'S'], ['ST-4', 'ready', 'BL-2', '', 'M'],
+  ]);
+  assert.equal(existsSync(sprintsDir(agileDir(dir))), false);
 });

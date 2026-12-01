@@ -14,7 +14,10 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
-import { ensureRoadmap, scratch } from './planning.test.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { renderTrace } from '../cadence-core/bin/lib/trace.mjs';
+import { answerSetup, ensureRoadmap, scratch } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PLANNING = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
@@ -1260,4 +1263,98 @@ test('workflow-run --plans: a later run of the same plan bills again, and a bad 
     assert.deepEqual([bad.ok, bad.reason], [false, 'bad-args'], plans);
   }
   assert.equal(rawEvents(t).length, before);
+});
+
+// --- the agile path: a sprint stands where --phase does, and --plans and --plan-reads take story keys --------------------
+
+const SPRINT = '.planning/agile/s1.md';
+const SPRINT_REL = 'agile/s1.md';
+const STORIES = ['agile/s1/t-1.md', 'agile/s1/t-2.md'];
+
+/** An agile project with a sprint and two stories and an empty out directory, gone when `ctx`'s test ends. */
+function agileTree(ctx) {
+  const repo = scratch('cad-wfr-agile-', ctx);
+  const dir = answerSetup(join(repo, '.planning'));
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(join(agileDir(dir), 's1'), { recursive: true });
+  writeFileSync(join(agileDir(dir), 's1.md'), '# Sprint\n');
+  for (const s of STORIES) writeFileSync(join(dir, s), '# Story\n');
+  const out = join(repo, 'scratch'); mkdirSync(out);
+  return { repo, dir, out };
+}
+const traceEvents = (t) => {
+  const file = join(recordsDir(t.dir), 'trace.jsonl');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+};
+
+test('workflow-run --sprint: a panel run with --plan-reads keyed by two story keys bills each story\'s voice with its reads, under the sprint', (ctx) => {
+  const t = agileTree(ctx);
+  const run = clone(FIXTURE);
+  const voices = STORIES.map((k) => `claude-subagent-plan-${k}`);
+  const rows = [];
+  for (const v of voices) {
+    rows.push({ type: 'workflow_agent', label: `reviewer ${v}`, agentId: `ag${rows.length + 1}`, agentType: 'cadence:cad-reviewer-low', state: 'done', tokens: 100, toolCalls: 1, durationMs: 10 });
+    rows.push({ type: 'workflow_agent', label: `checker ${v}`, agentId: `ag${rows.length + 1}`, agentType: 'cadence:cad-reviewer-low', state: 'done', tokens: 100, toolCalls: 1, durationMs: 10 });
+  }
+  run.workflowProgress = rows;
+  run.result = { voices: voices.map((voice) => ({ voice, ran: true, result: { findings: [] }, rulings: [] })) };
+  const { runFile } = hostFiles(t, run);
+  const reads = STORIES.map((k, i) => `${k}=.planning/${k},/tmp/cad-x/story-${i + 1}-reviewer.md`).join(';');
+  const r = cli(t, ['workflow-run', '--sprint', SPRINT, '--run-file', runFile, '--out-dir', t.out, '--payload-ref', REF, '--plan-reads', reads]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.phase, SPRINT_REL);
+  assert.equal(r.brackets.written, 4);
+  const dispatches = traceEvents(t).filter((e) => e.event === 'dispatch');
+  assert.equal(dispatches.length, 4);
+  assert.deepEqual([...new Set(dispatches.map((e) => e.phase))], [SPRINT_REL]);
+  const label = new Map(rowsOf(run).map((row) => [`${run.runId}-${row.agentId}`, row.label]));
+  STORIES.forEach((k, i) => {
+    for (const e of dispatches.filter((d) => label.get(d.plan).endsWith(`plan-${k}`))) {
+      assert.deepEqual(e.read, [`.planning/${k}`, `/tmp/cad-x/story-${i + 1}-reviewer.md`], label.get(e.plan));
+    }
+  });
+  assert.deepEqual(renderTrace(t.dir, SPRINT_REL).unpaired, []);
+});
+
+test('workflow-run --sprint: a wave naming two story files closes each under its own key and leaves nothing unpaired', (ctx) => {
+  const t = agileTree(ctx);
+  for (const k of STORIES) {
+    const readSet = join(t.repo, `read-${k.replace(/\W/g, '-')}.txt`);
+    writeFileSync(readSet, `.planning/${k}\n`);
+    const d = cli(t, ['trace', 'append', '--sprint', SPRINT, '--story', `.planning/${k}`, '--family', 'lifecycle', '--event', 'dispatch', '--role', 'cad-executor', '--read-file', readSet]);
+    assert.equal(d.written, true, JSON.stringify(d));
+  }
+  const run = waveRun({
+    result: { plans: STORIES.map((plan) => ({ plan, digest: completeDigest() })) },
+    workflowProgress: STORIES.map((k, i) => execRow(i + 1, { label: `plan ${k}`, agentId: `agent-story-${i + 1}` })),
+  });
+  const { runFile } = hostFiles(t, run);
+  const r = cli(t, ['workflow-run', '--sprint', SPRINT, '--run-file', runFile, '--out-dir', t.out, '--payload-ref', REF, '--plans', STORIES.join(',')]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.phase, SPRINT_REL);
+  const closes = traceEvents(t).filter((e) => e.family === 'lifecycle' && e.event !== 'dispatch');
+  assert.deepEqual(closes.map((e) => [e.phase, e.plan, e.event]), STORIES.map((k) => [SPRINT_REL, k, 'return']));
+  assert.deepEqual(renderTrace(t.dir, SPRINT_REL).unpaired, []);
+});
+
+test('workflow-run --sprint: a sprint the judge refuses, and one beside --phase, are refused before anything is billed', (ctx) => {
+  const t = agileTree(ctx);
+  const { runFile } = hostFiles(t, waveRun());
+  const traceFile = join(recordsDir(t.dir), 'trace.jsonl');
+  const before = existsSync(traceFile) ? readFileSync(traceFile) : null;
+  const stray = join(t.repo, 'README.md');
+  writeFileSync(stray, 'x\n');
+  for (const [flags, detail] of [
+    [['--sprint', stray], /not inside/],
+    [['--sprint', '.planning/agile/gone.md'], /not a file/],
+    [['--sprint', SPRINT, '--phase', '1'], /--sprint takes the place of --phase/],
+  ]) {
+    const r = cli(t, ['workflow-run', ...flags, '--run-file', runFile, '--out-dir', t.out, '--payload-ref', REF, '--plans', '1,2']);
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
+    assert.match(r.detail, detail);
+  }
+  assert.deepEqual(existsSync(traceFile) ? readFileSync(traceFile) : null, before, 'a refusal billed');
+  assert.deepEqual(emptyOut(t), []);
+  // neither flag still gets the old sentence
+  assert.equal(cli(t, ['workflow-run', '--run-file', runFile, '--out-dir', t.out, '--payload-ref', REF]).detail, 'workflow-run needs --phase <N>');
 });

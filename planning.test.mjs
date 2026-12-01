@@ -16,7 +16,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync, lstatSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -128,11 +128,50 @@ export function scratch(prefix, t) {
 export function answerSetup(dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'config.json'), `${JSON.stringify({
-    git: { forge_provider: 'github', forge_repo: 'octo/toolshed' },
+    git: { forge_provider: 'github', forge_repo: 'octo/toolshed', release_branch_name: 'release/5.0' },
     review: { reviewers: ['claude-subagent'], triggers: { risk_surface: { surfaces: ['auth', 'secrets'] } } },
     testing: { scope: 'focused' },
   }, null, 2)}\n`);
   return dir;
+}
+
+// The agile.mjs test harness: the agile-* siblings import these rather than each carrying a copy.
+export const AGILE_BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'agile.mjs');
+export const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+export const agileEnv = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
+
+/** One agile.mjs call, answered as the JSON object it prints. */
+export function agileCli(dir, ...args) {
+  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
+}
+
+let payloadSeq = 0;
+/** A JSON file for `--payload`, written beside the planning folder; its path. */
+export function payloadFile(dir, body) {
+  const file = join(dirname(dir), `payload-${payloadSeq++}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
+}
+
+/** A scratch project with its setup answered and an agile start made on it; its planning folder. */
+export function startedAgile(prefix, t) {
+  const dir = answerSetup(join(scratch(prefix, t), '.planning'));
+  assert.equal(agileCli(dir, 'start').ok, true);
+  return dir;
+}
+
+/** Every path under `root` with its bytes, a link as its target; null when there's nothing there. */
+export function fileTree(root, rel = '') {
+  if (!lstatSync(root, { throwIfNoEntry: false })) return null;
+  const out = {};
+  for (const name of readdirSync(join(root, rel)).sort()) {
+    const p = rel ? `${rel}/${name}` : name;
+    const st = lstatSync(join(root, p));
+    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
+    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, fileTree(root, p));
+    else out[p] = readFileSync(join(root, p), 'utf8');
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

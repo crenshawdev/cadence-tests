@@ -354,7 +354,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`git.protected_branches` `git.on_protected` `git.integration_branch`\n' +
     '`git.auto_branch` `git.base_branch` `git.create_tag`\n' +
     '`git.on_land_cleanup` `git.auto_close` `git.issue_check` `git.guard_bypass`\n' +
-    '`git.forge_provider` `git.forge_repo` `git.forge_host` `git.integration_branch_name`\n' +
+    '`git.forge_provider` `git.forge_repo` `git.forge_host` `git.integration_branch_name` `git.release_branch_name`\n' +
     '`planning.commit_docs` `planning.max_capture_bullets` `memory.backend`\n' +
     '`testing.scope` `testing.coverage` `testing.strong_areas` `testing.required_jobs`\n' +
     '`risk.override.<surface>`\n');
@@ -1644,7 +1644,8 @@ test('check 12: the live tree is TWENTY-TWO callsites over SIXTEEN files, each i
   // name - so that file now holds two: nineteen reads over the same fourteen
   // files. Then planning/phase-entry.mjs read workflow.skip_discuss for the
   // cursor an add writes: twenty-one reads over fifteen files. Then agile.mjs
-  // read which setup questions are answered: twenty-two over sixteen. The title moves
+  // read which setup questions are answered: twenty-two over sixteen. Then a start needed no setup, and it left: twenty-one
+  // over fifteen. Then setup came back as a read-only call, one helper in agile.mjs: twenty-two over sixteen. The title moves
   // with census-registry.mjs, which quotes it verbatim.
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
@@ -1787,7 +1788,7 @@ test('check 13: the live tree satisfies every register row', () => {
   assert.equal(gp.read_paragraphs, gp.anchors.length);
   // Every row's count agrees with its anchor list, so the two can never drift.
   for (const r of DEFERRED_READS) assert.equal(r.read_paragraphs, r.anchors.length);
-  assert.equal(DEFERRED_READS.length, 18);
+  assert.equal(DEFERRED_READS.length, 17);
   assert.throws(() => DEFERRED_READS.push({}));
   assert.throws(() => gp.anchors.push('3(c)'));
 });

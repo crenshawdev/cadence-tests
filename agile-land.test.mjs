@@ -7,13 +7,13 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { closingDir, releasesDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, closingDir, releaseFile, releasesDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = import.meta.dirname;
-const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
 const PLANNING = join(HERE, '..', 'cadence-core', 'bin', 'planning.mjs');
 const LAND = join(HERE, '..', 'cadence-core', 'bin', 'land-cleanup.mjs');
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
+const RELEASE = '# Release: Toolshed\n\n## Epics\n\n- E-01: Lend tools\n';
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
   GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' };
 const json = (cmd, args, cwd) => {
@@ -21,13 +21,15 @@ const json = (cmd, args, cwd) => {
   return { ...JSON.parse(r.stdout), _exit: r.status };
 };
 
-/** A started release in a repository on its work branch, with main at the same commit. */
+/** An open release, written as the file the land reads, in a repository on its work branch, with main at the same commit. */
 function started(t) {
   const root = join(scratch('cad-agile-land-', t), 'repo');
   mkdirSync(root, { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'cadence/toolshed', root], { env });
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(json(AGILE, ['start', '--design', FIXTURE, '--dir', dir], root).ok, true);
+  assert.equal(markAgile(dir).ok, true);
+  mkdirSync(agileDir(dir));
+  writeFileSync(releaseFile(agileDir(dir)), RELEASE);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env });
   git('add', '-A');
   git('commit', '-q', '-m', 'docs: start the release');
@@ -53,11 +55,11 @@ test('deferred list on an agile project names a story\'s queued findings in its 
   assert.deepEqual(json(PLANNING, ['--dir', dir, 'deferred', 'list'], root).members, []);
 });
 
-/** Close the started release as `version`, the moves agile.mjs close makes. */
+/** Move the open release's file into the folder of the closed release `version`. */
 function close(dir, version) {
   const agile = join(dir, 'agile');
   mkdirSync(closingDir(agile, version), { recursive: true });
-  for (const name of ['epics', 'REQUIREMENTS.md', 'release.md']) renameSync(join(agile, name), join(closingDir(agile, version), name));
+  renameSync(releaseFile(agile), join(closingDir(agile, version), 'release.md'));
   renameSync(closingDir(agile, version), join(releasesDir(agile), version));
 }
 
