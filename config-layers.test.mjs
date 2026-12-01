@@ -218,7 +218,7 @@ test('layers: auto_close set in only the repo reads off with no winner; a repo t
 
 test('layers: a fresh template repo sets 44, 43 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 98);
+  assert.equal(json.totals.settings, 99);
   assert.equal(json.totals.repo, 44);
   assert.equal(json.totals.at_default, 43);
   assert.equal(json.totals.global, 0);

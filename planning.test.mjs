@@ -128,7 +128,7 @@ export function scratch(prefix, t) {
 export function answerSetup(dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'config.json'), `${JSON.stringify({
-    git: { forge_provider: 'github', forge_repo: 'octo/toolshed' },
+    git: { forge_provider: 'github', forge_repo: 'octo/toolshed', release_branch_name: 'release/5.0' },
     review: { reviewers: ['claude-subagent'], triggers: { risk_surface: { surfaces: ['auth', 'secrets'] } } },
     testing: { scope: 'focused' },
   }, null, 2)}\n`);
