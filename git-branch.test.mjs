@@ -348,6 +348,21 @@ test('agile: no answered release branch name asks without a branch, points to /c
   }
 });
 
+test('agile: a release branch name that is protected or one of Cadence\'s own names no branch, and a near name still does', (t) => {
+  for (const gitConfig of [
+    { release_branch_name: 'main' },
+    { release_branch_name: 'develop', protected_branches: ['main', 'develop'] },
+    { release_branch_name: 'cadence/sprint-1' },
+    { release_branch_name: 'cadence/fix-login' },
+  ]) {
+    const r = decide(agileFixture(t, { auto_branch: 'auto', ...gitConfig }), 'main');
+    assert.deepEqual([r.action, r.branch], ['ask', null], JSON.stringify(gitConfig));
+    assert.match(r.reason, /^naming-problem: the release branch has no name yet/, JSON.stringify(gitConfig));
+  }
+  const near = decide(agileFixture(t, { auto_branch: 'auto', release_branch_name: 'cadence/5.0' }), 'main');
+  assert.deepEqual([near.action, near.branch], ['create', 'cadence/5.0']);
+});
+
 test('agile: a tag for the version a leftover PROJECT.md names says nothing about the release', (t) => {
   const dir = agileFixture(t, { ...RB, auto_branch: 'auto' });
   writeFileSync(join(dir, '.planning', 'PROJECT.md'), '### Active\n\n`v1.0.0` - the round\n');

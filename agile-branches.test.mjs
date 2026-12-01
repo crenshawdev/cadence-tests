@@ -76,6 +76,27 @@ test('a first protected branch that is no local branch, or an empty protected li
   }
 });
 
+test('a release branch name that is protected, at any place in the list, or one of Cadence\'s own counts as unanswered, and the call says which', (t) => {
+  for (const [keys, why] of [
+    [{ release_branch_name: 'main' }, /"main".*protected/],
+    [{ release_branch_name: 'develop', protected_branches: ['main', 'develop'] }, /"develop".*protected/],
+    [{ release_branch_name: 'cadence/sprint-1' }, /"cadence\/sprint-1".*Cadence's own/],
+    [{ release_branch_name: 'cadence/fix-login' }, /"cadence\/fix-login".*Cadence's own/],
+  ]) {
+    const dir = repoProject(t, keys);
+    const before = heads(dir);
+    const r = agileCli(dir, 'release-branch');
+    assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
+    assert.match(r.detail, why);
+    assert.match(r.hint, /cad-agile/);
+    assert.equal(heads(dir), before);
+    assert.ok(agileCli(dir, 'setup').open.includes('release_branch'), JSON.stringify(keys));
+  }
+  const near = repoProject(t, { release_branch_name: 'cadence/5.0' });
+  assert.deepEqual([agileCli(near, 'release-branch').ok, tip(near, 'cadence/5.0') === tip(near, 'main')], [true, true]);
+  assert.deepEqual(agileCli(near, 'setup').open, []);
+});
+
 test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
   const dir = repoProject(t, { protected_branches: [] });
   git(dir, 'branch', 'release/5.0');

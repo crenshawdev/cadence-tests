@@ -85,6 +85,10 @@ test('each question left open alone is the only one listed', (t) => {
     ['surfaces', (c) => { c.review.triggers.risk_surface.surfaces = []; }, true],
     ['release_branch', (c) => { c.git.release_branch_name = null; }, true],
     ['release_branch', (c) => { c.git.release_branch_name = '-x'; }, true],
+    ['release_branch', (c) => { c.git.release_branch_name = 'main'; }, true],
+    ['release_branch', (c) => { c.git.release_branch_name = 'develop'; c.git.protected_branches = ['main', 'develop']; }, true],
+    ['release_branch', (c) => { c.git.release_branch_name = 'cadence/sprint-1'; }, true],
+    ['release_branch', (c) => { c.git.release_branch_name = 'cadence/fix-login'; }, true],
     ['git_identity', () => {}, false],
     ['testing', (c) => { delete c.testing; }, true],
   ];
@@ -95,6 +99,13 @@ test('each question left open alone is the only one listed', (t) => {
     const r = setup(dir);
     assert.deepEqual(r.open, [question], `${question}: ${JSON.stringify(r)}`);
   }
+});
+
+test('a name under cadence/ that takes neither of Cadence\'s prefixes still answers the release branch question', (t) => {
+  const { root, dir } = project(t);
+  answered(dir, (c) => { c.git.release_branch_name = 'cadence/5.0'; });
+  who(root);
+  assert.deepEqual(setup(dir).open, []);
 });
 
 test('a testing scope set only in the user-global layer leaves the testing question open', (t) => {
