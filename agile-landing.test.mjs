@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
+import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
 import { AGILE_BIN, WHO, agileEnv, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -690,4 +690,30 @@ test('with every story sent back nothing merges, all four go back and the sprint
   assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready', 'ready', 'ready']);
   assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
   assert.equal(sha(root, REL), before);
+});
+
+test('the release branch holds a commit by its own ref, not by where HEAD is', (t) => {
+  const { root } = pickedProject(t, 'exit 0');
+  const tip = sha(root, LAND);
+  assert.deepEqual(branchHolds(root, REL, tip), { ok: true, held: false });
+  assert.deepEqual(branchHolds(root, LAND, tip), { ok: true, held: true });
+  git(root, 'switch', '-q', REL);
+  git(root, 'merge', '-q', '--no-ff', '-m', 'in', LAND);
+  git(root, 'switch', '-q', LAND);
+  assert.deepEqual(branchHolds(root, REL, tip), { ok: true, held: true });
+});
+
+test('a branch checked out in another worktree is kept, one at the commit the landing read goes, one anywhere else stays', (t) => {
+  const { root, c } = landedProject(t, 'exit 0');
+  const tree = join(scratch('cad-landing-tree-', t), 'wt');
+  git(root, 'worktree', 'add', '-q', tree, 'cadence/sprint-1');
+  const out = deleteBranchAt(root, 'cadence/sprint-1', c.c4);
+  assert.deepEqual([out.ok, out.reason], [false, 'sprint-branch-checked-out']);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
+  git(root, 'worktree', 'remove', '--force', tree);
+  const moved = deleteBranchAt(root, 'cadence/sprint-1', c.c1);
+  assert.deepEqual([moved.ok, moved.reason], [false, 'sprint-branch-moved']);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
+  assert.deepEqual(deleteBranchAt(root, 'cadence/sprint-1', c.c4), { ok: true, deleted: true });
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
 });
