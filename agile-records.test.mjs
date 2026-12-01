@@ -35,6 +35,7 @@ function walk(root, rel = '') {
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
 const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
+const NO_RANGE = { first: '', last: '' };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
@@ -43,7 +44,7 @@ test('a made epic and story read back every field written, as JSON files and not
   assert.deepEqual(epic, { ok: true, record: { ...EPIC, status: 'open', ...NO_DESIGN } });
   assert.deepEqual(readEpic(agile, 'E-02'), epic);
   const story = makeStory(agile, STORY);
-  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog' } });
+  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog', range: NO_RANGE } });
   assert.deepEqual(readStory(agile, 'ST-1'), story);
   assert.equal(readFileSync(epicFile(agile, 'E-02'), 'utf8').endsWith('}\n'), true);
   assert.equal(readFileSync(storyRecord(agile, 'ST-1'), 'utf8').startsWith('{\n  "id": "ST-1"'), true);
@@ -69,7 +70,7 @@ test('an epic is made once, and edit replaces content while the ID, epic and sta
   assert.equal(makeEpic(agile, { ...EPIC, id: 'E-2' }).reason, 'bad-id');
   makeStory(agile, STORY);
   const edited = editStory(agile, 'ST-1', { delivers: 'Changed', files: ['c.mjs'] });
-  assert.deepEqual(edited.record, { id: 'ST-1', ...STORY, delivers: 'Changed', files: ['c.mjs'], item: '', plan: '', result: '', status: 'backlog' });
+  assert.deepEqual(edited.record, { id: 'ST-1', ...STORY, delivers: 'Changed', files: ['c.mjs'], item: '', plan: '', result: '', status: 'backlog', range: NO_RANGE });
   for (const key of ['id', 'epic', 'item', 'status']) assert.equal(editStory(agile, 'ST-1', { [key]: 'ST-9' }).ok, false, key);
   assert.deepEqual(readStory(agile, 'ST-1'), edited);
 });
@@ -142,7 +143,7 @@ test('epic add and story add, then show, return every field written', (t) => {
   assert.deepEqual(added, { ok: true, record: { ...EPIC, status: 'open', ...NO_DESIGN } });
   assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-02'), added);
   const story = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
-  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog' } });
+  assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog', range: NO_RANGE } });
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, story.record);
 });
 
@@ -152,7 +153,7 @@ test('story edit replaces the content fields and leaves the ID, epic and status'
   cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
   const change = { delivers: 'New', acceptance: ['x'], files: ['y.mjs'], builds_on: [], plan: 'p', result: 'r' };
   const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', change));
-  assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', size: 'S', item: '', status: 'backlog' });
+  assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', size: 'S', item: '', status: 'backlog', range: NO_RANGE });
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
   const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
   assert.equal(epicChange.ok, false);
@@ -305,7 +306,7 @@ test('an epic close names every unfinished story and is refused while a story re
   assert.equal(closeEpic(agile, 'E-02').reason, 'invalid-record');
 });
 
-const JOURNALED = { id: 'ST-1', delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: '', item: '', plan: '', result: '', status: 'backlog' };
+const JOURNALED = { id: 'ST-1', delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: '', item: '', plan: '', result: '', status: 'backlog', range: NO_RANGE };
 const journal = (agile, body) => writeFileSync(pendingFile(agile), typeof body === 'string' ? body : JSON.stringify(body));
 
 /** Every file under the agile folder with its bytes, so a refusal can be shown to have changed nothing. */
@@ -451,5 +452,64 @@ test('an epic file holding only its phase 3 fields reads with empty requirements
     assert.equal(got.ok, false);
     assert.equal(got.reason, 'invalid-record');
     assert.equal(got.detail.includes(file), true, got.detail);
+  }
+});
+
+// --- a story's commit range (D-11) --------------------------------------------
+
+const FULL = { first: 'a'.repeat(40), last: 'c'.repeat(40) };
+
+/** A story made by story add, with its file then rewritten as `change` says of the record. Its file and the text now in it. */
+function seedStory(dir, change) {
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', { ...STORY, epic: '' })).ok, true);
+  return put(storyRecord(agileDir(dir), 'ST-1'), change);
+}
+function put(file, change) {
+  const text = `${JSON.stringify(change(JSON.parse(readFileSync(file, 'utf8'))), null, 2)}\n`;
+  writeFileSync(file, text);
+  return { file, text };
+}
+
+test('a story file written before the range field reads with it empty, and the read leaves the file as it was', (t) => {
+  const dir = started(t);
+  const { file, text } = seedStory(dir, ({ range: _gone, ...old }) => old);
+  const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual([shown.ok, shown.record.range], [true, NO_RANGE], JSON.stringify(shown));
+  assert.equal(readFileSync(file, 'utf8'), text);
+});
+
+test('a story file whose range holds one ID, a non-hex ID, a short ID or another shape is refused as invalid-record', (t) => {
+  const dir = started(t);
+  const { file } = seedStory(dir, (r) => r);
+  for (const range of [{ first: FULL.first, last: '' }, { first: '', last: FULL.last }, { first: 'g'.repeat(40), last: FULL.last },
+    { first: 'abc123', last: 'def456' }, { first: 'a'.repeat(41), last: FULL.last }, { first: FULL.first }, { ...FULL, extra: '' }, [FULL.first, FULL.last], FULL.first, null, { first: 7, last: 7 }]) {
+    put(file, (r) => ({ ...r, range }));
+    const got = cli(dir, 'story', 'show', '--id', 'ST-1');
+    assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], JSON.stringify(range));
+    assert.match(got.detail, /field range/, JSON.stringify(range));
+  }
+});
+
+test('a story edit whose payload names the range is refused and writes nothing', (t) => {
+  const dir = started(t);
+  const { file, text } = seedStory(dir, (r) => r);
+  const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { range: FULL }));
+  assert.equal(got.ok, false, JSON.stringify(got));
+  assert.equal(readFileSync(file, 'utf8'), text);
+});
+
+test('a range seeded in a story file shows unchanged, and survives an edit of another field and a move', (t) => {
+  const dir = started(t);
+  for (const range of [FULL, { first: 'd'.repeat(64), last: 'e'.repeat(64) }]) {
+    const { file } = seedStory(dir, (r) => ({ ...r, range }));
+    const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+    assert.deepEqual([shown.ok, shown.record.range], [true, range], JSON.stringify(shown));
+    const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { delivers: 'Changed' }));
+    assert.deepEqual([edited.ok, edited.record.delivers, edited.record.range], [true, 'Changed', range], JSON.stringify(edited));
+    const moved = cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready');
+    assert.deepEqual([moved.ok, moved.record.status, moved.record.range], [true, 'ready', range], JSON.stringify(moved));
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).range, range);
+    rmSync(file);
+    rmSync(backlogFile(agileDir(dir)), { force: true });
   }
 });

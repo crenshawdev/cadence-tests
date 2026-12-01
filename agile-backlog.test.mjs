@@ -335,7 +335,7 @@ test('BACKLOG-05: a story split in place keeps its ID as the first part, the res
   assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
   assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
   const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
-  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog' });
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: { first: '', last: '' } });
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
   assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
   assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));
@@ -512,4 +512,13 @@ test('addItem given the design fields writes them, and backlog show returns them
   assert.deepEqual(made.item, { id: 'BL-1', ...fields });
   assert.deepEqual(readBacklog(file).backlog.items[0], made.item);
   assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, made.item);
+});
+
+test('stories made by a cut and by a split hold an empty commit range', (t) => {
+  const dir = started(t);
+  add(dir, { name: 'one' });
+  assert.equal(cut(dir, 'BL-1', { stories: [part('a'), part('b')] }).ok, true);
+  const got = split(dir, 'ST-1', [part('a2'), part('c')]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  for (const id of ['ST-1', 'ST-2', 'ST-3']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, { first: '', last: '' }, id);
 });
