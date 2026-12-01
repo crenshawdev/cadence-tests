@@ -10,7 +10,7 @@ import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, 
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
-const head = (dir) => git(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
+const head = (dir) => git(dir, 'symbolic-ref', '--short', 'HEAD');
 const tip = (dir, branch) => git(dir, 'rev-parse', `refs/heads/${branch}`);
 const heads = (dir) => git(dir, 'for-each-ref', 'refs/heads');
 const commit = (dir, msg) => git(dir, 'commit', '--allow-empty', '-q', '-m', msg);

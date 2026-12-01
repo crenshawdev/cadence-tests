@@ -172,7 +172,7 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
   git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
   git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
-  assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), 'release/5.0');
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/5.0');
   assert.equal(git('rev-parse', 'main'), main);
   assert.equal(git('rev-parse', 'release/5.0~1'), main);
   assert.equal(cli(dir, 'release-branch').on_branch, true);
