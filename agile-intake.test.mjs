@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -73,6 +73,16 @@ test('on a project with E-02 already there, a payload of two items writes E-03 a
   assert.deepEqual(b.order, ['BL-1', 'ST-1', 'BL-2', 'BL-3']);
   assert.deepEqual(b.items.slice(1), TWO.items.map((it, i) => ({ id: `BL-${i + 2}`, name: it.name, epic: 'E-03', done_when: it.done_when, outcome: '', requirements: [], spine_decisions: [] })));
   assert.deepEqual(got.items, b.items.slice(1));
+});
+
+test('an epic folder spelled in lower case counts when the next ID is picked, so no existing epic.json is overwritten', (t) => {
+  const dir = started(t);
+  mkdirSync(join(agileDir(dir), 'epics', 'e-01'), { recursive: true });
+  writeFileSync(join(agileDir(dir), 'epics', 'e-01', 'epic.json'), 'kept\n');
+  const got = intake(dir, TWO);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record.id, 'E-02');
+  assert.equal(readFileSync(join(agileDir(dir), 'epics', 'e-01', 'epic.json'), 'utf8'), 'kept\n');
 });
 
 test('a payload with no item, an empty epic name, or an unknown field is refused, and the agile folder is byte-identical', (t) => {
