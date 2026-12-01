@@ -85,3 +85,54 @@ test('the fix-branch call refuses with no release branch name answered and on an
   save(old, { 'f1.txt': 'x' }, 'root');
   assert.deepEqual([agileCli(old, 'fix-branch', '--slug', 'x').ok, heads(old).includes('cadence/fix-')], [false, false]);
 });
+
+/** A fix made on its branch with `files`, merged into main by the test with git merge, HEAD back on the release branch. */
+function fixedMain(dir, files) {
+  assert.equal(agileCli(dir, 'fix-branch', '--slug', 'login-timeout').ok, true);
+  git(dir, 'switch', '-q', 'cadence/fix-login-timeout');
+  save(dir, files, 'the fix');
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'merge the fix', 'cadence/fix-login-timeout');
+  git(dir, 'switch', '-q', 'release/5.0');
+}
+
+test('the pull-in merges main, with its fix, into the release branch, and a second call has nothing to merge', (t) => {
+  const dir = project(t);
+  fixedMain(dir, { 'fix.txt': 'fix' });
+  const r = agileCli(dir, 'pull-in');
+  assert.deepEqual([r.ok, r.merged, r.branch, r.from], [true, true, 'release/5.0', 'main'], JSON.stringify(r));
+  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'cadence/fix-login-timeout'), 'release/5.0');
+  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'main'), 'release/5.0');
+  const at = tip(dir, 'release/5.0');
+  const again = agileCli(dir, 'pull-in');
+  assert.deepEqual([again.ok, again.merged], [true, false]);
+  assert.equal(tip(dir, 'release/5.0'), at);
+});
+
+test('the pull-in answers a collision with exactly the conflicted path and leaves the release branch as it was', (t) => {
+  const dir = project(t);
+  save(dir, { 'f1.txt': lines('sprint work') }, 'sprint work on the same lines');
+  fixedMain(dir, { 'f1.txt': lines('fix'), 'fix.txt': 'second file' });
+  const before = tip(dir, 'release/5.0');
+  const r = agileCli(dir, 'pull-in');
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']], JSON.stringify(r));
+  assert.equal(tip(dir, 'release/5.0'), before);
+  assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(existsSync(join(dirname(dir), '.git', 'MERGE_HEAD')), false);
+  assert.equal(existsSync(join(dirname(dir), 'fix.txt')), false);
+});
+
+test('the pull-in refuses and merges nothing with the release branch gone, and with HEAD on main', (t) => {
+  const dir = project(t);
+  fixedMain(dir, { 'fix.txt': 'fix' });
+  git(dir, 'switch', '-q', 'main');
+  const away = agileCli(dir, 'pull-in');
+  assert.deepEqual([away.ok, away.reason], [false, 'wrong-branch']);
+  assert.match(away.hint, /git switch release\/5\.0/);
+  const before = tip(dir, 'main');
+  git(dir, 'branch', '-q', '-D', 'release/5.0');
+  const gone = agileCli(dir, 'pull-in');
+  assert.deepEqual([gone.ok, gone.reason], [false, 'no-release-branch']);
+  assert.equal(tip(dir, 'main'), before);
+  assert.equal(head(dir), 'main');
+});
