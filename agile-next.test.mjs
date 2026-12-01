@@ -1,4 +1,4 @@
-// Zero-dep tests for /cad-next: the order of the workflow's steps, that refinement starts no other step, and the end state of the calls it names.
+// Zero-dep tests for /cad-next: what next.md does with the step call's answer, the order of refinement's steps in refine.md, that refinement starts no other step, and the end state of the calls it names.
 // Run: node --test tests/agile-next.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,30 +12,31 @@ import { answerSetup, scratch } from './planning.test.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const NEXT = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'next.md'), 'utf8');
+const REFINE = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'refine.md'), 'utf8');
 const SKILL = readFileSync(join(ROOT, 'skills', 'cad-next', 'SKILL.md'), 'utf8');
 
-/** One step's text, by its name. */
+/** One of refine.md's steps, by its name. */
 const step = (name) => {
-  const m = new RegExp(`<step name="${name}">([\\s\\S]*?)</step>`).exec(NEXT);
-  assert.ok(m, `next.md has no step ${name}`);
+  const m = new RegExp(`<step name="${name}">([\\s\\S]*?)</step>`).exec(REFINE);
+  assert.ok(m, `refine.md has no step ${name}`);
   return m[1];
 };
 const flat = (s) => s.replace(/\s+/g, ' ');
 const WRITES = /backlog cut|story edit|story split|story move/;
 
 test('the count step states the number and asks before any line names a write, and the sizes ask comes before the first cut', () => {
-  const count = NEXT.indexOf('<step name="count">');
+  const count = REFINE.indexOf('<step name="count">');
   assert.ok(count > 0 && /- header: /.test(step('count')), 'the count step asks');
   assert.ok(/how many/i.test(step('count')), 'the count step says how many');
-  assert.ok(count < NEXT.search(WRITES), 'a line names a write before the count step');
-  const sizes = NEXT.indexOf('- header: "Sizes"');
+  assert.ok(count < REFINE.search(WRITES), 'a line names a write before the count step');
+  const sizes = REFINE.indexOf('- header: "Sizes"');
   assert.ok(sizes > 0, 'there is no sizes ask');
-  assert.ok(sizes < NEXT.indexOf('backlog cut'), 'the first cut comes before the sizes ask');
+  assert.ok(sizes < REFINE.indexOf('backlog cut'), 'the first cut comes before the sizes ask');
 });
 
-test('every agile.mjs call in next.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
-  const calls = NEXT.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.ok(calls.length >= 6, 'next.md names too few calls to be read');
+test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
+  const calls = REFINE.split('\n').filter((l) => l.includes('agile.mjs'));
+  assert.ok(calls.length >= 6, 'refine.md names too few calls to be read');
   const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move']);
   for (const line of calls) {
     const m = /agile\.mjs" ([a-z-]+ [a-z-]+)/.exec(line);
@@ -43,18 +44,18 @@ test('every agile.mjs call in next.md is a show, a cut, an edit, a split or a mo
     if (m[1] === 'story move') assert.match(line, /--to ready\b/, line.trim());
     assert.doesNotMatch(line, /sprint/i, line.trim());
   }
-  assert.deepEqual([...new Set([...NEXT.matchAll(/--to (\S+)/g)].map((m) => m[1]))], ['ready']);
-  assert.doesNotMatch(NEXT, /agile\.mjs" sprint/);
+  assert.deepEqual([...new Set([...REFINE.matchAll(/--to (\S+)/g)].map((m) => m[1]))], ['ready']);
+  assert.doesNotMatch(REFINE, /agile\.mjs" sprint/);
 });
 
 test('a split names the rev, the sizes step names built_on_by, and the re-pointing edit follows the first split and comes before the first move', () => {
   assert.match(step('write'), /`rev`[^]{0,200}story split/);
   assert.match(step('sizes'), /built_on_by/);
-  const split = NEXT.indexOf('story split');
-  const move = NEXT.indexOf('story move');
-  const edit = NEXT.indexOf('story edit', split);
+  const split = REFINE.indexOf('story split');
+  const move = REFINE.indexOf('story move');
+  const edit = REFINE.indexOf('story edit', split);
   assert.ok(split > 0 && edit > split && edit < move, 'the re-pointing edit is not between the first split and the first move');
-  assert.match(NEXT.slice(edit, move), /built_on_by/);
+  assert.match(REFINE.slice(edit, move), /built_on_by/);
 });
 
 test('a split uses the rev of a story show run right before it, a changed record redoes the drafting, each split re-points right after it, and a re-pointed story is not moved', () => {
@@ -62,18 +63,18 @@ test('a split uses the rev of a story show run right before it, a changed record
   assert.match(flat(step('write')), /`record` differs from the one step 4 showed, redo step 3 for that story and ask again/);
   assert.match(flat(step('write')), /`built_on_by` lists a story step 4 didn't show, ask which of the new parts it needs/);
   assert.match(flat(step('sizes')), /`record` differs from the one step 1 gave[^.]*redo step 3 for that story and ask again before splitting/);
-  assert.doesNotMatch(NEXT, /never one from a later show/);
+  assert.doesNotMatch(REFINE, /never one from a later show/);
   assert.match(flat(step('write')), /Right after each split succeeds, and before the next call, run the `story edit`/);
   assert.doesNotMatch(step('write'), /After the splits/);
   assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
 });
 
-test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s step 7, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s refinement commit step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
   const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
   const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
-  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['next.md step 7', flat(step('commit'))]]) {
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
   }
@@ -87,6 +88,25 @@ test('the skill includes the workflow, and a failing write or move sends the run
   assert.match(SKILL, /@\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/next\.md/);
   for (const name of ['write', 'ready']) assert.match(flat(step(name)), /ok:false[^.]*go to step 7/, name);
   assert.match(step('commit'), /\.planning\/agile\/stories\//);
+});
+
+test('next.md makes the one read-only step call, names no write call, and acts on the answer\'s step', () => {
+  const calls = NEXT.split('\n').filter((l) => l.includes('agile.mjs'));
+  assert.equal(calls.length, 1, calls.join('\n'));
+  assert.match(calls[0], /agile\.mjs" step$/);
+  assert.doesNotMatch(NEXT, /backlog cut|story edit|story split|story move|backlog (add|move)|sprint (add|move)|story add|epic (add|intake|close)/);
+  assert.match(flat(NEXT), /Act on the answer's `step`, never on your own reading of the records/);
+});
+
+test('next.md names the four steps that are not built with "isn\'t built yet", ends with nothing written, and reads refine.md only on refinement', () => {
+  const act = flat(NEXT);
+  assert.match(act, /`sprint-planning`, `build`, `review` or `retrospective`: name the step[^.]*say it isn't built yet, and end with nothing written/);
+  const reads = [...NEXT.matchAll(/refine\.md/g)];
+  assert.equal(reads.length, 1);
+  assert.match(act, /- `refinement`: Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/refine\.md` and follow it/);
+  assert.doesNotMatch(NEXT, /Refinement is the only step/);
+  assert.doesNotMatch(REFINE, /Refinement is the only step/);
+  assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture`, and end/);
 });
 
 const ENV = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') });
