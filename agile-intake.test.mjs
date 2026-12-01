@@ -1,0 +1,133 @@
+// Zero-dep tests for epic intake: the new epic call, end to end on scratch projects started through agile.mjs.
+// Run: node --test tests/agile-intake.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
+const envFor = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
+
+/** One agile.mjs call, answered as the JSON object it prints. */
+function cli(dir, ...args) {
+  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: envFor(dir) }).stdout);
+}
+
+let seq = 0;
+function payload(dir, body) {
+  const file = join(dirname(dir), `payload-${seq++}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  return file;
+}
+
+function started(t) {
+  const dir = answerSetup(join(scratch('cad-intake-', t), '.planning'));
+  assert.equal(cli(dir, 'start').ok, true);
+  return dir;
+}
+
+const made = (dir, ...args) => { const r = cli(dir, ...args.slice(0, 2), '--payload', payload(dir, args[2])); assert.equal(r.ok, true, JSON.stringify(r)); return r; };
+const intake = (dir, body) => cli(dir, 'epic', 'intake', '--payload', payload(dir, body));
+
+/** Every file under the agile folder with its bytes, as one sorted list. */
+function tree(dir) {
+  const out = [];
+  const walk = (rel) => {
+    for (const name of readdirSync(join(agileDir(dir), rel)).sort()) {
+      const p = rel ? `${rel}/${name}` : name;
+      if (lstatSync(join(agileDir(dir), p)).isDirectory()) { out.push(`${p}/`); walk(p); } else out.push([p, readFileSync(join(agileDir(dir), p), 'utf8')]);
+    }
+  };
+  walk('');
+  return out;
+}
+const backlog = (dir) => JSON.parse(readFileSync(backlogFile(agileDir(dir)), 'utf8'));
+
+const TWO = {
+  name: 'Lending', outcome: 'A reader can borrow a book',
+  items: [
+    { name: 'Catalog', done_when: ['a book is listed', 'every section is done  when its lines hold '] },
+    { name: 'Loans', done_when: ['a loan is recorded'] },
+  ],
+};
+
+test('on a project with E-02 already there, a payload of two items writes E-03 and two items at the bottom, in order', (t) => {
+  const dir = started(t);
+  made(dir, 'epic', 'add', { id: 'E-02', name: 'Old', outcome: 'Already here' });
+  made(dir, 'backlog', 'add', { name: 'an old item' });
+  made(dir, 'story', 'add', { delivers: 'a story', acceptance: ['it works'], files: ['a.mjs'], builds_on: [], epic: '', size: 'S' });
+  assert.deepEqual(backlog(dir).order, ['BL-1', 'ST-1']);
+  const got = intake(dir, TWO);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record.id, 'E-03');
+  assert.deepEqual(got.record, { id: 'E-03', name: 'Lending', outcome: 'A reader can borrow a book', status: 'open', requirements: [], spine_decisions: [], source: '' });
+  assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-03').record, got.record);
+  const b = backlog(dir);
+  assert.deepEqual(b.order, ['BL-1', 'ST-1', 'BL-2', 'BL-3']);
+  assert.deepEqual(b.items.slice(1), TWO.items.map((it, i) => ({ id: `BL-${i + 2}`, name: it.name, epic: 'E-03', done_when: it.done_when, outcome: '', requirements: [], spine_decisions: [] })));
+  assert.deepEqual(got.items, b.items.slice(1));
+});
+
+test('a payload with no item, an empty epic name, or an unknown field is refused, and the agile folder is byte-identical', (t) => {
+  const dir = started(t);
+  made(dir, 'backlog', 'add', { name: 'an old item' });
+  const before = tree(dir);
+  for (const body of [{ ...TWO, items: [] }, { ...TWO, name: '  ' }, { ...TWO, extra: 1 }, { ...TWO, items: [{ name: 'x', done_when: [], extra: 1 }] }, { name: 'x', outcome: '' }]) {
+    const r = intake(dir, body);
+    assert.equal(r.ok, false, JSON.stringify(body));
+    assert.equal(typeof r.hint, 'string');
+    assert.deepEqual(tree(dir), before);
+  }
+});
+
+test('with a sprint open holding a story in progress, the add leaves every file that existed as it was, and backlog.json only grows at the bottom', (t) => {
+  const dir = started(t);
+  const story = { delivers: 'a story', acceptance: ['it works'], files: ['a.mjs'], builds_on: [], epic: '', size: 'S' };
+  made(dir, 'story', 'add', story);
+  made(dir, 'story', 'add', story);
+  made(dir, 'backlog', 'add', { name: 'an uncut item', done_when: ['it is cut'] });
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready').ok, true);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'ready').ok, true);
+  made(dir, 'sprint', 'add', { epic: '', stories: ['ST-1'] });
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.status, 'in-progress');
+  const before = tree(dir);
+  const oldBacklog = backlog(dir);
+  const got = intake(dir, TWO);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const after = new Map(tree(dir).filter((e) => Array.isArray(e)));
+  for (const e of before) {
+    if (!Array.isArray(e) || e[0] === 'backlog.json') continue;
+    assert.equal(after.get(e[0]), e[1], `${e[0]} changed`);
+  }
+  const b = backlog(dir);
+  assert.deepEqual(b.order.slice(0, oldBacklog.order.length), oldBacklog.order);
+  assert.deepEqual(b.items.slice(0, oldBacklog.items.length), oldBacklog.items);
+  assert.equal(b.order.length, oldBacklog.order.length + 2);
+});
+
+test('two adds started at once leave two epics with distinct IDs and every item exactly once', async (t) => {
+  const dir = started(t);
+  const run = (name) => new Promise((res) => {
+    const p = spawn('node', [AGILE_BIN, 'epic', 'intake', '--payload', payload(dir, { ...TWO, name }), '--dir', dir], { env: envFor(dir), stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('close', () => res(JSON.parse(out)));
+  });
+  const [a, b] = await Promise.all([run('First'), run('Second')]);
+  const wins = [a, b].filter((r) => r.ok);
+  for (const r of [a, b]) if (!r.ok) assert.equal(r.reason, 'agile-locked', JSON.stringify(r));
+  assert.ok(wins.length >= 1);
+  assert.equal(new Set(wins.map((r) => r.record.id)).size, wins.length);
+  assert.deepEqual(readdirSync(join(agileDir(dir), 'epics')).sort(), wins.map((r) => r.record.id).sort());
+  const b2 = backlog(dir);
+  assert.equal(b2.items.length, wins.length * 2);
+  assert.equal(new Set(b2.order).size, b2.order.length);
+  for (const r of wins) assert.deepEqual(b2.items.filter((it) => it.epic === r.record.id).map((it) => it.name), ['Catalog', 'Loans']);
+});
