@@ -330,12 +330,24 @@ function commitStep(paths) {
   return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
 }
 
-test('/cad-agile\'s report ends by saying adding an epic isn\'t built yet', () => {
+test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before the start, the setup write and git init before the commit, and the epic after it', () => {
   const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
   const block = md.split('```').find((b) => b.includes('Switched: {N of start\'s switched.archive}'));
   assert.ok(block, 'agile.md has the report step');
-  // a stopgap line: when adding an epic gets built, this test changes with it
-  assert.match(block, /\nAdding an epic isn't built yet\.\n$/, 'the report\'s last line says adding an epic isn\'t built yet');
+  for (const [name, text] of [['the report', block], ['agile.md', md], ['the skill', skill]]) assert.ok(!/isn't built yet/.test(text), `${name} says adding an epic isn't built yet`);
+  const at = (needle) => { const i = md.indexOf(needle); assert.ok(i >= 0, `agile.md has ${needle}`); return i; };
+  const start = at('<step name="start">');
+  const commit = at('<step name="commit">');
+  const askRead = md.search(/agile-setup\.md` and run its ask\s+step/);
+  const writeRead = md.search(/agile-setup\.md`'s write step/);
+  assert.ok(askRead > 0 && askRead < start, 'the setup ask is read before the start step');
+  assert.ok(writeRead > start && writeRead < commit, 'the setup write is run after the start and before the commit step');
+  assert.ok(at('agile-epic.md') > commit, 'the epic workflow is read after the commit step');
+  assert.equal((md.match(/git init/g) ?? []).length, 1, 'git init is named once');
+  assert.ok(at('git init') > start && at('git init') < commit, 'the git init line is after the start and before the commit step');
+  assert.ok(!md.slice(commit, at('<step name="report">')).includes('git init'), 'the commit step holds no git init');
+  assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
 });
 
 test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
