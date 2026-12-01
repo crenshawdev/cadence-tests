@@ -679,10 +679,10 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // approved with the phase.
 // The executor contract was re-pinned when story E-01-3 of 4.5 gave it an arm for a suite red only where the plan's
 // base is red, proven on the base with just those tests - a deliberate change, made with the story.
-// Every pinned agent file was re-pinned when REPL joined each role's tools, so an agent scripts its tool calls in a
-// Code Mode session - a deliberate change, made with the fix.
 // The planner, plan-checker, executor and reviewer contracts were re-pinned when plan 1-11 made them read the same for a
 // phase and a sprint, each pinned rule kept word for word (D-06, D-17, D-20) - a deliberate change, made with the phase.
+// Every pinned agent file was re-pinned when REPL joined each role's tools, so an agent scripts its tool calls in a
+// Code Mode session - a deliberate change, made with the fix.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
