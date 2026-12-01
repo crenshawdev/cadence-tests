@@ -314,3 +314,108 @@ test('with every story going back the pick has nothing to pick, whatever HEAD is
   assert.deepEqual([r.ok, r.picked, r.nothing_to_land], [true, 0, true]);
   assert.equal(branches(root), '');
 });
+
+// --- the suite call ---
+
+/** A project with ST-1 sent back and its pick done, HEAD on the landing branch, and the test command in a scratch user-global config. */
+function pickedProject(t, command, o) {
+  const p = started(t, o);
+  assert.equal(pick(p.dir).ok, true);
+  const global = join(scratch('cad-landing-global-', t), 'config.json');
+  if (command !== undefined) writeFileSync(global, JSON.stringify({ workflow: { test_command: command } }));
+  return { ...p, global, env: { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' } };
+}
+const marker = (root) => join(root, 'marker.txt');
+
+test('a passing suite is recorded against the commit the pick made, and nothing tracked changes', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt');
+  const sprintBytes = readFileSync(sprintRecord(dir));
+  const heads = [REL, 'cadence/sprint-1'].map((b) => sha(root, b));
+  const r = suite(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.commit, sha(root, LAND));
+  assert.equal(readJson(landingRecord(dir)).passed, r.commit);
+  assert.equal(existsSync(marker(root)), true);
+  assert.deepEqual(readFileSync(sprintRecord(dir)), sprintBytes);
+  assert.deepEqual([REL, 'cadence/sprint-1'].map((b) => sha(root, b)), heads);
+  quiet(root);
+});
+
+test('a failing suite records no pass, and the last run is the one that counts', (t) => {
+  const { dir, root, env, global } = pickedProject(t, 'exit 0');
+  const heads = [REL, LAND, 'cadence/sprint-1'].map((b) => sha(root, b));
+  assert.equal(suite(dir, env).ok, true);
+  assert.notEqual(readJson(landingRecord(dir)).passed, '');
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 1' } }));
+  const r = suite(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'suite-failed']);
+  assert.match(r.hint, /cadence\/sprint-1-landing/);
+  assert.equal(readJson(landingRecord(dir)).passed, '');
+  assert.deepEqual([REL, LAND, 'cadence/sprint-1'].map((b) => sha(root, b)), heads);
+});
+
+test('a suite whose pick was skipped holds no pass, and its command does not run', (t) => {
+  const p = started(t);
+  const global = join(scratch('cad-landing-global-', t), 'config.json');
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: 'echo ok > marker.txt' } }));
+  const r = suite(p.dir, { CADENCE_GLOBAL_CONFIG: global });
+  assert.deepEqual([r.ok, r.reason], [false, 'pick-not-done']);
+  assert.match(r.hint, /landing-pick/);
+  assert.equal(existsSync(marker(p.root)), false);
+  assert.equal(readJson(landingRecord(p.dir)).passed, '');
+});
+
+test('a suite killed at its bound answers a reason of its own, and no pass is recorded', (t) => {
+  const { dir, env } = pickedProject(t, "sh -c 'sleep 30 & wait'");
+  const began = Date.now();
+  const r = suite(dir, { ...env, CADENCE_SUITE_TIMEOUT_MS: '500', CADENCE_SUITE_GRACE_MS: '300' });
+  assert.deepEqual([r.ok, r.reason], [false, 'suite-killed']);
+  assert.ok(Date.now() - began < 6000, 'took ' + (Date.now() - began));
+  assert.equal(readJson(landingRecord(dir)).passed, '');
+});
+
+test('a suite that ignores the first signal is stopped, and writes nothing once the call has answered', async (t) => {
+  const { dir, root, env } = pickedProject(t, `sh -c 'trap "" TERM; while :; do date >> ticks; sleep 1; done'`);
+  const began = Date.now();
+  const r = suite(dir, { ...env, CADENCE_SUITE_TIMEOUT_MS: '700', CADENCE_SUITE_GRACE_MS: '700' });
+  assert.deepEqual([r.ok, r.reason], [false, 'suite-killed']);
+  assert.ok(Date.now() - began < 6000, 'took ' + (Date.now() - began));
+  const size = statSync(join(root, 'ticks')).size;
+  await sleep(3000);
+  assert.equal(statSync(join(root, 'ticks')).size, size);
+});
+
+test('a suite that prints more than 2 MiB and exits 0 passes', (t) => {
+  const { dir, env } = pickedProject(t, 'head -c 3000000 /dev/zero | tr "\\0" x');
+  assert.equal(suite(dir, env).ok, true);
+});
+
+test('with no command in the user-global config the call refuses and says how to set it, and a command a clone brought is not run', (t) => {
+  const none = pickedProject(t, undefined);
+  const a = suite(none.dir, none.env);
+  assert.deepEqual([a.ok, a.reason], [false, 'no-command']);
+  assert.match(a.hint, /workflow\.test_command/);
+  const clone = pickedProject(t, undefined, { command: 'echo ran > marker.txt' });
+  const b = suite(clone.dir, clone.env);
+  assert.deepEqual([b.ok, b.reason], [false, 'no-command']);
+  assert.equal(existsSync(marker(clone.root)), false);
+});
+
+test('the suite call refuses from the release branch and with a tracked file changed, and runs nothing', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt');
+  put(root, 'base.txt', 'edited\n');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'dirty-tree']);
+  git(root, 'checkout', '-q', '--', 'base.txt');
+  git(root, 'switch', '-q', REL);
+  const b = suite(dir, env);
+  assert.deepEqual([b.ok, b.reason], [false, 'wrong-branch']);
+  assert.equal(existsSync(marker(root)), false);
+});
+
+test('a landing with nothing to land passes the suite call with HEAD on the release branch and no command', (t) => {
+  const { dir } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const r = suite(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
+  assert.deepEqual([r.ok, r.nothing_to_land], [true, true]);
+});
