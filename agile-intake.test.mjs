@@ -251,7 +251,7 @@ test('agile-epic.md commits what is uncommitted, the epic files and the backlog,
   const commit = commitText();
   assert.match(commit, /Make no commit when `planning\.commit_docs` is false/);
   for (const p of ['.planning/agile/epics', '.planning/agile/backlog.json', '.planning/agile/backlog.md']) assert.ok(statusLine().includes(p), p);
-  assert.match(commit, /`\.planning\/agile\/backlog\.md` only when its mark is a D/);
+  assert.match(commit, /`\.planning\/agile\/backlog\.md` only when its mark is a D and\n`\.planning\/agile\/backlog\.json` is listed too: the old capture file's removal\nnever lands without the backlog/);
 });
 
 test("the status line lists an epic an earlier run left uncommitted along with this run's, and leaves out an ignored file", (t) => {
