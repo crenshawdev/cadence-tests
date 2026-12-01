@@ -898,7 +898,7 @@ test('keys --walk returns only question-bearing keys in position order, typed en
 });
 
 test('keys --walk on the shipped schema holds every walk key, in position order, under 25,000 bytes', () => {
-  const NOT_ASKED = ['workflow.config_menu', 'planning.code_map', 'git.guard_bypass', 'roles.cad-mapper.', 'workflow.max_plan_bytes', 'review.triggers.diff.when', 'workflow.max_dispatch_tokens.', 'review.providers.', 'review.decision_review.'];
+  const NOT_ASKED = ['workflow.config_menu', 'planning.code_map', 'git.guard_bypass', 'roles.cad-mapper.', 'workflow.max_plan_bytes', 'review.triggers.diff.when', 'workflow.max_dispatch_tokens.', 'review.providers.', 'review.decision_review.', 'git.release_branch_name'];
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
   const expected = Object.keys(shipped).filter((k) => !NOT_ASKED.some((p) => k.startsWith(p)));
   assert.ok(expected.length < Object.keys(shipped).length && expected.length > 0, 'the exclusion list names real keys');
@@ -992,7 +992,7 @@ test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, 
   // the user's half of a two-layer opt-in, so it must be settable there.
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
   assert.deepEqual(Object.keys(shipped).filter((k) => shipped[k].repo_only === true),
-    ['git.integration_branch_name', 'git.forge_repo', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
+    ['git.integration_branch_name', 'git.release_branch_name', 'git.forge_repo', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
       'testing.coverage.statements', 'testing.coverage.include', 'testing.coverage.exclude',
       'testing.coverage.commands', 'testing.strong_areas', 'testing.required_jobs']);
 
