@@ -315,6 +315,29 @@ test('an untracked file at a path a later pick adds is refused even when an earl
   assert.equal(sha(root, 'HEAD'), base);
 });
 
+test('an untracked file in a folder where a later pick adds a file is refused even when an earlier pick of the same run ignores the folder, and its bytes stay', (t) => {
+  const root = scratch('cad-landing-ignore-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'base.txt', 'base\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'land');
+  put(root, '.gitignore', 'out\n');
+  save(root, 'ignores out');
+  const a = sha(root, 'HEAD');
+  put(root, 'out', 'theirs\n');
+  git(root, 'add', '-f', 'out');
+  git(root, 'commit', '-q', '-m', 'tracks out');
+  const b = sha(root, 'HEAD');
+  git(root, 'switch', '-q', 'main');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'out/notes', 'mine\n');
+  const r = pickOnto(root, { branch: 'landing', base, done: '', picks: [a, b] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.equal(readFileSync(join(root, 'out', 'notes'), 'utf8'), 'mine\n');
+  assert.equal(sha(root, 'HEAD'), base);
+});
+
 test('the pick refuses from the wrong branch, with no start, and with a tracked file changed', (t) => {
   const none = project(t);
   const a = pick(none.dir);
