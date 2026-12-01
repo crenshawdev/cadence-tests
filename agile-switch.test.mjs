@@ -350,6 +350,13 @@ test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before t
   assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
 });
 
+test('a switch commit that was refused ends the run at the report, so no epic is added on top of it', () => {
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const commit = md.slice(md.indexOf('<step name="commit">'), md.indexOf('<step name="report">'));
+  assert.match(commit, /`stage-switch`'s `ok:false`, a guard stop or a git refusal, go to `report` with the reason and end the run: no epic is added\./);
+  assert.ok(md.indexOf('agile-epic.md') > md.indexOf('<step name="report">'), 'the epic step follows the report');
+});
+
 test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
   const { dir } = richProject(t);
   const root = dirname(dir);
