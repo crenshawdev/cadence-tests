@@ -243,16 +243,31 @@ test('agile-epic.md makes no agile.mjs call but the epic call, from a design fol
   assert.deepEqual(calls, ["epic intake --brief '<folder>'", 'epic intake --payload <D>/payload.json']);
 });
 
-test('agile-epic.md commits the epic file the call made, the backlog and the removed capture file, and not when commit_docs is false', (t) => {
-  const commit = EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
+/** The epic workflow's commit step, and the status line it runs as the workflow spells it. */
+const commitText = () => EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
+const statusLine = () => commitText().match(/^git status .*$/m)[0];
+
+test('agile-epic.md commits what is uncommitted, the epic files and the backlog, the removed capture file only by a D mark, and not when commit_docs is false', () => {
+  const commit = commitText();
   assert.match(commit, /Make no commit when `planning\.commit_docs` is false/);
-  for (const p of ['.planning/agile/backlog.json', '.planning/agile/backlog.md', 'git ls-files --deleted']) assert.ok(commit.includes(p), p);
-  // the epic file's path as the workflow spells it is where the call put it
+  for (const p of ['.planning/agile/epics', '.planning/agile/backlog.json', '.planning/agile/backlog.md']) assert.ok(statusLine().includes(p), p);
+  assert.match(commit, /`\.planning\/agile\/backlog\.md` only when its mark is a D/);
+});
+
+test("the status line lists an epic an earlier run left uncommitted along with this run's, and leaves out an ignored file", (t) => {
   const dir = started(t);
-  const added = intake(dir, TWO);
-  assert.equal(added.ok, true, JSON.stringify(added));
-  const spelled = commit.match(/`(\.planning\/agile\/epics\/<epic ID>\/epic\.json)`/)[1].replace('<epic ID>', added.record.id);
-  assert.ok(lstatSync(join(dirname(dir), spelled)).isFile(), spelled);
+  const root = dirname(dir);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', env });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  assert.equal(git('commit', '-q', '-m', 'start').status, 0);
+  // epic E-01's run was cut short before its commit; E-02 is this run's
+  for (const name of ['First', 'Second']) assert.equal(intake(dir, { ...TWO, name }).ok, true);
+  const listed = () => spawnSync('sh', ['-c', statusLine()], { cwd: root, encoding: 'utf8', env }).stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  assert.deepEqual(listed(), ['.planning/agile/backlog.json', '.planning/agile/epics/E-01/epic.json', '.planning/agile/epics/E-02/epic.json']);
+  writeFileSync(join(root, '.gitignore'), '.planning/agile/epics/E-02/\n');
+  assert.deepEqual(listed(), ['.planning/agile/backlog.json', '.planning/agile/epics/E-01/epic.json']);
 });
 
 test('agile-epic.md makes no commit when no path is left, and names the epic in the message only after an ok:true', () => {
