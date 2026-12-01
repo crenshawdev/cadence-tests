@@ -110,6 +110,12 @@ test('the refinement arm prints detail and hint and ends on ok:false, and switch
   assert.match(arm, /if git refuses, print what git said and end/);
 });
 
+test('after a switch the refinement arm runs the step call again, acts on any other step and stops there, and reads refine.md only after that', () => {
+  const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
+  assert.match(arm, /After a switch the records are the release branch's, so run the `step` call again, and when its `step` isn't `refinement`, act on that step's arm below and stop there, with no second release-branch call\. Then Read/);
+  assert.ok(arm.indexOf('run the `step` call again') < arm.indexOf('refine.md'), 'the second step call comes ahead of the refine.md read');
+});
+
 test('next.md names the four steps that are not built with "isn\'t built yet", ends with nothing written, and reads refine.md only on refinement', () => {
   const act = flat(NEXT);
   assert.match(act, /`sprint-planning`, `build`, `review` or `retrospective`: name the step[^.]*say it isn't built yet, and end with nothing written/);
@@ -166,6 +172,7 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   const release = cli(dir, 'release-branch');
   assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
   git('switch', release.branch);
+  assert.equal(cli(dir, 'step').step, 'refinement');
   const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
   const cut = cli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payload(dir, { stories: [half('first')] }));
   assert.equal(cut.ok, true, JSON.stringify(cut));
