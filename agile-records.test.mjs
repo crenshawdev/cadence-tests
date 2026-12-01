@@ -34,12 +34,13 @@ function walk(root, rel = '') {
 }
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
+const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
   const agile = project(t);
   const epic = makeEpic(agile, EPIC);
-  assert.deepEqual(epic, { ok: true, record: { ...EPIC, status: 'open' } });
+  assert.deepEqual(epic, { ok: true, record: { ...EPIC, status: 'open', ...NO_DESIGN } });
   assert.deepEqual(readEpic(agile, 'E-02'), epic);
   const story = makeStory(agile, STORY);
   assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog' } });
@@ -138,7 +139,7 @@ function started(t) {
 test('epic add and story add, then show, return every field written', (t) => {
   const dir = started(t);
   const added = cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
-  assert.deepEqual(added, { ok: true, record: { ...EPIC, status: 'open' } });
+  assert.deepEqual(added, { ok: true, record: { ...EPIC, status: 'open', ...NO_DESIGN } });
   assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-02'), added);
   const story = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
   assert.deepEqual(story, { ok: true, record: { id: 'ST-1', ...STORY, item: '', plan: '', result: '', status: 'backlog' } });
@@ -436,4 +437,19 @@ test('a folder that became a link after the journal was checked is refused at th
   journal(agile, { writes: [] });
   assert.equal(applyJournal(agile, [{ path: 'epics/a/x.json', text: 'x' }]), null);
   assert.equal(readFileSync(join(agile, 'epics', 'a', 'x.json'), 'utf8'), 'x');
+});
+
+test('an epic file holding only its phase 3 fields reads with empty requirements, decisions and source, and a bad value in a new field is refused', (t) => {
+  const agile = project(t);
+  const file = epicFile(agile, 'E-02');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...EPIC, status: 'open' }));
+  assert.deepEqual(readEpic(agile, 'E-02'), { ok: true, record: { ...EPIC, status: 'open', ...NO_DESIGN } });
+  for (const bad of [{ requirements: ['nope'] }, { spine_decisions: [{ id: 'S-01' }] }, { source: 4 }]) {
+    writeFileSync(file, JSON.stringify({ ...EPIC, status: 'open', ...bad }));
+    const got = readEpic(agile, 'E-02');
+    assert.equal(got.ok, false);
+    assert.equal(got.reason, 'invalid-record');
+    assert.equal(got.detail.includes(file), true, got.detail);
+  }
 });
