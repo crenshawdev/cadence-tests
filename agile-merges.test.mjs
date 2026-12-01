@@ -127,6 +127,104 @@ test('a commit that cannot be made is answered as a git failure, not a collision
   assert.equal(existsSync(join(root, 'f3.txt')), false);
 });
 
+test('an ignored file where the merge needs a folder refuses the merge, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'cache/item', 'tracked by topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, '.gitignore', 'cache\n'); save(r, 'release'); },
+  });
+  put(root, 'cache', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.match(r.detail, /cache/);
+  assert.equal(readFileSync(join(root, 'cache'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
+test('an ignored file at a path the incoming side never touched does not refuse a merge that cannot reach it', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'f1.txt', lines('topic')); save(r, 'topic'); },
+    release: (r) => { git(r, 'rm', '-q', 'f2.txt'); put(r, '.gitignore', 'f2.txt\n'); save(r, 'release drops f2'); },
+  });
+  put(root, 'f2.txt', 'mine, ignored\n');
+  const r = merge(root);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'f2.txt'), 'utf8'), 'mine, ignored\n');
+  assert.equal(readFileSync(join(root, 'f1.txt'), 'utf8'), lines('topic'));
+});
+
+test('a file the incoming side adds under a folder the release branch renamed lands where it was added, and an ignored file at the new place stays', (t) => {
+  const root = scratch('cad-merges-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'old/a.txt', 'a\n');
+  put(root, 'old/b.txt', 'b\n');
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'topic');
+  put(root, 'old/report', 'from topic\n');
+  save(root, 'topic');
+  git(root, 'switch', '-q', '-c', 'release', 'main');
+  git(root, 'mv', 'old', 'new');
+  put(root, '.gitignore', 'new/report\n');
+  save(root, 'release renames old');
+  put(root, 'new/report', 'mine, ignored\n');
+  const r = merge(root);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'new/report'), 'utf8'), 'mine, ignored\n');
+  assert.equal(readFileSync(join(root, 'old/report'), 'utf8'), 'from topic\n');
+});
+
+test('a path whose name is not UTF-8 refuses the merge, and the ignored file under that name stays', (t) => {
+  const named = (r) => Buffer.concat([Buffer.from(`${r}/local-`), Buffer.from([0xff])]);
+  const root = scratch('cad-merges-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'topic');
+  try { writeFileSync(named(root), 'tracked by topic\n'); } catch { t.skip('this filesystem takes only UTF-8 names'); return; }
+  save(root, 'topic');
+  git(root, 'switch', '-q', '-c', 'release', 'main');
+  put(root, '.gitignore', 'local-*\n');
+  save(root, 'release');
+  writeFileSync(named(root), 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'unreadable-path']);
+  assert.equal(readFileSync(named(root), 'utf8'), 'secret of mine\n');
+});
+
+test('a mergeOptions setting on the release branch cannot turn a collision into a quiet resolution', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'f1.txt', lines('topic')); save(r, 'topic'); },
+    release: (r) => { put(r, 'f1.txt', lines('release')); save(r, 'release'); },
+  });
+  git(root, 'config', 'branch.release.mergeOptions', '-X theirs');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']]);
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
+test('a commit killed after it moved the branch is answered as the merge it made', (t) => {
+  if (process.platform === 'win32') { t.skip('the hook is a POSIX shell script'); return; }
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const hook = join(root, '.git', 'hooks', 'post-commit');
+  writeFileSync(hook, '#!/bin/sh\nkill -9 $PPID\n', { mode: 0o755 });
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.commit], [true, sha(root, 'HEAD')]);
+  assert.deepEqual(git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [before, sha(root, 'topic')]);
+});
+
+test('a merge already running holds the next one off, and nothing merges', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  writeFileSync(join(root, '.git', 'cadence-merge.lock'), '');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'merge-locked']);
+  assert.ok(r.detail && r.hint);
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
 // --- the merge-back call, on a started agile project ---
 
 const gd = (dir, ...args) => git(dirname(dir), ...args);
