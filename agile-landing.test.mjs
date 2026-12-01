@@ -1,4 +1,4 @@
-// Zero-dep tests for the landing of a sent-back sprint: its start settles what lands in a file git ignores, its pick cherry-picks onto a landing branch, its suite call proves the tip.
+// Zero-dep tests for the landing of a sent-back sprint: its start settles what lands in a file git ignores, its pick cherry-picks onto a landing branch, its suite call proves the tip, its finish merges what passed.
 // The fixture commits .planning/ as a project does by default, so a tracked write would show.
 // Run: node --test tests/agile-landing.test.mjs
 import { test } from 'node:test';
@@ -25,6 +25,7 @@ const cli = (dir, env, ...args) => JSON.parse(spawnSync('node', [AGILE_BIN, ...a
 const start = (dir, back, env = {}) => cli(dir, env, 'sprint', 'landing-start', '--id', '1', '--back', back);
 const pick = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-pick', '--id', '1');
 const suite = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-suite', '--id', '1');
+const finish = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-finish', '--id', '1');
 
 const storyFile = (dir, n) => join(dir, 'agile', 'stories', `ST-${n}.json`);
 const sprintRecord = (dir) => join(dir, 'agile', 'sprints', '1', 'sprint.json');
@@ -475,4 +476,119 @@ test('a landing with nothing to land passes the suite call with HEAD on the rele
   assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
   const r = suite(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
   assert.deepEqual([r.ok, r.nothing_to_land], [true, true]);
+});
+
+/** A pick and a suite call done on the landing branch with the command given, then HEAD back on the release branch. `s` is the suite call's answer. */
+function landedProject(t, command, o) {
+  const p = pickedProject(t, command, o);
+  const s = suite(p.dir, p.env);
+  git(p.root, 'switch', '-q', REL);
+  return { ...p, s };
+}
+const parents = (root, ref) => git(root, 'rev-list', '--parents', '--max-count=1', ref).split(' ');
+const mergeOpen = (root) => existsSync(join(root, '.git', 'MERGE_HEAD'));
+
+test('a passing suite lets the finish merge the commit it passed on, and a second finish merges nothing', (t) => {
+  const { dir, root, env, s } = landedProject(t, 'exit 0');
+  assert.equal(s.ok, true, JSON.stringify(s));
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.merged, true);
+  const [head, first, second] = parents(root, REL);
+  assert.deepEqual([first, second, r.commit], [before, s.commit, head]);
+  const tree = git(root, 'ls-tree', '-r', '--name-only', REL).split('\n');
+  assert.deepEqual(['st3-a.txt', 'st3-b.txt', 'st4.txt'].filter((f) => !tree.includes(f)), []);
+  assert.deepEqual(['st1.txt', 'st2.txt'].filter((f) => tree.includes(f)), []);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
+  assert.equal(sha(root, REL), head);
+});
+
+test('a failing suite holds the finish back, and so does no suite call at all', (t) => {
+  const bad = landedProject(t, 'exit 1');
+  assert.equal(bad.s.ok, false);
+  const before = sha(bad.root, REL);
+  const a = finish(bad.dir, bad.env);
+  assert.deepEqual([a.ok, a.reason], [false, 'no-pass']);
+  assert.equal(sha(bad.root, REL), before);
+  assert.notEqual(git(bad.root, 'branch', '--list', 'cadence/sprint-1'), '');
+
+  const none = pickedProject(t, 'exit 0');
+  git(none.root, 'switch', '-q', REL);
+  const noneBefore = sha(none.root, REL);
+  const b = finish(none.dir, none.env);
+  assert.deepEqual([b.ok, b.reason], [false, 'no-pass']);
+  assert.equal(sha(none.root, REL), noneBefore);
+});
+
+test('a skipped pick leaves nothing to merge: the suite call refuses and the finish does too', (t) => {
+  const { dir, root, c } = started(t);
+  const s = suite(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
+  assert.equal(s.ok, false);
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'pick-not-done']);
+  assert.equal(sha(root, REL), before);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
+});
+
+test('a commit made after the pass is not merged', (t) => {
+  const { dir, root, env } = pickedProject(t, 'exit 0');
+  assert.equal(suite(dir, env).ok, true);
+  put(root, 'after.txt', 'late\n');
+  save(root, 'after the pass');
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'pass-stale']);
+  assert.equal(sha(root, REL), before);
+});
+
+test('a collision at the merge answers the files and leaves the release branch and the tree as they were', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  put(root, 'shared.txt', lines('release'));
+  save(root, 'release changes the line');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['shared.txt']]);
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  quiet(root);
+});
+
+test('the finish refuses from the landing branch and with no start made', (t) => {
+  const { dir, root, env } = pickedProject(t, 'exit 0');
+  assert.equal(suite(dir, env).ok, true);
+  const a = finish(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'wrong-branch']);
+  assert.equal(sha(root, REL) === sha(root, LAND), false);
+
+  const none = project(t);
+  const b = finish(none.dir);
+  assert.deepEqual([b.ok, b.reason], [false, 'no-landing']);
+});
+
+test('a sprint that is not in review with the outcome sent-back is not merged', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  rewrite(sprintRecord(dir), { review: 'accepted' });
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'bad-move']);
+  assert.equal(sha(root, REL), before);
+});
+
+test('with nothing to land the finish merges nothing and asks for no suite, on the release branch alone', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const before = sha(root, REL);
+  const env = { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') };
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.merged, r.nothing_to_land], [true, false, true]);
+  assert.equal(sha(root, REL), before);
+  git(root, 'branch', '-f', 'main', REL);
+  git(root, 'switch', '-q', 'main');
+  const off = finish(dir, env);
+  assert.deepEqual([off.ok, off.reason], [false, 'wrong-branch']);
 });
