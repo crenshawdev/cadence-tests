@@ -220,3 +220,97 @@ test('different stories after the landing branch moved are refused, and before i
   const r = start(dir, 'ST-1');
   assert.deepEqual([r.ok, r.reason], [false, 'landing-moved']);
 });
+
+// --- the pick ---
+
+/** A project with ST-1 sent back, HEAD on the landing branch. */
+function started(t, o) {
+  const p = project(t, o);
+  assert.equal(start(p.dir, 'ST-1').ok, true);
+  git(p.root, 'switch', '-q', LAND);
+  return p;
+}
+
+test('the pick lands ST-3 then ST-4 on the release branch commit, none of ST-1 or ST-2, and a second pick moves nothing', (t) => {
+  const { dir, root } = started(t);
+  const before = sha(root, REL);
+  const r = pick(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.tip, sha(root, LAND));
+  assert.equal(git(root, 'log', '--reverse', '--format=%s', `${before}..${LAND}`), 'st3 a\nst3 b\nst4');
+  const tree = git(root, 'ls-tree', '-r', '--name-only', LAND).split('\n');
+  assert.deepEqual(['st3-a.txt', 'st3-b.txt', 'st4.txt'].filter((f) => !tree.includes(f)), []);
+  assert.deepEqual(['st1.txt', 'st2.txt'].filter((f) => tree.includes(f)), []);
+  assert.equal(git(root, 'merge-base', LAND, REL), before);
+  quiet(root);
+  const again = pick(dir);
+  assert.deepEqual([again.ok, again.picked, again.tip], [true, 0, r.tip]);
+  assert.equal(sha(root, LAND), r.tip);
+});
+
+test('a story whose branch merged ST-1 in leaves none of ST-1 on the landing branch', (t) => {
+  const { dir, root } = started(t, { merged: true });
+  const r = pick(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const tree = git(root, 'ls-tree', '-r', '--name-only', LAND).split('\n');
+  assert.equal(tree.includes('st1.txt'), false);
+  assert.equal(tree.includes('st3-b.txt'), true);
+});
+
+test('a conflicting pick answers the file, and leaves the landing branch, the tree, the sprint branch and the stories as they were', (t) => {
+  const { dir, root, c } = started(t, { release: (r) => { put(r, 'shared.txt', lines('release')); save(r, 'release edit'); } });
+  const base = sha(root, LAND);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['shared.txt']]);
+  assert.equal(sha(root, LAND), base);
+  quiet(root);
+  assert.equal(existsSync(join(root, '.git', 'CHERRY_PICK_HEAD')), false);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
+  for (const n of [1, 2, 3, 4]) assert.equal(readJson(storyFile(dir, n)).status, 'done');
+  assert.equal(readJson(landingRecord(dir)).picked_tip, '');
+});
+
+test('a landing branch something else moved is left alone', (t) => {
+  const { dir, root } = started(t);
+  put(root, 'x.txt', 'x\n');
+  save(root, 'not the landing');
+  const tip = sha(root, LAND);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'landing-moved']);
+  assert.equal(sha(root, LAND), tip);
+});
+
+test('an ignored file at a path a pick adds refuses the pick, and its bytes stay', (t) => {
+  const { dir, root } = started(t);
+  writeFileSync(excludeFile(root), `${exclude(root)}st3-b.txt\n`);
+  put(root, 'st3-b.txt', 'mine\n');
+  const base = sha(root, LAND);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.equal(readFileSync(join(root, 'st3-b.txt'), 'utf8'), 'mine\n');
+  assert.equal(sha(root, LAND), base);
+});
+
+test('the pick refuses from the wrong branch, with no start, and with a tracked file changed', (t) => {
+  const none = project(t);
+  const a = pick(none.dir);
+  assert.deepEqual([a.ok, a.reason], [false, 'no-landing']);
+  const { dir, root } = started(t);
+  git(root, 'switch', '-q', REL);
+  const b = pick(dir);
+  assert.deepEqual([b.ok, b.reason], [false, 'wrong-branch']);
+  assert.match(b.hint, /git switch cadence\/sprint-1-landing/);
+  git(root, 'switch', '-q', LAND);
+  put(root, 'base.txt', 'edited\n');
+  const c = pick(dir);
+  assert.deepEqual([c.ok, c.reason], [false, 'dirty-tree']);
+  assert.equal(sha(root, LAND), sha(root, REL));
+});
+
+test('with every story going back the pick has nothing to pick, whatever HEAD is on, and no branch is made', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.picked, r.nothing_to_land], [true, 0, true]);
+  assert.equal(branches(root), '');
+});
