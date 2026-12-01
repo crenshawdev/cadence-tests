@@ -255,6 +255,13 @@ test('agile-epic.md commits the epic file the call made, the backlog and the rem
   assert.ok(lstatSync(join(dirname(dir), spelled)).isFile(), spelled);
 });
 
+test('agile-epic.md makes no commit when no path is left, and names the epic in the message only after an ok:true', () => {
+  const commit = EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
+  assert.match(commit, /When no path is left, make no commit; the report says\n`Commit: none - nothing to commit`/);
+  assert.match(commit, /Name the epic in the message only after an\n`ok:true`/);
+  assert.ok(commit.indexOf('When no path is left') < commit.indexOf('git commit -m'), 'the empty arm comes before the commit line');
+});
+
 test('agile-epic.md reports /cad-next as the next step', () => {
   const report = EPIC_MD.slice(EPIC_MD.indexOf('<step name="report">'));
   assert.match(report, /\nNext: \/cad-next\n/);
