@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
 import { AGILE_BIN, WHO, agileEnv, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -291,6 +292,29 @@ test('an ignored file at a path a pick adds refuses the pick, and its bytes stay
   assert.equal(sha(root, LAND), base);
 });
 
+test('an untracked file at a path a later pick adds is refused even when an earlier pick of the same run ignores it, and its bytes stay', (t) => {
+  const root = scratch('cad-landing-ignore-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'base.txt', 'base\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'land');
+  put(root, '.gitignore', 'x.txt\n');
+  save(root, 'ignores x');
+  const a = sha(root, 'HEAD');
+  put(root, 'x.txt', 'theirs\n');
+  git(root, 'add', '-f', 'x.txt');
+  git(root, 'commit', '-q', '-m', 'tracks x');
+  const b = sha(root, 'HEAD');
+  git(root, 'switch', '-q', 'main');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'x.txt', 'mine\n');
+  const r = pickOnto(root, { branch: 'landing', base, done: '', picks: [a, b] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.equal(readFileSync(join(root, 'x.txt'), 'utf8'), 'mine\n');
+  assert.equal(sha(root, 'HEAD'), base);
+});
+
 test('the pick refuses from the wrong branch, with no start, and with a tracked file changed', (t) => {
   const none = project(t);
   const a = pick(none.dir);
@@ -383,6 +407,16 @@ test('a suite that ignores the first signal is stopped, and writes nothing once 
   const size = statSync(join(root, 'ticks')).size;
   await sleep(3000);
   assert.equal(statSync(join(root, 'ticks')).size, size);
+});
+
+test('a suite that ran while the landing was picked again records no pass', (t) => {
+  const { dir, env, global } = pickedProject(t, 'exit 0');
+  const fake = 'f'.repeat(40);
+  const edit = `sed -i 's/"picked_tip": "[0-9a-f]*"/"picked_tip": "${fake}"/' ${landingRecord(dir)}`;
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: edit } }));
+  const r = suite(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'stale-run']);
+  assert.equal(readJson(landingRecord(dir)).passed, '');
 });
 
 test('a suite that prints more than 2 MiB and exits 0 passes', (t) => {
