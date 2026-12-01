@@ -54,7 +54,7 @@ test('told HEAD must be elsewhere, the merge refuses and names the branch to swi
   assert.deepEqual([r.ok, r.reason], [false, 'wrong-branch']);
   assert.match(r.hint, /git switch release/);
   assert.equal(sha(root, 'HEAD'), sha(root, 'main'));
-  assert.equal(git(root, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.equal(git(root, 'symbolic-ref', '--short', 'HEAD'), 'main');
 });
 
 test('a collision answers exactly the conflicted files and leaves HEAD, the index, the tree and any merge as they were', (t) => {
