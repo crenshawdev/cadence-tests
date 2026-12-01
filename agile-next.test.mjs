@@ -57,12 +57,30 @@ test('a split names the rev, the sizes step names built_on_by, and the re-pointi
   assert.match(NEXT.slice(edit, move), /built_on_by/);
 });
 
-test('a split uses the rev step 1 gave, a differing rev in the sizes step redoes the drafting, each split re-points right after it, and a re-pointed story is not moved', () => {
-  assert.match(flat(step('write')), /`rev` that step 1's show gave, never one from a later show/);
-  assert.match(flat(step('sizes')), /must be the one step 1 gave[^.]*differs[^.]*redo step 3 for that story and ask again before splitting/);
+test('a split uses the rev of a story show run right before it, a changed record redoes the drafting, each split re-points right after it, and a re-pointed story is not moved', () => {
+  assert.match(flat(step('write')), /`rev` from a `story show` run right before that split/);
+  assert.match(flat(step('write')), /`record` differs from the one step 4 showed, redo step 3 for that story and ask again/);
+  assert.match(flat(step('write')), /`built_on_by` lists a story step 4 didn't show, ask which of the new parts it needs/);
+  assert.match(flat(step('sizes')), /`record` differs from the one step 1 gave[^.]*redo step 3 for that story and ask again before splitting/);
+  assert.doesNotMatch(NEXT, /never one from a later show/);
   assert.match(flat(step('write')), /Right after each split succeeds, and before the next call, run the `story edit`/);
   assert.doesNotMatch(step('write'), /After the splits/);
   assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
+});
+
+test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s step 7, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+  const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
+  const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
+  const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['next.md step 7', flat(step('commit'))]]) {
+    assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
+    assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
+  }
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move]]) {
+    assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
+    assert.match(text, /When it is false, make no commit/, name);
+  }
 });
 
 test('the skill includes the workflow, and a failing write or move sends the run to the commit step, which commits the stories folder', () => {

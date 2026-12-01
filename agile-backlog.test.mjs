@@ -422,20 +422,39 @@ test('a split from a stale read is refused, after an edit and after a first spli
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
-test('a split replayed with the same payload and rev is refused as stale and adds nothing, even when part 1 rewrites the story with the same bytes', (t) => {
+test('a split whose first part leaves the story as it is is refused, and a split replayed with the same payload and rev is refused as stale, each adding nothing', (t) => {
   const dir = started(t);
   assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
   const rev = revOf(dir, 'ST-1');
-  const parts = [part('whole'), part('rest')];
-  const before = storyBytes(dir, 'ST-1');
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  let before = state();
+  const same = split(dir, 'ST-1', [part('whole'), part('rest')], rev);
+  assert.equal(same.ok, false);
+  assert.equal(same.reason, 'no-change');
+  assert.match(same.hint, /nothing was written/);
+  assert.deepEqual(state(), before);
+  const parts = [part('smaller'), part('rest')];
   assert.equal(split(dir, 'ST-1', parts, rev).ok, true);
-  assert.equal(storyBytes(dir, 'ST-1'), before);
-  const state = () => [bytes(dir), listing(dir)];
-  const after = state();
+  before = state();
   const again = split(dir, 'ST-1', parts, rev);
   assert.equal(again.ok, false);
   assert.equal(again.reason, 'stale');
-  assert.deepEqual(state(), after);
+  assert.deepEqual(state(), before);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('a cut or a split of another entry leaves a story\'s rev as it was, so a later split from the same show goes through', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('first whole'))).ok, true);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('second whole'))).ok, true);
+  add(dir, { name: 'item' });
+  const shown = cli(dir, 'backlog', 'show').record;
+  const revs = Object.fromEntries(shown.filter((e) => e.kind === 'story').map((e) => [e.id, e.rev]));
+  assert.equal(cut(dir, 'BL-1', { stories: [part('cut a')] }).ok, true);
+  assert.equal(split(dir, 'ST-1', [part('first a'), part('first b')], revs['ST-1']).ok, true);
+  const later = split(dir, 'ST-2', [part('second a'), part('second b')], revs['ST-2']);
+  assert.equal(later.ok, true, JSON.stringify(later));
+  assert.deepEqual(order(dir), ['ST-1', 'ST-4', 'ST-2', 'ST-5', 'ST-3']);
 });
 
 test('a builds-on link another story gains after the show makes the split refuse as stale and write nothing', (t) => {
