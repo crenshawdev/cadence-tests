@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
 import { agileDir, backlogFile, oldCaptureFile, pendingFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
+const NO_DESIGN = { outcome: '', requirements: [], spine_decisions: [] };
 
 test('a missing file reads as an empty backlog', (t) => {
   const file = backlogFile(scratch('cad-backlog-', t));
@@ -26,7 +26,7 @@ test('two adds written and read back keep their order, and the third ID follows'
   assert.equal(back.ok, true);
   assert.deepEqual(back.backlog, b);
   assert.deepEqual(back.backlog.order, ['BL-1', 'BL-2']);
-  assert.deepEqual(back.backlog.items[1], { id: 'BL-2', name: 'two', epic: 'E-02', done_when: [] });
+  assert.deepEqual(back.backlog.items[1], { id: 'BL-2', name: 'two', epic: 'E-02', done_when: [], ...NO_DESIGN });
   assert.equal(nextItemId(back.backlog), 'BL-3');
 });
 
@@ -103,28 +103,7 @@ test('a backlog edited by hand into something invalid is refused, naming the fil
   }
 });
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
-const envFor = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
-
-/** One agile.mjs call, answered as the JSON object it prints. */
-function cli(dir, ...args) {
-  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: envFor(dir) }).stdout);
-}
-
-let seq = 0;
-function payload(dir, body) {
-  const file = join(dirname(dir), `payload-${seq++}.json`);
-  writeFileSync(file, JSON.stringify(body));
-  return file;
-}
-
-function started(t) {
-  const dir = answerSetup(join(scratch('cad-backlog-cli-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
-  return dir;
-}
+const started = (t) => startedAgile('cad-backlog-cli-', t);
 
 const add = (dir, body) => cli(dir, 'backlog', 'add', '--payload', payload(dir, body));
 const order = (dir) => cli(dir, 'backlog', 'show').record.map((e) => e.id);
@@ -135,7 +114,7 @@ test('items are added at the bottom and moved one entry per call, and show reads
   for (const name of ['one', 'two', 'three']) assert.equal(add(dir, { name, done_when: [`${name} works`] }).ok, true);
   const shown = cli(dir, 'backlog', 'show');
   assert.deepEqual(shown.record.map((e) => [e.id, e.kind]), [['BL-1', 'item'], ['BL-2', 'item'], ['BL-3', 'item']]);
-  assert.deepEqual(shown.record[2].record, { id: 'BL-3', name: 'three', epic: '', done_when: ['three works'] });
+  assert.deepEqual(shown.record[2].record, { id: 'BL-3', name: 'three', epic: '', done_when: ['three works'], ...NO_DESIGN });
   const steps = [
     [['--id', 'BL-3', '--to', 'top'], ['BL-3', 'BL-1', 'BL-2']],
     [['--id', 'BL-1', '--to', '2'], ['BL-3', 'BL-1', 'BL-2']],
@@ -230,7 +209,7 @@ test('a backlog add moves the old capture file into the backlog as items in file
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.record.id, 'BL-4');
   assert.deepEqual(names(dir), [['BL-1', 'fix the door'], ['BL-2', 'a seed idea'], ['BL-3', 'a note to keep'], ['BL-4', 'the new one']]);
-  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [] });
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [], ...NO_DESIGN });
   assert.equal(existsSync(old), false);
 });
 
@@ -312,7 +291,7 @@ test('a cut puts its stories in the item\'s place in order, each naming the item
   for (const r of got.record) assert.deepEqual([r.epic, r.item, r.status], ['E-02', 'BL-2', 'backlog']);
   assert.deepEqual(got.record[2].builds_on, ['ST-2', 'ST-1']);
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-4').record, got.record[2]);
-  assert.deepEqual(readBacklog(backlogFile(agileDir(dir))).backlog.items[1], { id: 'BL-2', name: 'two', epic: 'E-02', done_when: ['first line', 'second line'] });
+  assert.deepEqual(readBacklog(backlogFile(agileDir(dir))).backlog.items[1], { id: 'BL-2', name: 'two', epic: 'E-02', done_when: ['first line', 'second line'], ...NO_DESIGN });
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
@@ -495,4 +474,42 @@ test('story show lists the stories that build on it, and its rev is the one back
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').built_on_by, []);
   assert.match(shown.rev, /^[0-9a-f]{16}$/);
   assert.equal(cli(dir, 'backlog', 'show').record.find((e) => e.id === 'ST-1').rev, shown.rev);
+});
+
+test('a backlog written in the phase 3 shape reads each item with an empty outcome, requirement list and decision list', (t) => {
+  const file = backlogFile(scratch('cad-backlog-', t));
+  writeFileSync(file, JSON.stringify({ order: ['BL-1'], items: [{ id: 'BL-1', ...NEW }] }));
+  assert.deepEqual(readBacklog(file), { ok: true, backlog: { order: ['BL-1'], items: [{ id: 'BL-1', ...NEW, ...NO_DESIGN }] } });
+});
+
+test('an item whose requirements hold a non-ID, or whose decision lacks kind or holds a fifth field, is refused as invalid-record naming the file', (t) => {
+  const file = backlogFile(scratch('cad-backlog-', t));
+  const decision = {"id":"S-01","title":"One path","kind":"constraint","text":"The agile path has one script."};
+  const { kind, ...noKind } = decision;
+  const cases = [
+    [{ requirements: ['not an id'] }, /requirements/],
+    [{ requirements: 'FOO-1' }, /requirements/],
+    [{ spine_decisions: [noKind] }, /spine_decisions/],
+    [{ spine_decisions: [{ ...decision, extra: 'x' }] }, /spine_decisions/],
+    [{ outcome: 3 }, /outcome/],
+  ];
+  for (const [fields, why] of cases) {
+    writeFileSync(file, JSON.stringify({ order: ['BL-1'], items: [{ id: 'BL-1', ...NEW, ...NO_DESIGN, ...fields }] }));
+    const r = readBacklog(file);
+    assert.equal(r.ok, false, JSON.stringify(fields));
+    assert.equal(r.reason, 'invalid-record');
+    assert.equal(r.detail.includes(file), true, r.detail);
+    assert.match(r.detail, why);
+  }
+});
+
+test('addItem given the design fields writes them, and backlog show returns them', (t) => {
+  const dir = started(t);
+  const file = backlogFile(agileDir(dir));
+  const fields = { ...NEW, outcome: 'A reader can borrow', requirements: ['LEND-01', 'LEND-02'], spine_decisions: [{"id":"S-01","title":"One path","kind":"constraint","text":"The agile path has one script."}] };
+  const made = addItem(readBacklog(file).backlog, fields);
+  writeBacklog(file, made.backlog);
+  assert.deepEqual(made.item, { id: 'BL-1', ...fields });
+  assert.deepEqual(readBacklog(file).backlog.items[0], made.item);
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, made.item);
 });

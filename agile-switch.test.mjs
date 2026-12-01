@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
 import { existsSync } from 'node:fs';
 import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 import { OLD_PATH_ARCHIVED, oldPathArchive, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -24,18 +24,6 @@ function run(dir, args) {
 const check = (dir) => run(dir, ['check']);
 const start = (dir) => run(dir, ['start']);
 
-/** Every path under `root` with its bytes, a link as its target. */
-function tree(root, rel = '') {
-  const out = {};
-  for (const name of readdirSync(join(root, rel)).sort()) {
-    const p = rel ? `${rel}/${name}` : name;
-    const st = lstatSync(join(root, p));
-    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
-    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, tree(root, p));
-    else out[p] = readFileSync(join(root, p), 'utf8');
-  }
-  return out;
-}
 
 const put = (dir, rel, text = 'x\n') => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
 const CLOSED = { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] };
@@ -330,12 +318,31 @@ function commitStep(paths) {
   return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
 }
 
-test('/cad-agile\'s report ends by saying adding an epic isn\'t built yet', () => {
+test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before the start, the setup write and git init before the commit, and the epic after it', () => {
   const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
   const block = md.split('```').find((b) => b.includes('Switched: {N of start\'s switched.archive}'));
   assert.ok(block, 'agile.md has the report step');
-  // a stopgap line: when adding an epic gets built, this test changes with it
-  assert.match(block, /\nAdding an epic isn't built yet\.\n$/, 'the report\'s last line says adding an epic isn\'t built yet');
+  for (const [name, text] of [['the report', block], ['agile.md', md], ['the skill', skill]]) assert.ok(!/isn't built yet/.test(text), `${name} says adding an epic isn't built yet`);
+  const at = (needle) => { const i = md.indexOf(needle); assert.ok(i >= 0, `agile.md has ${needle}`); return i; };
+  const start = at('<step name="start">');
+  const commit = at('<step name="commit">');
+  const askRead = md.search(/agile-setup\.md` and run its ask\s+step/);
+  const writeRead = md.search(/agile-setup\.md`'s write step/);
+  assert.ok(askRead > 0 && askRead < start, 'the setup ask is read before the start step');
+  assert.ok(writeRead > start && writeRead < commit, 'the setup write is run after the start and before the commit step');
+  assert.ok(at('agile-epic.md') > commit, 'the epic workflow is read after the commit step');
+  assert.equal((md.match(/git init/g) ?? []).length, 1, 'git init is named once');
+  assert.ok(at('git init') > start && at('git init') < commit, 'the git init line is after the start and before the commit step');
+  assert.ok(!md.slice(commit, at('<step name="report">')).includes('git init'), 'the commit step holds no git init');
+  assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
+});
+
+test('a switch commit that was refused ends the run at the report, so no epic is added on top of it', () => {
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const commit = md.slice(md.indexOf('<step name="commit">'), md.indexOf('<step name="report">'));
+  assert.match(commit, /`stage-switch`'s `ok:false`, a guard stop or a git refusal, go to `report` with the reason and end the run: no epic is added\./);
+  assert.ok(md.indexOf('agile-epic.md') > md.indexOf('<step name="report">'), 'the epic step follows the report');
 });
 
 test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
