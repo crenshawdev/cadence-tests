@@ -1,11 +1,12 @@
-// Zero-dep tests for the agile path's branch calls: the release branch made from main or reused, refused without a name, and the race to make it.
+// Zero-dep tests for the agile path's branch calls: the release branch made from main or reused, refused without a name, and the race to make it; a sprint's branch off it.
 // Run: node --test tests/agile-branches.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, scratch, startedAgile } from './planning.test.mjs';
+import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
@@ -106,4 +107,73 @@ test('two calls started together both answer the branch, and it exists once', as
   assert.deepEqual([a.ok, a.branch, b.ok, b.branch], [true, 'release/5.0', true, 'release/5.0'], JSON.stringify([a, b]));
   assert.equal([a.created, b.created].filter(Boolean).length, 1);
   assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads/release').split('\n').length, 1);
+});
+
+/** A project with the release branch made and a planned sprint 1 of an epic with no stories yet; its planning folder. */
+function sprintProject(t) {
+  const dir = repoProject(t);
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  return dir;
+}
+const sprintBytes = (dir) => readFileSync(sprintFile(join(dir, 'agile'), 1), 'utf8');
+/** One commit on `branch`, made without leaving main for good. */
+function commitOn(dir, branch, msg) {
+  git(dir, 'switch', '-q', branch);
+  commit(dir, msg);
+  git(dir, 'switch', '-q', 'main');
+}
+
+test('a sprint\'s branch is made at the release branch\'s commit and recorded, HEAD stays, and the branch can be switched to', (t) => {
+  const dir = sprintProject(t);
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/5.0', created: true, on_branch: false, warnings: [] });
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+  assert.equal(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  assert.equal(head(dir), 'main');
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(head(dir), 'cadence/sprint-1');
+});
+
+test('a second call answers the same branch and moves and writes nothing', (t) => {
+  const dir = sprintProject(t);
+  agileCli(dir, 'sprint', 'branch', '--id', '1');
+  commitOn(dir, 'cadence/sprint-1', 'sprint work');
+  const [bytes, at] = [sprintBytes(dir), tip(dir, 'cadence/sprint-1')];
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created], [true, 'cadence/sprint-1', false]);
+  assert.equal(tip(dir, 'cadence/sprint-1'), at);
+  assert.equal(sprintBytes(dir), bytes);
+});
+
+test('a branch of the sprint\'s name already at the release branch\'s commit is recorded, and no second branch is made', (t) => {
+  const dir = sprintProject(t);
+  git(dir, 'branch', 'cadence/sprint-1', 'release/5.0');
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created], [true, 'cadence/sprint-1', false], JSON.stringify(r));
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+  assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads/cadence').split('\n').length, 1);
+});
+
+test('the sprint branch call refuses and writes nothing: no release branch, a closed sprint, no record, a deleted recorded branch, a branch with its own commit, a branch behind', (t) => {
+  const cases = [
+    ['no release branch', (dir) => git(dir, 'branch', '-D', 'release/5.0'), 'no-release-branch'],
+    ['a closed sprint', (dir) => writeFileSync(sprintFile(join(dir, 'agile'), 1), sprintBytes(dir).replace('"planned"', '"closed"')), 'sprint-status'],
+    ['no sprint record', () => {}, 'no-record', '9'],
+    ['a recorded branch that was deleted', (dir) => { agileCli(dir, 'sprint', 'branch', '--id', '1'); git(dir, 'branch', '-D', 'cadence/sprint-1'); }, 'branch-gone'],
+    ['a branch with its own commit', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'cadence/sprint-1', 'not ours'); }, 'branch-taken'],
+    ['a branch one commit behind the release branch', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'release/5.0', 'release moved'); }, 'branch-taken'],
+  ];
+  for (const [name, arrange, reason, id = '1'] of cases) {
+    const dir = sprintProject(t);
+    arrange(dir);
+    const [bytes, refs] = [sprintBytes(dir), git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')];
+    const r = agileCli(dir, 'sprint', 'branch', '--id', id);
+    assert.deepEqual([r.ok, r.reason], [false, reason], `${name}: ${JSON.stringify(r)}`);
+    assert.ok(r.detail && r.hint, name);
+    assert.equal(sprintBytes(dir), bytes, name);
+    assert.equal(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'), refs, name);
+    assert.equal(head(dir), 'main', name);
+  }
 });
