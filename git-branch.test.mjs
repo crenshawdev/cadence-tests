@@ -65,8 +65,8 @@ function taggedFixture(t, gitConfig, version, tags) {
 }
 
 /** Run `git-branch.mjs decide` against a fixture with an explicit branch. */
-function decide(dir, branch) {
-  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL };
+function decide(dir, branch, globalFile = NO_GLOBAL) {
+  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: globalFile };
   try {
     return JSON.parse(execFileSync('node',
       [SEAM, 'decide', '--dir', dir, '--branch', branch], { encoding: 'utf8', env }));
@@ -281,71 +281,82 @@ function agileFixture(t, gitConfig, release = '# Release: Tool Shed\n\n## Goal\n
   return dir;
 }
 
-test('agile: on a protected base the release names the branch, and every setting acts on it as on the old path', (t) => {
+/** The one setting an agile project's branch is named from. */
+const RB = { release_branch_name: 'release/5.0' };
+
+test('agile: on a protected base the release branch name names the branch, and only auto changes what is done about it', (t) => {
   for (const [gitConfig, action, branch] of [
-    [{}, 'ask', 'cadence/tool-shed'],
-    [{ auto_branch: 'auto' }, 'create', 'cadence/tool-shed'],
-    [{ auto_branch: 'off' }, 'stay', 'cadence/tool-shed'],
-    [{ integration_branch: 'trunk' }, 'stay', null],
-    [{ integration_branch_name: 'seldon/hardin' }, 'ask', 'seldon/hardin'],
-    [{ auto_branch: 'auto', integration_branch_name: 'seldon/hardin' }, 'create', 'seldon/hardin'],
-    [{ auto_branch: 'auto', integration_branch_name: '-D' }, 'ask', null],
+    [{}, 'ask', 'release/5.0'],
+    [{ auto_branch: 'auto' }, 'create', 'release/5.0'],
+    // branches are required on the agile path, so neither of these exempts it
+    [{ auto_branch: 'off' }, 'ask', 'release/5.0'],
+    [{ integration_branch: 'trunk' }, 'ask', 'release/5.0'],
+    [{ integration_branch: 'trunk', auto_branch: 'off' }, 'ask', 'release/5.0'],
+    [{ integration_branch: 'trunk', auto_branch: 'auto' }, 'create', 'release/5.0'],
+    // the old path's name changes none of it
+    [{ integration_branch_name: 'seldon/hardin' }, 'ask', 'release/5.0'],
+    [{ auto_branch: 'auto', integration_branch_name: 'seldon/hardin' }, 'create', 'release/5.0'],
+    [{ auto_branch: 'auto', integration_branch_name: '-D' }, 'create', 'release/5.0'],
   ]) {
-    const r = decide(agileFixture(t, gitConfig), 'main');
+    const r = decide(agileFixture(t, { ...RB, ...gitConfig }), 'main');
     assert.deepEqual([r.ok, r.action, r.branch], [true, action, branch], JSON.stringify([gitConfig, r]));
   }
-  const off = decide(agileFixture(t, { auto_branch: 'auto' }), 'feat/thing');
+  const off = decide(agileFixture(t, { ...RB, auto_branch: 'auto' }), 'feat/thing');
   assert.deepEqual([off.action, off.branch], ['stay', 'feat/thing']);
 });
 
 test('agile: on the branch the start was told to commit on anyway nothing is asked, and every other answer keeps its shape', (t) => {
   const kept = '# Release: Tool Shed\n\n## Goal\n\nLend tools.\n\n## Epics\n\n- E-01: Catalog\n\n## Branch\n\n- Commit here anyway: main\n';
   for (const gitConfig of [{}, { auto_branch: 'auto' }, { integration_branch: 'trunk' }, { integration_branch_name: 'seldon/hardin' }]) {
-    assert.deepEqual(decide(agileFixture(t, gitConfig, kept), 'main'), { ok: true, action: 'stay', branch: 'main', mode: gitConfig.integration_branch ?? 'milestone',
+    // the agile path reads the mode as milestone whatever is set, so trunk is not what comes back
+    assert.deepEqual(decide(agileFixture(t, { ...RB, ...gitConfig }, kept), 'main'), { ok: true, action: 'stay', branch: 'main', mode: 'milestone',
       currentBranch: 'main', reason: 'commit-here: the start was told to commit this release on main', kept: true, warnings: [] }, JSON.stringify(gitConfig));
   }
-  const other = decide(agileFixture(t, {}, kept), 'master');
-  assert.deepEqual([other.action, other.branch, 'kept' in other], ['ask', 'cadence/tool-shed', false]);
-  const plain = decide(agileFixture(t, {}), 'main');
-  assert.deepEqual([plain.action, plain.branch, 'kept' in plain], ['ask', 'cadence/tool-shed', false]);
-  const edited = decide(agileFixture(t, {}, kept.replace('anyway: main', 'anyway: main\n- Commit here anyway: dev')), 'main');
+  const other = decide(agileFixture(t, RB, kept), 'master');
+  assert.deepEqual([other.action, other.branch, 'kept' in other], ['ask', 'release/5.0', false]);
+  const plain = decide(agileFixture(t, RB), 'main');
+  assert.deepEqual([plain.action, plain.branch, 'kept' in plain], ['ask', 'release/5.0', false]);
+  const edited = decide(agileFixture(t, RB, kept.replace('anyway: main', 'anyway: main\n- Commit here anyway: dev')), 'main');
   assert.deepEqual([edited.action, 'kept' in edited], ['ask', false]);
 });
 
-test('agile: through a linked .planning the release still names the branch', (t) => {
-  const real = agileFixture(t, {});
+test('agile: through a linked .planning the release branch name still names the branch', (t) => {
+  const real = agileFixture(t, RB);
   const dir = tmp(t, 'cad-gb-link-');
   symlinkSync(join(real, '.planning'), join(dir, '.planning'));
-  assert.equal(decide(dir, 'main').branch, 'cadence/tool-shed');
+  assert.equal(decide(dir, 'main').branch, 'release/5.0');
 });
 
-test('agile: a release that gives no name asks without one, whatever old-path files are left beside it', (t) => {
-  for (const [name, release, gitConfig, branch] of [
-    ['a start killed after its marker', null, {}, null],
-    ['a release file that does not read back', '# Release: Tool Shed\n\n## Epics\n\nE-01 Catalog\n', {}, null],
-    ['a title with no letter or digit', '# Release: --\n\n## Epics\n\n- E-01: Catalog\n', {}, null],
-    ['no release, under a configured name', null, { integration_branch_name: 'seldon/hardin' }, 'seldon/hardin'],
+test('agile: no answered release branch name asks without a branch, points to /cad-agile, and names nothing else', (t) => {
+  const userGlobal = join(tmp(t, 'cad-gb-ug-'), 'global.json');
+  writeFileSync(userGlobal, JSON.stringify({ git: RB }));
+  for (const [name, release, gitConfig, globalFile] of [
+    ['a release titled Tool Shed and no name', undefined, {}],
+    ['no release at all', null, {}],
+    ['a configured integration branch name', undefined, { integration_branch_name: 'seldon/hardin' }],
+    ['a name failing the grammar', undefined, { release_branch_name: '-D' }],
+    ['a number', undefined, { release_branch_name: 5 }],
+    ['a name set only in the user-global layer', undefined, {}, userGlobal],
   ]) {
     const dir = agileFixture(t, { auto_branch: 'auto', ...gitConfig }, release);
     writeFileSync(join(dir, '.planning', 'PROJECT.md'), '### Active\n\n`v1.0.0` - the round\n');
     writeFileSync(join(dir, '.planning', 'ROADMAP.md'), '# Roadmap: v1.0.0\n');
-    const r = decide(dir, 'main');
-    assert.deepEqual([r.action, r.branch], [branch ? 'create' : 'ask', branch], name);
-    if (branch) continue;
-    assert.match(r.reason, /^naming-problem: the release .*git\.integration_branch_name.*stay on the base \/ abort$/, name);
-    assert.doesNotMatch(r.reason, /PROJECT|ROADMAP/, name);
+    const r = decide(dir, 'main', globalFile);
+    assert.deepEqual([r.action, r.branch], ['ask', null], name);
+    assert.match(r.reason, /^naming-problem: the release branch has no name yet.*\/cad-agile.*stay on the base \/ abort$/, name);
+    assert.doesNotMatch(r.reason, /integration_branch_name|PROJECT|ROADMAP/, name);
   }
 });
 
 test('agile: a tag for the version a leftover PROJECT.md names says nothing about the release', (t) => {
-  const dir = agileFixture(t, { auto_branch: 'auto' });
+  const dir = agileFixture(t, { ...RB, auto_branch: 'auto' });
   writeFileSync(join(dir, '.planning', 'PROJECT.md'), '### Active\n\n`v1.0.0` - the round\n');
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore', env: GIT_ENV });
   git('init', '-q');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   git('tag', 'v1.0.0');
   const r = decide(dir, 'main');
-  assert.deepEqual([r.action, r.branch], ['create', 'cadence/tool-shed']);
+  assert.deepEqual([r.action, r.branch], ['create', 'release/5.0']);
 });
 
 test('tags: the repository at --dir answers with its own tag list', (t) => {
