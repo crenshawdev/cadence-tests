@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -130,4 +131,96 @@ test('two adds started at once leave two epics with distinct IDs and every item 
   assert.equal(b2.items.length, wins.length * 2);
   assert.equal(new Set(b2.order).size, b2.order.length);
   for (const r of wins) assert.deepEqual(b2.items.filter((it) => it.epic === r.record.id).map((it) => it.name), ['Catalog', 'Loans']);
+});
+
+const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
+let copies = 0;
+/** A copy of the fixture design beside the project, `edit` free to change it. */
+function designCopy(dir, edit = () => {}) {
+  const folder = join(dirname(dir), `design-${copies++}`);
+  cpSync(FIXTURE, folder, { recursive: true });
+  edit(folder);
+  return folder;
+}
+const brief = (dir, folder) => cli(dir, 'epic', 'intake', '--brief', folder);
+const texts = (folder) => Object.fromEntries(DESIGN_FILES.map((n) => [n, readFileSync(join(folder, n), 'utf8')]));
+
+test('a design folder adds one epic named for its title and one item per epics.md section, in order, each keeping what the design holds', (t) => {
+  const dir = started(t);
+  const folder = designCopy(dir);
+  const { design } = readDesign(texts(folder));
+  const got = brief(dir, folder);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record.id, 'E-01');
+  assert.equal(got.record.name, design.title);
+  assert.equal(got.record.name, 'Toolshed');
+  assert.match(got.record.source, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(got.record.outcome, design.brief.Solution.split('\n')[0]);
+  const b = backlog(dir);
+  assert.deepEqual(b.items.map((it) => it.name), ['Catalog', 'Lending', 'Reminders']);
+  assert.deepEqual(b.order, ['BL-1', 'BL-2', 'BL-3']);
+  for (const [i, p] of design.phases.entries()) {
+    const it = b.items[i];
+    assert.equal(it.epic, 'E-01');
+    assert.deepEqual(it.done_when, p.success_criteria);
+    assert.match(it.done_when.at(-1), /^Everything built so far, this epic included/);
+    assert.equal(it.outcome, p.description);
+    assert.deepEqual(it.requirements, p.requirements);
+    assert.deepEqual(it.spine_decisions.map((d) => d.id), p.spine_decisions.map((d) => d.id));
+    assert.deepEqual(it.spine_decisions, p.spine_decisions);
+  }
+  assert.deepEqual(got.record.requirements, ['CAT-01', 'CAT-02', 'LOAN-01', 'LOAN-02', 'NFR-01', 'NFR-02', 'LOAN-03']);
+  assert.deepEqual(got.record.spine_decisions.map((d) => d.id), ['S-02', 'S-04', 'S-05', 'S-06', 'S-01', 'S-03']);
+  assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-01').record, got.record);
+});
+
+test('the same design added again is refused naming the first epic and writes nothing, and one changed byte makes a second epic', (t) => {
+  const dir = started(t);
+  const folder = designCopy(dir);
+  assert.equal(brief(dir, folder).record.id, 'E-01');
+  const before = tree(dir);
+  const again = brief(dir, folder);
+  assert.equal(again.ok, false);
+  assert.equal(again.reason, 'already-added');
+  assert.match(again.detail, /E-01/);
+  assert.deepEqual(tree(dir), before);
+  const changed = designCopy(dir, (f) => writeFileSync(join(f, 'brief.md'), `${readFileSync(join(f, 'brief.md'), 'utf8')} `));
+  const second = brief(dir, changed);
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(second.record.id, 'E-02');
+  assert.notEqual(second.record.source, cli(dir, 'epic', 'show', '--id', 'E-01').record.source);
+});
+
+test('a design with a "done when" line that is not a list item, or with no spine.md, is refused with its issues and writes nothing', (t) => {
+  const dir = started(t);
+  const before = tree(dir);
+  const plain = designCopy(dir, (f) => {
+    const p = join(f, 'epics.md');
+    writeFileSync(p, readFileSync(p, 'utf8').replace('**Done when:**\n', '**Done when:**\nA line that is no list item\n'));
+  });
+  const lost = brief(dir, plain);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.reason, 'design-refused');
+  assert.ok(lost.issues.some((i) => i.file === 'epics.md' && i.id === 'E-01' && i.problem.includes('A line that is no list item')), JSON.stringify(lost.issues));
+  assert.deepEqual(tree(dir), before);
+  const noSpine = designCopy(dir, (f) => rmSync(join(f, 'spine.md')));
+  const missing = brief(dir, noSpine);
+  assert.equal(missing.ok, false);
+  assert.ok(missing.issues.some((i) => i.file === 'spine.md'), JSON.stringify(missing.issues));
+  assert.deepEqual(tree(dir), before);
+});
+
+test('--brief with --payload, with neither, or with a path that is not a folder is refused and writes nothing', (t) => {
+  const dir = started(t);
+  const folder = designCopy(dir);
+  const before = tree(dir);
+  const both = cli(dir, 'epic', 'intake', '--brief', folder, '--payload', payload(dir, TWO));
+  assert.deepEqual([both.ok, both.reason], [false, 'intake-source']);
+  const neither = cli(dir, 'epic', 'intake');
+  assert.deepEqual([neither.ok, neither.reason], [false, 'intake-source']);
+  const gone = brief(dir, join(dirname(dir), 'no-such-design'));
+  assert.deepEqual([gone.ok, gone.reason], [false, 'no-design-dir']);
+  const file = brief(dir, join(folder, 'brief.md'));
+  assert.deepEqual([file.ok, file.reason], [false, 'no-design-dir']);
+  assert.deepEqual(tree(dir), before);
 });
