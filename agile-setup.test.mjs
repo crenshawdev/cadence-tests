@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -39,18 +39,6 @@ const who = (root) => {
   execFileSync('git', ['config', '--local', 'user.email', 'a@b.c'], { cwd: root });
 };
 
-/** Every path under `root` with its bytes, a link as its target. */
-function tree(root, rel = '') {
-  const out = {};
-  for (const name of readdirSync(join(root, rel)).sort()) {
-    const p = rel ? `${rel}/${name}` : name;
-    const st = lstatSync(join(root, p));
-    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
-    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, tree(root, p));
-    else out[p] = readFileSync(join(root, p), 'utf8');
-  }
-  return out;
-}
 
 /** A fully answered config, changed by `edit`, written into the planning folder. */
 function answered(dir, edit = () => {}) {

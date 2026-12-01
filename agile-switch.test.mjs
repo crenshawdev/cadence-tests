@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
 import { existsSync } from 'node:fs';
 import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 import { OLD_PATH_ARCHIVED, oldPathArchive, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -24,18 +24,6 @@ function run(dir, args) {
 const check = (dir) => run(dir, ['check']);
 const start = (dir) => run(dir, ['start']);
 
-/** Every path under `root` with its bytes, a link as its target. */
-function tree(root, rel = '') {
-  const out = {};
-  for (const name of readdirSync(join(root, rel)).sort()) {
-    const p = rel ? `${rel}/${name}` : name;
-    const st = lstatSync(join(root, p));
-    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
-    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, tree(root, p));
-    else out[p] = readFileSync(join(root, p), 'utf8');
-  }
-  return out;
-}
 
 const put = (dir, rel, text = 'x\n') => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
 const CLOSED = { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] };

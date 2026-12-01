@@ -4,11 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
 import { agileDir, backlogFile, oldCaptureFile, pendingFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
 const NO_DESIGN = { outcome: '', requirements: [], spine_decisions: [] };
@@ -104,28 +103,7 @@ test('a backlog edited by hand into something invalid is refused, naming the fil
   }
 });
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
-const envFor = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
-
-/** One agile.mjs call, answered as the JSON object it prints. */
-function cli(dir, ...args) {
-  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: envFor(dir) }).stdout);
-}
-
-let seq = 0;
-function payload(dir, body) {
-  const file = join(dirname(dir), `payload-${seq++}.json`);
-  writeFileSync(file, JSON.stringify(body));
-  return file;
-}
-
-function started(t) {
-  const dir = answerSetup(join(scratch('cad-backlog-cli-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
-  return dir;
-}
+const started = (t) => startedAgile('cad-backlog-cli-', t);
 
 const add = (dir, body) => cli(dir, 'backlog', 'add', '--payload', payload(dir, body));
 const order = (dir) => cli(dir, 'backlog', 'show').record.map((e) => e.id);

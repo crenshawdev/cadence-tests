@@ -8,30 +8,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const AGILE_BIN = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
-const envFor = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
-
-/** One agile.mjs call, answered as the JSON object it prints. */
-function cli(dir, ...args) {
-  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: envFor(dir) }).stdout);
-}
-
-let seq = 0;
-function payload(dir, body) {
-  const file = join(dirname(dir), `payload-${seq++}.json`);
-  writeFileSync(file, JSON.stringify(body));
-  return file;
-}
-
-function started(t) {
-  const dir = answerSetup(join(scratch('cad-intake-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
-  return dir;
-}
+const started = (t) => startedAgile('cad-intake-', t);
 
 const made = (dir, ...args) => { const r = cli(dir, ...args.slice(0, 2), '--payload', payload(dir, args[2])); assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 const intake = (dir, body) => cli(dir, 'epic', 'intake', '--payload', payload(dir, body));

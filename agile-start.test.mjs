@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
 import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,19 +22,6 @@ const run = (dir, sub) => {
 const start = (dir) => run(dir, 'start');
 const planning = (t) => join(scratch('cad-agile-', t), '.planning');
 
-/** Every path under `root` with its bytes, a link as its target; null when there's nothing there. */
-function tree(root, rel = '') {
-  if (!lstatSync(root, { throwIfNoEntry: false })) return null;
-  const out = {};
-  for (const name of readdirSync(join(root, rel)).sort()) {
-    const p = rel ? `${rel}/${name}` : name;
-    const st = lstatSync(join(root, p));
-    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
-    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, tree(root, p));
-    else out[p] = readFileSync(join(root, p), 'utf8');
-  }
-  return out;
-}
 const files = (root) => Object.keys(tree(root)).filter((p) => !p.endsWith('/'));
 
 test('a start in a folder with no .planning makes it, marks it and leaves the agile folder ready', (t) => {
