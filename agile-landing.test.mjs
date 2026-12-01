@@ -592,3 +592,102 @@ test('with nothing to land the finish merges nothing and asks for no suite, on t
   const off = finish(dir, env);
   assert.deepEqual([off.ok, off.reason], [false, 'wrong-branch']);
 });
+
+const status = (dir) => readJson(storyFile(dir, 1)).status;
+const dirtyPaths = (root) => git(root, 'status', '--porcelain', '--untracked-files=no').split('\n').filter((l) => l !== '').map((l) => l.replace(/^\s*\S+\s+/, ''));
+/** What a finish that stopped before its merge leaves: the sprint's branch where it was and ST-1 still done. */
+const keptBack = (dir, root, branchAt) => {
+  assert.equal(sha(root, 'cadence/sprint-1'), branchAt);
+  assert.equal(status(dir), 'done');
+};
+
+test('the whole landing: the stories go back to ready at the top of the backlog, the sprint\'s branch goes last, and only agile records change', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved, r.sprint_branch_deleted], [true, ['ST-2', 'ST-1'], true]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready', 'done', 'done']);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  const paths = dirtyPaths(root);
+  assert.notEqual(paths.length, 0);
+  assert.deepEqual(paths.filter((p) => !p.startsWith('.planning/agile/')), []);
+  assert.deepEqual(cli(dir, {}, 'backlog', 'show').record.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+});
+
+test('a finish that stops before its merge leaves the sprint\'s branch and every story where they were', (t) => {
+  const bad = landedProject(t, 'exit 1');
+  assert.equal(finish(bad.dir, bad.env).ok, false);
+  keptBack(bad.dir, bad.root, bad.c.c4);
+
+  const none = pickedProject(t, 'exit 0');
+  git(none.root, 'switch', '-q', REL);
+  assert.equal(finish(none.dir, none.env).ok, false);
+  keptBack(none.dir, none.root, none.c.c4);
+
+  const skipped = started(t);
+  git(skipped.root, 'switch', '-q', REL);
+  assert.equal(finish(skipped.dir).ok, false);
+  keptBack(skipped.dir, skipped.root, skipped.c.c4);
+
+  const late = pickedProject(t, 'exit 0');
+  assert.equal(suite(late.dir, late.env).ok, true);
+  put(late.root, 'after.txt', 'late\n');
+  save(late.root, 'after the pass');
+  git(late.root, 'switch', '-q', REL);
+  assert.equal(finish(late.dir, late.env).ok, false);
+  keptBack(late.dir, late.root, late.c.c4);
+
+  const clash = landedProject(t, 'exit 0');
+  put(clash.root, 'shared.txt', lines('release'));
+  save(clash.root, 'release changes the line');
+  assert.equal(finish(clash.dir, clash.env).reason, 'collision');
+  keptBack(clash.dir, clash.root, clash.c.c4);
+
+  const unsigned = landedProject(t, 'exit 0');
+  git(unsigned.root, 'config', 'commit.gpgsign', 'true');
+  git(unsigned.root, 'config', 'gpg.program', 'false');
+  const before = sha(unsigned.root, REL);
+  assert.equal(finish(unsigned.dir, unsigned.env).ok, false);
+  assert.equal(sha(unsigned.root, REL), before);
+  assert.equal(mergeOpen(unsigned.root), false);
+  keptBack(unsigned.dir, unsigned.root, unsigned.c.c4);
+});
+
+test('run again over an uncommitted tree, a finish deletes the branch put back and leaves each story\'s file as it was', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  assert.equal(finish(dir, env).ok, true);
+  const bytes = [1, 2, 3, 4].map((n) => readFileSync(storyFile(dir, n)));
+  git(root, 'branch', 'cadence/sprint-1', readJson(landingRecord(dir)).sprint_tip);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.sprint_branch_deleted], [true, false, true]);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.deepEqual([1, 2, 3, 4].map((n) => readFileSync(storyFile(dir, n))), bytes);
+});
+
+test('a branch of the sprint\'s name that points anywhere else is kept, and the finish says so', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  assert.equal(finish(dir, env).ok, true);
+  git(root, 'switch', '-q', '-c', 'cadence/sprint-1', REL);
+  put(root, 'other.txt', 'other\n');
+  save(root, 'something else');
+  const other = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved']);
+  assert.equal(r.detail.includes(other.slice(0, 10)), true);
+  assert.equal(sha(root, 'cadence/sprint-1'), other);
+});
+
+test('with every story sent back nothing merges, all four go back and the sprint\'s branch is deleted', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const before = sha(root, REL);
+  const r = finish(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved, r.sprint_branch_deleted], [false, ['ST-4', 'ST-3', 'ST-2', 'ST-1'], true]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready', 'ready', 'ready']);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.equal(sha(root, REL), before);
+});
