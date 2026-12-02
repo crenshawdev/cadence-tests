@@ -256,3 +256,21 @@ test('the skill and the COMMANDS row say /cad-next runs sprint planning and name
   assert.doesNotMatch(row, /later steps aren't built/);
   assert.match(row, /release branch/);
 });
+
+test('README, the guide and the COMMANDS row say sprint planning works and name only the build, the review and the retrospective as not built yet, as next.md does', () => {
+  const lines = {
+    COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
+    README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
+    guide: readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8'),
+  };
+  assert.match(NEXT, /`sprint-planning`[^]*sprint-planning\.md/);
+  assert.match(flat(NEXT), /`build`, `review` or `retrospective`[^]*isn't built yet/);
+  for (const [name, text] of Object.entries(lines)) {
+    const sentences = text.split('\n').filter((l) => /cad-next/.test(l)).join(' ').split(/(?<=\.)\s+/);
+    const unbuilt = sentences.filter((x) => /built yet/.test(x));
+    assert.equal(unbuilt.length, 1, name);
+    assert.match(unbuilt[0], /build[^.]*review[^.]*retrospective[^.]*(not|isn't|aren't) built yet/i, name);
+    assert.doesNotMatch(unbuilt[0], /sprint planning/i, name);
+    assert.ok(sentences.some((x) => /sprint planning/i.test(x) && !/built yet/.test(x)), `${name} doesn't say sprint planning works`);
+  }
+});
