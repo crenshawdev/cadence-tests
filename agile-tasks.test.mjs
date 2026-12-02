@@ -315,7 +315,11 @@ test('the collision ask is one block with an option for an agent and one for the
   const options = ship.split('\n').filter((l) => /^\s{5}- "/.test(l));
   assert.deepEqual(options.map((l) => /"(An agent|I will) - /.exec(l)?.[1]), ['An agent', 'I will']);
   assert.deepEqual(options.filter((l) => /recommended/i.test(l)), []);
-  assert.match(flat(ship.slice(ship.indexOf('An agent: note'))), /^An agent: note .*run the `risk_check` step's own sequence over the range from that tip to HEAD/);
+  const agent = flat(ship.slice(ship.indexOf('An agent: note')));
+  assert.match(agent, /^An agent: note .*run the `risk_check` step's own sequence over the range from that tip to HEAD/);
+  assert.match(agent, /write `\.planning\/tasks\/\{slug\}\/PLAN-2\.md`, beside any PLAN\.md this run wrote/);
+  assert.match(agent, /Dispatch `cad-executor` with that plan through the spawn-agent seam, resolved with `--role cad-executor` and bracketed under worker key `2`/);
+  assert.match(agent, /a FAIL there goes to a continuation `cad-executor` with `PLAN-2\.md`, under the same key/);
   assert.match(flat(ship), /print `git switch '<the release branch>'` and `git merge '<main>'`/);
   assert.match(flat(ship), /run `git rev-parse -q --verify MERGE_HEAD`: a sha means its merge is still open, so run `git merge --abort`, say the collision is unresolved, print the two commands below and skip the review/);
 });

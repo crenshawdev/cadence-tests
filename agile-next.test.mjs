@@ -116,16 +116,33 @@ test('after a switch the refinement arm runs the step call again, acts on any ot
   assert.ok(arm.indexOf('run the `step` call again') < arm.indexOf('refine.md'), 'the second step call comes ahead of the refine.md read');
 });
 
-test('next.md names the four steps that are not built with "isn\'t built yet", ends with nothing written, and reads refine.md only on refinement', () => {
+test('next.md names build, review and retrospective with "isn\'t built yet", ends with nothing written and no call, and reads refine.md only on refinement', () => {
   const act = flat(NEXT);
-  assert.match(act, /`sprint-planning`, `build`, `review` or `retrospective`: name the step[^.]*say it isn't built yet, and end with nothing written/);
+  assert.match(act, /`build`, `review` or `retrospective`: name the step, with the answer's `sprint` number, say it isn't built yet, and end with nothing written/);
+  assert.doesNotMatch(act, /`sprint-planning`, `build`/);
   const reads = [...NEXT.matchAll(/refine\.md/g)];
   assert.equal(reads.length, 1);
   assert.match(act, /Then Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/refine\.md` and follow it/);
   assert.doesNotMatch(NEXT, /Refinement is the only step/);
   assert.doesNotMatch(REFINE, /Refinement is the only step/);
-  assert.doesNotMatch(NEXT.slice(NEXT.indexOf('- `sprint-planning`')), /agile\.mjs/);
+  assert.doesNotMatch(NEXT.slice(NEXT.indexOf('- `build`')), /agile\.mjs/);
   assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture`, and end/);
+});
+
+/** The sprint-planning arm of next.md. */
+const planningArm = () => flat(NEXT.slice(NEXT.indexOf('- `sprint-planning`:'), NEXT.indexOf('- `build`')));
+
+test('the sprint-planning arm makes the release-branch step ahead of the line that reads sprint-planning.md, and that file is read only there', () => {
+  const arm = planningArm();
+  assert.ok(arm.indexOf('release-branch') > -1 && arm.indexOf('release-branch') < arm.indexOf('sprint-planning.md'));
+  assert.match(arm, /switch only when the answer's `on_branch` is false/);
+  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(arm, /If git refuses the switch, print what git said and end/);
+  assert.match(arm, /After a switch, run the `step` call again, and when its `step` isn't `sprint-planning`, act on that step's arm and stop there, with no second release-branch call\. Then Read/);
+  assert.equal([...NEXT.matchAll(/sprint-planning\.md/g)].length, 1);
+  assert.ok(NEXT.indexOf('sprint-planning.md') > NEXT.indexOf('- `sprint-planning`:'));
+  assert.ok(NEXT.indexOf('refine.md') < NEXT.indexOf('- `sprint-planning`:'), 'refine.md is read outside the refinement arm');
+  assert.match(flat(NEXT.slice(0, 300)), /Refinement and sprint planning are built, and both run on the release branch/);
 });
 
 const ENV = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
@@ -185,6 +202,88 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   assert.equal(cli(dir, 'release-branch').on_branch, true);
 });
 
+test('the calls next.md names, run in its order for sprint planning on a repository on main, commit the sprint on the release branch and leave main where it was', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-planning-', t), '.planning'));
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-q', '-m', 'root');
+  const main = git('rev-parse', 'main');
+  assert.equal(cli(dir, 'start').ok, true);
+  const made = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'one', acceptance: ['it works'], files: ['f.mjs'], builds_on: [], size: 'S' }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+  const release = cli(dir, 'release-branch');
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  git('switch', release.branch);
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+  // sprint-planning.md's calls and commit
+  const listed = cli(dir, 'sprint', 'ready');
+  assert.deepEqual(listed.stories.map((s) => s.id), [made.record.id]);
+  const checked = cli(dir, 'sprint', 'ready', '--set', made.record.id);
+  assert.deepEqual([checked.ok, checked.epic], [true, '']);
+  const sprint = cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: checked.epic, stories: checked.stories }));
+  assert.deepEqual([sprint.ok, sprint.record.number], [true, 1]);
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  git('commit', '-q', '-m', 'docs: plan sprint 1', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/5.0');
+  assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');
+  assert.equal(git('rev-parse', 'main'), main);
+  assert.equal(cli(dir, 'step').step, 'build');
+});
+
+test('the calls next.md, refine.md and sprint-planning.md name, run in order from epic intake on a repository on main, end with a planned sprint holding each item\'s done-when lines and the build next', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-whole-', t), '.planning'));
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-q', '-m', 'root');
+  assert.equal(cli(dir, 'start').ok, true);
+  const items = [{ name: 'Catalog', done_when: ['a book is listed', 'a section is browsable'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
+  const intake = cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items }));
+  assert.equal(intake.ok, true, JSON.stringify(intake));
+  git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+  git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+  // refinement
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const release = cli(dir, 'release-branch');
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  git('switch', release.branch);
+  const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
+  const shown = cli(dir, 'backlog', 'show').record.map((e) => e.id);
+  assert.equal(shown.length, 2);
+  for (const id of shown) {
+    const cut = cli(dir, 'backlog', 'cut', '--id', id, '--payload', payload(dir, { stories: [half(`${id} story`)] }));
+    assert.equal(cut.ok, true, JSON.stringify(cut));
+    assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
+  }
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  // sprint planning
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+  const listed = cli(dir, 'sprint', 'ready').stories.map((s) => s.id);
+  assert.equal(listed.length, 2);
+  const checked = cli(dir, 'sprint', 'ready', '--set', listed.join(','));
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  const sprint = cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: checked.epic, stories: checked.stories }));
+  assert.equal(sprint.ok, true, JSON.stringify(sprint));
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  git('commit', '-q', '-m', 'docs: plan sprint 1', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  // the end state
+  const last = cli(dir, 'step');
+  assert.deepEqual([last.ok, last.step, last.sprint], [true, 'build', 1]);
+  const planned = cli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.equal(planned.status, 'planned');
+  assert.deepEqual(planned.done_when, shown.map((item, i) => ({ item, lines: items[i].done_when })));
+  assert.deepEqual(cli(dir, 'backlog', 'show').record.filter((e) => listed.includes(e.id)), []);
+  assert.deepEqual(git('branch', '--list', '--format=%(refname:short)').split('\n').sort(), ['main', 'release/5.0']);
+  assert.equal(planned.branch, '');
+  for (const id of listed) assert.notEqual(cli(dir, 'story', 'show', '--id', id).record.status, 'in-progress');
+  assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');
+  assert.equal(git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
 test('the command docs say /cad-next refines on the release branch the way next.md does, and name no step no command reaches', () => {
   const docs = {
     COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
@@ -195,5 +294,34 @@ test('the command docs say /cad-next refines on the release branch the way next.
   for (const [name, text] of Object.entries(docs)) {
     assert.match(text.split('\n').filter((l) => /cad-next/.test(l)).join('\n'), /release branch/, name);
     assert.doesNotMatch(text, /sprint's branch|sprint branch|merge-back|merges back|cherry-pick/i, name);
+  }
+});
+
+test('the skill and the COMMANDS row say /cad-next runs sprint planning and name the build, the review and the retrospective as not built yet, in the same breath', () => {
+  const row = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8').split('\n').filter((l) => l.includes('/cad-next')).join('\n');
+  const description = /^description: (.*)$/m.exec(SKILL)[1];
+  for (const [name, text] of [['skill description', description], ['skill', flat(SKILL)], ['COMMANDS row', row]]) {
+    assert.match(text, /sprint planning/i, name);
+    assert.match(text, /build[^.]*review[^.]*retrospective[^.]*(not|isn't|aren't) built yet/i, name);
+  }
+  assert.doesNotMatch(row, /later steps aren't built/);
+  assert.match(row, /release branch/);
+});
+
+test('README, the guide and the COMMANDS row say sprint planning works and name only the build, the review and the retrospective as not built yet, as next.md does', () => {
+  const lines = {
+    COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
+    README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
+    guide: readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8'),
+  };
+  assert.match(NEXT, /`sprint-planning`[^]*sprint-planning\.md/);
+  assert.match(flat(NEXT), /`build`, `review` or `retrospective`[^]*isn't built yet/);
+  for (const [name, text] of Object.entries(lines)) {
+    const sentences = text.split('\n').filter((l) => /cad-next/.test(l)).join(' ').split(/(?<=\.)\s+/);
+    const unbuilt = sentences.filter((x) => /built yet/.test(x));
+    assert.equal(unbuilt.length, 1, name);
+    assert.match(unbuilt[0], /build[^.]*review[^.]*retrospective[^.]*(not|isn't|aren't) built yet/i, name);
+    assert.doesNotMatch(unbuilt[0], /sprint planning/i, name);
+    assert.ok(sentences.some((x) => /sprint planning/i.test(x) && !/built yet/.test(x)), `${name} doesn't say sprint planning works`);
   }
 });
