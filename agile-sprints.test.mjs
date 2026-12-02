@@ -470,3 +470,23 @@ test('a sprint file whose done_when is not a list of {item, lines} with each ite
   seedSprint(dir, { ...FIVE, branch: '', done_when: [entry, { item: 'BL-2', lines: [] }] });
   assert.equal(cli(dir, 'sprint', 'show', '--id', '1').ok, true);
 });
+
+test('after planning, add-story refuses a story cut from an item and takes a standalone one, and done_when stays as it was', (t) => {
+  const dir = world(t);
+  const item = itemAdd(dir, 'item', ['one', 'two']);
+  const [first, second] = cutItems(dir, { id: item, stories: [part('a'), part('b')] }).record.map((r) => r.id);
+  const made = sprintAdd(dir, { epic: 'E-02', stories: [first] });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  const sprintBefore = bytes(dir, 1);
+  const backlogBefore = readFileSync(backlogFile(agileDir(dir)), 'utf8');
+  const refused = addStory(dir, 1, second);
+  assert.equal(refused.ok, false);
+  assert.ok(!['epic-mismatch', 'story-taken', 'sprint-shut', 'story-listed'].includes(refused.reason), refused.reason);
+  assert.match(refused.detail, new RegExp(`${second}.*${item}`));
+  assert.ok(refused.hint);
+  assert.equal(bytes(dir, 1), sprintBefore);
+  assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), backlogBefore);
+  const added = addStory(dir, 1, 'ST-4');
+  assert.deepEqual([added.ok, added.record.stories], [true, [first, 'ST-4']], JSON.stringify(added));
+  assert.deepEqual(added.record.done_when, made.record.done_when);
+});
