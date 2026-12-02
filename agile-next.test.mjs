@@ -233,6 +233,57 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   assert.equal(cli(dir, 'step').step, 'build');
 });
 
+test('the calls next.md, refine.md and sprint-planning.md name, run in order from epic intake on a repository on main, end with a planned sprint holding each item\'s done-when lines and the build next', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-whole-', t), '.planning'));
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-q', '-m', 'root');
+  assert.equal(cli(dir, 'start').ok, true);
+  const items = [{ name: 'Catalog', done_when: ['a book is listed', 'a section is browsable'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
+  const intake = cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items }));
+  assert.equal(intake.ok, true, JSON.stringify(intake));
+  git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+  git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+  // refinement
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const release = cli(dir, 'release-branch');
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  git('switch', release.branch);
+  const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
+  const shown = cli(dir, 'backlog', 'show').record.map((e) => e.id);
+  assert.equal(shown.length, 2);
+  for (const id of shown) {
+    const cut = cli(dir, 'backlog', 'cut', '--id', id, '--payload', payload(dir, { stories: [half(`${id} story`)] }));
+    assert.equal(cut.ok, true, JSON.stringify(cut));
+    assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
+  }
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  // sprint planning
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+  const listed = cli(dir, 'sprint', 'ready').stories.map((s) => s.id);
+  assert.equal(listed.length, 2);
+  const checked = cli(dir, 'sprint', 'ready', '--set', listed.join(','));
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  const sprint = cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: checked.epic, stories: checked.stories }));
+  assert.equal(sprint.ok, true, JSON.stringify(sprint));
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  git('commit', '-q', '-m', 'docs: plan sprint 1', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  // the end state
+  const last = cli(dir, 'step');
+  assert.deepEqual([last.ok, last.step, last.sprint], [true, 'build', 1]);
+  const planned = cli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.equal(planned.status, 'planned');
+  assert.deepEqual(planned.done_when, shown.map((item, i) => ({ item, lines: items[i].done_when })));
+  assert.deepEqual(cli(dir, 'backlog', 'show').record.filter((e) => listed.includes(e.id)), []);
+  assert.deepEqual(git('branch', '--list', '--format=%(refname:short)').split('\n').sort(), ['main', 'release/5.0']);
+  assert.equal(planned.branch, '');
+  for (const id of listed) assert.notEqual(cli(dir, 'story', 'show', '--id', id).record.status, 'in-progress');
+  assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');
+  assert.equal(git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
 test('the command docs say /cad-next refines on the release branch the way next.md does, and name no step no command reaches', () => {
   const docs = {
     COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
