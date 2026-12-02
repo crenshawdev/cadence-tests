@@ -390,3 +390,18 @@ test('with no backlog.json the stories already waiting are listed, and the first
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'rough' })).ok, true);
   assert.deepEqual(JSON.parse(readFileSync(backlogFile(agileDir(dir)), 'utf8')).order, ['ST-1', 'ST-2', 'BL-1']);
 });
+
+test('sprint add refuses a story building on one that is neither done nor in the pick, writes nothing, and takes both together', (t) => {
+  const dir = world(t);
+  const a = cli(dir, 'story', 'add', '--payload', payload(dir, story('E-02'))).record.id;
+  const b = cli(dir, 'story', 'add', '--payload', payload(dir, { ...story('E-02'), builds_on: [a] })).record.id;
+  const before = readFileSync(backlogFile(agileDir(dir)), 'utf8');
+  const refused = sprintAdd(dir, { epic: 'E-02', stories: [b] });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'waiting');
+  assert.match(refused.detail, new RegExp(`${b} builds on ${a}`));
+  assert.deepEqual(readdirSync(agileDir(dir)).includes('sprints') ? sprintDirs(dir) : [], []);
+  assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), before);
+  const made = sprintAdd(dir, { epic: 'E-02', stories: [a, b] });
+  assert.deepEqual([made.ok, made.record.status, made.record.stories], [true, 'planned', [a, b]]);
+});

@@ -131,3 +131,65 @@ test('a project off the agile path is refused with no agile folder made, and a b
   assert.equal(got.reason, 'invalid-record');
   assert.ok(got.detail && got.hint);
 });
+
+/** A check of a set, after seeing it changed nothing under the agile folder. */
+function check(dir, ...set) {
+  const before = tree(agileDir(dir));
+  const got = cli(dir, 'sprint', 'ready', '--set', set.join(','));
+  assert.deepEqual(tree(agileDir(dir)), before, 'the check wrote under the agile folder');
+  return got;
+}
+const epic = (dir, id) => assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
+
+test('a set that mixes epics is epic-mismatch naming both, and standalone stories join any set', (t) => {
+  const dir = project(t);
+  epic(dir, 'E-01');
+  epic(dir, 'E-02');
+  const a = story(dir, { epic: 'E-01' });
+  const b = story(dir, { epic: 'E-02' });
+  const s1 = story(dir);
+  const s2 = story(dir);
+  const mixed = check(dir, a, b);
+  assert.equal(mixed.ok, false);
+  assert.equal(mixed.reason, 'epic-mismatch');
+  assert.match(mixed.detail, /E-01/);
+  assert.match(mixed.detail, /E-02/);
+  assert.deepEqual(check(dir, a, s1), { ok: true, epic: 'E-01', stories: [a, s1] });
+  assert.deepEqual(check(dir, s1, b), { ok: true, epic: 'E-02', stories: [s1, b] });
+  assert.deepEqual(check(dir, s1, s2), { ok: true, epic: '', stories: [s1, s2] });
+});
+
+test('a story building on one that is neither done nor in the set is refused naming both, and a done or included link passes', (t) => {
+  const dir = project(t);
+  const a = story(dir);
+  const b = story(dir, { builds_on: [a] });
+  const refused = check(dir, b);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'waiting');
+  assert.match(refused.detail, new RegExp(`${b} builds on ${a} \\(ready\\)`));
+  assert.equal(check(dir, a, b).ok, true);
+
+  const done = story(dir, { status: 'done' });
+  const c = story(dir, { builds_on: [done] });
+  assert.equal(check(dir, c).ok, true);
+});
+
+test('a set naming a story with no record, or no list of story IDs, is refused', (t) => {
+  const dir = project(t);
+  const a = story(dir);
+  assert.equal(check(dir, a, 'ST-99').ok, false);
+  assert.equal(check(dir, 'ST-99').reason, 'unknown-story');
+  assert.equal(check(dir, 'not-a-story').reason, 'bad-set');
+  assert.equal(check(dir, a, a).reason, 'bad-set');
+});
+
+test('twelve ready stories of one epic pass the check and the sprint takes all twelve', (t) => {
+  const dir = project(t);
+  epic(dir, 'E-01');
+  const twelve = Array.from({ length: 12 }, () => story(dir, { epic: 'E-01' }));
+  const got = check(dir, ...twelve);
+  assert.deepEqual(got, { ok: true, epic: 'E-01', stories: twelve });
+  const made = cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: got.epic, stories: got.stories }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.deepEqual(made.record.stories, twelve);
+});
