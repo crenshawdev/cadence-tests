@@ -689,6 +689,22 @@ test('a full tree missing docs/INTERNALS.md fails ok:false naming it', (t) => {
   assert.ok(hit, JSON.stringify(r.problems));
 });
 
+test('a full tree with no docs/ clone fails with one missing-input naming the clone and the pin', (t) => {
+  const withDocs = run(['--root', fullFixture(t)]).problems;
+  const root = fullFixture(t);
+  rmSync(join(root, 'docs'), { recursive: true });
+  const without = run(['--root', root]).problems;
+  const onDocs = without.filter((p) => p.kind === 'missing-input' && p.file === 'docs');
+  assert.equal(onDocs.length, 1, JSON.stringify(without));
+  assert.ok(onDocs[0].detail.includes('crenshawdev/cadence-docs') && onDocs[0].detail.includes('.github/docs-pin'), onDocs[0].detail);
+  assert.ok(!without.some((p) => p.kind === 'missing-input' && p.file === 'docs/INTERNALS.md'));
+  // check 1b stood down: the docs are the only prose reader of some keys
+  assert.ok(!without.some((p) => p.kind === 'inert-config-key'));
+  assert.ok(withDocs.some((p) => p.kind === 'inert-config-key'));
+  const rest = (/** @type {{kind: string, file?: string}[]} */ ps) => ps.filter((p) => p.kind !== 'inert-config-key' && !(p.kind === 'missing-input' && p.file === 'docs'));
+  assert.deepEqual(rest(without), rest(withDocs));
+});
+
 // --- check 7: a rung file carries no behaviour of its own (RNG-01) ---
 
 // Imported rather than spelled here: check 7's allowlist arm holds a rung
