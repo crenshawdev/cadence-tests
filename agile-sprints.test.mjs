@@ -47,7 +47,7 @@ const bytes = (dir, n) => readFileSync(sprintFile(agileDir(dir), n), 'utf8');
 test('a sprint of one epic is written and read back, and the next sprint is the next number', (t) => {
   const dir = world(t);
   const made = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', 'ST-2'] });
-  assert.deepEqual(made, { ok: true, record: { number: 1, epic: 'E-02', stories: ['ST-1', 'ST-2'], status: 'planned', review: '', branch: '' } });
+  assert.deepEqual(made, { ok: true, record: { number: 1, epic: 'E-02', stories: ['ST-1', 'ST-2'], status: 'planned', review: '', branch: '', done_when: [] } });
   assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), made);
   assert.deepEqual(sprintDirs(dir), ['1']);
   assert.equal(sprintAdd(dir, { epic: 'E-03', stories: [] }).record.number, 2);
@@ -61,11 +61,19 @@ function seedSprint(dir, rec) {
 }
 const FIVE = { number: 1, epic: 'E-02', stories: ['ST-1'], status: 'planned', review: '' };
 
+test('a sprint file written before the done_when field reads with it empty, and the read leaves the file as it was', (t) => {
+  const dir = world(t);
+  sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  const text = seedSprint(dir, { ...FIVE, branch: 'release/5.0-sprint-1' });
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: 'release/5.0-sprint-1', done_when: [] } });
+  assert.equal(bytes(dir, 1), text);
+});
+
 test('a sprint file written before the branch field reads with it empty, and the read leaves the file as it was', (t) => {
   const dir = world(t);
   sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
   const text = seedSprint(dir, FIVE);
-  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: '' } });
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: '', done_when: [] } });
   assert.equal(bytes(dir, 1), text);
 });
 
@@ -404,4 +412,61 @@ test('sprint add refuses a story building on one that is neither done nor in the
   assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), before);
   const made = sprintAdd(dir, { epic: 'E-02', stories: [a, b] });
   assert.deepEqual([made.ok, made.record.status, made.record.stories], [true, 'planned', [a, b]]);
+});
+
+const cutItems = (dir, body) => cli(dir, 'backlog', 'cut', '--id', body.id, '--payload', payload(dir, { stories: body.stories }));
+const part = (delivers) => ({ delivers, acceptance: [`${delivers} works`], files: [`${delivers}.mjs`], builds_on: [] });
+const itemAdd = (dir, name, done_when) => cli(dir, 'backlog', 'add', '--payload', payload(dir, { name, epic: 'E-02', done_when })).record.id;
+
+test('a planned sprint holds one done_when entry per item its stories were cut from, in the order the stories name them, and a move keeps it', (t) => {
+  const dir = world(t);
+  const first = itemAdd(dir, 'first', ['one', 'two']);
+  const second = itemAdd(dir, 'second', ['three']);
+  const a = cutItems(dir, { id: first, stories: [part('a'), part('b')] }).record.map((r) => r.id);
+  const c = cutItems(dir, { id: second, stories: [part('c')] }).record.map((r) => r.id);
+  const items = JSON.parse(readFileSync(backlogFile(agileDir(dir)), 'utf8')).items;
+  // the second item's story is named first, and the standalone ST-4 adds nothing
+  const made = sprintAdd(dir, { epic: 'E-02', stories: [c[0], 'ST-4', a[0], a[1]] });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  const want = [{ item: second, lines: items.find((i) => i.id === second).done_when }, { item: first, lines: items.find((i) => i.id === first).done_when }];
+  assert.deepEqual(want.map((e) => e.lines), [['three'], ['one', 'two']]);
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1').record.done_when, want);
+  assert.equal(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1').record.done_when, want);
+});
+
+test('an item with no lines, or one the backlog no longer holds, adds no entry and the sprint is still made', (t) => {
+  const dir = world(t);
+  const empty = itemAdd(dir, 'empty', []);
+  const gone = itemAdd(dir, 'gone', ['x']);
+  const e = cutItems(dir, { id: empty, stories: [part('e')] }).record[0].id;
+  const g = cutItems(dir, { id: gone, stories: [part('g')] }).record[0].id;
+  const file = backlogFile(agileDir(dir));
+  const back = JSON.parse(readFileSync(file, 'utf8'));
+  back.items = back.items.filter((i) => i.id !== gone);
+  writeFileSync(file, JSON.stringify(back));
+  const made = sprintAdd(dir, { epic: 'E-02', stories: [e, g] });
+  assert.deepEqual([made.ok, made.record.stories, made.record.done_when], [true, [e, g], []], JSON.stringify(made));
+});
+
+test('a sprint add that carries done_when is refused and makes no sprint folder', (t) => {
+  const dir = world(t);
+  const got = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'], done_when: [{ item: 'BL-1', lines: ['x'] }] });
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /done_when/);
+  assert.equal(readdirSync(agileDir(dir)).includes('sprints') ? sprintDirs(dir).length : 0, 0);
+});
+
+test('a sprint file whose done_when is not a list of {item, lines} with each item once is refused as invalid-record', (t) => {
+  const dir = world(t);
+  sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  const entry = { item: 'BL-1', lines: ['x'] };
+  for (const done_when of ['x', [{ ...entry, extra: 1 }], [{ item: 'ST-1', lines: [] }], [{ item: 'BL-1', lines: [1] }], [entry, entry], [{ item: 'BL-1' }]]) {
+    seedSprint(dir, { ...FIVE, branch: '', done_when });
+    const got = cli(dir, 'sprint', 'show', '--id', '1');
+    assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], JSON.stringify(done_when));
+    assert.match(got.detail, /done_when/);
+  }
+  seedSprint(dir, { ...FIVE, branch: '', done_when: [entry, { item: 'BL-2', lines: [] }] });
+  assert.equal(cli(dir, 'sprint', 'show', '--id', '1').ok, true);
 });
