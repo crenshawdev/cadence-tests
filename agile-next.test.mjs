@@ -2,12 +2,12 @@
 // Run: node --test tests/agile-next.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { WHO, answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -90,12 +90,30 @@ test('the skill includes the workflow, and a failing write or move sends the run
   assert.match(step('commit'), /\.planning\/agile\/stories\//);
 });
 
-test('next.md makes the one read-only step call, names no write call, and acts on the answer\'s step', () => {
+test('next.md makes the read-only step call and, inside the refinement arm and before refine.md is read, the release-branch call, names no write call, and acts on the answer\'s step', () => {
   const calls = NEXT.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 1, calls.join('\n'));
+  assert.equal(calls.length, 2, calls.join('\n'));
   assert.match(calls[0], /agile\.mjs" step$/);
+  assert.match(calls[1], /agile\.mjs" release-branch$/);
+  const refinement = NEXT.indexOf('- `refinement`:');
+  const sprintArm = NEXT.indexOf('- `sprint-planning`');
+  assert.ok(refinement > 0 && refinement < NEXT.indexOf('release-branch') && NEXT.indexOf('release-branch') < NEXT.indexOf('refine.md') && NEXT.indexOf('refine.md') < sprintArm,
+    'the release-branch call is not in the refinement arm ahead of the line that reads refine.md');
   assert.doesNotMatch(NEXT, /backlog cut|story edit|story split|story move|backlog (add|move)|sprint (add|move)|story add|epic (add|intake|close)/);
   assert.match(flat(NEXT), /Act on the answer's `step`, never on your own reading of the records/);
+});
+
+test('the refinement arm prints detail and hint and ends on ok:false, and switches only when the answer says HEAD is not on the branch', () => {
+  const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
+  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(arm, /switch only when the answer's `on_branch` is false: run `git switch '<branch>'`/);
+  assert.match(arm, /if git refuses, print what git said and end/);
+});
+
+test('after a switch the refinement arm runs the step call again, acts on any other step and stops there, and reads refine.md only after that', () => {
+  const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
+  assert.match(arm, /After a switch the records are the release branch's, so run the `step` call again, and when its `step` isn't `refinement`, act on that step's arm below and stop there, with no second release-branch call\. Then Read/);
+  assert.ok(arm.indexOf('run the `step` call again') < arm.indexOf('refine.md'), 'the second step call comes ahead of the refine.md read');
 });
 
 test('next.md names the four steps that are not built with "isn\'t built yet", ends with nothing written, and reads refine.md only on refinement', () => {
@@ -103,13 +121,14 @@ test('next.md names the four steps that are not built with "isn\'t built yet", e
   assert.match(act, /`sprint-planning`, `build`, `review` or `retrospective`: name the step[^.]*say it isn't built yet, and end with nothing written/);
   const reads = [...NEXT.matchAll(/refine\.md/g)];
   assert.equal(reads.length, 1);
-  assert.match(act, /- `refinement`: Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/refine\.md` and follow it/);
+  assert.match(act, /Then Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/refine\.md` and follow it/);
   assert.doesNotMatch(NEXT, /Refinement is the only step/);
   assert.doesNotMatch(REFINE, /Refinement is the only step/);
+  assert.doesNotMatch(NEXT.slice(NEXT.indexOf('- `sprint-planning`')), /agile\.mjs/);
   assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture`, and end/);
 });
 
-const ENV = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') });
+const ENV = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
 const cli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), ...args, '--dir', dir], { encoding: 'utf8', env: ENV(dir) }).stdout);
 let seq = 0;
 const payload = (dir, body) => {
@@ -138,4 +157,43 @@ test('the calls next.md names, run on two items, end with four ready stories in 
     ['ST-3', 'ready', 'BL-2', '', 'S'], ['ST-4', 'ready', 'BL-2', '', 'M'],
   ]);
   assert.equal(existsSync(sprintsDir(agileDir(dir))), false);
+});
+
+test('the calls next.md names, run in its order on a repository on main, commit refinement on the release branch and leave main where it was', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-branch-', t), '.planning'));
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-q', '-m', 'root');
+  const main = git('rev-parse', 'main');
+  assert.equal(cli(dir, 'start').ok, true);
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const release = cli(dir, 'release-branch');
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  git('switch', release.branch);
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
+  const cut = cli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payload(dir, { stories: [half('first')] }));
+  assert.equal(cut.ok, true, JSON.stringify(cut));
+  assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/5.0');
+  assert.equal(git('rev-parse', 'main'), main);
+  assert.equal(git('rev-parse', 'release/5.0~1'), main);
+  assert.equal(cli(dir, 'release-branch').on_branch, true);
+});
+
+test('the command docs say /cad-next refines on the release branch the way next.md does, and name no step no command reaches', () => {
+  const docs = {
+    COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
+    README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
+    guide: readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8'),
+  };
+  assert.ok(NEXT.indexOf('agile.mjs" release-branch') > -1 && NEXT.indexOf('agile.mjs" release-branch') < NEXT.indexOf('refine.md'));
+  for (const [name, text] of Object.entries(docs)) {
+    assert.match(text.split('\n').filter((l) => /cad-next/.test(l)).join('\n'), /release branch/, name);
+    assert.doesNotMatch(text, /sprint's branch|sprint branch|merge-back|merges back|cherry-pick/i, name);
+  }
 });

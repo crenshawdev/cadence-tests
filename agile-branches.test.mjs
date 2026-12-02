@@ -1,0 +1,242 @@
+// Zero-dep tests for the agile path's branch calls: the release branch made from main or reused, refused without a name, and the race to make it; a sprint's branch off it.
+// Run: node --test tests/agile-branches.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
+const head = (dir) => git(dir, 'symbolic-ref', '--short', 'HEAD');
+const tip = (dir, branch) => git(dir, 'rev-parse', `refs/heads/${branch}`);
+const heads = (dir) => git(dir, 'for-each-ref', 'refs/heads');
+const commit = (dir, msg) => git(dir, 'commit', '--allow-empty', '-q', '-m', msg);
+
+/** Replaces the setup answers' git block keys in a project's config.json with `gitKeys`. */
+function setGit(dir, gitKeys) {
+  const file = join(dir, 'config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
+  cfg.git = { ...cfg.git, ...gitKeys };
+  for (const k of Object.keys(cfg.git)) if (cfg.git[k] === undefined) delete cfg.git[k];
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+}
+
+/** A started agile project at the top of a git repository on main with one commit, `gitKeys` laid over its git answers; its planning folder. */
+function repoProject(t, gitKeys = {}) {
+  const dir = startedAgile('cad-branches-', t);
+  setGit(dir, gitKeys);
+  git(dir, 'init', '-q', '-b', 'main');
+  commit(dir, 'root');
+  return dir;
+}
+
+test('the release branch is made at main without a checkout, and a second call reuses it where it is', (t) => {
+  const dir = repoProject(t);
+  const root = tip(dir, 'main');
+  const first = agileCli(dir, 'release-branch');
+  assert.deepEqual(first, { ok: true, branch: 'release/5.0', from: 'main', created: true, on_branch: false, warnings: [] });
+  assert.equal(tip(dir, 'release/5.0'), root);
+  assert.equal(head(dir), 'main');
+  commit(dir, 'main moves on');
+  const second = agileCli(dir, 'release-branch');
+  assert.equal(second.ok, true);
+  assert.deepEqual([second.branch, second.created], ['release/5.0', false]);
+  assert.equal(tip(dir, 'release/5.0'), root);
+  assert.notEqual(tip(dir, 'main'), root);
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(agileCli(dir, 'release-branch').on_branch, true);
+});
+
+test('an unanswered name is refused whatever integration_branch and auto_branch hold, and an answered one is made under both', (t) => {
+  for (const keys of [{}, { integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
+    const dir = repoProject(t, { release_branch_name: undefined, ...keys });
+    const before = heads(dir);
+    const r = agileCli(dir, 'release-branch');
+    assert.equal(r.ok, false, JSON.stringify(keys));
+    assert.ok(r.reason && r.detail && /cad-agile/.test(r.hint), JSON.stringify(r));
+    assert.equal(heads(dir), before);
+  }
+  for (const keys of [{ integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
+    const dir = repoProject(t, keys);
+    assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true], JSON.stringify(keys));
+  }
+});
+
+test('a first protected branch that is no local branch, or an empty protected list, makes nothing', (t) => {
+  for (const protectedBranches of [['trunk-line'], []]) {
+    const dir = repoProject(t, { protected_branches: protectedBranches });
+    const before = heads(dir);
+    const r = agileCli(dir, 'release-branch');
+    assert.deepEqual([r.ok, r.reason], [false, 'no-main'], JSON.stringify(r));
+    assert.match(r.detail, /protected_branches/);
+    assert.equal(heads(dir), before);
+  }
+});
+
+test('a release branch name that is protected, at any place in the list, or one of Cadence\'s own counts as unanswered, and the call says which', (t) => {
+  for (const [keys, why] of [
+    [{ release_branch_name: 'main' }, /"main".*protected/],
+    [{ release_branch_name: 'develop', protected_branches: ['main', 'develop'] }, /"develop".*protected/],
+    [{ release_branch_name: 'cadence/sprint-1' }, /"cadence\/sprint-1".*Cadence's own/],
+    [{ release_branch_name: 'cadence/fix-login' }, /"cadence\/fix-login".*Cadence's own/],
+    [{ release_branch_name: 'cadence' }, /"cadence".*Cadence's own/],
+  ]) {
+    const dir = repoProject(t, keys);
+    const before = heads(dir);
+    const r = agileCli(dir, 'release-branch');
+    assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
+    assert.match(r.detail, why);
+    assert.match(r.hint, /cad-agile/);
+    assert.equal(heads(dir), before);
+    assert.ok(agileCli(dir, 'setup').open.includes('release_branch'), JSON.stringify(keys));
+  }
+  const near = repoProject(t, { release_branch_name: 'cadence/5.0' });
+  assert.deepEqual([agileCli(near, 'release-branch').ok, tip(near, 'cadence/5.0') === tip(near, 'main')], [true, true]);
+  assert.deepEqual(agileCli(near, 'setup').open, []);
+});
+
+test('a new release branch is refused while HEAD tracks the agile records and main does not, and made once main holds them', (t) => {
+  const dir = repoProject(t);
+  git(dir, 'switch', '-q', '-c', 'feature');
+  git(dir, 'add', '-f', '--', basename(dir));
+  git(dir, 'commit', '-q', '-m', 'agile setup');
+  const before = heads(dir);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'setup-not-on-main'], JSON.stringify(r));
+  assert.match(r.hint, /merge the agile setup into main/);
+  assert.equal(heads(dir), before);
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--ff-only', 'feature');
+  assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true]);
+});
+
+test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
+  const dir = repoProject(t, { protected_branches: [] });
+  git(dir, 'branch', 'release/5.0');
+  assert.deepEqual([agileCli(dir, 'release-branch').ok, agileCli(dir, 'release-branch').created], [true, false]);
+});
+
+test('an old-path project and a folder that is no git repository are refused with a reason of their own', (t) => {
+  const old = answerSetup(join(scratch('cad-branches-old-', t), '.planning'));
+  git(old, 'init', '-q', '-b', 'main');
+  commit(old, 'root');
+  const a = agileCli(old, 'release-branch');
+  assert.deepEqual([a.ok, a.reason], [false, 'not-agile']);
+  const bare = startedAgile('cad-branches-bare-', t);
+  const b = agileCli(bare, 'release-branch');
+  assert.deepEqual([b.ok, b.reason], [false, 'not-git']);
+  assert.ok(b.detail && b.hint);
+});
+
+const run = (dir) => new Promise((resolve) => {
+  const child = spawn('node', [AGILE_BIN, 'release-branch', '--dir', dir], { env: agileEnv(dir) });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.on('close', () => resolve(JSON.parse(out)));
+});
+
+test('two calls started together both answer the branch, and it exists once', async (t) => {
+  const dir = repoProject(t);
+  const [a, b] = await Promise.all([run(dir), run(dir)]);
+  assert.deepEqual([a.ok, a.branch, b.ok, b.branch], [true, 'release/5.0', true, 'release/5.0'], JSON.stringify([a, b]));
+  assert.equal([a.created, b.created].filter(Boolean).length, 1);
+  assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads/release').split('\n').length, 1);
+});
+
+/** A project with the release branch made and a planned sprint 1 of an epic with no stories yet; its planning folder. */
+function sprintProject(t) {
+  const dir = repoProject(t);
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  return dir;
+}
+const sprintBytes = (dir) => readFileSync(sprintFile(join(dir, 'agile'), 1), 'utf8');
+/** One commit on `branch`, made without leaving main for good. */
+function commitOn(dir, branch, msg) {
+  git(dir, 'switch', '-q', branch);
+  commit(dir, msg);
+  git(dir, 'switch', '-q', 'main');
+}
+
+test('a sprint\'s branch is made at the release branch\'s commit and recorded, HEAD stays, and the branch can be switched to', (t) => {
+  const dir = sprintProject(t);
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/5.0', created: true, on_branch: false, warnings: [] });
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+  assert.equal(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  assert.equal(head(dir), 'main');
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(head(dir), 'cadence/sprint-1');
+});
+
+test('a second call answers the same branch and moves and writes nothing', (t) => {
+  const dir = sprintProject(t);
+  agileCli(dir, 'sprint', 'branch', '--id', '1');
+  commitOn(dir, 'cadence/sprint-1', 'sprint work');
+  const [bytes, at] = [sprintBytes(dir), tip(dir, 'cadence/sprint-1')];
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created], [true, 'cadence/sprint-1', false]);
+  assert.equal(tip(dir, 'cadence/sprint-1'), at);
+  assert.equal(sprintBytes(dir), bytes);
+});
+
+test('a branch of the sprint\'s name already at the release branch\'s commit is recorded, and no second branch is made', (t) => {
+  const dir = sprintProject(t);
+  git(dir, 'branch', 'cadence/sprint-1', 'release/5.0');
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created], [true, 'cadence/sprint-1', false], JSON.stringify(r));
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+  assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads/cadence').split('\n').length, 1);
+});
+
+test('the sprint branch call refuses and writes nothing: no release branch, a closed sprint, no record, a deleted recorded branch, a branch with its own commit, a branch behind', (t) => {
+  const cases = [
+    ['no release branch', (dir) => git(dir, 'branch', '-D', 'release/5.0'), 'no-release-branch'],
+    ['a closed sprint', (dir) => writeFileSync(sprintFile(join(dir, 'agile'), 1), sprintBytes(dir).replace('"planned"', '"closed"')), 'sprint-status'],
+    ['no sprint record', () => {}, 'no-record', '9'],
+    ['a recorded branch that was deleted', (dir) => { agileCli(dir, 'sprint', 'branch', '--id', '1'); git(dir, 'branch', '-D', 'cadence/sprint-1'); }, 'branch-gone'],
+    ['a branch with its own commit', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'cadence/sprint-1', 'not ours'); }, 'branch-taken'],
+    ['a branch one commit behind the release branch', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'release/5.0', 'release moved'); }, 'branch-taken'],
+  ];
+  for (const [name, arrange, reason, id = '1'] of cases) {
+    const dir = sprintProject(t);
+    arrange(dir);
+    const [bytes, refs] = [sprintBytes(dir), git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')];
+    const r = agileCli(dir, 'sprint', 'branch', '--id', id);
+    assert.deepEqual([r.ok, r.reason], [false, reason], `${name}: ${JSON.stringify(r)}`);
+    assert.ok(r.detail && r.hint, name);
+    assert.equal(sprintBytes(dir), bytes, name);
+    assert.equal(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'), refs, name);
+    assert.equal(head(dir), 'main', name);
+  }
+});
+
+const guardSection1 = () => {
+  const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
+  return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
+};
+
+test('git-guard.md section 1 makes an agile project\'s release branch with the release-branch call, never git checkout -b, and stops on ok:false', () => {
+  const s = guardSection1();
+  assert.match(s, /agile\.mjs" release-branch/);
+  assert.match(s, /never run `git checkout -b`/);
+  assert.match(s, /On `ok:false`, print `detail` and `hint` and stop with nothing committed/);
+  assert.match(s, /`git\.release_branch_name`/);
+});
+
+test('the call git-guard.md names, then its switch, puts HEAD on a release branch made at the first protected branch, not the one HEAD was on', (t) => {
+  const dir = repoProject(t, { protected_branches: ['main', 'staging'] });
+  git(dir, 'switch', '-q', '-c', 'staging');
+  commit(dir, 'staging is ahead');
+  assert.notEqual(tip(dir, 'staging'), tip(dir, 'main'));
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.on_branch], [true, false], JSON.stringify(r));
+  git(dir, 'switch', '-q', r.branch);
+  assert.equal(head(dir), 'release/5.0');
+  assert.equal(tip(dir, 'release/5.0'), tip(dir, 'main'));
+  assert.notEqual(tip(dir, 'release/5.0'), tip(dir, 'staging'));
+});

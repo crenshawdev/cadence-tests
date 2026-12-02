@@ -47,10 +47,48 @@ const bytes = (dir, n) => readFileSync(sprintFile(agileDir(dir), n), 'utf8');
 test('a sprint of one epic is written and read back, and the next sprint is the next number', (t) => {
   const dir = world(t);
   const made = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', 'ST-2'] });
-  assert.deepEqual(made, { ok: true, record: { number: 1, epic: 'E-02', stories: ['ST-1', 'ST-2'], status: 'planned', review: '' } });
+  assert.deepEqual(made, { ok: true, record: { number: 1, epic: 'E-02', stories: ['ST-1', 'ST-2'], status: 'planned', review: '', branch: '' } });
   assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), made);
   assert.deepEqual(sprintDirs(dir), ['1']);
   assert.equal(sprintAdd(dir, { epic: 'E-03', stories: [] }).record.number, 2);
+});
+
+/** Replace sprint 1's file with `rec` as a hand edit or an older Cadence would have left it; its text. */
+function seedSprint(dir, rec) {
+  const text = `${JSON.stringify(rec, null, 2)}\n`;
+  writeFileSync(sprintFile(agileDir(dir), 1), text);
+  return text;
+}
+const FIVE = { number: 1, epic: 'E-02', stories: ['ST-1'], status: 'planned', review: '' };
+
+test('a sprint file written before the branch field reads with it empty, and the read leaves the file as it was', (t) => {
+  const dir = world(t);
+  sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  const text = seedSprint(dir, FIVE);
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: '' } });
+  assert.equal(bytes(dir, 1), text);
+});
+
+test('a sprint file whose branch is not a branch name or empty is refused as invalid-record', (t) => {
+  const dir = world(t);
+  sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  for (const branch of ['-D', 'a b', 7, null]) {
+    seedSprint(dir, { ...FIVE, branch });
+    const got = cli(dir, 'sprint', 'show', '--id', '1');
+    assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], JSON.stringify(branch));
+    assert.match(got.detail, /field branch/);
+  }
+});
+
+test('the branch name a sprint holds survives add-story and a move', (t) => {
+  const dir = world(t);
+  sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
+  seedSprint(dir, { ...FIVE, branch: 'release/5.0-sprint-1' });
+  const added = addStory(dir, 1, 'ST-2');
+  assert.deepEqual([added.ok, added.record.branch, added.record.stories], [true, 'release/5.0-sprint-1', ['ST-1', 'ST-2']], JSON.stringify(added));
+  const moved = cli(dir, 'sprint', 'move', '--id', '1', '--to', 'building');
+  assert.deepEqual([moved.ok, moved.record.status, moved.record.branch], [true, 'building', 'release/5.0-sprint-1'], JSON.stringify(moved));
+  assert.equal(JSON.parse(bytes(dir, 1)).branch, 'release/5.0-sprint-1');
 });
 
 test('a story of another epic is refused naming both epics, and a standalone story is listed', (t) => {
