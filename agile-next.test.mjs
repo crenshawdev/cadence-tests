@@ -184,3 +184,16 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   assert.equal(git('rev-parse', 'release/5.0~1'), main);
   assert.equal(cli(dir, 'release-branch').on_branch, true);
 });
+
+test('the command docs say /cad-next refines on the release branch the way next.md does, and name no step no command reaches', () => {
+  const docs = {
+    COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
+    README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
+    guide: readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8'),
+  };
+  assert.ok(NEXT.indexOf('agile.mjs" release-branch') > -1 && NEXT.indexOf('agile.mjs" release-branch') < NEXT.indexOf('refine.md'));
+  for (const [name, text] of Object.entries(docs)) {
+    assert.match(text.split('\n').filter((l) => /cad-next/.test(l)).join('\n'), /release branch/, name);
+    assert.doesNotMatch(text, /sprint's branch|sprint branch|merge-back|merges back|cherry-pick/i, name);
+  }
+});

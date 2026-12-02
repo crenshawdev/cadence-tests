@@ -205,3 +205,23 @@ test('with the merge into main stopped by a conflict, the abort leaves no merge 
   assert.equal(tip(dir, 'main'), main);
   assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, main, 'release/5.0'), head(dir)], [false, true, 'release/5.0']);
 });
+
+test('the command docs say /cad-task on an agile project is the urgent-fix flow task.md runs, and that it pushes nothing', () => {
+  const root = new URL('..', import.meta.url);
+  const read = (...p) => readFileSync(new URL(p.join('/'), root), 'utf8');
+  const task = read('cadence-core', 'workflows', 'task.md');
+  assert.match(task, /agile\.mjs" fix-branch/);
+  assert.match(task, /agile\.mjs" pull-in/);
+  assert.match(task, /Nothing is pushed/);
+  assert.match(task, /goes to \/cad-capture/);
+  const docs = { COMMANDS: read('cadence-core', 'references', 'COMMANDS.md'), README: read('README.md'), guide: read('docs', 'guide', 'reference', 'commands.md') };
+  for (const [name, text] of Object.entries(docs)) {
+    const row = text.split('\n').filter((l) => /cad-task/.test(l) && /agile/i.test(l)).join('\n');
+    assert.match(row, /off main/i, name);
+    assert.match(row, /into main/i, name);
+    assert.match(row, /release branch/, name);
+    assert.match(row, /cad-capture/, name);
+    assert.match(row, /pushes nothing/i, name);
+    assert.doesNotMatch(text, /sprint's branch|sprint branch|merge-back|merges back|cherry-pick/i, name);
+  }
+});
