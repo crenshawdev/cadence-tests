@@ -136,3 +136,72 @@ test('the pull-in refuses and merges nothing with the release branch gone, and w
   assert.equal(tip(dir, 'main'), before);
   assert.equal(head(dir), 'main');
 });
+
+const has = (dir, ancestor, branch) => {
+  try { git(dir, 'merge-base', '--is-ancestor', ancestor, branch); return true; } catch { return false; }
+};
+
+/**
+ * task.md's agile arm run by hand in its order, HEAD on the branch the run starts on: the two branch calls, one commit on the fix's branch, the
+ * switch to main and the merge line, then the pull-in on the release branch and the switch back. `merge: false` leaves the merge line out, as a
+ * refusing hook does; `beforeMerge` is main gaining a commit while the fix is made; `stopped` is what the arm reads when git stops the merge.
+ */
+function urgentFix(dir, { files = { 'fix.txt': 'fix' }, merge = true, beforeMerge = () => {} } = {}) {
+  const start = head(dir);
+  const release = agileCli(dir, 'release-branch');
+  const fix = agileCli(dir, 'fix-branch', '--slug', 'second-fix');
+  assert.deepEqual([release.ok, fix.ok], [true, true], JSON.stringify([release, fix]));
+  git(dir, 'switch', '-q', fix.branch);
+  save(dir, files, 'fix: the second fix');
+  beforeMerge();
+  git(dir, 'switch', '-q', fix.from);
+  let stopped = null;
+  if (merge) {
+    try {
+      git(dir, 'merge', '--no-ff', '-m', 'fix: merge the second fix', fix.branch);
+    } catch {
+      stopped = git(dir, 'diff', '--name-only', '--diff-filter=U');
+      git(dir, 'merge', '--abort');
+    }
+  }
+  git(dir, 'switch', '-q', release.branch);
+  const pull = agileCli(dir, 'pull-in');
+  git(dir, 'switch', '-q', start);
+  return { fix, pull, stopped, start };
+}
+
+test('the arm\'s calls and git lines, in order, put the fix in main and main in the release branch, and HEAD ends where it started', (t) => {
+  const dir = project(t);
+  const run = urgentFix(dir);
+  assert.equal(run.stopped, null);
+  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, tip(dir, 'main'), 'release/5.0'), head(dir)], [true, true, 'release/5.0']);
+  assert.equal(run.pull.ok, true, JSON.stringify(run.pull));
+});
+
+test('with the merge into main refused, the pull-in still brings main\'s earlier fix in, the fix stays on its branch, and HEAD ends where it started', (t) => {
+  const dir = project(t);
+  fixedMain(dir, { 'earlier.txt': 'earlier' });
+  const run = urgentFix(dir, { merge: false });
+  assert.deepEqual([run.pull.ok, run.pull.merged], [true, true], JSON.stringify(run.pull));
+  assert.deepEqual([has(dir, tip(dir, 'main'), 'release/5.0'), has(dir, tip(dir, run.fix.branch), 'main'), head(dir)], [true, false, 'release/5.0']);
+});
+
+test('with the merge into main stopped by a conflict, the abort leaves no merge on main and the arm\'s later lines run to the end', (t) => {
+  const dir = project(t);
+  const root = dirname(dir);
+  let main;
+  const run = urgentFix(dir, {
+    files: { 'f1.txt': lines('fix') },
+    beforeMerge: () => {
+      const was = head(dir);
+      git(dir, 'switch', '-q', 'main');
+      save(dir, { 'f1.txt': lines('main') }, 'main changes the same line');
+      main = tip(dir, 'main');
+      git(dir, 'switch', '-q', was);
+    },
+  });
+  assert.equal(run.stopped, 'f1.txt');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+  assert.equal(tip(dir, 'main'), main);
+  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, main, 'release/5.0'), head(dir)], [false, true, 'release/5.0']);
+});

@@ -135,6 +135,7 @@ const ASK_FILES = [
   ['cadence-core/workflows/adopt.md', 5],
   ['cadence-core/workflows/plan.md', 4],
   ['cadence-core/workflows/execute.md', 5],
+  ['cadence-core/workflows/task.md', 1],
   ['cadence-core/workflows/verify.md', 3],
   ['skills/cad-land/SKILL.md', 6],
   // the six triage-gate asks, spread over the router and the two arm files that ask
@@ -301,6 +302,13 @@ test('every publish label in milestone-land.svg is a label of the publish ask', 
 test('no option in the protected-branch stop carries "recommended"', () => {
   const ask = asksIn(read('cadence-core/references/git-guard.md')).asks[0];
   assert.equal(ask.options.length, 3);
+  assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
+});
+
+test('no option in task.md\'s collision ask carries "recommended"', () => {
+  const ask = asksIn(read('cadence-core/workflows/task.md')).asks.find((a) => a.header === 'Collision');
+  assert.ok(ask, 'task.md has no ask headed Collision');
+  assert.equal(ask.options.length, 2);
   assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
 });
 
