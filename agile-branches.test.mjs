@@ -198,3 +198,29 @@ test('the sprint branch call refuses and writes nothing: no release branch, a cl
     assert.equal(head(dir), 'main', name);
   }
 });
+
+const guardSection1 = () => {
+  const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
+  return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
+};
+
+test('git-guard.md section 1 makes an agile project\'s release branch with the release-branch call, never git checkout -b, and stops on ok:false', () => {
+  const s = guardSection1();
+  assert.match(s, /agile\.mjs" release-branch/);
+  assert.match(s, /never run `git checkout -b`/);
+  assert.match(s, /On `ok:false`, print `detail` and `hint` and stop with nothing committed/);
+  assert.match(s, /`git\.release_branch_name`/);
+});
+
+test('the call git-guard.md names, then its switch, puts HEAD on a release branch made at the first protected branch, not the one HEAD was on', (t) => {
+  const dir = repoProject(t, { protected_branches: ['main', 'staging'] });
+  git(dir, 'switch', '-q', '-c', 'staging');
+  commit(dir, 'staging is ahead');
+  assert.notEqual(tip(dir, 'staging'), tip(dir, 'main'));
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.on_branch], [true, false], JSON.stringify(r));
+  git(dir, 'switch', '-q', r.branch);
+  assert.equal(head(dir), 'release/5.0');
+  assert.equal(tip(dir, 'release/5.0'), tip(dir, 'main'));
+  assert.notEqual(tip(dir, 'release/5.0'), tip(dir, 'staging'));
+});
