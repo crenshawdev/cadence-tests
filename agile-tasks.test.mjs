@@ -279,7 +279,7 @@ test('task.md\'s agile arm makes the release branch, then the fix\'s, before the
     at('git merge --no-ff'), at('agile.mjs" pull-in'), at('<step name="done">')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the arm\'s lines are out of order');
   assert.match(taskStep('agile_branch'), /fix-branch --slug '\{slug\}'/);
-  assert.match(flat(taskStep('agile_branch')), /Run `git switch '<the fix's branch>'`/);
+  assert.match(flat(taskStep('agile_branch')), /Run `git switch --no-overwrite-ignore '<the fix's branch>'`, and if git refuses, print what git said and end/);
 });
 
 test('a refused branch call ends the run with detail and hint and nothing written, and non-urgent work goes to /cad-capture', () => {
@@ -298,7 +298,15 @@ test('a merge that is refused, declined or stopped is aborted when git stopped i
   assert.match(ship, /a surviving blocking finding, or no commit, merges nothing/);
   assert.match(ship, /Nothing is pushed/);
   assert.doesNotMatch(TASK, /git push/);
-  assert.match(ship, /Run `git switch '<the start branch>'`/);
+  assert.match(ship, /Run `git switch --no-overwrite-ignore '<the start branch>'`/);
+});
+
+test('every switch the arm runs refuses to write over an ignored file, and a refused switch to main merges nothing and goes on to the pull-in', () => {
+  const arm = taskStep('agile_branch') + taskStep('agile_ship');
+  const switches = arm.match(/`git switch [^`]*`/g);
+  assert.deepEqual(switches.filter((c) => !c.includes('--no-overwrite-ignore')), [`\`git switch '<the release branch>'\``], 'only the by-hand command for the user goes without');
+  assert.equal(switches.filter((c) => c.includes('--no-overwrite-ignore')).length, 4);
+  assert.match(flat(taskStep('agile_ship')), /Run `git switch --no-overwrite-ignore '<main>'`\. If git refuses, print what git said, merge nothing, say the fix is on its branch, unmerged, and go on to step 2/);
 });
 
 test('the collision ask is one block with an option for an agent and one for the user, and the agent\'s fix is followed by the risk_check sequence', () => {
@@ -309,4 +317,5 @@ test('the collision ask is one block with an option for an agent and one for the
   assert.deepEqual(options.filter((l) => /recommended/i.test(l)), []);
   assert.match(flat(ship.slice(ship.indexOf('An agent: note'))), /^An agent: note .*run the `risk_check` step's own sequence over the range from that tip to HEAD/);
   assert.match(flat(ship), /print `git switch '<the release branch>'` and `git merge '<main>'`/);
+  assert.match(flat(ship), /run `git rev-parse -q --verify MERGE_HEAD`: a sha means its merge is still open, so run `git merge --abort`, say the collision is unresolved, print the two commands below and skip the review/);
 });
