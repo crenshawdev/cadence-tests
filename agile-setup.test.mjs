@@ -89,6 +89,7 @@ test('each question left open alone is the only one listed', (t) => {
     ['release_branch', (c) => { c.git.release_branch_name = 'develop'; c.git.protected_branches = ['main', 'develop']; }, true],
     ['release_branch', (c) => { c.git.release_branch_name = 'cadence/sprint-1'; }, true],
     ['release_branch', (c) => { c.git.release_branch_name = 'cadence/fix-login'; }, true],
+    ['release_branch', (c) => { c.git.release_branch_name = 'cadence'; }, true],
     ['git_identity', () => {}, false],
     ['testing', (c) => { delete c.testing; }, true],
   ];

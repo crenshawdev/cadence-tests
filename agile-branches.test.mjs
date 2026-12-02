@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
@@ -82,6 +82,7 @@ test('a release branch name that is protected, at any place in the list, or one 
     [{ release_branch_name: 'develop', protected_branches: ['main', 'develop'] }, /"develop".*protected/],
     [{ release_branch_name: 'cadence/sprint-1' }, /"cadence\/sprint-1".*Cadence's own/],
     [{ release_branch_name: 'cadence/fix-login' }, /"cadence\/fix-login".*Cadence's own/],
+    [{ release_branch_name: 'cadence' }, /"cadence".*Cadence's own/],
   ]) {
     const dir = repoProject(t, keys);
     const before = heads(dir);
@@ -95,6 +96,21 @@ test('a release branch name that is protected, at any place in the list, or one 
   const near = repoProject(t, { release_branch_name: 'cadence/5.0' });
   assert.deepEqual([agileCli(near, 'release-branch').ok, tip(near, 'cadence/5.0') === tip(near, 'main')], [true, true]);
   assert.deepEqual(agileCli(near, 'setup').open, []);
+});
+
+test('a new release branch is refused while HEAD tracks the agile records and main does not, and made once main holds them', (t) => {
+  const dir = repoProject(t);
+  git(dir, 'switch', '-q', '-c', 'feature');
+  git(dir, 'add', '-f', '--', basename(dir));
+  git(dir, 'commit', '-q', '-m', 'agile setup');
+  const before = heads(dir);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'setup-not-on-main'], JSON.stringify(r));
+  assert.match(r.hint, /merge the agile setup into main/);
+  assert.equal(heads(dir), before);
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--ff-only', 'feature');
+  assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true]);
 });
 
 test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
