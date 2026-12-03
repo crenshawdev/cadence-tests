@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { agileCli, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -80,6 +80,41 @@ test('a story file with no such field reads as not held, and the read leaves its
   writeFileSync(file, `${JSON.stringify(legacy, null, 2)}\n`);
   const before = bytes(dir, 'ST-1');
   assert.equal(show(dir, 'ST-1').held, '');
+  assert.equal(bytes(dir, 'ST-1'), before);
+});
+
+/** A reason in a file, as the planner's words reach the call. */
+const reasonFile = (dir, text) => {
+  const file = join(dirname(dir), 'why.txt');
+  writeFileSync(file, text);
+  return file;
+};
+
+test('a reason read from --why-file is held as the file has it, with $(...) and backticks kept as text', (t) => {
+  const dir = world(t);
+  const marker = join(dirname(dir), 'ran');
+  const text = `split the $PATH parser from the installer, $(touch ${marker}) and \`touch ${marker}\`\n`;
+  const got = agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why-file', reasonFile(dir, text));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(show(dir, 'ST-1').held, text.trim());
+  assert.equal(show(dir, 'ST-1').status, 'ready');
+  assert.equal(existsSync(marker), false);
+});
+
+test('--why-file refuses a missing file, an empty one, and both forms together, each writing nothing', (t) => {
+  const dir = world(t);
+  const before = bytes(dir, 'ST-1');
+  const missing = agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why-file', join(dirname(dir), 'nope.txt'));
+  refused(dir, 'ST-1', missing, before);
+  assert.equal(missing.reason, 'bad-reason');
+  assert.match(missing.detail, /could not be read/);
+  const empty = agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why-file', reasonFile(dir, '  \n'));
+  refused(dir, 'ST-1', empty, before);
+  assert.match(empty.detail, /empty file/);
+  const both = agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why', 'x', '--why-file', reasonFile(dir, 'y'));
+  refused(dir, 'ST-1', both, before);
+  assert.match(both.detail, /never both/);
+  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-1').ok, false);
   assert.equal(bytes(dir, 'ST-1'), before);
 });
 

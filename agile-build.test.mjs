@@ -146,13 +146,23 @@ test('the plan reaches the record through story edit and no other way, and the s
 });
 
 test('a story over the task ceiling and a PHASE TOO BIG return are held through the hold call, and a refused brief or an unmarked return is named and makes none', () => {
-  assert.equal([...BUILD.matchAll(/story hold --id/g)].length, 1);
+  assert.equal([...BUILD.matchAll(/story hold --id/g)].length, 2);
   assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why, so it isn't built/);
-  assert.match(step('plan'), /`## PHASE TOO BIG`: hold the story with what the planner said as why \(step 7's\s+hold call\), and it isn't built/);
+  assert.match(step('plan'), /`## PHASE TOO BIG`: hold the story with what the planner said as why, and it isn't built/);
   assert.match(step('plan'), /empty or unmarked return: the story isn't built and isn't held\. Name it with\s+what came back/i);
   assert.match(step('plan-brief'), /A second refusal means the story isn't built/);
   assert.doesNotMatch(step('plan-brief'), /hold/);
   assert.match(step('report'), /A held story is named as held, with the sprint's review as\s+where it goes back to be split/);
+});
+
+test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and only the workflow\'s own two numbers ride inline', () => {
+  const arm = step('plan').slice(step('plan').indexOf('`## PHASE TOO BIG`'));
+  assert.match(arm, /agent output, so it rides a file: write it with the Write tool to `<the scratch directory>\/<story>-why\.txt`/);
+  assert.match(arm, /story hold --id <story> --why-file <that file>/);
+  assert.doesNotMatch(arm, /--why "/);
+  const inline = [...BUILD.matchAll(/--why "([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(inline, ["<the plan's tasks against the ceiling>"]);
+  assert.match(step('plan-write'), /story hold --id <story> --why "<the plan's tasks against the ceiling>"/);
 });
 
 test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {
@@ -249,6 +259,14 @@ test('the range rule covers every executor dispatch for a story, its start befor
   assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range: close that story at HEAD with the close above, then make this start again/);
   assert.match(s, /Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made/);
   assert.match(s, /the run never notes a commit\s+itself/);
+});
+
+test('a refused range close leaves the story in-progress: the move to review waits for the close to answer ok:true', () => {
+  const s = step('build');
+  assert.match(s, /A close that answers `ok:false` prints `detail` and `hint`, and the story stays\s+`in-progress` with its range open: it is never moved to `review` on an open range/);
+  assert.match(numbered(), /6\. On `PLAN COMPLETE`, and only when the close answered `ok:true`, move the story,\s+and on `ok:false` print `detail` and `hint` and leave it `in-progress`/);
+  // the close rule is stated before the numbered steps, so item 5's close and item 6's move both fall under it
+  assert.ok(s.indexOf('A close that answers `ok:false`') < s.indexOf('Then, for the story:'));
 });
 
 /** The commit an executor makes for a story, on the sprint's branch. */

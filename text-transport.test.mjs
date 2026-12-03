@@ -37,13 +37,13 @@ test('the register is frozen, rows and all', () => {
   }
 });
 
-// CADENCE-CENSUS: text-transport-register | asserts: the register is 37 rows, 20 of them derived
+// CADENCE-CENSUS: text-transport-register | asserts: the register is 38 rows, 20 of them derived
 test('the register pins its row count', () => {
   // The count is the enumeration's own claim: the phase examined these sites
   // and no others. Adding a site without deciding whether it is caller-derived
   // is exactly the drift the register exists against, so the number moves in
   // the commit that adds the row and never on its own.
-  assert.equal(TEXT_TRANSPORT.length, 37);
+  assert.equal(TEXT_TRANSPORT.length, 38);
   assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 20);
 });
 
@@ -82,6 +82,17 @@ test('the watched flag set is exactly the free-text flags', () => {
     assert.equal(TEXT_FLAGS.includes(enumFlag), false, `--${enumFlag} is enum- or int-validated`);
   }
   assert.equal(Object.isFrozen(TEXT_FLAGS), true);
+});
+
+test('--why is watched, and a story hold\'s reason from agent output must ride --why-file', () => {
+  assert.ok(TEXT_FLAGS.includes('why'));
+  const derived = [row({ flag: '--why', value: '<the planner\'s reason>' })];
+  const inline = issues('run story hold --id <story> --why "<the planner\'s reason>" now\n', derived);
+  assert.equal(inline.length, 1, JSON.stringify(inline));
+  assert.equal(inline[0].kind, CODES.inline);
+  assert.deepEqual(issues('run story hold --id <story> --why-file <that file> now\n', derived), []);
+  const unregistered = issues('run story hold --id <story> --why "<anything else>" now\n', derived);
+  assert.deepEqual(unregistered.map((i) => i.kind), [CODES.unregistered]);
 });
 
 // --- kind 1: the site still prescribes the inline form ------------------------
