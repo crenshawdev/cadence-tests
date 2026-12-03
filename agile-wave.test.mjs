@@ -83,10 +83,23 @@ test('a story left in-progress or in review is the whole answer, as unfinished w
   const got = wave(dir);
   assert.equal(got.kind, 'unfinished');
   assert.deepEqual(got.stories.map((s) => [s.id, s.status]), [['ST-4', 'in-progress']]);
-  assert.deepEqual(got.left_out, []);
+  assert.deepEqual(ids(got.left_out), ['ST-1', 'ST-2', 'ST-3']);
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'review').ok, true);
   const again = wave(dir);
   assert.deepEqual([again.kind, again.stories.map((s) => [s.id, s.status])], ['unfinished', [['ST-4', 'review']]]);
+});
+
+test('a resume run names the held story with its reason and each other ready story as waiting for the unfinished one', (t) => {
+  const dir = world(t);
+  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-3', '--why', 'its plan is too big').ok, true);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'in-progress').ok, true);
+  const got = wave(dir);
+  assert.deepEqual([got.kind, ids(got.stories)], ['unfinished', ['ST-4']]);
+  assert.deepEqual(ids(got.left_out), ['ST-1', 'ST-2', 'ST-3']);
+  assert.deepEqual([out(got, 'ST-3').held, out(got, 'ST-1').held, out(got, 'ST-2').held], [true, false, false]);
+  assert.match(out(got, 'ST-3').reason, /held for the sprint's review: its plan is too big/);
+  assert.deepEqual([out(got, 'ST-1').waits_on, out(got, 'ST-2').waits_on, out(got, 'ST-3').waits_on], [['ST-4'], ['ST-4'], []]);
+  assert.match(out(got, 'ST-1').reason, /ST-1 waits for ST-4 to finish/);
 });
 
 test('with every story done the answer holds no story and leaves none out', (t) => {
