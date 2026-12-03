@@ -35,11 +35,11 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
 
 /**
  * A started agile project on main with sprint 1 sent back in review: four done stories, ST-2 building on ST-1 and ST-4 on ST-3, the sprint listing them
- * ST-4, ST-3, ST-2, ST-1, and their ranges seeded (D-11) ending on the sprint's branch in the order ST-3, ST-2, ST-1, ST-4. Everything under .planning/
+ * ST-4, ST-3, ST-2, ST-1, and their ranges seeded (D-25), each a list of one, ending on the sprint's branch in the order ST-3, ST-2, ST-1, ST-4. Everything under .planning/
  * is committed on the release branch, where HEAD ends. With `merged`, ST-3 was built on a branch of its own that merged the sprint's branch in, carrying ST-1's
- * commit, between its two commits.
+ * commit, between its two commits. `grow` adds commits to the sprint's branch after those, and `ranges` answers the lists a story's file holds in place of its one range.
  */
-function project(t, { merged = false, release = () => {}, ranges = () => ({}), command } = {}) {
+function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command } = {}) {
   const dir = startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(root, 'init', '-q', '-b', 'main');
@@ -73,6 +73,7 @@ function project(t, { merged = false, release = () => {}, ranges = () => ({}), c
     c.c4 = make({ 'st4.txt': '4\n' }, 'st4');
     c.start = { 'ST-3': c.R, 'ST-1': c.R, 'ST-2': c.n, 'ST-4': c.c2 };
   }
+  grow(c, make);
   const last = { 'ST-3': c.c3b, 'ST-2': c.c2, 'ST-1': c.c1, 'ST-4': c.c4 };
   const over = ranges(c);
   const buildsOn = { 'ST-2': ['ST-1'], 'ST-4': ['ST-3'] };
@@ -80,7 +81,7 @@ function project(t, { merged = false, release = () => {}, ranges = () => ({}), c
   for (const n of [1, 2, 3, 4]) {
     const id = `ST-${n}`;
     const rec = { id, delivers: 'd', acceptance: ['a'], files: [], builds_on: buildsOn[id] ?? [], epic: '', size: '', item: '', plan: '', result: '', status: 'done',
-      range: over[id] ?? { first: c.start[id], last: last[id] } };
+      range: over[id] ?? [{ first: c.start[id], last: last[id] }], no_commit: false };
     writeFileSync(storyFile(dir, n), `${JSON.stringify(rec, null, 2)}\n`);
   }
   mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
@@ -166,15 +167,66 @@ test('a merge inside a range brings nothing of the story that built the merged c
 });
 
 test('a range that is not a first-parent line, or that the sprint does not hold, is refused naming its story', (t) => {
-  const off = project(t, { merged: true, ranges: (c) => ({ 'ST-3': { first: c.c1, last: c.c3b } }) });
+  const off = project(t, { merged: true, ranges: (c) => ({ 'ST-3': [{ first: c.c1, last: c.c3b }] }) });
   const r = start(off.dir, 'ST-1');
   assert.deepEqual([r.ok, r.reason], [false, 'bad-range']);
   assert.match(r.detail, /ST-3/);
-  const absent = project(t, { ranges: () => ({ 'ST-4': { first: '1'.repeat(40), last: '2'.repeat(40) } }) });
+  const absent = project(t, { ranges: () => ({ 'ST-4': [{ first: '1'.repeat(40), last: '2'.repeat(40) }] }) });
   const g = start(absent.dir, 'ST-1');
   assert.deepEqual([g.ok, g.reason], [false, 'bad-range']);
   assert.match(g.detail, /ST-4/);
   for (const p of [off, absent]) { assert.equal(branches(p.root), ''); assert.equal(existsSync(landingRecord(p.dir)), false); }
+});
+
+/** The project with ST-3 given a fix after the others: a `docs:` commit and then the fix, on the sprint's branch after ST-4. */
+const withFix = (ranges = () => ({})) => ({
+  grow: (c, make) => { c.docs = make({ 'docs.txt': 'notes\n' }, 'docs: notes'); c.fix = make({ 'st3-fix.txt': 'f\n' }, 'st3 fix'); },
+  ranges,
+});
+
+test('a story with two ranges is picked first range then second, oldest first, and not the commits between them', (t) => {
+  const { dir, c } = project(t, withFix((x) => ({ 'ST-3': [{ first: x.R, last: x.c3b }, { first: x.docs, last: x.fix }] })));
+  const r = start(dir, 'ST-1');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(picked(r)['ST-3'], [c.c3a, c.c3b, c.fix]);
+  const all = r.accepted.flatMap((s) => s.picks);
+  for (const other of [c.c2, c.c1, c.docs]) assert.equal(picked(r)['ST-3'].includes(other), false);
+  assert.equal(all.includes(c.docs), false);
+});
+
+test('a story whose second range is off its last first-parent line, or whose last range is open, is refused bad-range naming it', (t) => {
+  const off = project(t, withFix((x) => ({ 'ST-3': [{ first: x.R, last: x.c3b }, { first: x.fix, last: x.docs }] })));
+  const open = project(t, withFix((x) => ({ 'ST-3': [{ first: x.R, last: x.c3b }, { first: x.docs, last: '' }] })));
+  const first = project(t, { ranges: (x) => ({ 'ST-3': [{ first: x.R, last: '' }] }) });
+  for (const [p, why] of [[off, /ST-3 \(range 2\).*first-parent/], [open, /ST-3 \(range 2\).*hasn't come back/], [first, /ST-3: its build hasn't come back/]]) {
+    const r = start(p.dir, 'ST-1');
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-range']);
+    assert.match(r.detail, why);
+    assert.equal(branches(p.root), '');
+    assert.equal(existsSync(landingRecord(p.dir)), false);
+  }
+});
+
+test('an accepted story with no range and the no-commit mark is left out of the picks, and the same story without the mark is refused no-range', (t) => {
+  const marked = project(t);
+  rewrite(storyFile(marked.dir, 3), { range: [], no_commit: true });
+  const r = start(marked.dir, 'ST-1');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.accepted.map((s) => s.story), ['ST-4']);
+  const bare = project(t);
+  rewrite(storyFile(bare.dir, 3), { range: [] });
+  const g = start(bare.dir, 'ST-1');
+  assert.deepEqual([g.ok, g.reason], [false, 'no-range']);
+  assert.match(g.detail, /ST-3/);
+});
+
+test('when every accepted story built no commit there is nothing to land', (t) => {
+  const { dir, root } = project(t);
+  rewrite(storyFile(dir, 3), { range: [], no_commit: true });
+  const r = start(dir, 'ST-1,ST-4');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.nothing_to_land, r.landing_branch, r.accepted], [true, null, []]);
+  assert.equal(branches(root), '');
 });
 
 test('with every story going back there is nothing to land: no branch is made, and the file and the answer say so', (t) => {
@@ -193,7 +245,7 @@ test('a start that cannot land what it was asked answers ok:false and writes not
     ['a sprint still building', 'ST-1', (d) => rewrite(sprintRecord(d), { status: 'building', review: '' })],
     ['a story the sprint does not list', 'ST-9', () => {}],
     ['an empty list', '', () => {}],
-    ['an accepted story with no range', 'ST-1', (d) => rewrite(storyFile(d, 3), { range: { first: '', last: '' } })],
+    ['an accepted story with no range', 'ST-1', (d) => rewrite(storyFile(d, 3), { range: [] })],
     ['a sprint with no branch', 'ST-1', (d) => rewrite(sprintRecord(d), { branch: '' })],
     ['a sprint whose branch is gone', 'ST-1', (d) => rewrite(sprintRecord(d), { branch: 'cadence/gone' })],
   ];

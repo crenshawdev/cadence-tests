@@ -335,7 +335,7 @@ test('BACKLOG-05: a story split in place keeps its ID as the first part, the res
   assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
   assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
   const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
-  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: { first: '', last: '' } });
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false });
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
   assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
   assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));
@@ -514,11 +514,16 @@ test('addItem given the design fields writes them, and backlog show returns them
   assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, made.item);
 });
 
-test('stories made by a cut and by a split hold an empty commit range', (t) => {
+test('stories made by a cut and by a split hold an empty list of ranges, and a split keeps the ranges its first part held', (t) => {
   const dir = started(t);
   add(dir, { name: 'one' });
   assert.equal(cut(dir, 'BL-1', { stories: [part('a'), part('b')] }).ok, true);
+  for (const id of ['ST-1', 'ST-2']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, [], id);
+  const held = [{ first: 'a'.repeat(40), last: 'b'.repeat(40) }, { first: 'c'.repeat(40), last: 'd'.repeat(40) }];
+  const file = join(agileDir(dir), 'stories', 'ST-1.json');
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), range: held }, null, 2)}\n`);
   const got = split(dir, 'ST-1', [part('a2'), part('c')]);
   assert.equal(got.ok, true, JSON.stringify(got));
-  for (const id of ['ST-1', 'ST-2', 'ST-3']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, { first: '', last: '' }, id);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record.range, held);
+  for (const id of ['ST-2', 'ST-3']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, [], id);
 });
