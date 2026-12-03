@@ -140,7 +140,8 @@ test('the story input is composed before the planner is resolved, and the resolv
 test('the plan reaches the record through story edit and no other way, and the size call and the brief check follow it in that order', () => {
   const at = (re) => BUILD.search(re);
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
-  assert.ok(at(/story edit --id/) < at(/story size --id/) && at(/story size --id/) < at(/--role executor/), 'the plan, its size and its brief are out of order');
+  assert.ok(at(/story edit --id/) < at(/story size --id/) && at(/story size --id/) < at(/<step name="plan-brief">/), 'the plan, its size and its brief are out of order');
+  assert.match(step('plan-brief'), /--role executor/);
   assert.match(step('plan-write'), /The script is the plan's only writer, and the run writes no PLAN\.md/);
   assert.match(step('plan'), /Return the plan and write no file/);
   assert.match(step('plan-write'), /--max-tasks <workflow\.max_plan_tasks> --max-bytes <workflow\.max_plan_bytes>/);
@@ -1011,4 +1012,55 @@ test('a story\'s branch name sits beside the sprint\'s and its landing branch, a
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
   assert.match(r.detail, /"cadence\/sprint-1-ST-1".*Cadence's own/);
+});
+
+// ---- a wave of two or more stories side by side (Phase 7, plan 7) ----
+
+test('the wave is built side by side only when its four conditions hold, one line names a missing one, and nothing is asked about the host\'s setting', () => {
+  const s = step('wave-mode');
+  assert.match(s, /the answer holds two or more stories and every one is `ready`/);
+  assert.match(s, /a wave of one always builds in the\s+main tree/);
+  assert.match(s, /`parallelization\.enabled` and `parallelization\.use_worktrees` are both true/);
+  assert.match(s, /the `Workflow` tool is in this session's tool list/);
+  assert.match(s, /`worktree-base\.mjs" resolve`|worktree-base\.mjs" resolve/);
+  assert.match(s, /`parallelSafe: true`/);
+  assert.match(s, /When a condition is\s+missing, print one line naming it, and the wave builds one at a time in the main\s+tree/);
+  assert.match(s, /Nothing is asked about the host's setting/);
+  assert.doesNotMatch(BUILD, /baseRef/);
+  assert.doesNotMatch(s, /ask-user|AskUserQuestion/);
+  assert.match(step('scratch'), /config\.mjs" get [^`]*parallelization\.enabled parallelization\.use_worktrees parallelization\.max_concurrent_agents/);
+});
+
+test('every story of the wave is planned, then moved to in-progress, before the launch, and a story that isn\'t built leaves the wave', () => {
+  const s = step('wave-mode');
+  assert.ok(BUILD.indexOf('step name="wave-mode"') < BUILD.indexOf('step name="launch"'));
+  assert.ok(BUILD.indexOf('step name="launch"') < BUILD.indexOf('step name="plan"'));
+  assert.match(s, /Plan every story of the wave first, steps 6 to 8b for each in the\s+answer's order, building none of them in between/);
+  assert.match(s, /A story that isn't built, held or\s+not, leaves the wave/);
+  assert.match(s, /When fewer than two stories are left,\s+the ones left build one at a time in the main tree from step 9, and a story planned\s+here is never planned again/);
+  assert.ok(s.indexOf('Plan every story') < s.indexOf('story move --id <story> --to in-progress'));
+  assert.ok(s.indexOf('--to in-progress') < s.indexOf('Then step 5b launches the wave'));
+});
+
+test('the launch is execute-workflow.md section 1 with each story keyed by its file\'s path from the planning root and its batch size from the parallel setting', () => {
+  const s = step('launch');
+  assert.match(s, /Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/references\/execute-workflow\.md`\s+once, and follow its section 1 for this wave with the sprint's file where it takes\s+the phase and each story's file where it takes a plan/);
+  assert.match(s, /Record the\s+pre-wave HEAD once with `git rev-parse HEAD`/);
+  assert.match(s, /--main-root <the main tree's root>/);
+  assert.match(s, /--sprint <the sprint file> --story <the story's file>/);
+  assert.match(s, /the pre-wave HEAD as the commit\s+its worktree must start at; that section's restart sentence; the story's mode line\s+from `references\/worktree-executor\.md`/);
+  assert.match(s, /Every `\.planning\/` path the\s+prompt names[^.]*is the main tree's\s+absolute path/);
+  assert.match(s, /"plan": "<the story's file's path from the planning root>"/);
+  assert.match(s, /"batch_size": <parallelization\.max_concurrent_agents>/);
+  assert.match(s, /`cadence:execute-wave`/);
+  assert.match(s, /`scriptPath` set to\s+`\$\{CLAUDE_PLUGIN_ROOT\}\/workflows\/execute-wave\.js`/);
+  assert.match(s, /keep both, and end the turn|keep both, and end the turn\./);
+  for (const literal of ['the scratch directory', '`Transcript dir`', '`Run ID`', 'pre-wave HEAD', 'brief path']) assert.ok(s.includes(literal), literal);
+});
+
+test('a refused launch closes each bracket as an escalation and builds the wave in the main tree from the range rule\'s start, with no second plan step and no second move', () => {
+  const s = step('launch');
+  assert.match(s, /A launch the host refuses\*\* closes each story's opened bracket as an `escalation`,\s+one call per story/);
+  assert.match(s, /trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor/);
+  assert.match(s, /already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't\s+made again: each starts at step 9's item 2, the range rule's start form/);
 });
