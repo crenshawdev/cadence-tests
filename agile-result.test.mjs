@@ -173,6 +173,19 @@ test('the verifier contract holds a story form: a ruling for each acceptance lin
   assert.match(CONTRACT, /run no `agile\.mjs` call/);
 });
 
+test('the verifier contract has the verifier confirm HEAD is the built commit before ruling, and block with both commits when it is not', () => {
+  assert.match(CONTRACT, /Before you rule any line, confirm the commit you are looking at is the build/);
+  assert.match(CONTRACT, /Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`/);
+  assert.match(CONTRACT, /when they differ, or `built` does not resolve, you rule no line, write no file, and your message is a blocked checkpoint naming both commits/);
+  assert.match(CONTRACT, /You never check out another commit to make them match/);
+  assert.match(CONTRACT, /blocked: HEAD <commit> is not the built commit <commit>/);
+});
+
+test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
+  assert.match(CONTRACT, /When your dispatch gave no `built` \(the story has no range\), there is no commit to confirm: rule against `HEAD` as it stands and write `built` as an empty string/);
+  assert.ok(CONTRACT.indexOf('Before you rule any line') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
+});
+
 test('the verifier contract still names the phase form\'s findings file and uat merge', () => {
   assert.ok(CONTRACT.includes('.planning/phases/<N>/records/verifier-findings.json'));
   assert.ok(CONTRACT.includes('`uat merge`'));

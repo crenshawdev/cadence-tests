@@ -685,6 +685,8 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // Code Mode session - a deliberate change, made with the fix.
 // The verifier contract was re-pinned when phase 7 of the agile path had it take a story dispatch and write the file
 // `story result` takes, the phase form's text kept as it was - a deliberate change, made with the phase.
+// It was re-pinned again when the story form had the verifier confirm `HEAD` is the dispatch's `built` commit before it
+// rules any line - a deliberate change, made with the fix pass.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
@@ -724,7 +726,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
   'skills/cad-planner-contract/SKILL.md': 'f79c6e0c57d1a3987dc8e01a4ab19ffcaa51324690f0c614dc5677152e04820d',
   'skills/cad-reviewer-contract/SKILL.md': '08a769e7b9d078f7888fa4696a23140ecd1083048690c5718fc9c3df9b04aad6',
-  'skills/cad-verifier-contract/SKILL.md': '27f2d30462df223b4ab644577a876f81e777953ed396b05bd3361fa8ffd1868e',
+  'skills/cad-verifier-contract/SKILL.md': '2cd0bb6f7dde42769e854834a137d5dc08c6cd8394e6eb257d01a31806edf120',
 };
 
 test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {
