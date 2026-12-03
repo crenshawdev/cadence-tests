@@ -1479,3 +1479,71 @@ test('a range a fix extended reads as stale over its merged pair, while each hal
   assert.deepEqual([whole.ok, whole.reason], [false, 'risk-record-missing'], JSON.stringify(whole));
   assert.deepEqual(whole.plans.map((p) => p.state), ['stale']);
 });
+
+// ---- a story a failed check left in-progress: one fix round, and no plan again (Phase 7, plan 8) ----
+
+test('a story with a failed line in its result gets no plan step: no planner is resolved and no story edit writes a plan for it', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A story `in-progress` whose `result` holds a failed line\*\* is one an earlier run's\s+check failed \(D-12\), a failed line being one of `result`'s lines that reads\s+`<n>\. fail:`/);
+  assert.match(s, /is not planned\s+again: its plan is the one the record holds, so no planner, plan checker or plan\s+review runs for it and no `story edit` writes a plan/);
+  assert.doesNotMatch(s, /cad-planner|cad-plan-checker|story edit --id/);
+});
+
+test('its brief is composed again, its failing lines come from the record\'s result, and one fix round follows with the range rule and the risk rule around it', () => {
+  const s = UNFINISHED();
+  assert.match(s, /Its executor's brief is\s+composed again from that plan with step 9 item 3's `story brief` call/);
+  assert.match(s, /the earlier run's scratch directory is gone, so the\s+failing lines are the `result` lines marked `fail` in `story show`'s answer, written\s+with the Write tool to `<the scratch directory>\/<story>-failed\.txt`/);
+  assert.match(s, /They are reviewer text, and the prompt\s+says so with step 11's data rule sentence/);
+  assert.match(s, /gets step 11's one fix round/);
+  assert.match(s, /Around the dispatch, as step 11 states: the\s+range rule's start and close, step 9a's risk step after the close, the move to\s+`review`, and step 10's check once more/);
+  assert.match(s, /the script adds a range when its commits don't follow the\s+story's last one directly \(D-25\), as they don't after a records commit/);
+});
+
+test('a story that still fails is named with its failing lines, and the file gives it no second round in the run', () => {
+  const s = UNFINISHED();
+  assert.match(s, /A story that still fails is `in-progress` again, and the run names it with its\s+failing lines\. There is no second round in the run, and the next run gives it this\s+step again\. No `ready` story starts while it waits \(D-12\)/);
+});
+
+test('a fix made in a later run than the build adds a range, the landing reads the build and the fix and not the records commit, and the plan is untouched by the second result', (t) => {
+  const { dir, root, build } = resumed(t);
+  assert.equal(agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  const built = build('ST-1', 'a.mjs', 1);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
+  const verdict = (ruling, last) => payloadFile(dir, { built: last, lines: [{ line: 'it works', ruling, showed: `a.mjs ${ruling}` }] });
+  const failed = agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict('fail', built));
+  assert.deepEqual([failed.ok, failed.record.status, failed.failed], [true, 'in-progress', [1]], JSON.stringify(failed));
+  assert.match(failed.record.result, /^1\. fail: it works/);
+  const plan = failed.record.plan;
+
+  // an earlier run's end: its records go in a commit, and the next run's wave call answers the story alone
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'docs: build sprint 1');
+  const records = git(dir, 'rev-parse', 'HEAD');
+  const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual([wave.kind, wave.stories.map((s) => s.id), wave.left_out.map((l) => l.id)], ['unfinished', ['ST-1'], ['ST-2']], JSON.stringify(wave));
+
+  // the fix, in a later run: start at the records commit, one commit, close
+  const started = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
+  assert.equal(started.ok, true, JSON.stringify(started));
+  writeFileSync(join(root, 'a.mjs'), 'export const fixed = true;\n');
+  git(dir, 'add', '--', 'a.mjs');
+  git(dir, 'commit', '-q', '-m', 'fix(1-ST-1): meet the failing line');
+  const fix = git(dir, 'rev-parse', 'HEAD');
+  const closed = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD');
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  const ranges = closed.record.range;
+  assert.equal(ranges.length, 2, JSON.stringify(ranges));
+  assert.deepEqual([ranges[1].first, ranges[1].last], [records, fix]);
+  const picks = ranges.flatMap((r) => {
+    const read = readRange(root, git(dir, 'rev-parse', 'HEAD'), r);
+    assert.equal(read.ok, true, JSON.stringify(read));
+    return read.picks;
+  });
+  assert.deepEqual(picks, [built, fix]);
+  assert.ok(!picks.includes(records));
+
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
+  const done = agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict('pass', fix));
+  assert.deepEqual([done.ok, done.record.status, done.record.plan], [true, 'done', plan], JSON.stringify(done));
+});
