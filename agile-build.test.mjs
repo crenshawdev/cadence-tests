@@ -153,7 +153,7 @@ test('a story over the task ceiling and a PHASE TOO BIG return are held through 
   assert.match(step('plan'), /empty or unmarked return: the story isn't built and isn't held\. Name it with\s+what came back/i);
   assert.match(step('plan-brief'), /A second refusal means the story isn't built/);
   assert.doesNotMatch(step('plan-brief'), /hold/);
-  assert.match(step('report'), /A held story is named as held, with the sprint's review as\s+where it goes back to be split/);
+  assert.match(step('report'), /A held story is named as\s+held, with why, and the sprint's review is where it goes back to be split/);
 });
 
 test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and only the workflow\'s own two numbers ride inline', () => {
@@ -240,7 +240,7 @@ test('the dispatch names the scope as the sprint, a dash and the story ID, the t
   assert.match(s, /the commit scope `\{sprint\}-\{story ID\}` spelled whole, as in `feat\(2-ST-4\): \.\.\.`/);
   assert.match(s, /the\s+sprint file and the story's file, which the executor's lease check takes as `--sprint` and `--story`/);
   assert.match(s, /the report path `<the scratch directory>\/<story>-report\.md`/);
-  assert.doesNotMatch(BUILD, /\.planning\/agile/);
+  assert.doesNotMatch(s, /\.planning\/agile/);
   assert.match(s, /the mode line "Sequential executor on the normal working tree\."/);
   assert.match(s, /execute\.md`'s `execute_sequential` prompt/);
 });
@@ -249,7 +249,7 @@ test('the stories are built one at a time, each planned just before it, and a st
   assert.match(step('build'), /one story at a\s+time/);
   assert.match(step('build'), /the next story of the answer goes on from step 6\s+only after that/);
   assert.match(step('build'), /a stopped story stays `in-progress` and the run goes to step 12\s+naming it/);
-  assert.match(step('report'), /name each story the wave listed/i);
+  assert.match(step('report'), /Each story of the wave: `done`, or failed with its failing lines, or not built\s+with why/);
 });
 
 test('the range rule covers every executor dispatch for a story, its start before and its close after, and answers a start refused for another story\'s open range by closing that one at HEAD', () => {
@@ -456,8 +456,8 @@ test('a story that still fails ends the planning and building of further stories
   assert.match(s, /`in-progress`: it still fails\. There is no second round\. The run plans and builds\s+no further story and goes to step 12 naming the story and its failing lines/);
   assert.match(s, /`done`: the fix worked, and the next story of the answer goes on from step 6/);
   assert.doesNotMatch(s, /go(es)? to step 11/);
-  assert.match(step('report'), /^\s*Step 12\./);
-  assert.match(step('report'), /each\s+left `in-progress` with its failing lines/);
+  assert.match(step('report'), /^\s*Step 13\./);
+  assert.match(step('report'), /failed with its failing lines/);
 });
 
 /** A third story taken from ready to review, with one commit as its range. */
@@ -506,4 +506,74 @@ test('a fix made in the same run joins the story\'s one range, a passing second 
   const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
   assert.deepEqual(wave.stories.map((x) => x.id), ['ST-3'], JSON.stringify(wave));
   assert.equal(agileCli(dir, 'step').step, 'build');
+});
+
+// ---- the records commit and the report ----
+
+test('the commit step is skipped when planning.commit_docs is false, stages the two folders by path and carries the message', () => {
+  const s = step('records');
+  assert.match(s, /Unless `planning\.commit_docs` is false, stage and commit the sprint's\s+folder and the stories folder, by path, on the sprint's branch/);
+  assert.match(s, /git add -- \.planning\/agile\/sprints\/<N>\/ \.planning\/agile\/stories\//);
+  assert.match(s, /git commit -m "docs: build sprint <N>" -- \.planning\/agile\/sprints\/<N>\/ \.planning\/agile\/stories\//);
+  assert.match(s, /the protected-branch guard applies/);
+  assert.match(s, /the run's last commit, made after every\s+story commit and every `story range` call/);
+});
+
+test('the open ranges are closed before anything is staged, and a refused close ends the run with no records commit', () => {
+  const s = step('records');
+  assert.ok(s.indexOf('story range --id <story> --last HEAD') < s.indexOf('git add'), 'the close comes after the staging');
+  assert.match(s, /each story this run made a\s+start for with no close after it gets the close, with HEAD as `last`/);
+  assert.match(s, /If this close is refused too, print `detail` and `hint`, make no records\s+commit, and end naming the story/);
+  assert.ok(BUILD.indexOf('step name="check"') < BUILD.indexOf('step name="records"') && BUILD.indexOf('step name="fix"') < BUILD.indexOf('step name="records"'));
+  assert.ok(BUILD.indexOf('step name="records"') < BUILD.indexOf('step name="report"'));
+});
+
+test('the one arm that makes no records commit is the refused switch, and every arm after a write goes through the records step', () => {
+  const s = step('records');
+  assert.match(s, /every arm that\s+ends the run after a script wrote something comes here first/);
+  assert.match(s, /step 1's refused `git switch`: HEAD is still on the release branch, so\s+it makes no records commit and ends with the sprint's record left uncommitted for\s+the next run/);
+  assert.match(step('scratch'), /the run commits its records there and reports/);
+});
+
+test('the report names each outcome, a held story as held, what is next, and says the run builds one wave and starts no other step', () => {
+  const s = step('report');
+  assert.match(s, /The sprint's number and branch/);
+  assert.match(s, /Each story of the wave: `done`, or failed with its failing lines, or not built\s+with why, including one still in `review`/);
+  assert.match(s, /The stories the wave left out, each with its reason/);
+  assert.match(s, /A held story is named as\s+held, with why, and the sprint's review is where it goes back to be split/);
+  assert.match(s, /`\/cad-next` again while a story that isn't held is still to be\s+built, and the sprint's review once every story is done/);
+  assert.match(s, /When the only stories\s+left are held or build on a held one, say nothing more builds in this sprint\s+before its review, and that `\/cad-next` keeps answering the build step for this\s+sprint until the sprint's review is built/);
+  assert.match(s, /The run ends here\. It builds one wave and starts no second wave and no review/);
+});
+
+test('the records step closes a start no dispatch followed, commits only the agile folders as the branch tip, and leaves no open range and the release branch where it was', (t) => {
+  const dir = checked(t);
+  const root = dirname(dir);
+  const release = tip(dir, 'release/5.0');
+  assert.equal(agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict(dir, 'ST-1', ['pass', 'pass'])).record.status, 'done');
+  const doneRange = agileCli(dir, 'story', 'show', '--id', 'ST-1').record.range;
+
+  assert.equal(agileCli(dir, 'story', 'edit', '--id', 'ST-3', '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-3', '--to', 'in-progress').ok, true);
+  const before = agileCli(dir, 'story', 'show', '--id', 'ST-3').record.range;
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-3', '--start').ok, true);
+
+  const closed = agileCli(dir, 'story', 'range', '--id', 'ST-3', '--last', 'HEAD');
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  assert.deepEqual(agileCli(dir, 'story', 'show', '--id', 'ST-3').record.range, before);
+
+  git(dir, 'add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  git(dir, 'commit', '-q', '-m', 'docs: build sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  assert.equal(git(dir, 'status', '--porcelain', '--', '.planning/agile'), '');
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), tip(dir, 'cadence/sprint-1'));
+  assert.equal(git(dir, 'log', '-1', '--format=%s'), 'docs: build sprint 1');
+  const files = git(dir, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').split('\n');
+  assert.ok(files.length > 0 && files.every((f) => f.startsWith('.planning/agile/sprints/1/') || f.startsWith('.planning/agile/stories/')), files.join(', '));
+
+  const read = readRange(root, tip(dir, 'cadence/sprint-1'), doneRange[0]);
+  assert.deepEqual([read.ok, read.picks], [true, [doneRange[0].last]], JSON.stringify(read));
+  for (const id of ['ST-1', 'ST-2', 'ST-3']) {
+    assert.ok(agileCli(dir, 'story', 'show', '--id', id).record.range.every((r) => r.last), `${id} holds an open range`);
+  }
+  assert.equal(tip(dir, 'release/5.0'), release);
 });
