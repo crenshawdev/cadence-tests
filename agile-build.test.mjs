@@ -169,7 +169,8 @@ test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and o
 test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {
   assert.doesNotMatch(BUILD, /refine|refinement/i);
   assert.equal([...BUILD.matchAll(/phases\//g)].length, 0);
-  assert.doesNotMatch(BUILD.replace(/writes no PLAN\.md/g, ''), /PLAN\.md/);
+  // the inline arm reads the plan template's shape: that path is a read, never a write
+  assert.doesNotMatch(BUILD.replace(/writes no PLAN\.md/g, '').replace(/cadence-core\/templates\/PLAN\.md/g, ''), /PLAN\.md/);
   assert.doesNotMatch(planStep(), /cad-executor/);
 });
 
@@ -177,6 +178,54 @@ test('a story is planned just before it is built, one at a time, never the whole
   const s = step('scratch');
   assert.match(s, /each story planned just before it is built and never the whole\s+sprint up front/);
   assert.match(s, /in the\s+answer's order/);
+});
+
+// ---- who plans a story ----
+
+test('the threshold is read in the settings call and the estimate comes from the story input, never from the story\'s size', () => {
+  assert.match(step('scratch'), /config\.mjs" get workflow\.max_plan_tasks workflow\.max_plan_bytes workflow\.inline_plan_threshold testing\.scope/);
+  const s = step('plan');
+  assert.match(s, /estimate how many tasks the story's plan will hold, from what the input holds: its goal, its acceptance lines and its files/);
+  assert.ok(s.indexOf('--role story') < s.indexOf('estimate how many tasks'), 'the estimate is made before the story input is composed');
+  assert.equal([...BUILD.matchAll(/workflow\.inline_plan_threshold/g)].length, 2);
+});
+
+test('at or under the threshold the main session plans and no planner is resolved, over it the planner agent plans, and 0 sends every story to the agent', () => {
+  const s = step('plan');
+  const at = (text) => {
+    const i = s.indexOf(text);
+    assert.ok(i >= 0, `the plan step never says: ${text}`);
+    return i;
+  };
+  assert.match(s, /At or under `workflow\.inline_plan_threshold`:\*\* this session plans the story, under the planner's rules as `plan\.md`'s `inline_plan` step states them/);
+  assert.match(s, /goal-backward truths, the files the tasks touch read first, the task anatomy/);
+  assert.match(s, /templates\/PLAN\.md/);
+  assert.match(s, /plan-graph\.md`, read once/);
+  assert.match(s, /With `testing\.scope` set, read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/references\/test-policy\.md` once/);
+  assert.match(s, /No planner is resolved or dispatched, and the rest of this step is skipped/);
+  assert.match(s, /\*\*Over it:\*\* the planner agent plans the story/);
+  assert.match(s, /\*\*A threshold of 0\*\* sends every story to the agent, since no estimate is under 1/);
+  // the planner's resolve comes after the rule that picks it, so the inline arm never reaches it
+  assert.ok(at('At or under `workflow.inline_plan_threshold`') < at('--role cad-planner'));
+  assert.ok(at('rest of this step is skipped') < at('--role cad-planner'));
+});
+
+test('both arms meet at one story edit call, the size call with its hold and the brief check, and a refused inline plan is revised once in the main session', () => {
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.match(step('plan'), /Both arms meet at step 7's write, its size call and its hold, and step 8's brief\s+check/);
+  assert.match(step('plan-write'), /as the planner returned it, without its marker lines, or as this session wrote it/);
+  assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why/);
+  assert.match(step('plan'), /a plan that passes the task ceiling is written as it comes and held by step 7's size call/);
+  const b = step('plan-brief');
+  assert.match(b, /When this session wrote it, revise it here from the refusal\. Write that plan as step 7 does, size it again and make this call again\. A second refusal means the story isn't built/);
+  assert.doesNotMatch(b, /hold/);
+});
+
+test('no line of the file lets the story\'s size decide a step, the field is named once to say so, and no size letter routes anything', () => {
+  assert.equal([...BUILD.matchAll(/`size`/g)].length, 1);
+  assert.match(FLAT, /The story's `size` is only an estimate of the work, and nothing in this file reads it to decide a step/);
+  assert.doesNotMatch(BUILD, /\b(small|large|medium|big)\b[^.]*\bstor(y|ies)\b[^.]*\b(skip|inline|checker|review)\b/i);
+  assert.doesNotMatch(BUILD, /size\s+(S|M|L|XL)\b/);
 });
 
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
