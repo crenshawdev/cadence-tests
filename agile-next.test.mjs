@@ -452,7 +452,7 @@ test('the skill and the COMMANDS row say /cad-next runs sprint planning and a bu
   assert.match(row, /release branch/);
 });
 
-test('README and the COMMANDS row say sprint planning and the build work and name only the review and the retrospective as not built yet, and the guide still names the release branch', () => {
+test('README, the COMMANDS row and the guide say sprint planning and the build work and name only the review and the retrospective as not built yet', () => {
   const lines = {
     COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
     README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
@@ -460,9 +460,7 @@ test('README and the COMMANDS row say sprint planning and the build work and nam
   };
   assert.match(NEXT, /`sprint-planning`[^]*sprint-planning\.md/);
   assert.match(flat(NEXT), /`review` or `retrospective`[^]*isn't built yet/);
-  // the guide's row is rewritten by Plan 9 Task 2 (D-28), so it is held to naming the release branch and no more
-  assert.match(lines.guide.split('\n').filter((l) => /cad-next/.test(l)).join('\n'), /release branch/);
-  delete lines.guide;
+  assert.match(NEXT, /`build`: Read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/build\.md`/);
   for (const [name, text] of Object.entries(lines)) {
     const sentences = text.split('\n').filter((l) => /cad-next/.test(l)).join(' ').split(/(?<=\.)\s+/);
     const unbuilt = sentences.filter((x) => /built yet/.test(x));
