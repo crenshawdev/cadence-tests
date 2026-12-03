@@ -382,6 +382,129 @@ test('the reviewer resolve answers one review map for an S story and an M story,
   assert.deepEqual(later, advisory);
 });
 
+// ---- the risk step ----
+
+test('the risk fire is blocking whatever the risk_surface gate holds, and a setting of off does not skip it', () => {
+  const s = step('risk');
+  assert.match(s, /\*\*The fire's gate is `blocking`, whatever the resolve's review map says for `risk_surface`\.\*\*/);
+  assert.match(s, /A setting of `off` doesn't skip the fire, and `advisory`,\s+`deferred` and `adjudicated` are run as `blocking`/);
+  assert.match(s, /the route, the config schema and `\/cad-execute` still follow it/);
+  assert.match(s, /A non-empty `matches` or `inconclusive: true` fires `risk_surface` as\s+`references\/review-triggers\.md` states, a story's fire/);
+});
+
+test('risk-check run and status carry the sprint\'s and the story\'s files, and after a build the step sits before the diff review and the check', () => {
+  const s = step('risk');
+  assert.match(s, /risk-check run --sprint <the sprint file> --story <the story's file> --base <that base> --head HEAD/);
+  assert.match(s, /risk-check status --sprint <the sprint file> --story <the story's file> --base <that range's base> --head <that range's head>/);
+  assert.match(s, /--family outcome --event risk_check_skipped --sha <that base>/);
+  assert.ok(at('step name="build"') < at('step name="risk"') && at('step name="risk"') < at('step name="diff-review"') && at('step name="diff-review"') < at('step name="check"'));
+  assert.match(step('build'), /On `PLAN COMPLETE`, step 9a's risk step runs after this close, then step 9b's\s+diff review, both before item 6's move/);
+  assert.match(s, /A `surfaces-unanswered` answer takes the one-time ask `references\/risk-surface\.md`\s+states, then the same call again/);
+});
+
+test('the risk rule names every main-tree dispatch for a story, and the fix round runs the step between its close and the move to review', () => {
+  const r = step('build');
+  assert.match(r, /Every `cad-executor` dispatch made for a story in the main tree\s+whose close recorded a commit is followed by step 9a's risk step over what that\s+dispatch added, before the story's next check/);
+  assert.match(r, /the build's dispatch, a\s+continuation's, a fix an adjudicated diff review asked for, and step 11's fix round,\s+where the step sits between the close and the move to `review`/);
+  assert.match(r, /So no commit made\s+for a story reaches a check without it/);
+  const f = step('fix');
+  assert.match(f, /only when the close answered `ok:true`, run step 9a's risk\s+step over the fix's range first\. Once it has settled, move the story back to\s+review/);
+  assert.ok(f.indexOf("run step 9a's risk") < f.indexOf('--to review'));
+});
+
+test('the risk step\'s base is read from the start form\'s answer, and no sentence has the run note a commit for it', () => {
+  const s = step('risk');
+  assert.match(s, /The base is the `first` of the open range the start form answered\s+for that dispatch, and the head is HEAD/);
+  assert.match(s, /A continued build that had stopped takes\s+the start its open range kept, so the stopped build's commits are in the range/);
+  assert.doesNotMatch(s, /\bnotes? (a|the|that) commit|a commit the run (noted|recorded)|noted (HEAD|commit)/i);
+  assert.doesNotMatch(s, /git diff/);
+});
+
+test('a refusing status holds the story back from its check', () => {
+  const s = step('risk');
+  assert.match(s, /While either refuses, the story is not checked and not done: it isn't moved to\s+`review`, and the run goes to step 12 naming it/);
+  assert.match(s, /it isn't checked or done while the status call below refuses/);
+});
+
+test('the continuation that fixes a FAIL carries the story\'s commit scope, gets its own range and its own status, and is reviewed by the narrowed re-arm', () => {
+  const s = step('risk');
+  assert.match(s, /On FAIL, a continuation `cad-executor` fixes the blocker and high findings in the\s+main tree under the story's key, with the commit scope `\{sprint\}-\{story ID\}` and\s+under step 9's range rule, or the user explicitly overrides/);
+  assert.match(s, /\*\*The fix is a range of its own\.\*\* Its base is the `first` the start form answered\s+for the fix dispatch, which is the head the failed fire was built from, and its head\s+is HEAD after its close\. It gets `risk-check run` over that pair/);
+  assert.match(s, /one narrowed re-arm under `references\/triage-gate-blocking\.md`'s\s+one-round cap, fired whether or not that run matched and named by that pair, so its\s+receipt carries those two ends/);
+  assert.match(s, /the fix's pair when there\s+was a fix/);
+});
+
+test('the first range\'s status names the head its fire was built from, never HEAD read again', () => {
+  const s = step('risk');
+  assert.match(s, /the first fire's base with the\s+head that fire was built from, never HEAD read again/);
+  assert.match(s, /print HEAD once with `git rev-parse HEAD` and keep the sha as the range's\s+head/i);
+  const status = /risk-check status[^\n]*/.exec(BUILD)[0];
+  assert.doesNotMatch(status, /--head HEAD/);
+});
+
+const SECRET = (n) => `export const FIXTURE_${'API'}_${'KEY'}_${n} = read();\n`;
+/** One planning.mjs call from the project's root, answered as the JSON object it prints. */
+const planningCli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'planning.mjs'), ...args], { cwd: dirname(dir), encoding: 'utf8', env: agileEnv(dir) }).stdout);
+
+/** A building project whose first story is in progress with an open range, and one commit adding a secrets file on the sprint's branch; the two ends of that range. */
+function risky(t, gate) {
+  const { dir, wave } = building(t);
+  setConfig(dir, ['review', 'triggers', 'risk_surface', 'gate'], gate);
+  const story = wave.stories[0];
+  assert.equal(agileCli(dir, 'story', 'edit', '--id', story.id, '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', story.id, '--to', 'in-progress').ok, true);
+  const opened = agileCli(dir, 'story', 'range', '--id', story.id, '--start');
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  const base = opened.record.range[0].first;
+  const commit = (n) => {
+    writeFileSync(join(dirname(dir), 'key.mjs'), SECRET(n));
+    git(dir, 'add', '--', 'key.mjs');
+    git(dir, 'commit', '-q', '-m', `feat(1-${story.id}): the key ${n}`);
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  return { dir, wave, story, base, commit };
+}
+
+test('a matched range waits for its fire receipt at the gate off and at advisory, so a story can\'t be passed on without the fire', (t) => {
+  for (const gate of ['off', 'advisory']) {
+    const { dir, wave, story, base, commit } = risky(t, gate);
+    const head = commit(1);
+    const run = planningCli(dir, 'risk-check', 'run', '--sprint', wave.sprint_file, '--story', story.file, '--base', base, '--head', head);
+    assert.equal(run.ok, true, JSON.stringify(run));
+    assert.ok(run.matches.length > 0, `${gate}: ${JSON.stringify(run)}`);
+    const status = planningCli(dir, 'risk-check', 'status', '--sprint', wave.sprint_file, '--story', story.file, '--base', base, '--head', head);
+    assert.equal(status.ok, false, `${gate}: ${JSON.stringify(status)}`);
+    assert.equal(status.reason, 'risk-fire-missing', `${gate}: ${JSON.stringify(status)}`);
+  }
+});
+
+test('the route still answers off for risk_surface when the project sets off, so the setting governs /cad-execute', (t) => {
+  const { dir, wave, story, commit } = risky(t, 'off');
+  commit(1);
+  assert.equal(reviewerResolve(dir, wave, story).review.risk_surface, 'off');
+});
+
+test('a fix\'s own range waits for its own receipt: the build\'s receipt settles no later range', (t) => {
+  const { dir, wave, story, base, commit } = risky(t, 'off');
+  const scope = ['--sprint', wave.sprint_file, '--story', story.file];
+  const receipt = (b, h) => planningCli(dir, 'trace', 'append', ...scope, '--family', 'outcome', '--event', 'gate_pass', '--trigger', 'risk_surface', '--base', b, '--sha', h, '--survivors', '0', '--downgraded', '0', '--refuted', '0');
+  const status = (b, h) => planningCli(dir, 'risk-check', 'status', ...scope, '--base', b, '--head', h);
+
+  const head = commit(1);
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope, '--base', base, '--head', head).ok, true);
+  assert.equal(receipt(base, head).ok, true);
+  assert.equal(status(base, head).ok, true, JSON.stringify(status(base, head)));
+
+  const fix = commit(2);
+  assert.equal(status(head, fix).ok, false, 'a later range read as settled by the build\'s receipt');
+  const run = planningCli(dir, 'risk-check', 'run', ...scope, '--base', head, '--head', fix);
+  assert.ok(run.ok && run.matches.length > 0, JSON.stringify(run));
+  assert.equal(status(head, fix).ok, false, 'a matched fix range passed with no receipt of its own');
+  assert.equal(receipt(head, fix).ok, true);
+  assert.equal(status(head, fix).ok, true, JSON.stringify(status(head, fix)));
+  assert.equal(status(base, head).ok, true);
+});
+
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
 function building(t) {
   const dir = project(t);
