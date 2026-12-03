@@ -42,8 +42,10 @@ const made = (dir, ...args) => {
   const r = agile(dir, ...args, '--payload', file);
   assert.equal(r.ok, true, JSON.stringify(r));
 };
+/** A story moved from backlog to ready, since a sprint takes only ready stories. */
+const ready = (dir, id) => assert.equal(agile(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, id);
 
-/** An agile project with epic E-01, sprint 1 and stories ST-1 and ST-2 as records, and a repository of two commits; `agile` false makes it an old-path one. */
+/** An agile project with epic E-01, sprint 1 and ready stories ST-1 and ST-2 as records, and a repository of two commits; `agile` false makes it an old-path one. */
 function project(t, agile = true) {
   const root = scratch('cad-story-fires-', t);
   git(root, 'init', '-q', '-b', 'work');
@@ -52,7 +54,8 @@ function project(t, agile = true) {
     assert.equal(markAgile(dir).ok, true);
     mkdirSync(agileDir(dir), { recursive: true });
     made(dir, 'epic', 'add', { id: 'E-01', name: 'e', outcome: 'o' });
-    for (let n = 0; n < 2; n += 1) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files: ['src.js'], builds_on: [], epic: 'E-01' });
+    for (let n = 0; n < 2; n += 1) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files: ['src.js'], builds_on: [], epic: 'E-01', size: 'S' });
+    for (const id of ['ST-1', 'ST-2']) ready(dir, id);
     made(dir, 'sprint', 'add', { epic: 'E-01', stories: ['ST-1', 'ST-2'] });
   }
   writeFileSync(join(root, 'src.js'), 'let x = 1;\n');

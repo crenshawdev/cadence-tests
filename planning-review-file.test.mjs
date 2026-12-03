@@ -237,17 +237,19 @@ const STORY = '.planning/agile/stories/ST-1.json';
 const HOME = join('agile', 'stories', 'ST-1.json.records');
 const AGILE_BIN = join(dirname(PLANNING), 'agile.mjs');
 
-/** One agile.mjs call that must succeed, its payload written to a file beside the planning folder. */
+/** One agile.mjs call that must succeed; a last argument that isn't a string is its payload, written to a file beside the planning folder. */
 function made(dir, ...args) {
-  const body = args.pop();
-  const file = join(dirname(dir), 'record-payload.json');
-  writeFileSync(file, JSON.stringify(body));
+  if (typeof args.at(-1) !== 'string') {
+    const file = join(dirname(dir), 'record-payload.json');
+    writeFileSync(file, JSON.stringify(args.pop()));
+    args.push('--payload', file);
+  }
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') };
-  const r = JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--payload', file, '--dir', dir], { encoding: 'utf8', env }).stdout);
+  const r = JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env }).stdout);
   assert.equal(r.ok, true, JSON.stringify(r));
 }
 
-/** An agile project with a sprint, a story and a two-commit repository, gone when test `t` ends. */
+/** An agile project with a sprint, a ready story in it and a two-commit repository, gone when test `t` ends. */
 function storyProject(t) {
   const root = scratch('cad-rf-story-', t);
   const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).trim();
@@ -256,7 +258,8 @@ function storyProject(t) {
   assert.equal(markAgile(dir).ok, true);
   mkdirSync(agileDir(dir), { recursive: true });
   made(dir, 'epic', 'add', { id: 'E-01', name: 'e', outcome: 'o' });
-  made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files: ['src.js'], builds_on: [], epic: 'E-01' });
+  made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files: ['src.js'], builds_on: [], epic: 'E-01', size: 'S' });
+  made(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready');
   made(dir, 'sprint', 'add', { epic: 'E-01', stories: ['ST-1'] });
   writeFileSync(join(root, 'src.js'), 'let x = 1;\n');
   git('add', 'src.js');

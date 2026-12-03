@@ -255,18 +255,22 @@ test('a sprint or story on an old-path project is refused, and nothing is record
   assert.equal(existsSync(traceFile(dir)), false);
 });
 
-/** One agile.mjs call that must succeed, its payload written to a file beside the planning folder. */
+/** One agile.mjs call that must succeed; a last argument that isn't a string is its payload, written to a file beside the planning folder. */
 function made(dir, ...args) {
-  const file = join(dirname(dir), 'record-payload.json');
-  writeFileSync(file, JSON.stringify(args.pop()));
+  if (typeof args.at(-1) !== 'string') {
+    const file = join(dirname(dir), 'record-payload.json');
+    writeFileSync(file, JSON.stringify(args.pop()));
+    args.push('--payload', file);
+  }
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') };
-  const r = JSON.parse(spawnSync('node', [join(BIN, 'agile.mjs'), ...args, '--payload', file, '--dir', dir], { encoding: 'utf8', env }).stdout);
+  const r = JSON.parse(spawnSync('node', [join(BIN, 'agile.mjs'), ...args, '--dir', dir], { encoding: 'utf8', env }).stdout);
   assert.equal(r.ok, true, JSON.stringify(r));
 }
 
 test("a story whose record declares files that touch a risk surface raises the floor, and a clean story doesn't", (t) => {
   const { root, dir } = started(t);
-  for (const files of [['src/load.mjs'], ['docs/README.md']]) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files, builds_on: [] });
+  for (const files of [['src/load.mjs'], ['docs/README.md']]) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files, builds_on: [], size: 'S' });
+  for (const id of ['ST-1', 'ST-2']) made(dir, 'story', 'move', '--id', id, '--to', 'ready');
   made(dir, 'sprint', 'add', { stories: ['ST-1', 'ST-2'] });
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'docs'));

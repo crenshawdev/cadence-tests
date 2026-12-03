@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree, scratch } from './planning.test.mjs';
 import { agileDir, backlogFile, sprintFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,13 +31,16 @@ function payload(dir, body) {
 const story = (epic) => ({ delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic, size: 'S' });
 const sprintAdd = (dir, body) => cli(dir, 'sprint', 'add', '--payload', payload(dir, body));
 const addStory = (dir, sprint, id) => cli(dir, 'sprint', 'add-story', '--id', String(sprint), '--story', id);
+/** Each story moved from backlog to ready, since sprint add takes only ready stories. */
+const ready = (dir, ...ids) => { for (const id of ids) assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, `${id} to ready`); };
 
-/** A started project with epics E-02 and E-03, and stories ST-1 ST-2 ST-5 (E-02), ST-3 (E-03), ST-4 (standalone). */
+/** A started project with epics E-02 and E-03, and ready stories ST-1 ST-2 ST-5 (E-02), ST-3 (E-03), ST-4 (standalone). */
 function world(t) {
   const dir = answerSetup(join(scratch('cad-sprints-', t), '.planning'));
   assert.equal(cli(dir, 'start').ok, true);
   for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   for (const epic of ['E-02', 'E-02', 'E-03', '', 'E-02']) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(epic))).ok, true);
+  ready(dir, 'ST-1', 'ST-2', 'ST-3', 'ST-4', 'ST-5');
   return dir;
 }
 
@@ -149,6 +152,21 @@ test('a sprint naming an epic with no record is refused naming it, and no folder
   assert.equal(lstatSync(join(agileDir(dir), 'sprints'), { throwIfNoEntry: false }), undefined);
 });
 
+test('sprint add with a story still in the backlog is not-ready, makes no sprint folder and writes nothing, and once it is ready the same set is made', (t) => {
+  const dir = world(t);
+  const late = cli(dir, 'story', 'add', '--payload', payload(dir, story('E-02'))).record.id;
+  const before = fileTree(agileDir(dir));
+  const refused = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', late] });
+  assert.deepEqual([refused.ok, refused.reason], [false, 'not-ready'], JSON.stringify(refused));
+  assert.match(refused.detail, new RegExp(`${late} is backlog`));
+  assert.doesNotMatch(refused.detail, /ST-1\b/);
+  assert.equal(lstatSync(join(agileDir(dir), 'sprints'), { throwIfNoEntry: false }), undefined);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+  ready(dir, late);
+  const made = sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', late] });
+  assert.deepEqual([made.ok, made.record.number, made.record.stories], [true, 1, ['ST-1', late]], JSON.stringify(made));
+});
+
 test('a story another sprint that is not closed lists is refused, naming that sprint', (t) => {
   const dir = world(t);
   sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
@@ -185,9 +203,9 @@ const storyMove = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id
 const sprintMove = (dir, n, to) => cli(dir, 'sprint', 'move', '--id', String(n), '--to', to);
 const sprintStatus = (dir, n) => cli(dir, 'sprint', 'show', '--id', String(n)).record.status;
 
-/** A story walked to `to` through the script. */
+/** A sprint's story walked from ready to `to` through the script. */
 function walkTo(dir, id, to) {
-  for (const step of ['ready', 'in-progress', 'review', 'done']) {
+  for (const step of ['in-progress', 'review', 'done']) {
     assert.equal(storyMove(dir, id, step).ok, true, `${id} to ${step}`);
     if (step === to) return;
   }
@@ -336,12 +354,13 @@ test('a sprint sent back to building drops its review outcome, so the next round
 
 // ---- the backlog's membership follows the stories' moves ----
 
-/** A started project with the item BL-1 and the standalone stories ST-1 and ST-2. */
+/** A started project with the item BL-1 and the standalone ready stories ST-1 and ST-2. */
 function waiting(t) {
   const dir = answerSetup(join(scratch('cad-sprints-', t), '.planning'));
   assert.equal(cli(dir, 'start').ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'rough' })).ok, true);
   for (let n = 0; n < 2; n++) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(''))).ok, true);
+  ready(dir, 'ST-1', 'ST-2');
   return dir;
 }
 const order = (dir) => cli(dir, 'backlog', 'show').record.map((e) => e.id);
@@ -403,6 +422,7 @@ test('sprint add refuses a story building on one that is neither done nor in the
   const dir = world(t);
   const a = cli(dir, 'story', 'add', '--payload', payload(dir, story('E-02'))).record.id;
   const b = cli(dir, 'story', 'add', '--payload', payload(dir, { ...story('E-02'), builds_on: [a] })).record.id;
+  ready(dir, a, b);
   const before = readFileSync(backlogFile(agileDir(dir)), 'utf8');
   const refused = sprintAdd(dir, { epic: 'E-02', stories: [b] });
   assert.equal(refused.ok, false);
@@ -415,7 +435,7 @@ test('sprint add refuses a story building on one that is neither done nor in the
 });
 
 const cutItems = (dir, body) => cli(dir, 'backlog', 'cut', '--id', body.id, '--payload', payload(dir, { stories: body.stories }));
-const part = (delivers) => ({ delivers, acceptance: [`${delivers} works`], files: [`${delivers}.mjs`], builds_on: [] });
+const part = (delivers) => ({ delivers, acceptance: [`${delivers} works`], files: [`${delivers}.mjs`], builds_on: [], size: 'S' });
 const itemAdd = (dir, name, done_when) => cli(dir, 'backlog', 'add', '--payload', payload(dir, { name, epic: 'E-02', done_when })).record.id;
 
 test('a planned sprint holds one done_when entry per item its stories were cut from, in the order the stories name them, and a move keeps it', (t) => {
@@ -424,6 +444,7 @@ test('a planned sprint holds one done_when entry per item its stories were cut f
   const second = itemAdd(dir, 'second', ['three']);
   const a = cutItems(dir, { id: first, stories: [part('a'), part('b')] }).record.map((r) => r.id);
   const c = cutItems(dir, { id: second, stories: [part('c')] }).record.map((r) => r.id);
+  ready(dir, ...a, ...c);
   const items = JSON.parse(readFileSync(backlogFile(agileDir(dir)), 'utf8')).items;
   // the second item's story is named first, and the standalone ST-4 adds nothing
   const made = sprintAdd(dir, { epic: 'E-02', stories: [c[0], 'ST-4', a[0], a[1]] });
@@ -441,6 +462,7 @@ test('an item with no lines, or one the backlog no longer holds, adds no entry a
   const gone = itemAdd(dir, 'gone', ['x']);
   const e = cutItems(dir, { id: empty, stories: [part('e')] }).record[0].id;
   const g = cutItems(dir, { id: gone, stories: [part('g')] }).record[0].id;
+  ready(dir, e, g);
   const file = backlogFile(agileDir(dir));
   const back = JSON.parse(readFileSync(file, 'utf8'));
   back.items = back.items.filter((i) => i.id !== gone);
@@ -475,6 +497,7 @@ test('after planning, add-story refuses a story cut from an item and takes a sta
   const dir = world(t);
   const item = itemAdd(dir, 'item', ['one', 'two']);
   const [first, second] = cutItems(dir, { id: item, stories: [part('a'), part('b')] }).record.map((r) => r.id);
+  ready(dir, first);
   const made = sprintAdd(dir, { epic: 'E-02', stories: [first] });
   assert.equal(made.ok, true, JSON.stringify(made));
   const sprintBefore = bytes(dir, 1);
