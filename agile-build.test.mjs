@@ -264,6 +264,124 @@ test('the checker gate is conditional on no story field', () => {
   assert.doesNotMatch(s, /\b(only|except|unless)\b[^.]*\b(story's size|small|large)\b/i);
 });
 
+// ---- the plan review and the diff review ----
+
+const at = (text) => BUILD.indexOf(text);
+
+test('the plan fire and the diff fire each name review-triggers.md and take their gate from the resolve, the plan fire between the checker and the build and the diff fire between the build and the check', () => {
+  const p = step('plan-review');
+  const d = step('diff-review');
+  for (const [name, s] of [['plan', p], ['diff', d]]) {
+    assert.match(s, new RegExp(`Fire the \`${name}\` trigger as \`references/review-triggers\.md\` states, a story's fire`), name);
+    assert.match(s, /The gate comes from the fire's own resolve/, name);
+    assert.match(s, /`off`[^.]*fires\s+nothing/, name);
+  }
+  assert.ok(at('step name="plan-check"') < at('step name="plan-review"') && at('step name="plan-review"') < at('step name="build"'));
+  assert.ok(at('step name="build"') < at('step name="diff-review"') && at('step name="diff-review"') < at('step name="check"'));
+  assert.match(p, /Its artifact paths\s+are the story's file, whose `plan` field is the plan under review, and the story\s+input/);
+  assert.match(p, /ride the fire's `--read` bracket list/);
+  assert.match(d, /`advisory` fires\s+and the run goes on to the check/);
+  assert.match(d, /runs through `review-panel` where that file's step 4 sends it/);
+});
+
+test('the diff fire\'s base is the first of the open range the start form answered, and its head is HEAD', () => {
+  const s = step('diff-review');
+  assert.match(s, /The base is the `first` of the\s+open range the start form answered before the build's last dispatch, and the head\s+is HEAD/);
+  assert.match(s, /refs `\{base_ref, head_ref\}`/);
+  assert.doesNotMatch(s, /pre-plan HEAD|note[sd]? (the|a) commit|HEAD read before/);
+});
+
+test('a fix a diff review calls for is a continuation with the story\'s commit scope under the range rule, and the fire\'s record is written after its close at every severity', () => {
+  const s = step('diff-review');
+  assert.match(s, /continuation `cad-executor` in the main tree under the\s+story's key, with the commit scope `\{sprint\}-\{story ID\}` and under step 9's range\s+rule, before the story is checked/);
+  assert.match(s, /adjudication record and its receipt are written after that continuation's close,\s+never before it, at every severity/);
+  assert.match(s, /A run that stops between the pick and the fix\s+leaves no record, and a later run fires the review again/);
+  assert.ok(s.indexOf('continuation `cad-executor`') < s.indexOf('are written after that continuation'));
+});
+
+test('a plan review\'s picks reach the plan through story edit, followed by the size call with its hold', () => {
+  const s = step('plan-review');
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.match(s, /is applied to the plan\s+through step 7's `story edit` call as a whole plan before the story is built, and\s+followed by step 7's size call again with its hold for a plan over the task\s+ceiling/);
+  assert.match(s, /`plan\.md`'s\s+`review` step states them/);
+  assert.match(s, /Do not run the checker again afterward/);
+});
+
+test('the diff fire is per story whatever review.triggers.diff.when holds, and phase_end prints one line saying so', () => {
+  const key = 'review.triggers.diff.when';
+  assert.match(step('scratch'), /config\.mjs" get [^`]*review\.triggers\.diff\.when/);
+  assert.match(step('scratch'), /With `review\.triggers\.diff\.when` at `phase_end`, print one line, once for the run: the diff review runs per story until the sprint's review is built/);
+  assert.match(step('diff-review'), /It is per\s+story whatever `review\.triggers\.diff\.when` holds: no sentence of this file skips\s+or delays it for that key/);
+  const sentences = FLAT.split(/(?<=\.)\s+/).filter((x) => x.includes(key));
+  assert.ok(sentences.length >= 2);
+  for (const x of sentences) assert.match(x, /per\s+story/, x);
+  assert.doesNotMatch(FLAT, /phase_end[^.]*\b(skip|delay|wait|after the last story)/i);
+});
+
+test('neither review fire is conditional on a story field', () => {
+  for (const name of ['plan-review', 'diff-review']) {
+    const s = step(name);
+    assert.match(s, /reads no field of the story/, name);
+    assert.doesNotMatch(s, /`size`|\bsize (S|M|L)\b|\bstatus\b/, name);
+  }
+});
+
+/** A started agile project with a planned sprint holding an S story and an M story whose files touch no risk surface; the wave's answer. */
+function sized(t) {
+  const dir = startedAgile('cad-fires-', t);
+  const ids = [['a.mjs', 'S'], ['b.mjs', 'M']].map(([file, size]) => {
+    const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+    return made.record.id;
+  });
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids })).ok, true);
+  return { dir, wave: agileCli(dir, 'sprint', 'wave', '--id', '1') };
+}
+
+/** The reviewer's resolve for one story of the wave, answered as the JSON object it prints. */
+function reviewerResolve(dir, wave, story) {
+  const r = spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve', '--role', 'cad-reviewer', '--sprint', wave.sprint_file, '--story', story.file, '--planning-root', dir, '--file', join(dir, 'config.json'), '--no-record'], { encoding: 'utf8', env: agileEnv(dir) });
+  const got = JSON.parse(r.stdout);
+  assert.equal(got.ok, true, r.stdout);
+  return got;
+}
+
+/** Sets one nested key in the project's config file. */
+function setConfig(dir, path, value) {
+  const file = join(dir, 'config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
+  let at = cfg;
+  for (const key of path.slice(0, -1)) at = at[key] ??= {};
+  at[path[path.length - 1]] = value;
+  writeFileSync(file, JSON.stringify(cfg));
+}
+
+test('the reviewer resolve answers one review map for an S story and an M story, diff off by default, advisory when the project sets it, and phase_end beside it changes neither', (t) => {
+  const { dir, wave } = sized(t);
+  const [s, m] = wave.stories;
+  assert.deepEqual([agileCli(dir, 'story', 'show', '--id', s.id).record.size, agileCli(dir, 'story', 'show', '--id', m.id).record.size], ['S', 'M']);
+  const maps = () => [s, m].map((story) => {
+    const got = reviewerResolve(dir, wave, story);
+    return { review: got.review, reviewers: got.reviewers, tiers: got.reviewer_tiers, efforts: got.reviewer_efforts };
+  });
+
+  const base = maps();
+  assert.deepEqual(base[0], base[1]);
+  assert.equal(base[0].review.diff, 'off');
+
+  setConfig(dir, ['review', 'triggers', 'diff', 'gate'], 'advisory');
+  const advisory = maps();
+  assert.deepEqual(advisory[0], advisory[1]);
+  assert.equal(advisory[0].review.diff, 'advisory');
+
+  setConfig(dir, ['review', 'triggers', 'diff', 'when'], 'phase_end');
+  const later = maps();
+  assert.deepEqual(later[0], later[1]);
+  assert.equal(later[0].review.diff, 'advisory');
+  assert.deepEqual(later, advisory);
+});
+
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
 function building(t) {
   const dir = project(t);
