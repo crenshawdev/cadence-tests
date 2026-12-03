@@ -160,6 +160,32 @@ test('a pair on two lines of history is refused with the file byte-identical', (
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
 });
 
+test('a range that takes in commits another story of the sprint holds is refused, closing an open range included', (t) => {
+  const { dir, root, t0 } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const b = make(root, 'st2 work');
+  assert.equal(pair(dir, 'ST-2', t0, b).ok, true);
+  const c = make(root, 'st1 work');
+  const bytes = [storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const got = close(dir, 'ST-1', c);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-overlap'], JSON.stringify(got));
+  assert.match(got.detail, /ST-2/);
+  assert.deepEqual([storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')], bytes);
+});
+
+test('a pair that overlaps part of the story\'s own earlier range is refused rather than recorded twice', (t) => {
+  const { dir, root, t0 } = world(t);
+  const [a, b, c] = [make(root), make(root), make(root)];
+  assert.equal(pair(dir, 'ST-1', t0, b).ok, true);
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = pair(dir, 'ST-1', a, c);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-overlap'], JSON.stringify(got));
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  // the commits past the earlier range still record as the range that follows it
+  assert.equal(pair(dir, 'ST-1', b, c).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c }]);
+});
+
 test('a build with no commit sets the no-commit mark, and a later range clears it', (t) => {
   const { dir, root } = world(t);
   assert.equal(open(dir, 'ST-1').ok, true);
