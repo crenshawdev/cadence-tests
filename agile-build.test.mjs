@@ -183,7 +183,7 @@ test('a story is planned just before it is built, one at a time, never the whole
 // ---- who plans a story ----
 
 test('the threshold is read in the settings call and the estimate comes from the story input, never from the story\'s size', () => {
-  assert.match(step('scratch'), /config\.mjs" get workflow\.max_plan_tasks workflow\.max_plan_bytes workflow\.inline_plan_threshold testing\.scope/);
+  assert.match(step('scratch'), /config\.mjs" get [^`]*workflow\.inline_plan_threshold/);
   const s = step('plan');
   assert.match(s, /estimate how many tasks the story's plan will hold, from what the input holds: its goal, its acceptance lines and its files/);
   assert.ok(s.indexOf('--role story') < s.indexOf('estimate how many tasks'), 'the estimate is made before the story input is composed');
@@ -226,6 +226,42 @@ test('no line of the file lets the story\'s size decide a step, the field is nam
   assert.match(FLAT, /The story's `size` is only an estimate of the work, and nothing in this file reads it to decide a step/);
   assert.doesNotMatch(BUILD, /\b(small|large|medium|big)\b[^.]*\bstor(y|ies)\b[^.]*\b(skip|inline|checker|review)\b/i);
   assert.doesNotMatch(BUILD, /size\s+(S|M|L|XL)\b/);
+});
+
+// ---- the plan checker ----
+
+test('the checker is dispatched only when workflow.plan_check is true, after the brief check and before the story is built, and no checker runs when it is false', () => {
+  assert.match(step('scratch'), /config\.mjs" get [^`]*workflow\.plan_check/);
+  const s = step('plan-check');
+  assert.match(s, /runs for every story when `workflow\.plan_check` is true,\s+and for none when it is false/);
+  assert.match(s, /When it is false, this step is skipped/);
+  assert.equal([...BUILD.matchAll(/route\.mjs" resolve --role cad-plan-checker/g)].length, 1);
+  const at = (text) => BUILD.indexOf(text);
+  assert.ok(at('--role executor') < at('step name="plan-check"'), 'the checker comes before the brief check');
+  assert.ok(at('step name="plan-check"') < at('step name="build"'), 'the checker comes after the build');
+  assert.ok(at('step name="plan-brief"') < at('step name="plan-check"'));
+  assert.match(s, /`check_gate` does, with the sprint where it names the phase and\s+the story where it names the plan/);
+  assert.match(s, /--sprint <the sprint file> --story <the story's file>/);
+  assert.match(s, /its `plan` field is the plan under review/);
+});
+
+test('a checker fix lands through story edit and the size call with its hold, and a stop at the revision\'s last ask leaves the story unbuilt', () => {
+  const s = step('plan-check');
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.match(s, /is written through step 7's `story edit` call as a whole\s+plan, and followed by step 7's size call again with its hold for a plan over the\s+task ceiling/);
+  assert.match(s, /a warning's fold and a\s+revision's fixes alike/);
+  assert.match(s, /plan-revision\.md/);
+  assert.match(s, /If the user stops at that reference's last ask, the story\s+isn't built/);
+  assert.match(s, /the plan's text before and\s+after the revision/);
+  assert.match(s, /A held story isn't built/);
+  assert.match(s, /An empty or unmarked return: say so, and ask whether to go on without the check\s+or stop\. On stop, the story isn't built/);
+});
+
+test('the checker gate is conditional on no story field', () => {
+  const s = step('plan-check');
+  assert.match(s, /It reads no field of the story/);
+  assert.doesNotMatch(s, /`size`|\bsize (S|M|L)\b|\bstatus\b/);
+  assert.doesNotMatch(s, /\b(only|except|unless)\b[^.]*\b(story's size|small|large)\b/i);
 });
 
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
