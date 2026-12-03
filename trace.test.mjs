@@ -3368,7 +3368,9 @@ function traceCalls(text, verb) {
     out.push({
       family: flag(line, 'family', false),
       event: flag(line, 'event', false),
-      plan: flag(line, 'plan', false),
+      // the agile path keys a worker by its story file: the seam refuses `--plan` beside `--story`
+      // and writes the story as the event's plan key, which `trace render` pairs on (agile-runs.test.mjs)
+      plan: flag(line, 'plan', false) ?? flag(line, 'story', false),
       role: flag(line, 'role', false),
       // `--read-file <path>` carries the same read-set through the path
       // transport (references/conventions.md), so it satisfies every rule
