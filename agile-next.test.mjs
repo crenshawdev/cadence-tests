@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
 import { WHO, answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -305,6 +306,119 @@ test('the calls next.md, refine.md and sprint-planning.md name, run in order fro
   assert.equal(planned.branch, '');
   for (const id of listed) assert.notEqual(cli(dir, 'story', 'show', '--id', id).record.status, 'in-progress');
   assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');
+  assert.equal(git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('the calls next.md, refine.md, sprint-planning.md and build.md name, run in order from epic intake through two builds, end with every story done, and the step call answering review, so the run ends with the review next', (t) => {
+  const dir = answerSetup(join(scratch('cad-next-built-', t), '.planning'));
+  const out = scratch('cad-next-out-', t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
+  const ok = (got) => { assert.equal(got.ok, true, JSON.stringify(got)); return got; };
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-q', '-m', 'root');
+  ok(cli(dir, 'start'));
+  const items = [{ name: 'Catalog', done_when: ['a book is listed'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
+  ok(cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items })));
+  git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+  git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
+
+  // refinement: BL-1 becomes ST-1 and ST-2 (which builds on ST-1), BL-2 becomes ST-3
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const release = ok(cli(dir, 'release-branch'));
+  assert.equal(release.on_branch, false);
+  git('switch', release.branch);
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const piece = (file, size, builds_on) => ({ delivers: `the ${file} piece`, acceptance: [`${file} runs`, `${file} is exported`], files: [file], size, builds_on });
+  const cuts = { 'BL-1': [piece('a.mjs', 'S', []), piece('b.mjs', 'M', [1])], 'BL-2': [piece('c.mjs', 'S', [])] };
+  for (const id of cli(dir, 'backlog', 'show').record.map((e) => e.id)) {
+    for (const r of ok(cli(dir, 'backlog', 'cut', '--id', id, '--payload', payload(dir, { stories: cuts[id] }))).record) ok(cli(dir, 'story', 'move', '--id', r.id, '--to', 'ready'));
+  }
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+  git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
+
+  // sprint planning
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+  assert.deepEqual(cli(dir, 'sprint', 'ready').stories.map((s) => s.id), ['ST-1', 'ST-2', 'ST-3']);
+  const checked = ok(cli(dir, 'sprint', 'ready', '--set', 'ST-1,ST-2,ST-3'));
+  ok(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: checked.epic, stories: checked.stories })));
+  git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  git('commit', '-q', '-m', 'docs: plan sprint 1', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
+  const before = { main: git('rev-parse', 'main'), release: git('rev-parse', release.branch) };
+  const stepOf = () => { const s = cli(dir, 'step'); return [s.ok, s.step, s.sprint]; };
+  assert.deepEqual(stepOf(), [true, 'build', 1]);
+
+  const built = {};
+  const records = (n) => {
+    git('add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+    git('commit', '-q', '-m', 'docs: build sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+    return n;
+  };
+  /** One story's steps 6 to 10 as build.md orders them; a test can't dispatch an agent, so the plan, the commit and the result file are written here. */
+  const buildStory = (id) => {
+    const rec = ok(cli(dir, 'story', 'show', '--id', id)).record;
+    const file = rec.files[0];
+    ok(cli(dir, 'story', 'brief', '--id', id, '--sprint', '1', '--role', 'story', '--out-dir', out));
+    const plan = `## Tasks\n\n### Task 1: ${file}\n- **Files:** ${file}\n- **Action:** make it\n- **Verify:** \`node --test\`\n`;
+    ok(cli(dir, 'story', 'edit', '--id', id, '--payload', payload(dir, { plan })));
+    assert.deepEqual([ok(cli(dir, 'story', 'size', '--id', id, '--max-tasks', '4')).within, ok(cli(dir, 'story', 'brief', '--id', id, '--sprint', '1', '--role', 'executor')).ok], [true, true]);
+    ok(cli(dir, 'story', 'move', '--id', id, '--to', 'in-progress'));
+    ok(cli(dir, 'story', 'range', '--id', id, '--start'));
+    writeFileSync(join(root, file), 'export const made = true;\n');
+    git('add', '--', file);
+    git('commit', '-q', '-m', `feat(1-${id}): add ${file}`);
+    built[id] = git('rev-parse', 'HEAD');
+    ok(cli(dir, 'story', 'range', '--id', id, '--last', 'HEAD'));
+    ok(cli(dir, 'story', 'move', '--id', id, '--to', 'review'));
+    ok(cli(dir, 'story', 'brief', '--id', id, '--sprint', '1', '--role', 'verifier', '--out-dir', out));
+    const shown = ok(cli(dir, 'story', 'show', '--id', id)).record;
+    assert.equal(shown.range.at(-1).last, built[id]);
+    const verdict = { built: built[id], lines: shown.acceptance.map((line, i) => ({ line, ruling: 'pass', showed: `line ${i + 1} passed` })) };
+    const done = ok(cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, verdict)));
+    assert.deepEqual([done.record.status, done.failed], ['done', []]);
+  };
+
+  // the first build: the stories free of each other
+  const first = ok(cli(dir, 'sprint', 'branch', '--id', '1'));
+  assert.equal(first.on_branch, false);
+  git('switch', first.branch);
+  const wave1 = ok(cli(dir, 'sprint', 'wave', '--id', '1'));
+  assert.deepEqual([wave1.kind, wave1.sprint_status, wave1.stories.map((s) => s.id)], ['wave', 'planned', ['ST-1', 'ST-3']]);
+  assert.deepEqual(wave1.left_out.map((s) => [s.id, s.waits_on]), [['ST-2', ['ST-1']]]);
+  ok(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'building'));
+  for (const s of wave1.stories) buildStory(s.id);
+  records();
+  assert.deepEqual(stepOf(), [true, 'build', 1]);
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-2').record.status, 'ready');
+
+  // the second build starts from the release branch, where the sprint's record still reads planned (D-26)
+  git('switch', release.branch);
+  assert.equal(cli(dir, 'sprint', 'show', '--id', '1').record.status, 'planned');
+  assert.deepEqual(stepOf(), [true, 'build', 1]);
+  const second = ok(cli(dir, 'sprint', 'branch', '--id', '1'));
+  assert.deepEqual([second.branch, second.on_branch, second.hint], [first.branch, false, undefined]);
+  git('switch', second.branch);
+  const wave2 = ok(cli(dir, 'sprint', 'wave', '--id', '1'));
+  assert.deepEqual([wave2.kind, wave2.sprint_status, wave2.stories.map((s) => s.id), wave2.left_out], ['wave', 'building', ['ST-2'], []]);
+  buildStory('ST-2');
+  records();
+  assert.deepEqual(stepOf(), [true, 'review', 1]);
+
+  // the end state: every story done through the result call, with a plan, a result and its one range
+  const tip = git('rev-parse', first.branch);
+  for (const id of ['ST-1', 'ST-2', 'ST-3']) {
+    const rec = cli(dir, 'story', 'show', '--id', id).record;
+    assert.equal(rec.status, 'done', id);
+    assert.match(rec.plan, /### Task 1/, id);
+    assert.match(rec.result, /^1\. pass: .*\n2\. pass: /, id);
+    assert.equal(rec.range.length, 1, id);
+    assert.deepEqual(readRange(root, tip, rec.range[0]), { ok: true, picks: [built[id]] }, id);
+  }
+  const subjects = git('log', '--format=%s', `${release.branch}..${first.branch}`).split('\n').sort();
+  assert.deepEqual(subjects, ['docs: build sprint 1', 'docs: build sprint 1', 'feat(1-ST-1): add a.mjs', 'feat(1-ST-2): add b.mjs', 'feat(1-ST-3): add c.mjs']);
+  assert.equal(existsSync(join(dir, 'phases')), false);
+  assert.equal(git('ls-files', '--others', '--cached', '--', '*PLAN.md', '.planning/phases'), '');
+  assert.deepEqual({ main: git('rev-parse', 'main'), release: git('rev-parse', release.branch) }, before);
   assert.equal(git('status', '--porcelain', '--', '.planning/agile'), '');
 });
 
