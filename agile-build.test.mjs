@@ -954,3 +954,61 @@ test('the records step closes a start no dispatch followed, commits only the agi
   git(dir, 'checkout', '-q', '--', 'b.mjs');
   assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
 });
+
+// ---- a worktree story's lease and branch name (Phase 7, plan 7) ----
+
+const PLANNING_BIN = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
+
+/** A started agile project whose planning folder is git-ignored, on the sprint's branch with sprint 1 building and ST-1 leasing a.mjs; the planning folder. */
+function ignoredProject(t) {
+  const dir = startedAgile('cad-worktree-lease-', t);
+  git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(join(dirname(dir), '.gitignore'), '.planning/\n');
+  git(dir, 'add', '.gitignore');
+  git(dir, 'commit', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: 'the a.mjs piece', acceptance: ['it works'], files: ['a.mjs'], builds_on: [], size: 'S' }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: [made.record.id] })).ok, true);
+  git(dir, 'switch', '-q', agileCli(dir, 'sprint', 'branch', '--id', '1').branch);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  return dir;
+}
+
+test('a worktree executor\'s lease check reads the main tree\'s record: the declared file passes, an undeclared one is named, and the worktree holds no planning folder', (t) => {
+  const dir = ignoredProject(t);
+  assert.equal(existsSync(join(dir, 'agile', 'stories', 'ST-1.json')), true);
+  const tree = join(dirname(dir), 'wt-ST-1');
+  git(dir, 'worktree', 'add', '-q', '-b', 'cadence/sprint-1-ST-1', tree, 'HEAD');
+  assert.equal(existsSync(join(tree, '.planning')), false, 'an ignored planning folder is not in a worktree');
+  const lease = () => JSON.parse(spawnSync('node', [PLANNING_BIN, 'lease-check', '--dir', dir,
+    '--sprint', join(dir, 'agile', 'sprints', '1', 'sprint.json'), '--story', join(dir, 'agile', 'stories', 'ST-1.json')],
+  { cwd: tree, encoding: 'utf8', env: GIT_ENV }).stdout);
+  writeFileSync(join(tree, 'a.mjs'), 'a\n');
+  git(dir, '-C', tree, 'add', 'a.mjs');
+  const passed = lease();
+  assert.deepEqual([passed.ok, passed.staged, passed.declared], [true, 1, 1], JSON.stringify(passed));
+  writeFileSync(join(tree, 'b.mjs'), 'b\n');
+  git(dir, '-C', tree, 'add', 'b.mjs');
+  const refused = lease();
+  assert.deepEqual([refused.ok, refused.reason, refused.undeclared], [false, 'undeclared-files', ['b.mjs']], JSON.stringify(refused));
+  assert.equal(existsSync(join(tree, '.planning')), false);
+});
+
+test('a story\'s branch name sits beside the sprint\'s and its landing branch, and is one a release branch can\'t take', (t) => {
+  const dir = startedAgile('cad-story-branch-', t);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
+  for (const name of ['cadence/sprint-1', 'cadence/sprint-1-landing', 'cadence/sprint-1-ST-1']) git(dir, 'branch', name);
+  assert.deepEqual(git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/cadence').split('\n'),
+    ['cadence/sprint-1', 'cadence/sprint-1-ST-1', 'cadence/sprint-1-landing']);
+  const file = join(dir, 'config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
+  cfg.git.release_branch_name = 'cadence/sprint-1-ST-1';
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
+  assert.match(r.detail, /"cadence\/sprint-1-ST-1".*Cadence's own/);
+});
