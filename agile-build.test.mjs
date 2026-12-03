@@ -1552,7 +1552,7 @@ test('a fix made in a later run than the build adds a range, the landing reads t
 
 test('a story in-progress with an empty result is continued and not planned again, and its executor is told its scope\'s commits are its own earlier work', () => {
   const s = UNFINISHED();
-  assert.match(s, /\*\*A story `in-progress` whose `result` is empty\*\* is a build that stopped \(D-30\)\. It is\s+not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
+  assert.match(s, /\*\*A story `in-progress` whose `result` holds no failed line\*\* is a build that stopped\s+\(D-30\): an empty `result`, or the passing lines a story kept when a sprint review sent it\s+back to `ready`\. It is not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
   assert.match(s, /Its executor is dispatched again in\s+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt\s+step 9 item 4 gives and one sentence added: any commit already in the story's commit\s+scope is its own earlier work, to continue from and never redo/);
   assert.match(s, /Then it goes on as a built story does: the move to `review`, step 10's\s+check, and step 11's fix round on a failing line/);
 });
@@ -1567,7 +1567,9 @@ test('the start form comes before the continuation and the close after it, and t
 
 test('a story whose own branch is merged and whose record holds no range gets the two-commit form with that branch\'s base and tip, and no executor', () => {
   const s = UNFINISHED();
-  assert.match(s, /\*\*A merged branch with no range\*\* \(D-23\)\. When the story's branch\s+`cadence\/sprint-<N>-<story ID>` is still there, its record holds no range and\s+`git merge-base --is-ancestor '<branch>' HEAD` holds, the earlier run stopped between\s+that merge and its `story range` call/);
+  assert.match(s, /\*\*A merged branch with no range\*\* \(D-23\)\. When the story's branch\s+`cadence\/sprint-<N>-<story ID>` is still there, its record holds no range,\s+`git merge-base --is-ancestor '<branch>' HEAD` holds, and the first line of\s+`git rev-list --first-parent --ancestry-path --reverse '<branch>\.\.HEAD'` is a merge\s+commit whose second parent, `git rev-parse '<that commit>\^2'`, is the branch's tip,\s+the earlier run stopped between that merge and its `story range` call/);
+  assert.match(s, /A branch cut\s+from the sprint's line that never got a commit is an ancestor of HEAD too, so the\s+ancestor test alone doesn't show a merge/);
+  assert.match(s, /A branch no merge of the\s+sprint's line took is a build that stopped/);
   assert.match(s, /the\s+two-commit form records the branch's base, the commit it left the sprint's line at,\s+and its tip, as 5d states them, then the branch is deleted/);
   assert.match(s, /No executor is dispatched for it/);
   assert.ok(s.indexOf('**A merged branch with no range**') < s.indexOf('**The gate comes first'));
@@ -1575,11 +1577,11 @@ test('a story whose own branch is merged and whose record holds no range gets th
 
 test('a story holding an open range draws the ask before anything is done for it, the answer that another session builds it ends the run unchanged, and a review story\'s open range is closed at HEAD before the gate', () => {
   const s = UNFINISHED();
-  assert.match(s, /\*\*An open range\*\* \(D-34\)\. For every story whose `range` ends in an entry with an\s+empty `last`, before anything is done for any story, the run says an earlier build\s+of that story never came back and asks, through the ask-user seam\s+\(`references\/seam-ask-user\.md`\), whether another session is still building it/);
+  assert.match(s, /\*\*An open range, or a build that may still be running\*\* \(D-34\)\. For every story whose\s+`range` ends in an entry with an empty `last`, and every `in-progress` story whose\s+`range` is empty and whose `result` holds no failed line \(a worktree story records no\s+range until its merge, so a wave still running leaves exactly this\), before anything\s+is done for any story, the run says an earlier build of that story never came back\s+and asks, through the ask-user seam \(`references\/seam-ask-user\.md`\), whether another\s+session is still building it/);
   assert.match(s, /On\s+the answer that one is, the run ends with nothing changed/);
   assert.match(s, /a story in\s+`review` gets its open range closed at HEAD with step 9's close form, so the commits\s+a stopped review fix made join its ranges and meet the gate, and a story\s+`in-progress` keeps its open range/);
-  assert.ok(s.indexOf('**An open range**') < s.indexOf('**A merged branch with no range**'));
-  assert.ok(s.indexOf('**An open range**') < s.indexOf('**The gate comes first'));
+  assert.ok(s.indexOf('**An open range, or') < s.indexOf('**A merged branch with no range**'));
+  assert.ok(s.indexOf('**An open range, or') < s.indexOf('**The gate comes first'));
 });
 
 test('a build that stopped ends in its own story\'s range and no other\'s, a merge with no range records one range with no merge commit, and a review story\'s open range holds its added commit once closed', (t) => {
@@ -1653,4 +1655,38 @@ test('a build that stopped ends in its own story\'s range and no other\'s, a mer
   assert.equal(status().ok, false, JSON.stringify(status()));
   assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', before[0].last, '--head', c5).ok, true);
   assert.equal(status().ok, true, JSON.stringify(status()));
+});
+
+test('the merged-branch test tells a merge of the branch from a branch that never got a commit, and a story with no range or an open one draws the ask', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-merged-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'f'), '0\n');
+  g('add', 'f');
+  g('commit', '-q', '-m', 'root');
+  const pre = g('rev-parse', 'HEAD');
+  g('branch', 'cadence/sprint-1-ST-1', pre);
+  g('switch', '-q', '-c', 'cadence/sprint-1-ST-2', pre);
+  writeFileSync(join(dir, 'g'), '2\n');
+  g('add', 'g');
+  g('commit', '-q', '-m', 'feat(1-ST-2): add g');
+  g('switch', '-q', 'main');
+  g('merge', '--no-ff', '-q', '-m', 'merge ST-2', 'cadence/sprint-1-ST-2');
+  /** what the file's test reads: the first commit past the branch on the first-parent line, and its second parent */
+  const secondParentIsTip = (branch) => {
+    const first = g('rev-list', '--first-parent', '--ancestry-path', '--reverse', `${branch}..HEAD`).split('\n')[0];
+    if (!first) return false;
+    try {
+      return g('rev-parse', `${first}^2`) === g('rev-parse', branch);
+    } catch {
+      return false;
+    }
+  };
+  // the branch that never got a commit is an ancestor of HEAD, yet no merge took it
+  assert.equal(g('merge-base', '--is-ancestor', 'cadence/sprint-1-ST-1', 'HEAD'), '');
+  assert.equal(secondParentIsTip('cadence/sprint-1-ST-1'), false);
+  assert.equal(secondParentIsTip('cadence/sprint-1-ST-2'), true);
+  const s = UNFINISHED();
+  assert.match(s, /is a merge\s+commit whose second parent, `git rev-parse '<that commit>\^2'`, is the branch's tip/);
 });
