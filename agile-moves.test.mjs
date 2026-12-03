@@ -41,8 +41,8 @@ function world(t, count = 1, lists = {}) {
 const move = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id, '--to', to, ...more);
 /** The result call for a story in review: one ruling for each acceptance line, in the order the record holds them. */
 function rule(dir, id, rulings = []) {
-  const lines = JSON.parse(readFileSync(storyRecord(agileDir(dir), id), 'utf8')).acceptance;
-  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { lines: lines.map((line, i) => ({ line, ruling: rulings[i] ?? 'pass', showed: 'checked' })) }));
+  const { acceptance: lines, range } = JSON.parse(readFileSync(storyRecord(agileDir(dir), id), 'utf8'));
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line, i) => ({ line, ruling: rulings[i] ?? 'pass', showed: 'checked' })) }));
 }
 /** A planned sprint with no epic that lists `ids`: only a sprint's build moves a story to in-progress. */
 const sprintOf = (dir, ...ids) => assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: '', stories: ids })).ok, true);

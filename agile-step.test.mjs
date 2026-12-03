@@ -62,8 +62,8 @@ function readyStory(dir, id) {
 }
 /** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
 function pass(dir, id) {
-  const lines = cli(dir, 'story', 'show', '--id', id).record.acceptance;
-  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
 }
 
 const move = (dir, kind, id, to) => assert.equal(cli(dir, kind, 'move', '--id', String(id), '--to', to).ok, true, `${kind} ${id} to ${to}`);

@@ -205,8 +205,8 @@ const sprintStatus = (dir, n) => cli(dir, 'sprint', 'show', '--id', String(n)).r
 
 /** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
 function pass(dir, id) {
-  const lines = cli(dir, 'story', 'show', '--id', id).record.acceptance;
-  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
 }
 
 /** A sprint's story walked from ready to `to` through the script. */

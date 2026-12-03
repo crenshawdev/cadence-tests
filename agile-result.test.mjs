@@ -29,7 +29,7 @@ function seed(dir, id, extra = {}) {
 
 const bytes = (dir, id = 'ST-1') => readFileSync(storyRecord(agileDir(dir), id), 'utf8');
 const stored = (dir, id = 'ST-1') => JSON.parse(bytes(dir, id));
-const entries = (rulings, lines = LINES) => ({ lines: lines.map((line, i) => ({ line, ruling: rulings[i], showed: `showed ${i + 1}` })) });
+const entries = (rulings, lines = LINES, built = '') => ({ built, lines: lines.map((line, i) => ({ line, ruling: rulings[i], showed: `showed ${i + 1}` })) });
 const result = (dir, body, id = 'ST-1') => agileCli(dir, 'story', 'result', '--id', id, '--payload', typeof body === 'string' ? body : payloadFile(dir, body));
 
 /** The call refused, the story's file as it was. */
@@ -77,12 +77,37 @@ test('a story whose last range is open is refused', (t) => {
   refused(dir, result(dir, entries(['pass', 'pass', 'pass'])), before, 'range-open');
 });
 
+test('a result is taken only for the build the story last ended at: an earlier build\'s file, or one with no built, is refused', (t) => {
+  const FIRST = 'a'.repeat(40);
+  const A = 'b'.repeat(40);
+  const B = 'c'.repeat(40);
+  const dir = world(t, { range: [{ first: FIRST, last: A }, { first: A, last: B }] });
+  const before = bytes(dir);
+  for (const stale of [A, FIRST, '']) {
+    const got = result(dir, entries(['pass', 'pass', 'pass'], LINES, stale));
+    refused(dir, got, before, 'bad-result');
+    assert.match(got.detail, /not this build's result/);
+  }
+  const { built, ...unbound } = entries(['pass', 'pass', 'pass']);
+  refused(dir, result(dir, unbound), before, 'bad-result');
+  const got = result(dir, entries(['pass', 'pass', 'pass'], LINES, B));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(stored(dir).status, 'done');
+});
+
+test('a story with no range takes a result whose built is empty and refuses one naming a commit', (t) => {
+  const dir = world(t);
+  const before = bytes(dir);
+  refused(dir, result(dir, entries(['pass', 'pass', 'pass'], LINES, 'b'.repeat(40))), before, 'bad-result');
+  assert.equal(result(dir, entries(['pass', 'pass', 'pass'])).after, 'done');
+});
+
 test('back in review, a second file of passes leaves the story done with the second result alone', (t) => {
   const dir = world(t);
   assert.equal(result(dir, entries(['fail', 'pass', 'pass'])).after, 'in-progress');
   const rec = stored(dir);
   writeFileSync(storyRecord(agileDir(dir), 'ST-1'), `${JSON.stringify({ ...rec, status: 'review' }, null, 2)}\n`);
-  assert.equal(result(dir, { lines: LINES.map((line) => ({ line, ruling: 'pass', showed: 'second' })) }).after, 'done');
+  assert.equal(result(dir, { built: '', lines: LINES.map((line) => ({ line, ruling: 'pass', showed: 'second' })) }).after, 'done');
   const now = stored(dir);
   assert.equal(now.status, 'done');
   assert.equal(now.result, LINES.map((line, i) => `${i + 1}. pass: ${line} - second`).join('\n'));
@@ -97,9 +122,9 @@ test('a story in ready, in-progress or done is refused, and so is a short file, 
   }
   const dir = world(t);
   const before = bytes(dir);
-  refused(dir, result(dir, { lines: passes.lines.slice(0, 2) }), before, 'bad-result');
+  refused(dir, result(dir, { built: '', lines: passes.lines.slice(0, 2) }), before, 'bad-result');
   refused(dir, result(dir, entries(['pass', 'maybe', 'pass'])), before, 'bad-result');
-  refused(dir, result(dir, { lines: passes.lines.map((e) => ({ ...e, showed: '' })) }), before, 'bad-result');
+  refused(dir, result(dir, { built: '', lines: passes.lines.map((e) => ({ ...e, showed: '' })) }), before, 'bad-result');
   refused(dir, result(dir, { ...passes, extra: 1 }), before, 'bad-result');
   const junk = join(dirname(dir), 'junk.json');
   writeFileSync(junk, 'not json');
@@ -154,11 +179,11 @@ test('the verifier contract still names the phase form\'s findings file and uat 
 });
 
 test('a file written with the key names the contract states, one pass and one fail, is taken by the result call', (t) => {
-  for (const key of ['lines', 'line', 'ruling', 'showed']) assert.ok(CONTRACT.includes(`"${key}"`), key);
+  for (const key of ['built', 'lines', 'line', 'ruling', 'showed']) assert.ok(CONTRACT.includes(`"${key}"`), key);
   const dir = startedAgile('cad-result-contract-', t);
   seed(dir, 'ST-1', { acceptance: ['a', 'b'] });
   const file = join(dirname(dir), 'verifier.json');
-  writeFileSync(file, JSON.stringify({ lines: [{ line: 'a', ruling: 'pass', showed: 'ran it' }, { line: 'b', ruling: 'fail', showed: 'no check could be run' }] }));
+  writeFileSync(file, JSON.stringify({ built: '', lines: [{ line: 'a', ruling: 'pass', showed: 'ran it' }, { line: 'b', ruling: 'fail', showed: 'no check could be run' }] }));
   assert.equal(result(dir, file).ok, true);
   const shown = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
   assert.equal(shown.status, 'in-progress');

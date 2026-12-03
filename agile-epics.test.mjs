@@ -40,8 +40,8 @@ function world(t) {
 
 /** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
 function pass(dir, id) {
-  const lines = cli(dir, 'story', 'show', '--id', id).record.acceptance;
-  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
 }
 
 /** A story walked to `to`; a sprint of its own takes it before it starts, since only a sprint's build moves a story to in-progress. */
