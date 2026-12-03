@@ -1197,3 +1197,52 @@ test('a wave of two builds in worktrees, merges one at a time with each range re
   const cursor = JSON.parse(spawnSync('node', [PLANNING_BIN, 'cursor', 'set', '--phase', '1', '--status', 'executing', '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
   assert.deepEqual([cursor.ok, cursor.reason], [false, 'agile-path'], JSON.stringify(cursor));
 });
+
+// ---- after the merges: the suite, the reviews and the check, in the main tree (Phase 7, plan 7) ----
+
+const AFTER = () => step('after-merge');
+
+test('the suite, the risk sequence, the diff review and the check come after the merges, in the main tree, each story over the pair of HEADs its merge recorded', () => {
+  const s = AFTER();
+  assert.ok(BUILD.indexOf('step name="merge"') < BUILD.indexOf('step name="after-merge"'));
+  assert.match(s, /After the merges, the stories that merged get their suite, their reviews and\s+their check, in the main tree on the sprint's branch/);
+  assert.match(s, /Every\s+`agile\.mjs` call here runs in the main tree/);
+  assert.match(s, /A story's own range in this step is the\s+HEAD before its merge and the HEAD its merge produced, the pair step 5d kept/);
+  assert.match(s, /\*\*The suite\*\* runs once after the wave's merges/);
+  assert.match(s, /config\.mjs" get workflow\.test_command/);
+  assert.match(s, /with the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as\s+`--base` and the HEAD its merge produced as `--head`/);
+  assert.match(s, /each story's `diff` review is\s+step 9b's[^]*with its pair as\s+the refs/);
+});
+
+test('every merged story\'s skip or run comes before any fire, and each status comes after the fires and before that story\'s check', () => {
+  const s = AFTER();
+  const at = (x) => {
+    assert.ok(s.includes(x), x);
+    return s.indexOf(x);
+  };
+  const order = [at('**The suite**'), at('**The runs come first.**'), at('**Then the fires.**'), at('**Then each story\'s `risk-check status`**'), at('**Then the check**')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(s, /For every merged story, in the wave's order, step 9a's skip\s+or `risk-check run` over its pair/);
+  assert.match(s, /which is why every run comes first/);
+});
+
+test('the risk_surface fire is blocking as step 9a states, and a refusing status holds a story back from its check', () => {
+  const s = AFTER();
+  assert.match(s, /Each `risk_surface` fire a run called for is blocking whatever\s+the setting holds, as step 9a states it \(D-13\)/);
+  assert.match(s, /A story whose `status`\s+refuses is not checked: the report names it, it stays in `review`, and the others\s+go on/);
+});
+
+test('a fix made after the merges goes through the range rule and the risk rule', () => {
+  const s = AFTER();
+  assert.match(s, /A fix made here\*\* is a `cad-executor` dispatch in the main tree, so it follows\s+step 9's range rule and step 9a's risk rule: the start before it, the close after it,\s+and the risk step over what it added before the story's next check/);
+});
+
+test('the run ends after the wave\'s checks and starts no second wave, and a story that fails twice leaves the others to be reviewed and checked with no new story planned or built', () => {
+  const s = AFTER();
+  assert.match(s, /the run goes to step 12 after the last one/);
+  assert.match(s, /The run then goes to its end as step 12 and step 13 state: one wave, and no second\s+wave starts/);
+  assert.match(s, /A story that still fails after its fix round doesn't stop the reviews and checks of\s+the wave's other merged stories/);
+  assert.match(s, /each ends `done` or\s+failed in this run \(D-32\)/);
+  assert.match(s, /plans and builds no new\s+story/);
+  assert.match(s, /A story the wave left out stays\s+`ready`/);
+});
