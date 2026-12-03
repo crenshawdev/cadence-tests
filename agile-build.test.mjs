@@ -1394,19 +1394,19 @@ test('the order is one for any count of unfinished stories: every first status, 
 });
 
 /** A building sprint of two ready stories, the first (src/key.mjs) moved to review with one recorded range that adds a secrets file; what the run case reads. */
-function resumed(t) {
+function resumed(t, files = ['src/key.mjs', 'b.mjs']) {
   const dir = startedAgile('cad-unfinished-', t);
   const root = dirname(dir);
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
   git(dir, 'switch', '-q', 'release/5.0');
-  for (const file of ['src/key.mjs', 'b.mjs']) {
+  for (const file of files) {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
     assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
   }
-  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: files.map((_, i) => `ST-${i + 1}`) })).ok, true);
   git(dir, 'add', '-f', '--', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   git(dir, 'switch', '-q', agileCli(dir, 'sprint', 'branch', '--id', '1').branch);
@@ -1546,4 +1546,111 @@ test('a fix made in a later run than the build adds a range, the landing reads t
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
   const done = agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict('pass', fix));
   assert.deepEqual([done.ok, done.record.status, done.record.plan], [true, 'done', plan], JSON.stringify(done));
+});
+
+// ---- a build that stopped is continued from the start its open range kept (Phase 7, plan 8) ----
+
+test('a story in-progress with an empty result is continued and not planned again, and its executor is told its scope\'s commits are its own earlier work', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A story `in-progress` whose `result` is empty\*\* is a build that stopped \(D-30\)\. It is\s+not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
+  assert.match(s, /Its executor is dispatched again in\s+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt\s+step 9 item 4 gives and one sentence added: any commit already in the story's commit\s+scope is its own earlier work, to continue from and never redo/);
+  assert.match(s, /Then it goes on as a built story does: the move to `review`, step 10's\s+check, and step 11's fix round on a failing line/);
+});
+
+test('the start form comes before the continuation and the close after it, and the risk step\'s base is the first in the start form\'s answer', () => {
+  const s = UNFINISHED();
+  assert.match(s, /The start form comes before it and keeps the open range the stopped\s+build left, so the close records the stopped build's commits with the continuation's;\s+when the stopped build left no open range, the start opens one at the tip/);
+  assert.match(s, /The risk\s+step's base is the `first` in the start form's answer, as step 9a states it for a\s+continuation, so for a kept open range it is the stopped build's start/);
+  assert.match(step('risk'), /A continued build that had stopped takes\s+the start its open range kept, so the stopped build's commits are in the range/);
+  assert.match(s, /A range the\s+stopped run had already closed is the gate's/);
+});
+
+test('a story whose own branch is merged and whose record holds no range gets the two-commit form with that branch\'s base and tip, and no executor', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A merged branch with no range\*\* \(D-23\)\. When the story's branch\s+`cadence\/sprint-<N>-<story ID>` is still there, its record holds no range and\s+`git merge-base --is-ancestor '<branch>' HEAD` holds, the earlier run stopped between\s+that merge and its `story range` call/);
+  assert.match(s, /the\s+two-commit form records the branch's base, the commit it left the sprint's line at,\s+and its tip, as 5d states them, then the branch is deleted/);
+  assert.match(s, /No executor is dispatched for it/);
+  assert.ok(s.indexOf('**A merged branch with no range**') < s.indexOf('**The gate comes first'));
+});
+
+test('a story holding an open range draws the ask before anything is done for it, the answer that another session builds it ends the run unchanged, and a review story\'s open range is closed at HEAD before the gate', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*An open range\*\* \(D-34\)\. For every story whose `range` ends in an entry with an\s+empty `last`, before anything is done for any story, the run says an earlier build\s+of that story never came back and asks, through the ask-user seam\s+\(`references\/seam-ask-user\.md`\), whether another session is still building it/);
+  assert.match(s, /On\s+the answer that one is, the run ends with nothing changed/);
+  assert.match(s, /a story in\s+`review` gets its open range closed at HEAD with step 9's close form, so the commits\s+a stopped review fix made join its ranges and meet the gate, and a story\s+`in-progress` keeps its open range/);
+  assert.ok(s.indexOf('**An open range**') < s.indexOf('**A merged branch with no range**'));
+  assert.ok(s.indexOf('**An open range**') < s.indexOf('**The gate comes first'));
+});
+
+test('a build that stopped ends in its own story\'s range and no other\'s, a merge with no range records one range with no merge commit, and a review story\'s open range holds its added commit once closed', (t) => {
+  const { dir, root, build, scope } = resumed(t, ['a.mjs', 'b.mjs', 'c.mjs']);
+  const tipNow = () => git(dir, 'rev-parse', 'HEAD');
+  const commit = (id, path, text) => {
+    writeFileSync(join(root, path), text);
+    git(dir, 'add', '--', path);
+    git(dir, 'commit', '-q', '-m', `feat(1-${id}): ${path}`);
+    return tipNow();
+  };
+  const picks = (id) => agileCli(dir, 'story', 'show', '--id', id).record.range.flatMap((r) => {
+    const read = readRange(root, tipNow(), r);
+    assert.equal(read.ok, true, JSON.stringify(read));
+    return read.picks;
+  });
+
+  // a build that stopped: the start, one commit and no close
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  const t1 = tipNow();
+  const started = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
+  assert.deepEqual([started.ok, started.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
+  const c1 = commit('ST-1', 'a.mjs', 'export const one = 1;\n');
+  const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual([wave.kind, wave.stories.map((s) => s.id)], ['unfinished', ['ST-1']], JSON.stringify(wave));
+
+  // the next run's start writes nothing and answers the open range with T1; the close leaves one range from T1
+  const again = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
+  assert.deepEqual([again.ok, again.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(again));
+  const c2 = commit('ST-1', 'a.mjs', 'export const one = 2;\n');
+  const closed = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD');
+  assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c2 }]], JSON.stringify(closed));
+  assert.deepEqual(picks('ST-1'), [c1, c2]);
+
+  // the second story's own build holds its own commit and neither of the first story's
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'in-progress').ok, true);
+  const c3 = build('ST-2', 'b.mjs', 3);
+  assert.deepEqual(picks('ST-2'), [c3]);
+  assert.deepEqual(picks('ST-1'), [c1, c2]);
+
+  // a merge with no range: the third story's branch, merged, and the pair of its base and tip
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-3', '--to', 'in-progress').ok, true);
+  const base = tipNow();
+  git(dir, 'switch', '-q', '-c', 'cadence/sprint-1-ST-3');
+  const c4 = commit('ST-3', 'c.mjs', 'export const three = 3;\n');
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'cadence/sprint-1-ST-3');
+  const merge = tipNow();
+  assert.notEqual(merge, c4, 'the merge is a true merge');
+  assert.equal(git(dir, 'merge-base', '--is-ancestor', 'cadence/sprint-1-ST-3', 'HEAD'), '');
+  const ranged = agileCli(dir, 'story', 'range', '--id', 'ST-3', '--first', base, '--last', git(dir, 'rev-parse', 'cadence/sprint-1-ST-3'));
+  assert.equal(ranged.ok, true, JSON.stringify(ranged));
+  assert.equal(ranged.record.range.length, 1);
+  assert.deepEqual(picks('ST-3'), [c4]);
+  git(dir, 'branch', '-d', 'cadence/sprint-1-ST-3');
+
+  // a review story's open range: the result call refuses it, the close at HEAD adds the commit, and its own record is owed
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'review').ok, true);
+  const before = agileCli(dir, 'story', 'show', '--id', 'ST-2').record.range;
+  assert.equal(before.length, 1);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-2', '--start').ok, true);
+  const c5 = commit('ST-2', 'b.mjs', 'export const review = 5;\n');
+  const refused = agileCli(dir, 'story', 'result', '--id', 'ST-2', '--payload', payloadFile(dir, { built: before[0].last, lines: [{ line: 'it works', ruling: 'pass', showed: 'ok' }] }));
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  const after = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--last', 'HEAD');
+  assert.equal(after.ok, true, JSON.stringify(after));
+  assert.deepEqual(picks('ST-2'), [c3, c5]);
+  const added = after.record.range.at(-1).last;
+  assert.equal(added, c5);
+  const status = () => planningCli(dir, 'risk-check', 'status', ...scope('ST-2'), '--base', before[0].last, '--head', c5);
+  assert.equal(status().ok, false, JSON.stringify(status()));
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', before[0].last, '--head', c5).ok, true);
+  assert.equal(status().ok, true, JSON.stringify(status()));
 });
