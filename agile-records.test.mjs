@@ -35,7 +35,7 @@ function walk(root, rel = '') {
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
 const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
-const NO_BUILD = { range: [], no_commit: false };
+const NO_BUILD = { range: [], no_commit: false, held: '' };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
