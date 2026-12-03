@@ -361,10 +361,25 @@ test('the verifier\'s file goes to the result call as written, no move follows a
   assert.match(s, /The run makes no move after a check/);
 });
 
+test('a story that enters the run in review goes straight to the check, with no plan and no build, and a blocked check names the dirty-tree arm', () => {
+  const s = step('scratch');
+  assert.match(s, /one in `review` goes straight to step 10 with no plan and no build, its\s+`built` read from its recorded range as step 10 reads it, and step 10's answer\s+and step 11 apply to it as to any checked story/);
+  assert.doesNotMatch(s, /left alone/);
+  assert.doesNotMatch(BUILD, /is left alone and named in the report/);
+  assert.match(step('check'), /A story in `review` is checked before the next story of the wave is\s+planned/);
+});
+
+test('the check states the real reason the built commit may sit behind HEAD: only an earlier run\'s records commit, touching only .planning/agile/', () => {
+  const s = step('check');
+  assert.match(s, /Before it rules\s+a line the verifier confirms `built` is an ancestor of HEAD with only\s+`\.planning\/agile\/` changed since, and that no tracked file outside `\.planning\/` is\s+modified/);
+  assert.match(s, /only an earlier run's records commit can sit past\s+`built`, and it touches only `\.planning\/agile\/`/);
+  assert.doesNotMatch(BUILD, /no later\s+story's commit has landed yet/);
+});
+
 test('a failed line goes to the fix round, and an empty, blocked or refused check leaves the story in review and goes to the run\'s end', () => {
   const s = step('check');
   assert.match(s, /`in-progress`: a line failed, and the answer's `failed` holds the numbers of the\s+lines\. The story goes to step 11 for its one fix round, with the verifier's file\s+as the failing lines/);
-  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(HEAD is not `built`\), a missing file, or a result call that answers\s+`ok:false` reads as no pass/);
+  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, or a tracked file outside `\.planning\/` is modified\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
   assert.match(s, /the story stays in `review`, the run names it and goes to step 12/);
   assert.match(s, /the next\s+run's wave call answers it first/);
 });
@@ -538,7 +553,7 @@ test('the one arm that makes no records commit is the refused switch, and every 
 test('the report names each outcome, a held story as held, what is next, and says the run builds one wave and starts no other step', () => {
   const s = step('report');
   assert.match(s, /The sprint's number and branch/);
-  assert.match(s, /Each story of the wave: `done`, or failed with its failing lines, or not built\s+with why, including one still in `review`/);
+  assert.match(s, /Each story of the wave: `done`, or failed with its failing lines, or not built\s+with why, including one still in `review` after an unusable check/);
   assert.match(s, /The stories the wave left out, each with its reason/);
   assert.match(s, /A held story is named as\s+held, with why, and the sprint's review is where it goes back to be split/);
   assert.match(s, /`\/cad-next` again while a story that isn't held is still to be\s+built, and the sprint's review once every story is done/);
@@ -576,4 +591,18 @@ test('the records step closes a start no dispatch followed, commits only the agi
     assert.ok(agileCli(dir, 'story', 'show', '--id', id).record.range.every((r) => r.last), `${id} holds an open range`);
   }
   assert.equal(tip(dir, 'release/5.0'), release);
+
+  // the verifier's built test on a later run: the story's last commit sits behind the records commit, and only records changed since
+  const built = git(dir, 'rev-parse', 'HEAD~1');
+  git(dir, 'merge-base', '--is-ancestor', built, 'HEAD');
+  const past = git(dir, 'diff', '--name-only', built, 'HEAD').split('\n').filter(Boolean);
+  assert.ok(past.length > 0 && past.every((f) => f.startsWith('.planning/agile/')), past.join(', '));
+  // a story commit past built is not records, so the same test names it and the verifier blocks
+  const wider = git(dir, 'diff', '--name-only', doneRange[0].last, 'HEAD').split('\n').filter(Boolean);
+  assert.ok(wider.some((f) => !f.startsWith('.planning/agile/')), wider.join(', '));
+  // a tracked change outside .planning/ shows in the porcelain check the verifier runs, and a records change does not
+  writeFileSync(join(dirname(dir), 'b.mjs'), 'edited\n');
+  assert.match(git(dir, 'status', '--porcelain', '--untracked-files=no'), /^ ?M b\.mjs$/m);
+  git(dir, 'checkout', '-q', '--', 'b.mjs');
+  assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
 });

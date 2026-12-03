@@ -173,12 +173,20 @@ test('the verifier contract holds a story form: a ruling for each acceptance lin
   assert.match(CONTRACT, /run no `agile\.mjs` call/);
 });
 
-test('the verifier contract has the verifier confirm HEAD is the built commit before ruling, and block with both commits when it is not', () => {
+test('the verifier contract has the verifier confirm built is an ancestor of HEAD with only records past it, and block saying which test failed', () => {
   assert.match(CONTRACT, /Before you rule any line, confirm the commit you are looking at is the build/);
   assert.match(CONTRACT, /Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`/);
-  assert.match(CONTRACT, /when they differ, or `built` does not resolve, you rule no line, write no file, and your message is a blocked checkpoint naming both commits/);
+  assert.match(CONTRACT, /`built` must resolve, be an ancestor of `HEAD` \(`git merge-base --is-ancestor <built> HEAD`\), and `git diff --name-only <built> HEAD` must list only paths under `\.planning\/agile\/`/);
+  assert.match(CONTRACT, /When any of the three fails, you rule no line, write no file, and your message is a blocked checkpoint that says which test failed/);
   assert.match(CONTRACT, /You never check out another commit to make them match/);
-  assert.match(CONTRACT, /blocked: HEAD <commit> is not the built commit <commit>/);
+  assert.match(CONTRACT, /blocked: built <commit> <does not resolve \| is not an ancestor of HEAD <commit> \| has commits past it that change <paths> outside \.planning\/agile\/>/);
+  assert.doesNotMatch(CONTRACT, /when they differ/);
+});
+
+test('the verifier contract blocks on a tracked change outside .planning/ before ruling a line, whether or not built was given', () => {
+  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain --untracked-files=no` shows a tracked change outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
+  assert.match(CONTRACT, /blocked: tracked changes outside \.planning\/: <paths>/);
+  assert.ok(CONTRACT.indexOf('--untracked-files=no') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
 });
 
 test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
