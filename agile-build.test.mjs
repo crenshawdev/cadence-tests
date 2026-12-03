@@ -246,8 +246,8 @@ test('the dispatch names the scope as the sprint, a dash and the story ID, the t
 
 test('the stories are built one at a time, each planned just before it, and a stopped story stays in-progress and is named', () => {
   assert.match(step('build'), /one story at a\s+time/);
-  assert.match(step('build'), /the next story of the answer goes on from step 6/);
-  assert.match(step('build'), /a stopped story stays `in-progress` and the run goes to step 10\s+naming it/);
+  assert.match(step('build'), /the next story of the answer goes on from step 6\s+only after that/);
+  assert.match(step('build'), /a stopped story stays `in-progress` and the run goes to step 11\s+naming it/);
   assert.match(step('report'), /name each story the wave listed/i);
 });
 
@@ -330,4 +330,94 @@ test('the commit guard lets a commit scoped to the sprint and the story through 
   }).trim();
   assert.equal(head(dir), 'cadence/sprint-1');
   assert.equal(out, '');
+});
+
+// ---- the check ----
+
+test('the check step comes after the move to review and before the next story is planned, and the verifier gets its input, its built commit and one file outside the planning folders', () => {
+  assert.ok(BUILD.indexOf('step name="build"') < BUILD.indexOf('step name="check"'));
+  assert.ok(BUILD.indexOf('step name="check"') < BUILD.indexOf('step name="report"'));
+  assert.ok(numbered().indexOf('--to review') > 0);
+  assert.match(step('build'), /Then step 10 checks it, and the next story of the answer goes on from step 6\s+only after that/);
+  const s = step('check');
+  assert.match(s, /checked before the next story of the wave is\s+planned/);
+  assert.ok(s.indexOf('--role verifier') < s.indexOf('--role cad-verifier'), 'the input is composed after the resolve');
+  assert.match(s, /--bracket-read "<the verifier input path>"/);
+  assert.match(s, /`built` is the `last` of the final entry of its `range`, or an empty string/);
+  assert.match(s, /the one file it writes, `<the scratch directory>\/<story>-result\.json`, which is never under `\.planning\/`/);
+  assert.match(s, /"A testing policy is active\." and the suite command: `config\.mjs get workflow\.test_command`/);
+  assert.match(s, /trace close --sprint <the sprint file> --story <the story's file> --role cad-verifier .*--detail-file <path>/);
+  assert.match(s, /Every story is checked: the resolve's `verify` answer and `workflow\.verifier` belong to the old path's deep\s+pass and are not read here/);
+});
+
+test('the verifier\'s file goes to the result call as written, no move follows a check, and build.md holds no move to done', () => {
+  const s = step('check');
+  assert.match(s, /hand that file to the result call as it was\s+written, nothing retyped/);
+  assert.match(s, /story result --id <story> --payload <the verifier's file>/);
+  assert.ok(s.indexOf('story result') > s.indexOf('trace close'));
+  assert.doesNotMatch(s, /story move/);
+  assert.equal([...BUILD.matchAll(/--to done/g)].length, 0);
+  assert.match(s, /The run makes no move after a check/);
+});
+
+test('a failed line stops the run at its end naming the story, and an empty, blocked or refused check leaves the story in review', () => {
+  const s = step('check');
+  assert.match(s, /`in-progress`: a line failed[^-]*The story stops there, and the run goes to step 11 naming it and those\s+lines/);
+  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(HEAD is not `built`\), a missing file, or a result call that answers\s+`ok:false` reads as no pass/);
+  assert.match(s, /the story stays in `review`, the run names it and goes to step 11/);
+  assert.match(s, /the next\s+run's wave call answers it first/);
+});
+
+/** The building project with three stories that share no file, the first two moved to review each with one closed range, and the file a verifier writes. */
+function checked(t) {
+  const dir = startedAgile('cad-check-', t);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const ids = ['a.mjs', 'b.mjs', 'c.mjs'].map((file) => {
+    const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it runs', 'it is exported'], files: [file], builds_on: [], size: 'S' }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+    return made.record.id;
+  });
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids })).ok, true);
+  git(dir, 'add', '-f', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  for (const [id, file] of [['ST-1', 'a.mjs'], ['ST-2', 'b.mjs']]) {
+    assert.equal(agileCli(dir, 'story', 'edit', '--id', id, '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+    assert.equal(agileCli(dir, 'story', 'range', '--id', id, '--start').ok, true);
+    writeFileSync(join(dirname(dir), file), 'export const made = true;\n');
+    git(dir, 'add', '--', file);
+    git(dir, 'commit', '-q', '-m', `feat(1-${id}): add ${file}`);
+    assert.equal(agileCli(dir, 'story', 'range', '--id', id, '--last', 'HEAD').ok, true);
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'review').ok, true);
+  }
+  return dir;
+}
+
+/** The file a verifier writes for a story: its last commit and one ruling per acceptance line. */
+const verdict = (dir, id, rulings) => {
+  const rec = agileCli(dir, 'story', 'show', '--id', id).record;
+  return payloadFile(dir, { built: rec.range[rec.range.length - 1].last, lines: rec.acceptance.map((line, i) => ({ line, ruling: rulings[i], showed: `line ${i + 1} ${rulings[i]}ed` })) });
+};
+
+test('a result with every line passed leaves a story done, a failing line leaves it in-progress, and the wave then answers that story alone as unfinished', (t) => {
+  const dir = checked(t);
+  const passed = agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict(dir, 'ST-1', ['pass', 'pass']));
+  assert.deepEqual([passed.ok, passed.record.status, passed.failed], [true, 'done', []], JSON.stringify(passed));
+  assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-1').record.result, '1. pass: it runs - line 1 passed\n2. pass: it is exported - line 2 passed');
+
+  const failed = agileCli(dir, 'story', 'result', '--id', 'ST-2', '--payload', verdict(dir, 'ST-2', ['pass', 'fail']));
+  assert.deepEqual([failed.ok, failed.record.status, failed.failed], [true, 'in-progress', [2]], JSON.stringify(failed));
+  assert.match(agileCli(dir, 'story', 'show', '--id', 'ST-2').record.result, /2\. fail: it is exported - line 2 failed/);
+
+  const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.equal(wave.ok, true, JSON.stringify(wave));
+  assert.deepEqual(wave.stories.map((s) => s.id), ['ST-2'], JSON.stringify(wave));
+  assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-3').record.status, 'ready');
 });
