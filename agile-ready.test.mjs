@@ -174,6 +174,16 @@ test('a story building on one that is neither done nor in the set is refused nam
   assert.equal(check(dir, c).ok, true);
 });
 
+test('a set naming a story still in the backlog is not-ready, naming that story and its status, and the check writes nothing', (t) => {
+  const dir = project(t);
+  const a = story(dir);
+  const b = story(dir, { status: 'backlog' });
+  const refused = check(dir, a, b);
+  assert.deepEqual([refused.ok, refused.reason], [false, 'not-ready'], JSON.stringify(refused));
+  assert.match(refused.detail, new RegExp(`${b} is backlog`));
+  assert.doesNotMatch(refused.detail, new RegExp(`${a}\\b`));
+});
+
 test('a set naming a story with no record, or no list of story IDs, is refused', (t) => {
   const dir = project(t);
   const a = story(dir);

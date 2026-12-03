@@ -151,16 +151,18 @@ const payload = (dir, body) => {
   return file;
 };
 
-/** A marked project in a repository whose manifest names Cadence: ST-1 leases src/a.mjs, ST-2 nothing, ST-3 a census subject, all in sprint 1. */
+/** A marked project in a repository whose manifest names Cadence: ST-1 leases src/a.mjs and ST-3 a census subject, both ready in sprint 1, and ST-2 nothing. */
 function leaseRepo(t) {
   const { root, dir } = repo(t, true);
   mkdirSync(join(root, '.claude-plugin'));
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{"name":"cadence"}\n');
   for (const files of [['src/a.mjs'], [], ['cadence-core/bin/lib/arg-contract.mjs']]) {
-    const made = agile(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files, builds_on: [] }));
+    const made = agile(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files, builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
   }
-  const sprint = agile(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-2', 'ST-3'] }));
+  // a story with no files can't be ready, so ST-2 stays in the backlog; the lease check reads its record either way
+  for (const id of ['ST-1', 'ST-3']) assert.equal(agile(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, id);
+  const sprint = agile(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-3'] }));
   assert.equal(sprint.ok, true, JSON.stringify(sprint));
   return { root, dir };
 }
