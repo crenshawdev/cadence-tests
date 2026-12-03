@@ -284,9 +284,10 @@ test('the plan fire and the diff fire each name review-triggers.md and take thei
   assert.match(d, /runs through `review-panel` where that file's step 4 sends it/);
 });
 
-test('the diff fire\'s base is the first of the open range the start form answered, and its head is HEAD', () => {
+test('the diff fire\'s base is the first of the story\'s earliest recorded range, read after the build\'s close, and its head is HEAD', () => {
   const s = step('diff-review');
-  assert.match(s, /The base is the `first` of the\s+open range the start form answered before the build's last dispatch, and the head\s+is HEAD/);
+  assert.match(s, /The base is the `first` of the\s+earliest entry of the story's `range`, read with `story show --id <story>` after the\s+build's close, so a story a stopped run left part-way is reviewed whole, and the head\s+is HEAD/);
+  assert.doesNotMatch(s, /the start form answered before the build's last dispatch/);
   assert.match(s, /refs `\{base_ref, head_ref\}`/);
   assert.doesNotMatch(s, /pre-plan HEAD|note[sd]? (the|a) commit|HEAD read before/);
 });
@@ -398,7 +399,7 @@ test('risk-check run and status carry the sprint\'s and the story\'s files, and 
   assert.match(s, /risk-check status --sprint <the sprint file> --story <the story's file> --base <that range's base> --head <that range's head>/);
   assert.match(s, /--family outcome --event risk_check_skipped --sha <that base>/);
   assert.ok(at('step name="build"') < at('step name="risk"') && at('step name="risk"') < at('step name="diff-review"') && at('step name="diff-review"') < at('step name="check"'));
-  assert.match(step('build'), /On `PLAN COMPLETE`, step 9a's risk step runs after this close, then step 9b's\s+diff review, both before item 6's move/);
+  assert.match(step('build'), /On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk\s+step runs after this close, then step 9b's diff review, both before item 6's move/);
   assert.match(s, /A `surfaces-unanswered` answer takes the one-time ask `references\/risk-surface\.md`\s+states, then the same call again/);
 });
 
@@ -412,12 +413,19 @@ test('the risk rule names every main-tree dispatch for a story, and the fix roun
   assert.ok(f.indexOf("run step 9a's risk") < f.indexOf('--to review'));
 });
 
-test('the risk step\'s base is read from the start form\'s answer, and no sentence has the run note a commit for it', () => {
+test('the risk step\'s base is read from the start form\'s answer for a continuation or a fix, and no sentence has the run note a commit for it', () => {
   const s = step('risk');
-  assert.match(s, /The base is the `first` of the open range the start form answered\s+for that dispatch, and the head is HEAD/);
+  assert.match(s, /The head is HEAD\. For a continuation, a fix an adjudicated diff\s+review asked for and step 11's fix round, the base is the `first` of the open range\s+the start form answered for that dispatch/);
   assert.match(s, /A continued build that had stopped takes\s+the start its open range kept, so the stopped build's commits are in the range/);
   assert.doesNotMatch(s, /\bnotes? (a|the|that) commit|a commit the run (noted|recorded)|noted (HEAD|commit)/i);
   assert.doesNotMatch(s, /git diff/);
+});
+
+test('the build\'s risk base comes from the story\'s recorded range, so a build whose close landed and whose run then stopped is still reviewed whole on the replay', () => {
+  const s = step('risk');
+  assert.match(s, /For the build's dispatch the start form's answer is not the base\. A run that stopped\s+after the close and before this step leaves the build's commits in a closed range,\s+and the replay's start opens at HEAD, past them/);
+  assert.match(s, /`story show --id <story>` and take its `range` in order: the base is the `first` of\s+the earliest entry whose own pair the status call below, given that entry's `first`\s+and `last` as its base and head, still refuses, and HEAD when none refuses/);
+  assert.ok(s.indexOf('story show --id <story>') < s.indexOf('risk-check run'));
 });
 
 test('a refusing status holds the story back from its check', () => {
@@ -503,6 +511,20 @@ test('a fix\'s own range waits for its own receipt: the build\'s receipt settles
   assert.equal(receipt(head, fix).ok, true);
   assert.equal(status(head, fix).ok, true, JSON.stringify(status(head, fix)));
   assert.equal(status(base, head).ok, true);
+});
+
+test('a build closed and then replayed keeps its closed range in the record, still unsettled, while the replay\'s own start drops', (t) => {
+  const { dir, wave, story, base, commit } = risky(t, 'off');
+  const scope = ['--sprint', wave.sprint_file, '--story', story.file];
+  const head = commit(1);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', story.id, '--last', 'HEAD').ok, true);
+  // the run stops here, before the risk step; the replay's start opens at HEAD and its close drops it
+  assert.equal(agileCli(dir, 'story', 'range', '--id', story.id, '--start').record.range.at(-1).first, head);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', story.id, '--last', 'HEAD').ok, true);
+  const [kept, ...rest] = agileCli(dir, 'story', 'show', '--id', story.id).record.range;
+  assert.deepEqual([kept.first, kept.last, rest.length], [base, head, 0]);
+  const status = (b, h) => planningCli(dir, 'risk-check', 'status', ...scope, '--base', b, '--head', h);
+  assert.equal(status(kept.first, kept.last).ok, false, 'the recorded range read as settled with no run');
 });
 
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
