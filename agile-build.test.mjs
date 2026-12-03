@@ -1091,12 +1091,14 @@ test('the stories merge one at a time in the wave\'s order, a conflict stops wit
 
 test('story range is called after a story\'s merge and before its branch is deleted, with the pre-wave HEAD and the branch\'s tip, and a later fix goes through the range rule', () => {
   const s = step('merge');
-  const order = ["run `git merge '<branch>'`", "git rev-parse 'cadence/sprint-<N>-<story ID>'", 'story range --id <story> --first <the pre-wave HEAD> --last <that tip>', '--to review', 'git branch -d'].map((x) => {
+  const order = ["run `git merge '<branch>'`", "git rev-parse 'cadence/sprint-<N>-<story ID>'", 'story range --id <story> --first <the pre-wave HEAD> --last <that tip>', 'git branch -d'].map((x) => {
     assert.ok(s.includes(x), x);
     return s.indexOf(x);
   });
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(s, /the pre-wave HEAD as `first` and that tip as `last`/);
+  assert.doesNotMatch(s, /--to review/, 'the move to review is step 5e\'s, after the risk status and the diff review');
+  assert.match(s, /it stays\s+`in-progress` too: step 5e moves it to `review` once its risk status passes and its\s+diff review has settled/);
   assert.match(s, /made with the pair and no open range, since a\s+worktree story uses none/);
   assert.match(s, /A fix an executor commits for the story afterwards in the main tree[^.]*is recorded by step 9's range rule, which adds a range for it/);
   assert.match(s, /A settled story with no branch landed nothing, so it gets no pair[^`]*start form and then the close at the same HEAD/);
@@ -1222,14 +1224,16 @@ test('every merged story\'s skip or run comes before any fire, and each status c
   };
   const order = [at('**The suite**'), at('**The runs come first.**'), at('**Then the fires.**'), at('**Then each story\'s `risk-check status`**'), at('**Then the check**')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
-  assert.match(s, /For every merged story, in the wave's order, step 9a's skip\s+or `risk-check run` over its pair/);
+  assert.match(s, /For every story of this step, in the wave's order, step 9a's skip\s+or `risk-check run` over its pair/);
   assert.match(s, /which is why every run comes first/);
 });
 
 test('the risk_surface fire is blocking as step 9a states, and a refusing status holds a story back from its check', () => {
   const s = AFTER();
   assert.match(s, /Each `risk_surface` fire a run called for is blocking whatever\s+the setting holds, as step 9a states it \(D-13\)/);
-  assert.match(s, /A story whose `status`\s+refuses is not checked: the report names it, it stays in `review`, and the others\s+go on/);
+  assert.match(s, /A story whose `status`\s+passes is moved to `review`[^]*A story whose `status` refuses is not moved and not checked: the report names it,\s+it stays `in-progress`, and the others go on/);
+  assert.ok(s.indexOf('risk-check status') < s.indexOf('story move --id <story> --to review') && s.indexOf('story move --id <story> --to review') < s.indexOf('**Then the check**'));
+  assert.match(s, /for each story item 4\s+moved to `review`/);
 });
 
 test('a fix made after the merges goes through the range rule and the risk rule', () => {
@@ -1245,4 +1249,73 @@ test('the run ends after the wave\'s checks and starts no second wave, and a sto
   assert.match(s, /each ends `done` or\s+failed in this run \(D-32\)/);
   assert.match(s, /plans and builds no new\s+story/);
   assert.match(s, /A story the wave left out stays\s+`ready`/);
+});
+
+// ---- a merge git refuses, a merge the user finished, and a rebuilt story (Phase 7, plan 7 fix pass) ----
+
+test('a merge git refuses is a stop of its own with no range and no move, and the next run reads its branch as an unfinished merge', () => {
+  const s = step('merge');
+  assert.match(s, /Read\s+the merge's exit status before anything else is recorded/);
+  assert.match(s, /A merge that exits non-zero with no unmerged paths\s+\(`git diff --name-only --diff-filter=U` prints nothing\)[^]*is a stop of its own: the story and git's output are named and\s+the user is asked\. The story gets no range and no move, and nothing further is\s+merged, reviewed or checked/);
+});
+
+test('a conflict leaves its story in-progress and the next run records its range from the merge the user finished, then takes it through step 5e', () => {
+  const s = step('merge');
+  assert.match(s, /A conflict leaves its story `in-progress` with its\s+branch and no range/);
+  assert.match(s, /git merge-base --is-ancestor '<branch>' HEAD/);
+  assert.match(s, /git rev-list --first-parent --ancestry-path --reverse '<branch>\.\.HEAD'/);
+  assert.match(s, /git merge-base '<branch>' '<that first parent>'/);
+  assert.match(s, /take the story through step 5e by that pair before any other story of the answer\s+is planned or built/);
+  assert.match(s, /git rev-parse -q --verify MERGE_HEAD/);
+  assert.match(FLAT, /unless its branch `cadence\/sprint-<N>-<story ID>` still exists: a wave's merge stopped there, and step 5d's resumed merge takes it first/);
+});
+
+test('a story rebuilt after a blocked halt takes step 5e\'s risk step, diff review and move, and step 5e takes it by its range', () => {
+  assert.match(step('merge'), /Its build is step 9's items 2 to 5, and item 5's close ends it\s+here: the risk step, the diff review and the move to `review` that item 5 and item 6\s+give it are step 5e's/);
+  const s = AFTER();
+  assert.match(s, /A story rebuilt in the main tree after\s+a `blocked` halt never merged and has no such pair: its range is the one step 9a's\s+"Its range" states for a build, read with `story show --id <story>` after its close/);
+  assert.match(s, /A merged story whose range write or move refused is in none of these: it stays\s+`in-progress`/);
+});
+
+test('the commands for a merge the user finished find the pre-wave HEAD, the merge commit and its first parent', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-resume-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...args) => {
+    try {
+      return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    } catch (e) {
+      return e;
+    }
+  };
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'f'), '0\n');
+  g('add', 'f');
+  g('commit', '-q', '-m', 'root');
+  const pre = g('rev-parse', 'HEAD');
+  for (const [branch, text] of [['cadence/sprint-1-ST-1', '1'], ['cadence/sprint-1-ST-2', '2']]) {
+    g('switch', '-q', '-c', branch, pre);
+    writeFileSync(join(dir, 'f'), `${text}\n`);
+    g('commit', '-q', '-am', `feat(1-${text}): edit f`);
+  }
+  g('switch', '-q', 'main');
+  assert.equal(g('merge', '-q', 'cadence/sprint-1-ST-1'), '');
+  const before = g('rev-parse', 'HEAD');
+  const refused = g('merge', 'cadence/sprint-1-ST-2');
+  assert.ok(refused instanceof Error && refused.status === 1, 'the conflict exits non-zero');
+  assert.equal(g('diff', '--name-only', '--diff-filter=U'), 'f');
+  assert.ok(g('rev-parse', '-q', '--verify', 'MERGE_HEAD').length > 0, 'a merge is in progress');
+  assert.ok(g('merge-base', '--is-ancestor', 'cadence/sprint-1-ST-2', 'HEAD') instanceof Error, 'the branch has not landed');
+
+  writeFileSync(join(dir, 'f'), 'both\n');
+  g('add', 'f');
+  g('commit', '-q', '-m', 'resolve');
+  writeFileSync(join(dir, 'g'), 'later\n');
+  g('add', 'g');
+  g('commit', '-q', '-m', 'a commit after the merge');
+
+  assert.equal(g('merge-base', '--is-ancestor', 'cadence/sprint-1-ST-2', 'HEAD'), '');
+  const merge = g('rev-list', '--first-parent', '--ancestry-path', '--reverse', 'cadence/sprint-1-ST-2..HEAD').split('\n')[0];
+  assert.equal(g('rev-parse', `${merge}^1`), before);
+  assert.equal(g('rev-parse', `${merge}^2`), g('rev-parse', 'cadence/sprint-1-ST-2'));
+  assert.equal(g('merge-base', 'cadence/sprint-1-ST-2', `${merge}^1`), pre);
 });
