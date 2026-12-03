@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AGILE_BIN, agileCli, agileEnv, payloadFile, startedAgile, answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -131,4 +132,35 @@ test('a project not on the agile path answers ok:false and makes no agile folder
   const got = result(dir, join(dirname(dir), 'x.json'));
   assert.equal(got.ok, false);
   assert.equal(existsSync(agileDir(dir)), false);
+});
+
+// ---- the verifier's contract takes a story (D-05, D-11, D-27) ----
+
+const CONTRACT = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'cad-verifier-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+
+test('the verifier contract holds a story form: a ruling for each acceptance line, a line that cannot be checked is a fail, and one file at the dispatch\'s path', () => {
+  assert.match(CONTRACT, /story dispatch/);
+  assert.match(CONTRACT, /Rule each acceptance line pass or fail/);
+  assert.match(CONTRACT, /write what the check showed/);
+  assert.match(CONTRACT, /A line you can neither run nor see is a fail/);
+  assert.match(CONTRACT, /at the path your dispatch names/);
+  assert.match(CONTRACT, /never under `\.planning\/phases\/` and never a file under `\.planning\/agile\/`/);
+  assert.match(CONTRACT, /run no `agile\.mjs` call/);
+});
+
+test('the verifier contract still names the phase form\'s findings file and uat merge', () => {
+  assert.ok(CONTRACT.includes('.planning/phases/<N>/records/verifier-findings.json'));
+  assert.ok(CONTRACT.includes('`uat merge`'));
+});
+
+test('a file written with the key names the contract states, one pass and one fail, is taken by the result call', (t) => {
+  for (const key of ['lines', 'line', 'ruling', 'showed']) assert.ok(CONTRACT.includes(`"${key}"`), key);
+  const dir = startedAgile('cad-result-contract-', t);
+  seed(dir, 'ST-1', { acceptance: ['a', 'b'] });
+  const file = join(dirname(dir), 'verifier.json');
+  writeFileSync(file, JSON.stringify({ lines: [{ line: 'a', ruling: 'pass', showed: 'ran it' }, { line: 'b', ruling: 'fail', showed: 'no check could be run' }] }));
+  assert.equal(result(dir, file).ok, true);
+  const shown = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
+  assert.equal(shown.status, 'in-progress');
+  assert.equal(shown.result, '1. pass: a - ran it\n2. fail: b - no check could be run');
 });
