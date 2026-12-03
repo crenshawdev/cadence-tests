@@ -38,10 +38,12 @@ test('the first call is the sprint branch call, and the switch is made only when
   assert.match(s, /if git refuses, print what git said and end/);
 });
 
-test('a run from the release branch is told apart by nothing but on_branch, and the file never deletes or renames a branch', () => {
+test('a run from the release branch is told apart by nothing but on_branch, and the only branch the file deletes is a merged story\'s, in the merge step', () => {
   assert.match(step('branch'), /Nothing else tells the cases apart/);
   assert.match(step('branch'), /never deletes or renames a branch/);
-  assert.doesNotMatch(BUILD, /git branch (-[dDmM]|--delete|--move)/);
+  assert.doesNotMatch(BUILD.replace(/<step name="merge">[\s\S]*?<\/step>/, ''), /git branch (-[dDmM]|--delete|--move)/);
+  assert.deepEqual([...BUILD.matchAll(/git branch (-[a-zA-Z]+|--[a-z]+)/g)].map((m) => m[1]), ['-d']);
+  assert.match(step('merge'), /delete each merged branch with `git branch -d '<branch>'`/);
 });
 
 test('the wave call comes after the switch and before the move, and the move to building is made only for a planned sprint', () => {
@@ -892,8 +894,9 @@ test('the open ranges are closed before anything is staged, and a refused close 
   assert.ok(BUILD.indexOf('step name="records"') < BUILD.indexOf('step name="report"'));
 });
 
-test('the one arm that makes no records commit is the refused switch, and every arm after a write goes through the records step', () => {
+test('the arms that make no records commit are the refused switch and a merge conflict, and every other arm after a write goes through the records step', () => {
   const s = step('records');
+  assert.match(s, /and step 5d's merge conflict, where a commit would conclude the\s+conflicted merge/);
   assert.match(s, /every arm that\s+ends the run after a script wrote something comes here first/);
   assert.match(s, /step 1's refused `git switch`: HEAD is still on the release branch, so\s+it makes no records commit and ends with the sprint's record left uncommitted for\s+the next run/);
   assert.match(step('scratch'), /the run commits its records there and reports/);
@@ -1063,4 +1066,134 @@ test('a refused launch closes each bracket as an escalation and builds the wave 
   assert.match(s, /A launch the host refuses\*\* closes each story's opened bracket as an `escalation`,\s+one call per story/);
   assert.match(s, /trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor/);
   assert.match(s, /already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't\s+made again: each starts at step 9's item 2, the range rule's start form/);
+});
+
+// ---- the wave's notice, its merges and the ranges (Phase 7, plan 7) ----
+
+test('the notice runs workflow-run with the sprint and the wave\'s story paths, and a story settles only on PLAN COMPLETE', () => {
+  const s = step('notice');
+  assert.match(s, /workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's story keys, comma-separated>/);
+  assert.match(s, /`--plans` names each story by its file's path from the planning root/);
+  assert.match(s, /follow its section 2/);
+  assert.match(s, /A story whose digest reads\s+`PLAN COMPLETE` settled and goes on to step 5d/);
+  assert.ok(BUILD.indexOf('step name="launch"') < BUILD.indexOf('step name="notice"') && BUILD.indexOf('step name="notice"') < BUILD.indexOf('step name="merge"'));
+});
+
+test('the stories merge one at a time in the wave\'s order, a conflict stops with the merge left in place and an ask, and the file never has the run abort it', () => {
+  const s = step('merge');
+  assert.match(s, /follow its steps 3 and 4 for the stories that settled, with the sprint where\s+they name the phase and the story where they name the plan/);
+  assert.match(s, /merges into the\s+sprint's branch one at a time, in the wave's order/);
+  assert.match(s, /print\s+`git rev-parse HEAD`, run `git merge '<branch>'`, print `git rev-parse HEAD` again,\s+and keep the two as the story's HEAD before the merge and the HEAD it produced/);
+  assert.match(s, /takes `execute-workflow\.md` section 3's stop\. The merge is left\s+in place, the story and the conflicting paths[^.]*are named, and the user is asked/);
+  assert.match(s, /Nothing further is\s+merged, reviewed or checked, and the run never aborts or resolves the merge/);
+  assert.doesNotMatch(BUILD, /merge --abort/);
+});
+
+test('story range is called after a story\'s merge and before its branch is deleted, with the pre-wave HEAD and the branch\'s tip, and a later fix goes through the range rule', () => {
+  const s = step('merge');
+  const order = ["run `git merge '<branch>'`", "git rev-parse 'cadence/sprint-<N>-<story ID>'", 'story range --id <story> --first <the pre-wave HEAD> --last <that tip>', '--to review', 'git branch -d'].map((x) => {
+    assert.ok(s.includes(x), x);
+    return s.indexOf(x);
+  });
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(s, /the pre-wave HEAD as `first` and that tip as `last`/);
+  assert.match(s, /made with the pair and no open range, since a\s+worktree story uses none/);
+  assert.match(s, /A fix an executor commits for the story afterwards in the main tree[^.]*is recorded by step 9's range rule, which adds a range for it/);
+  assert.match(s, /A settled story with no branch landed nothing, so it gets no pair[^`]*start form and then the close at the same HEAD/);
+});
+
+test('the cursor rewrite isn\'t made for a story, a story\'s report is neither committed nor moved, and no cursor call is named', () => {
+  const s = step('merge');
+  assert.match(s, /Step 4's cursor rewrite isn't made:\s+the cursor is the old path's, and `planning\.mjs` refuses that call on an agile\s+project/);
+  assert.match(s, /no report is committed or moved: a story's report stays in the scratch\s+directory, so a merge carries no report commit/);
+  assert.doesNotMatch(BUILD, /cursor set|cursor-set/);
+});
+
+/** Three ready stories of one building sprint on its branch: ST-1 (a.mjs), ST-2 (b.mjs) and ST-3 (c.mjs, builds on ST-1); the planning folder. */
+function threeStories(t) {
+  const dir = startedAgile('cad-wave-', t);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  for (const [file, builds] of [['a.mjs', []], ['b.mjs', []], ['c.mjs', ['ST-1']]]) {
+    const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: builds, size: 'S' }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  }
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1', 'ST-2', 'ST-3'] })).ok, true);
+  git(dir, 'add', '-f', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
+  git(dir, 'switch', '-q', agileCli(dir, 'sprint', 'branch', '--id', '1').branch);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  return dir;
+}
+
+test('a wave of two builds in worktrees, merges one at a time with each range recorded, and a fix after the merges is a second range the landing reads back', (t) => {
+  const dir = threeStories(t);
+  const root = dirname(dir);
+  const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual(wave.stories.map((s) => s.id), ['ST-1', 'ST-2'], JSON.stringify(wave));
+  for (const { id } of wave.stories) assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+  const pre = git(dir, 'rev-parse', 'HEAD');
+
+  const trees = {};
+  const commits = {};
+  for (const [id, file] of [['ST-1', 'a.mjs'], ['ST-2', 'b.mjs']]) {
+    const tree = join(root, `wt-${id}`);
+    git(dir, 'worktree', 'add', '-q', '-b', `cadence/sprint-1-${id}`, tree, pre);
+    writeFileSync(join(tree, file), `export const ${id.replace('-', '')} = true;\n`);
+    git(dir, '-C', tree, 'add', file);
+    git(dir, '-C', tree, 'commit', '-q', '-m', `feat(1-${id}): add ${file}`);
+    trees[id] = tree;
+    commits[id] = git(dir, '-C', tree, 'rev-parse', 'HEAD');
+  }
+
+  const merged = {};
+  for (const id of ['ST-1', 'ST-2']) {
+    const before = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'merge', '--no-edit', `cadence/sprint-1-${id}`);
+    merged[id] = { before, after: git(dir, 'rev-parse', 'HEAD') };
+    const tipOf = git(dir, 'rev-parse', `cadence/sprint-1-${id}`);
+    assert.equal(tipOf, commits[id]);
+    const got = agileCli(dir, 'story', 'range', '--id', id, '--first', pre, '--last', tipOf);
+    assert.equal(got.ok, true, JSON.stringify(got));
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'review').ok, true);
+    git(dir, 'worktree', 'remove', trees[id]);
+    git(dir, 'branch', '-d', `cadence/sprint-1-${id}`);
+  }
+  assert.equal(git(dir, 'rev-list', '--merges', '--count', `${pre}..HEAD`), '1', 'the second merge is a true merge');
+  assert.notEqual(merged['ST-2'].before, merged['ST-2'].after);
+
+  // the landing's read, against the sprint branch's tip as it stands
+  const picks = (id) => agileCli(dir, 'story', 'show', '--id', id).record.range.flatMap((r) => {
+    const read = readRange(root, git(dir, 'rev-parse', 'HEAD'), r);
+    assert.equal(read.ok, true, JSON.stringify(read));
+    return read.picks;
+  });
+  assert.deepEqual(picks('ST-1'), [commits['ST-1']]);
+  assert.deepEqual(picks('ST-2'), [commits['ST-2']]);
+  assert.deepEqual([git(dir, 'show', 'HEAD:a.mjs') !== '', git(dir, 'show', 'HEAD:b.mjs') !== ''], [true, true]);
+  assert.equal(git(dir, 'branch', '--list', 'cadence/sprint-1-*'), '');
+
+  // a fix after the merges, made in the main tree
+  const before = git(dir, 'rev-parse', 'HEAD');
+  writeFileSync(join(root, 'a.mjs'), 'export const ST1 = "fixed";\n');
+  git(dir, 'add', 'a.mjs');
+  git(dir, 'commit', '-q', '-m', 'fix(1-ST-1): meet the failing line');
+  const fix = git(dir, 'rev-parse', 'HEAD');
+  const second = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--first', before, '--last', fix);
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(second.record.range.length, 2);
+  assert.deepEqual(picks('ST-1'), [commits['ST-1'], fix]);
+  assert.deepEqual(picks('ST-2'), [commits['ST-2']]);
+
+  // ST-3 builds on ST-1 and is still ready; the wave call now answers the two built stories as unfinished work
+  assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-3').record.status, 'ready');
+  const next = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual([next.kind, next.stories.map((s) => s.id), next.left_out.map((l) => l.id)], ['unfinished', ['ST-1', 'ST-2'], ['ST-3']], JSON.stringify(next));
+
+  // the call the file leaves out is one an agile project refuses
+  const cursor = JSON.parse(spawnSync('node', [PLANNING_BIN, 'cursor', 'set', '--phase', '1', '--status', 'executing', '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
+  assert.deepEqual([cursor.ok, cursor.reason], [false, 'agile-path'], JSON.stringify(cursor));
 });
