@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -203,4 +203,113 @@ test('the plan step\'s calls in order leave the plan in the story, sized and bri
 
   assert.equal(existsSync(join(dir, 'phases')), false);
   assert.equal(git(dir, 'ls-files', '--others', '--cached', '--', '*PLAN.md'), '');
+});
+
+// ---- building a story in the main tree ----
+
+const BUILD_STEP = () => step('build');
+/** The numbered steps of the build step, from "Then, for the story:" on. */
+const numbered = () => BUILD_STEP().slice(BUILD_STEP().indexOf('Then, for the story:'));
+
+test('the move to in-progress and the start come before the executor is resolved, and the close comes after the return and before the move to review', () => {
+  const s = numbered();
+  const at = (text) => {
+    const i = s.indexOf(text);
+    assert.ok(i >= 0, `build step 9 never says: ${text}`);
+    return i;
+  };
+  const order = [at('--to in-progress'), at("Make the range rule's start"), at('Compose the executor\'s brief'), at('--role cad-executor'), at("Close the bracket, then the range rule's close"), at('--to review')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(step('build'), /story range --id <story> --start/);
+  assert.match(step('build'), /story range --id <story> --last HEAD/);
+});
+
+test('the dispatch names the scope as the sprint, a dash and the story ID, the two files for the lease check and a report path outside the agile folder', () => {
+  const s = step('build');
+  assert.match(s, /the commit scope `\{sprint\}-\{story ID\}` spelled whole, as in `feat\(2-ST-4\): \.\.\.`/);
+  assert.match(s, /the\s+sprint file and the story's file, which the executor's lease check takes as `--sprint` and `--story`/);
+  assert.match(s, /the report path `<the scratch directory>\/<story>-report\.md`/);
+  assert.doesNotMatch(BUILD, /\.planning\/agile/);
+  assert.match(s, /the mode line "Sequential executor on the normal working tree\."/);
+  assert.match(s, /execute\.md`'s `execute_sequential` prompt/);
+});
+
+test('the stories are built one at a time, each planned just before it, and a stopped story stays in-progress and is named', () => {
+  assert.match(step('build'), /one story at a\s+time/);
+  assert.match(step('build'), /the next story of the answer goes on from step 6/);
+  assert.match(step('build'), /a stopped story stays `in-progress` and the run goes to step 10\s+naming it/);
+  assert.match(step('report'), /name each story the wave listed/i);
+});
+
+test('the range rule covers every executor dispatch for a story, its start before and its close after, and answers a start refused for another story\'s open range by closing that one at HEAD', () => {
+  const s = step('build');
+  assert.match(s, /Every `cad-executor` dispatch made for a story, the build's\s+first and each one after it, has this start before it/);
+  assert.match(s, /and this close once the executor is back, whatever it returned/);
+  assert.match(s, /A continuation is a fresh dispatch in the main tree, under the story's\s+key, and the range rule holds for it/);
+  assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range: close that story at HEAD with the close above, then make this start again/);
+  assert.match(s, /Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made/);
+  assert.match(s, /the run never notes a commit\s+itself/);
+});
+
+/** The commit an executor makes for a story, on the sprint's branch. */
+function built(dir, file) {
+  writeFileSync(join(dirname(dir), file), 'export const made = true;\n');
+  git(dir, 'add', '--', file);
+  git(dir, 'commit', '-q', '-m', 'feat(1-ST-1): add the first file');
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+test('a built story is in review with one closed range from the sprint\'s tip before the build to its tip after', (t) => {
+  const { dir } = building(t);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 building');
+  const before = git(dir, 'rev-parse', 'HEAD');
+  assert.equal(agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'ST-1 planned');
+  const start = git(dir, 'rev-parse', 'HEAD');
+
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'ST-1 moved');
+  const opened = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  const first = opened.record.range[0].first;
+  assert.notEqual(first, before);
+  assert.equal(first, git(dir, 'rev-parse', 'HEAD'));
+  const last = built(dir, 'a.mjs');
+  const closed = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD');
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  const moved = agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review');
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  const shown = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
+  assert.equal(shown.status, 'review');
+  assert.deepEqual(shown.range, [{ first, last }]);
+  assert.notEqual(start, last);
+});
+
+test('a start refused for another story\'s open range is answered by closing that story at HEAD, and the start then goes through', (t) => {
+  const { dir } = building(t);
+  for (const id of ['ST-1', 'ST-2']) {
+    assert.equal(agileCli(dir, 'story', 'edit', '--id', id, '--payload', payloadFile(dir, { plan: PLAN })).ok, true);
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+  }
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start').ok, true);
+  const refused = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--start');
+  assert.deepEqual([refused.ok, refused.reason], [false, 'range-open'], JSON.stringify(refused));
+  assert.match(refused.detail, /ST-1 holds an open range/);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD').ok, true);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-2', '--start').ok, true);
+});
+
+test('the commit guard lets a commit scoped to the sprint and the story through on the sprint\'s branch', (t) => {
+  const { dir } = building(t);
+  const root = dirname(dir);
+  const out = execFileSync('node', [join(ROOT, 'cadence-core', 'bin', 'git-guard.mjs')], {
+    encoding: 'utf8',
+    input: JSON.stringify({ tool_input: { command: 'git commit -m "feat(1-ST-1): add the first file"' }, cwd: root }),
+    env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(root, 'no-global.json'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+  }).trim();
+  assert.equal(head(dir), 'cadence/sprint-1');
+  assert.equal(out, '');
 });
