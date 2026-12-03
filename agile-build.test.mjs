@@ -3,12 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
 import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'build.md'), 'utf8');
@@ -712,9 +713,10 @@ test('the verifier\'s file goes to the result call as written, no move follows a
   assert.match(s, /The run makes no move after a check/);
 });
 
-test('a story that enters the run in review goes straight to the check, with no plan and no build, and a blocked check names the dirty-tree arm', () => {
+test('a story that enters the run in review is the unfinished step\'s, and a blocked check names the dirty-tree arm', () => {
   const s = step('scratch');
-  assert.match(s, /one in `review` goes straight to step 10 with no plan and no build, its\s+`built` read from its recorded range as step 10 reads it, and step 10's answer\s+and step 11 apply to it as to any checked story/);
+  assert.match(s, /every story is `ready`: a story an earlier run left `in-progress` or in `review` is in\s+an `unfinished` answer, which step 5f takes/);
+  assert.doesNotMatch(s, /goes straight to step 10/);
   assert.doesNotMatch(s, /left alone/);
   assert.doesNotMatch(BUILD, /is left alone and named in the report/);
   assert.match(step('check'), /A story in `review` is checked before the next story of the wave is\s+planned/);
@@ -1267,7 +1269,7 @@ test('a conflict leaves its story in-progress and the next run records its range
   assert.match(s, /git merge-base '<branch>' '<that first parent>'/);
   assert.match(s, /take the story through step 5e by that pair before any other story of the answer\s+is planned or built/);
   assert.match(s, /git rev-parse -q --verify MERGE_HEAD/);
-  assert.match(FLAT, /unless its branch `cadence\/sprint-<N>-<story ID>` still exists: a wave's merge stopped there, and step 5d's resumed merge takes it first/);
+  assert.match(step('scratch'), /an `unfinished` answer, which step 5f takes/);
 });
 
 test('a story rebuilt after a blocked halt takes step 5e\'s risk step, diff review and move, and step 5e takes it by its range', () => {
@@ -1318,4 +1320,162 @@ test('the commands for a merge the user finished find the pre-wave HEAD, the mer
   assert.equal(g('rev-parse', `${merge}^1`), before);
   assert.equal(g('rev-parse', `${merge}^2`), g('rev-parse', 'cadence/sprint-1-ST-2'));
   assert.equal(g('merge-base', 'cadence/sprint-1-ST-2', `${merge}^1`), pre);
+});
+
+// ---- the unfinished stories a later run finishes first (Phase 7, plan 8) ----
+
+const UNFINISHED = () => step('unfinished');
+
+test('an answer of unfinished stories is worked before anything else, one at a time in the main tree, and no ready story is planned or built', () => {
+  const s = UNFINISHED();
+  assert.match(step('first'), /An answer whose `kind` is `unfinished` goes to step 5f from here, and steps 5 to 11\s+are not made for it/);
+  assert.ok(BUILD.indexOf('step name="unfinished"') < BUILD.indexOf('step name="plan"'));
+  assert.match(s, /holds the stories an earlier run left\s+`in-progress` or in `review`, and no `ready` story beside them: those were its wave\s+\(D-10, D-20\), so none is planned or built here/);
+  assert.match(s, /one at a\s+time, in the answer's order, in the main tree on the sprint's branch and never\s+through `execute-wave`/);
+});
+
+test('the unfinished arm makes the run\'s scratch directory first, and the settings call with it', () => {
+  const s = UNFINISHED();
+  assert.match(s, /This arm skips step 5, so it makes first what step 5 makes: the run's scratch\s+directory, with step 5's `mktemp` line and the printed path kept as a literal/);
+  assert.ok(s.indexOf('scratch directory') < s.indexOf('risk-check status'));
+});
+
+test('a resumed review story passes risk-check status over each closed range of its record before its check', () => {
+  const s = UNFINISHED();
+  const at = (x) => {
+    assert.ok(s.includes(x), x);
+    return s.indexOf(x);
+  };
+  const order = [at('`agile.mjs story show --id <story>`'), at('risk-check status --sprint'), at('**Then the story.**'), at("step 10's check")];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(s, /The session that built\s+a story is gone, so no start form names a base for what it left: the ranges in its\s+record do/);
+  assert.match(s, /for each closed range of its `range`, with the entry's `first`\s+as the base and its `last` as the head/);
+  assert.match(s, /A story with no closed range has nothing to pass/);
+  assert.match(s, /A story in `review` whose every range passes goes to step 10's\s+check, and to step 11's one fix round on a failing line/);
+});
+
+test('a range that doesn\'t pass gets the risk step blocking whatever the setting, and the diff review, and its story is not checked', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A range that doesn't pass\*\* gets step 9a's skip or `risk-check run` over that\s+range, its `first` as the base and its `last` as the head, and its fire is blocking\s+whatever the setting holds \(D-13\)\. Its `diff` review follows/);
+  assert.match(s, /\*\*While a range refuses\*\*[^.]*nothing more is\s+done for its story: it keeps its status, the report names it and the run goes on to\s+the next story/);
+});
+
+test('a passing range still owes its diff review: a record is looked for at blocking, adjudicated and deferred, the review fires again at advisory and nothing fires at off', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A range that passes still owes its `diff` review when that review never settled\*\*\s+\(D-18, D-35\)/);
+  assert.match(s, /`off` owes nothing\. `advisory` leaves\s+no record to test, so the review fires again over the range and the run goes on/);
+  assert.match(s, /At\s+`deferred`, `blocking` or `adjudicated` the review is step 9b's fire over the range[^]*unless its settled record is there/);
+  assert.match(s, /`blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>\.json`/);
+  assert.match(s, /`deferred`: the fire's queue member, `DEFERRED-diff-<short first>-<short last>\.json`/);
+  assert.match(s, /tests that the file is there and reads nothing in it/);
+  assert.match(s, /The story isn't checked until the\s+review settles/);
+  assert.match(s, /config\.mjs" get review\.triggers\.diff\.gate/);
+});
+
+test('a status answer is read by the asked story\'s own row, and a refusal naming only other stories sends no range to the risk step', () => {
+  const s = UNFINISHED();
+  assert.match(s, /A `status` answer is read by its\s+rows: a refusal lists every story the call counted, each with its state, and a range\s+passes when the asked story's own row reads `recorded` or `skipped`, whatever a\s+wave-mate's row reads\. A refusal that names only other stories doesn't send this\s+range to the risk step/);
+});
+
+test('the file says a range a fix extended is reviewed again over the whole range', () => {
+  assert.match(UNFINISHED(), /A range a fix extended is reviewed again over the whole range: its receipts name the\s+two halves and `status` matches a range by its two ends, so the merged pair reads as\s+stale/);
+});
+
+test('the order is one for any count of unfinished stories: every first status, the runs, the fires, then each status again', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*One order, for one unfinished story or several\.\*\*/);
+  const at = (x) => {
+    assert.ok(s.includes(x), x);
+    return s.indexOf(x);
+  };
+  const order = [at('First the `status` over every closed range'), at('Then the skip or `risk-check run`'), at('Then the fires those runs called for'), at('Then `status` again for each range that didn\'t pass')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(s, /`risk-check status` counts every story whose executor returned, so no story's\s+second `status` comes before every run is made/);
+});
+
+/** A building sprint of two ready stories, the first (src/key.mjs) moved to review with one recorded range that adds a secrets file; what the run case reads. */
+function resumed(t) {
+  const dir = startedAgile('cad-unfinished-', t);
+  const root = dirname(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  for (const file of ['src/key.mjs', 'b.mjs']) {
+    const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size: 'S' }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  }
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
+  git(dir, 'add', '-f', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
+  git(dir, 'switch', '-q', agileCli(dir, 'sprint', 'branch', '--id', '1').branch);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  const sprintFile = agileCli(dir, 'sprint', 'wave', '--id', '1').sprint_file;
+  const file = (id) => join(dir, 'agile', 'stories', `${id}.json`);
+  /** One build of a story: its start, one commit of `path`, its close; the commit. */
+  const build = (id, path, n) => {
+    assert.equal(agileCli(dir, 'story', 'range', '--id', id, '--start').ok, true);
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), path.endsWith('key.mjs') ? SECRET(n) : `export const n${n} = ${n};\n`);
+    git(dir, 'add', '--', path);
+    git(dir, 'commit', '-q', '-m', `feat(1-${id}): ${path} ${n}`);
+    const closed = agileCli(dir, 'story', 'range', '--id', id, '--last', 'HEAD');
+    assert.equal(closed.ok, true, JSON.stringify(closed));
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  const scope = (id) => ['--sprint', sprintFile, '--story', file(id)];
+  return { dir, root, sprintFile, file, build, scope };
+}
+
+test('a story left in review is answered alone as unfinished work, and its recorded range refuses at the gate until its risk run and fire receipt are made', (t) => {
+  const { dir, build, scope } = resumed(t);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  build('ST-1', 'src/key.mjs', 1);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
+
+  const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual([wave.kind, wave.stories.map((s) => s.id), wave.left_out.map((l) => l.id)], ['unfinished', ['ST-1'], ['ST-2']], JSON.stringify(wave));
+
+  const [{ first, last }, ...more] = agileCli(dir, 'story', 'show', '--id', 'ST-1').record.range;
+  assert.equal(more.length, 0);
+  const status = () => planningCli(dir, 'risk-check', 'status', ...scope('ST-1'), '--base', first, '--head', last);
+  const before = status();
+  assert.deepEqual([before.ok, before.reason], [false, 'risk-record-missing'], JSON.stringify(before));
+  const run = planningCli(dir, 'risk-check', 'run', ...scope('ST-1'), '--base', first, '--head', last);
+  assert.ok(run.ok && run.matches.length > 0, JSON.stringify(run));
+  const after = status();
+  assert.deepEqual([after.ok, after.reason], [false, 'risk-fire-missing'], JSON.stringify(after));
+  assert.deepEqual(after.plans.map((p) => p.state), ['unfired']);
+
+  // the diff review's settled record, named for the range, is absent until the adjudication is made for it
+  const short = (sha) => git(dir, 'rev-parse', '--short', sha);
+  const record = join(`${scope('ST-1')[3]}.records`, `ADJUDICATION-diff-${short(first)}-${short(last)}.json`);
+  assert.equal(existsSync(record), false);
+  const adj = planningCli(dir, 'adjudication', ...scope('ST-1'), '--trigger', 'diff', '--discriminator', `${short(first)}-${short(last)}`, '--base', first, '--head', last,
+    '--payload', adjPayloadFile(dirname(dir), adjPayload()));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  assert.equal(existsSync(record), true);
+});
+
+test('a range a fix extended reads as stale over its merged pair, while each half has its own record and receipt', (t) => {
+  const { dir, build, scope } = resumed(t);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'in-progress').ok, true);
+  const one = build('ST-2', 'b.mjs', 1);
+  const base = agileCli(dir, 'story', 'show', '--id', 'ST-2').record.range[0].first;
+  const status = (b, h) => planningCli(dir, 'risk-check', 'status', ...scope('ST-2'), '--base', b, '--head', h);
+  const receipt = (b, h) => planningCli(dir, 'trace', 'append', ...scope('ST-2'), '--family', 'outcome', '--event', 'gate_pass', '--trigger', 'risk_surface', '--base', b, '--sha', h, '--survivors', '0', '--downgraded', '0', '--refuted', '0');
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', base, '--head', one).ok, true);
+  assert.equal(status(base, one).ok, true, JSON.stringify(status(base, one)));
+
+  const two = build('ST-2', 'src/key.mjs', 2);
+  const [merged, ...rest] = agileCli(dir, 'story', 'show', '--id', 'ST-2').record.range;
+  assert.deepEqual([merged.first, merged.last, rest.length], [base, two, 0], 'the second build extends the one range');
+  const run = planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', one, '--head', two);
+  assert.ok(run.ok && run.matches.length > 0, JSON.stringify(run));
+  assert.equal(receipt(one, two).ok, true);
+  assert.equal(status(one, two).ok, true, JSON.stringify(status(one, two)));
+  const whole = status(merged.first, merged.last);
+  assert.deepEqual([whole.ok, whole.reason], [false, 'risk-record-missing'], JSON.stringify(whole));
+  assert.deepEqual(whole.plans.map((p) => p.state), ['stale']);
 });
