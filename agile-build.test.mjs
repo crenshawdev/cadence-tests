@@ -2,11 +2,12 @@
 // Run: node --test tests/agile-build.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WHO, agileCli, payloadFile, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'build.md'), 'utf8');
@@ -120,4 +121,86 @@ test('a second start from the release branch switches to the sprint\'s branch an
   const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
   assert.deepEqual([wave.ok, wave.sprint_status], [true, 'building'], JSON.stringify(wave));
   assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
+});
+
+// ---- planning a story just before it is built ----
+
+const planStep = () => step('plan') + step('plan-write') + step('plan-brief');
+const PLAN = '## Tasks\n\n### Task 1: the first piece\n- **Files:** a.mjs\n- **Action:** make it\n- **Verify:** `node --test`\n\n### Task 2: the second piece\n- **Files:** a.mjs\n- **Action:** use it\n- **Verify:** `node --test`\n';
+
+test('the story input is composed before the planner is resolved, and the resolve and the prompt both name it', () => {
+  const s = step('plan');
+  assert.ok(s.indexOf('--role story') < s.indexOf('--role cad-planner'), 'the input is composed after the resolve');
+  assert.match(s, /--bracket-read "<the story input path>"/);
+  assert.match(s, /\{the story input, by its absolute path\}/);
+  assert.ok(BUILD.indexOf('step name="scratch"') < BUILD.indexOf('step name="plan"'));
+});
+
+test('the plan reaches the record through story edit and no other way, and the size call and the brief check follow it in that order', () => {
+  const at = (re) => BUILD.search(re);
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.ok(at(/story edit --id/) < at(/story size --id/) && at(/story size --id/) < at(/--role executor/), 'the plan, its size and its brief are out of order');
+  assert.match(step('plan-write'), /The script is the plan's only writer, and the run writes no PLAN\.md/);
+  assert.match(step('plan'), /Return the plan and write no file/);
+  assert.match(step('plan-write'), /--max-tasks <workflow\.max_plan_tasks> --max-bytes <workflow\.max_plan_bytes>/);
+});
+
+test('a story over the task ceiling and a PHASE TOO BIG return are held through the hold call, and a refused brief or an unmarked return is named and makes none', () => {
+  assert.equal([...BUILD.matchAll(/story hold --id/g)].length, 1);
+  assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why, so it isn't built/);
+  assert.match(step('plan'), /`## PHASE TOO BIG`: hold the story with what the planner said as why \(step 7's\s+hold call\), and it isn't built/);
+  assert.match(step('plan'), /empty or unmarked return: the story isn't built and isn't held\. Name it with\s+what came back/i);
+  assert.match(step('plan-brief'), /A second refusal means the story isn't built/);
+  assert.doesNotMatch(step('plan-brief'), /hold/);
+  assert.match(step('report'), /A held story is named as held, with the sprint's review as\s+where it goes back to be split/);
+});
+
+test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {
+  assert.doesNotMatch(BUILD, /refine|refinement/i);
+  assert.equal([...BUILD.matchAll(/phases\//g)].length, 0);
+  assert.doesNotMatch(BUILD.replace(/writes no PLAN\.md/g, ''), /PLAN\.md/);
+  assert.doesNotMatch(planStep(), /cad-executor/);
+});
+
+test('a story is planned just before it is built, one at a time, never the whole sprint up front', () => {
+  const s = step('scratch');
+  assert.match(s, /each story planned just before it is built and never the whole\s+sprint up front/);
+  assert.match(s, /in the\s+answer's order/);
+});
+
+/** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
+function building(t) {
+  const dir = project(t);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  return { dir, wave: agileCli(dir, 'sprint', 'wave', '--id', '1') };
+}
+
+test('the plan step\'s calls in order leave the plan in the story, sized and briefed, with no phases folder and no PLAN.md', (t) => {
+  const { dir, wave } = building(t);
+  const story = wave.stories[0];
+  const scratchDir = mkdtempSync(join(tmpdir(), 'cad-build-scratch-'));
+  t.after(() => rmSync(scratchDir, { recursive: true, force: true }));
+
+  const input = agileCli(dir, 'story', 'brief', '--id', story.id, '--sprint', '1', '--role', 'story', '--out-dir', scratchDir);
+  assert.equal(input.ok, true, JSON.stringify(input));
+  assert.equal(input.path, join(scratchDir, 'ST-1-story-input.md'));
+  assert.ok(existsSync(input.path));
+  const resolved = spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve', '--role', 'cad-planner', '--attempt', '1', '--sprint', wave.sprint_file, '--story', story.file, '--bracket-read', input.path, '--planning-root', dir, '--file', join(dir, 'config.json')], { encoding: 'utf8', env: agileEnv(dir) });
+  assert.equal(JSON.parse(resolved.stdout).ok, true, resolved.stdout);
+
+  const edited = agileCli(dir, 'story', 'edit', '--id', story.id, '--payload', payloadFile(dir, { plan: PLAN }));
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  const shown = agileCli(dir, 'story', 'show', '--id', story.id).record;
+  assert.equal(shown.plan, PLAN);
+  assert.equal(shown.status, 'ready');
+
+  const size = agileCli(dir, 'story', 'size', '--id', story.id, '--max-tasks', '4');
+  assert.deepEqual([size.ok, size.within, size.tasks], [true, true, 2], JSON.stringify(size));
+  const brief = agileCli(dir, 'story', 'brief', '--id', story.id, '--sprint', '1', '--role', 'executor');
+  assert.equal(brief.ok, true, JSON.stringify(brief));
+
+  assert.equal(existsSync(join(dir, 'phases')), false);
+  assert.equal(git(dir, 'ls-files', '--others', '--cached', '--', '*PLAN.md'), '');
 });
