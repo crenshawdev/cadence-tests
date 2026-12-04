@@ -1092,7 +1092,7 @@ test('the stories merge one at a time in the wave\'s order, a conflict stops wit
   const s = step('merge');
   assert.match(s, /follow its steps 3 and 4 for the stories that settled, with the sprint where\s+they name the phase and the story where they name the plan/);
   assert.match(s, /merges into the\s+sprint's branch one at a time, in the wave's order/);
-  assert.match(s, /print\s+`git rev-parse HEAD`, run `git merge '<branch>'`, print `git rev-parse HEAD` again,\s+and keep the two as the story's HEAD before the merge and the HEAD it produced/);
+  assert.match(s, /print\s+`git rev-parse HEAD`, run `git merge --no-ff --no-edit '<branch>'`, print\s+`git rev-parse HEAD` again, and keep the two as the story's HEAD before the merge and\s+the HEAD it produced/);
   assert.match(s, /takes `execute-workflow\.md` section 3's stop\. The merge is left\s+in place, the story and the conflicting paths[^.]*are named, and the user is asked/);
   assert.match(s, /Nothing further is\s+merged, reviewed or checked, and the run never aborts or resolves the merge/);
   assert.doesNotMatch(BUILD, /merge --abort/);
@@ -1100,7 +1100,7 @@ test('the stories merge one at a time in the wave\'s order, a conflict stops wit
 
 test('story range is called after a story\'s merge and before its branch is deleted, with the pre-wave HEAD and the branch\'s tip, and a later fix goes through the range rule', () => {
   const s = step('merge');
-  const order = ["run `git merge '<branch>'`", "git rev-parse 'cadence/sprint-<N>-<story ID>'", 'story range --id <story> --first <the pre-wave HEAD> --last <that tip>', 'git branch -d'].map((x) => {
+  const order = ["run `git merge --no-ff --no-edit '<branch>'`", "git rev-parse 'cadence/sprint-<N>-<story ID>'", 'story range --id <story> --first <the pre-wave HEAD> --last <that tip>', 'git branch -d'].map((x) => {
     assert.ok(s.includes(x), x);
     return s.indexOf(x);
   });
@@ -1696,4 +1696,29 @@ test('the merged-branch test tells a merge of the branch from a branch that neve
   assert.equal(secondParentIsTip('cadence/sprint-1-ST-2'), true);
   const s = UNFINISHED();
   assert.match(s, /is a merge\s+commit whose second parent, `git rev-parse '<that commit>\^2'`, is the branch's tip/);
+});
+
+test('a story branch merges with --no-ff, because a fast-forward leaves no merge commit for a later run to recognise', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-ff-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'f'), '0\n');
+  g('add', 'f');
+  g('commit', '-q', '-m', 'root');
+  for (const story of ['ST-1', 'ST-2']) {
+    g('switch', '-q', '-c', `cadence/sprint-1-${story}`, 'main');
+    writeFileSync(join(dir, story), '1\n');
+    g('add', story);
+    g('commit', '-q', '-m', `feat(1-${story}): add ${story}`);
+    g('switch', '-q', 'main');
+  }
+  // the wave's first merge could fast-forward: done that way it leaves nothing step 5f can read
+  g('merge', '-q', '--ff-only', 'cadence/sprint-1-ST-1');
+  assert.equal(g('rev-list', '--first-parent', '--ancestry-path', '--reverse', 'cadence/sprint-1-ST-1..HEAD'), '');
+  g('merge', '-q', '--no-ff', '--no-edit', 'cadence/sprint-1-ST-2');
+  const first = g('rev-list', '--first-parent', '--ancestry-path', '--reverse', 'cadence/sprint-1-ST-2..HEAD').split('\n')[0];
+  assert.equal(g('rev-parse', `${first}^2`), g('rev-parse', 'cadence/sprint-1-ST-2'));
+  assert.match(step('merge'), /run `git merge --no-ff --no-edit '<branch>'`/);
+  assert.doesNotMatch(BUILD, /git merge '<branch>'/);
 });
