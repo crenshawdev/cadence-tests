@@ -1,0 +1,305 @@
+// Zero-dep tests for agile.mjs story range: the commits a story's build made, recorded as a list of ranges the landing's own reader reads back (D-23, D-25, D-30, D-33).
+// Run: node --test tests/agile-range.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
+import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { AGILE_BIN, WHO, agileEnv, answerSetup, scratch, startedAgile } from './planning.test.mjs';
+
+Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
+
+const BRANCH = 'cadence/sprint-1';
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+const sha = (root, ref = 'HEAD') => git(root, 'rev-parse', ref);
+
+/** One agile.mjs call, answered as the JSON object it prints. */
+const cli = (dir, ...args) => JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
+const range = (dir, id, ...flags) => cli(dir, 'story', 'range', '--id', id, ...flags);
+const pair = (dir, id, first, last) => range(dir, id, '--first', first, '--last', last);
+const open = (dir, id) => range(dir, id, '--start');
+const close = (dir, id, last) => range(dir, id, '--last', last);
+
+const storyBytes = (dir, id) => readFileSync(storyRecord(agileDir(dir), id), 'utf8');
+const stored = (dir, id) => JSON.parse(storyBytes(dir, id));
+const write = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
+
+/** A commit on whatever `cwd` has checked out, holding one new file; its ID. */
+let seq = 0;
+function make(cwd, msg = `commit ${seq}`) {
+  writeFileSync(join(cwd, `f${seq++}.txt`), `${msg}\n`);
+  git(cwd, 'add', '-A', '--', '.', ':(exclude).planning');
+  git(cwd, 'commit', '-q', '-m', msg);
+  return sha(cwd);
+}
+
+/** What the landing's reader picks for a story's ranges against the sprint branch's tip, in the order recorded. */
+function picks(root, dir, id) {
+  const tip = sha(root, `refs/heads/${BRANCH}`);
+  return stored(dir, id).range.flatMap((r) => {
+    const got = readRange(root, tip, r);
+    assert.equal(got.ok, true, JSON.stringify(got));
+    return got.picks;
+  });
+}
+
+/**
+ * A started agile project with a release branch, sprint 1 building and its branch made by `sprint branch`, which HEAD is switched to, listing ST-1 and ST-2 in
+ * progress; ST-3 is a story no sprint lists. `t0` is the sprint's tip before any build.
+ */
+function world(t, sprintStatus = 'building') {
+  const dir = startedAgile('cad-range-', t);
+  const root = dirname(dir);
+  git(root, 'init', '-q', '-b', 'main');
+  make(root, 'base');
+  assert.equal(cli(dir, 'release-branch').ok, true);
+  for (const n of [1, 2, 3]) {
+    write(storyRecord(agileDir(dir), `ST-${n}`), { id: `ST-${n}`, delivers: 'd', acceptance: ['a'], files: [], builds_on: [], epic: '', size: '', item: '', plan: '', result: '',
+      status: 'in-progress', range: [], no_commit: false });
+  }
+  write(sprintFile(agileDir(dir), 1), { number: 1, epic: '', stories: ['ST-1', 'ST-2'], status: sprintStatus === 'closed' ? 'planned' : sprintStatus, review: '', branch: '', done_when: [] });
+  assert.equal(cli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  if (sprintStatus === 'closed') write(sprintFile(agileDir(dir), 1), { ...JSON.parse(readFileSync(sprintFile(agileDir(dir), 1), 'utf8')), status: 'closed' });
+  git(root, 'switch', '-q', BRANCH);
+  return { dir, root, t0: sha(root) };
+}
+
+test('a story built in the main tree: its first range, a fix that follows directly, and a fix after something else', (t) => {
+  const { dir, root, t0 } = world(t);
+  const [c1, c2] = [make(root), make(root)];
+  const first = pair(dir, 'ST-1', t0, c2);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.deepEqual(first.record.range, [{ first: t0, last: c2 }]);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2]);
+
+  const c3 = make(root, 'st1 fix');
+  assert.equal(pair(dir, 'ST-1', c2, c3).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c3 }]);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2, c3]);
+
+  const docs = make(root, 'docs: notes');
+  const c4 = make(root, 'st1 another fix');
+  assert.equal(pair(dir, 'ST-1', docs, c4).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c3 }, { first: docs, last: c4 }]);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2, c3, c4]);
+});
+
+test('stories built in worktrees: each reads as its own two commits after the merges, and a fix after the merges is a second range', (t) => {
+  const { dir, root, t0 } = world(t);
+  const where = scratch('cad-range-wt-', t);
+  const tips = {};
+  const own = {};
+  for (const [id, name] of [['ST-1', 'wt-a'], ['ST-2', 'wt-b']]) {
+    const wt = join(where, name);
+    git(root, 'worktree', 'add', '-q', '-b', name, wt, t0);
+    own[id] = [make(wt, `${id} one`), make(wt, `${id} two`)];
+    tips[id] = own[id][1];
+  }
+  git(root, 'merge', '-q', '-m', 'a lands', 'wt-a');
+  assert.equal(pair(dir, 'ST-1', t0, tips['ST-1']).ok, true);
+  git(root, 'merge', '-q', '--no-ff', '-m', 'b lands', 'wt-b');
+  assert.equal(git(root, 'rev-list', '--merges', '--count', `${t0}..HEAD`), '1');
+  assert.equal(pair(dir, 'ST-2', t0, tips['ST-2']).ok, true);
+  assert.deepEqual(picks(root, dir, 'ST-1'), own['ST-1']);
+  assert.deepEqual(picks(root, dir, 'ST-2'), own['ST-2']);
+
+  const before = sha(root);
+  const fix = make(root, 'st1 fix after the merges');
+  const got = pair(dir, 'ST-1', before, fix);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record.range.length, 2);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [...own['ST-1'], fix]);
+  assert.deepEqual(picks(root, dir, 'ST-2'), own['ST-2']);
+});
+
+test('a call made twice, or an earlier call sent again after a later range, writes nothing', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  const once = pair(dir, 'ST-1', t0, c1);
+  assert.equal(once.ok, true);
+  const bytes = storyBytes(dir, 'ST-1');
+  assert.deepEqual(pair(dir, 'ST-1', t0, c1), once);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+
+  make(root, 'docs: a note');
+  const [from, fix] = [sha(root), make(root, 'a fix')];
+  assert.equal(pair(dir, 'ST-1', from, fix).ok, true);
+  const two = storyBytes(dir, 'ST-1');
+  assert.deepEqual(stored(dir, 'ST-1').range.length, 2);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  assert.equal(storyBytes(dir, 'ST-1'), two);
+});
+
+test('an extended range answers the call that made it again with nothing written', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  const c2 = make(root);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  assert.equal(pair(dir, 'ST-1', c1, c2).ok, true);
+  const bytes = storyBytes(dir, 'ST-1');
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c2 }]);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  assert.equal(pair(dir, 'ST-1', c1, c2).ok, true);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('a pair on two lines of history is refused with the file byte-identical', (t) => {
+  const { dir, root, t0 } = world(t);
+  const where = scratch('cad-range-wt-', t);
+  const a = make(root, 'a');
+  assert.equal(pair(dir, 'ST-1', t0, a).ok, true);
+  // B left the sprint's line at the commit A did, and has since merged in
+  git(root, 'worktree', 'add', '-q', '-b', 'side', join(where, 'side'), t0);
+  const b = make(join(where, 'side'), 'b');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'side lands', 'side');
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = pair(dir, 'ST-1', a, b);
+  assert.deepEqual([got.ok, got.reason], [false, 'bad-range'], JSON.stringify(got));
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('a range that takes in commits another story of the sprint holds is refused, closing an open range included', (t) => {
+  const { dir, root, t0 } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const b = make(root, 'st2 work');
+  assert.equal(pair(dir, 'ST-2', t0, b).ok, true);
+  const c = make(root, 'st1 work');
+  const bytes = [storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const got = close(dir, 'ST-1', c);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-overlap'], JSON.stringify(got));
+  assert.match(got.detail, /ST-2/);
+  assert.deepEqual([storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')], bytes);
+});
+
+test('a pair that overlaps part of the story\'s own earlier range is refused rather than recorded twice', (t) => {
+  const { dir, root, t0 } = world(t);
+  const [a, b, c] = [make(root), make(root), make(root)];
+  assert.equal(pair(dir, 'ST-1', t0, b).ok, true);
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = pair(dir, 'ST-1', a, c);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-overlap'], JSON.stringify(got));
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  // the commits past the earlier range still record as the range that follows it
+  assert.equal(pair(dir, 'ST-1', b, c).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c }]);
+});
+
+test('a build with no commit sets the no-commit mark, and a later range clears it', (t) => {
+  const { dir, root } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const nothing = close(dir, 'ST-1', sha(root));
+  assert.deepEqual([nothing.ok, nothing.record.range, nothing.record.no_commit], [true, [], true], JSON.stringify(nothing));
+  const again = open(dir, 'ST-1');
+  assert.equal(again.ok, true);
+  const c1 = make(root);
+  const got = close(dir, 'ST-1', c1);
+  assert.deepEqual([got.ok, got.record.range.length, got.record.no_commit], [true, 1, false], JSON.stringify(got));
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1]);
+});
+
+test('a build that stopped keeps its start, one story holds an open range at a time, and the close holds every commit', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  const started = open(dir, 'ST-1');
+  assert.deepEqual([started.ok, started.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
+  const [c1, c2] = [make(root), make(root)];
+  const [b1, b2] = [storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const blocked = open(dir, 'ST-2');
+  assert.deepEqual([blocked.ok, blocked.reason], [false, 'range-open']);
+  assert.match(blocked.detail, /ST-1/);
+  assert.deepEqual([storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')], [b1, b2]);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  assert.equal(storyBytes(dir, 'ST-1'), b1);
+  const c3 = make(root);
+  const closed = close(dir, 'ST-1', c3);
+  assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c3 }]], JSON.stringify(closed));
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2, c3]);
+  const next = open(dir, 'ST-2');
+  assert.deepEqual([next.ok, next.record.range], [true, [{ first: c3, last: '' }]], JSON.stringify(next));
+});
+
+test('a start and a close at one tip leave the list as it was, and a start at the last range\'s end extends it', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  const bytes = storyBytes(dir, 'ST-1');
+  assert.equal(open(dir, 'ST-1').ok, true);
+  assert.deepEqual(close(dir, 'ST-1', c1).record.range, [{ first: t0, last: c1 }]);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c2 = make(root);
+  const got = close(dir, 'ST-1', c2);
+  assert.deepEqual([got.ok, got.record.range, got.record.no_commit], [true, [{ first: t0, last: c2 }], false], JSON.stringify(got));
+  assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2]);
+});
+
+test('a close on a story with no open range writes nothing', (t) => {
+  const { dir, root } = world(t);
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = close(dir, 'ST-1', make(root));
+  assert.deepEqual([got.ok, got.record.range], [true, []]);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('what the landing could not read is refused with the story file byte-identical', (t) => {
+  const { dir, root, t0 } = world(t);
+  const where = scratch('cad-range-wt-', t);
+  const [c1, c2] = [make(root), make(root)];
+  git(root, 'worktree', 'add', '-q', '-b', 'unmerged', join(where, 'u'), t0);
+  const loose = make(join(where, 'u'), 'not merged yet');
+  const bytes = storyBytes(dir, 'ST-1');
+  const cases = [
+    ['first after last', () => pair(dir, 'ST-1', c2, c1), 'bad-range'],
+    ['the same commit twice', () => pair(dir, 'ST-1', c1, c1), 'bad-range'],
+    ['a commit the sprint branch does not hold', () => pair(dir, 'ST-1', t0, loose), 'bad-range'],
+    ['the tip of a branch not merged in', () => pair(dir, 'ST-1', t0, 'unmerged'), 'bad-range'],
+    ['a value naming no commit', () => pair(dir, 'ST-1', t0, 'no-such-thing'), 'bad-commit'],
+    ['a first naming no commit', () => pair(dir, 'ST-1', '1'.repeat(40), c1), 'bad-commit'],
+    ['a value that is a flag, which the argument door refuses', () => pair(dir, 'ST-1', t0, '--all'), 'missing-flag-value'],
+    ['a story no sprint lists', () => pair(dir, 'ST-3', t0, c1), 'no-sprint'],
+  ];
+  for (const [what, call, reason] of cases) {
+    const got = call();
+    assert.deepEqual([got.ok, got.reason], [false, reason], `${what}: ${JSON.stringify(got)}`);
+    assert.ok(got.detail && got.hint, what);
+  }
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  const none = pair(dir, 'ST-9', t0, c1);
+  assert.deepEqual([none.ok, none.reason], [false, 'unknown-story']);
+});
+
+test('the two-commit form is refused for a story that holds an open range, and a closed sprint takes no range', (t) => {
+  const { dir, root, t0 } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c1 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = pair(dir, 'ST-1', t0, c1);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-open']);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+
+  const shut = world(t, 'closed');
+  const refused = pair(shut.dir, 'ST-1', shut.t0, make(shut.root));
+  assert.deepEqual([refused.ok, refused.reason], [false, 'no-sprint']);
+});
+
+test('a call that is not one of the three forms, or names no story, is refused before anything is read', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  for (const flags of [[], ['--first', t0], ['--start', '--last', c1], ['--start', '--first', t0, '--last', c1]]) {
+    const got = range(dir, 'ST-1', ...flags);
+    assert.deepEqual([got.ok, got.reason], [false, 'range-form'], flags.join(' '));
+  }
+  assert.equal(cli(dir, 'story', 'range', '--start').reason, 'missing-flag');
+  assert.equal(range(dir, 'not-a-story', '--start').reason, 'bad-id');
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('a project not on the agile path answers ok:false', (t) => {
+  const dir = answerSetup(join(scratch('cad-range-old-', t), '.planning'));
+  const got = range(dir, 'ST-1', '--start');
+  assert.equal(got.ok, false);
+  assert.ok(got.reason && got.detail && got.hint);
+});

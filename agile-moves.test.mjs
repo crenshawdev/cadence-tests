@@ -39,6 +39,11 @@ function world(t, count = 1, lists = {}) {
 }
 
 const move = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id, '--to', to, ...more);
+/** The result call for a story in review: one ruling for each acceptance line, in the order the record holds them. */
+function rule(dir, id, rulings = []) {
+  const { acceptance: lines, range } = JSON.parse(readFileSync(storyRecord(agileDir(dir), id), 'utf8'));
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line, i) => ({ line, ruling: rulings[i] ?? 'pass', showed: 'checked' })) }));
+}
 /** A planned sprint with no epic that lists `ids`: only a sprint's build moves a story to in-progress. */
 const sprintOf = (dir, ...ids) => assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: '', stories: ids })).ok, true);
 const status = (dir, id) => cli(dir, 'story', 'show', '--id', id).record.status;
@@ -62,7 +67,7 @@ test('a story walks backlog, ready, in-progress, review, back to in-progress, re
   let before = 'backlog';
   for (const to of ['ready', 'in-progress', 'review', 'in-progress', 'review', 'done']) {
     if (to === 'in-progress' && before === 'ready') sprintOf(dir, 'ST-1');
-    const got = move(dir, 'ST-1', to);
+    const got = to === 'done' ? rule(dir, 'ST-1') : move(dir, 'ST-1', to);
     assert.equal(got.ok, true, `${before} to ${to}: ${got.detail}`);
     assert.deepEqual([got.before, got.after], [before, to]);
     assert.equal(status(dir, 'ST-1'), to);
@@ -72,7 +77,7 @@ test('a story walks backlog, ready, in-progress, review, back to in-progress, re
 
 test('every move the table does not allow is refused with the record byte-identical', (t) => {
   const dir = world(t);
-  const allowed = new Set(['backlog>ready', 'ready>in-progress', 'in-progress>review', 'review>done', 'review>in-progress']);
+  const allowed = new Set(['backlog>ready', 'ready>in-progress', 'in-progress>review', 'review>in-progress']);
   for (const from of STORY_STATUSES) {
     setStatus(dir, 'ST-1', from);
     const before = bytes(dir, 'ST-1');
@@ -85,6 +90,31 @@ test('every move the table does not allow is refused with the record byte-identi
   const kept = bytes(dir, 'ST-1');
   assert.equal(move(dir, 'ST-1', 'doing').ok, false);
   assert.equal(bytes(dir, 'ST-1'), kept);
+});
+
+test('story move --to done is refused from each of the five statuses with the record byte-identical and a hint that names the result call', (t) => {
+  const dir = world(t);
+  for (const from of STORY_STATUSES) {
+    setStatus(dir, 'ST-1', from);
+    const before = bytes(dir, 'ST-1');
+    const got = move(dir, 'ST-1', 'done');
+    assert.deepEqual([got.ok, got.reason], [false, 'bad-move'], from);
+    assert.match(got.hint, /story result/, from);
+    assert.equal(bytes(dir, 'ST-1'), before, from);
+  }
+});
+
+test('a story in review stays there through story move --to done and a story edit naming status, and only the result call moves it', (t) => {
+  const dir = world(t);
+  setStatus(dir, 'ST-1', 'review');
+  const before = bytes(dir, 'ST-1');
+  assert.equal(move(dir, 'ST-1', 'done').ok, false);
+  const edit = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, { status: 'done' }));
+  assert.equal(edit.ok, false);
+  assert.equal(bytes(dir, 'ST-1'), before);
+  assert.deepEqual([rule(dir, 'ST-1', ['fail']).after, status(dir, 'ST-1')], ['in-progress', 'in-progress']);
+  assert.equal(move(dir, 'ST-1', 'review').ok, true);
+  assert.deepEqual([rule(dir, 'ST-1').after, status(dir, 'ST-1')], ['done', 'done']);
 });
 
 test('a record broken by hand into invalid JSON is refused and its bytes stay', (t) => {
@@ -125,7 +155,8 @@ test('a story waits for the stories it builds on, and a story that builds on not
   assert.equal(bytes(dir, 'ST-2'), kept);
   assert.equal(move(dir, 'ST-3', 'in-progress').ok, true);
   assert.equal(status(dir, 'ST-2'), 'ready');
-  for (const to of ['in-progress', 'review', 'done']) assert.equal(move(dir, 'ST-1', to).ok, true);
+  for (const to of ['in-progress', 'review']) assert.equal(move(dir, 'ST-1', to).ok, true);
+  assert.equal(rule(dir, 'ST-1').ok, true);
   assert.equal(move(dir, 'ST-2', 'in-progress').ok, true);
 });
 

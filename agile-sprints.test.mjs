@@ -203,10 +203,16 @@ const storyMove = (dir, id, to, ...more) => cli(dir, 'story', 'move', '--id', id
 const sprintMove = (dir, n, to) => cli(dir, 'sprint', 'move', '--id', String(n), '--to', to);
 const sprintStatus = (dir, n) => cli(dir, 'sprint', 'show', '--id', String(n)).record.status;
 
+/** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
+function pass(dir, id) {
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+}
+
 /** A sprint's story walked from ready to `to` through the script. */
 function walkTo(dir, id, to) {
   for (const step of ['in-progress', 'review', 'done']) {
-    assert.equal(storyMove(dir, id, step).ok, true, `${id} to ${step}`);
+    assert.equal((step === 'done' ? pass(dir, id) : storyMove(dir, id, step)).ok, true, `${id} to ${step}`);
     if (step === to) return;
   }
 }
@@ -238,7 +244,7 @@ test('a building sprint moves to in review only once every story it lists is don
   assert.match(got.detail, /ST-2/);
   assert.doesNotMatch(got.detail, /ST-1/);
   assert.equal(bytes(dir, 1), before);
-  assert.equal(storyMove(dir, 'ST-2', 'done').ok, true);
+  assert.equal(pass(dir, 'ST-2').ok, true);
   const moved = sprintMove(dir, 1, 'in-review');
   assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
 });

@@ -215,6 +215,81 @@ test('the sprint branch call refuses and writes nothing: no release branch, a cl
   }
 });
 
+// ---- the sprint's own branch (D-26) ----
+
+/**
+ * A project whose agile records the release branch tracks: sprint 1 planned and committed there, HEAD on the release branch. The sprint file is the one tracked record.
+ */
+function trackedProject(t) {
+  const dir = repoProject(t);
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  git(dir, 'add', '-f', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
+  return dir;
+}
+/** The first build as /cad-next makes it: the branch, a switch to it, the sprint building, the records committed there, one more commit, and back to the release branch. */
+function firstBuild(dir) {
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').created, true);
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 building');
+  commit(dir, 'one story built');
+  git(dir, 'switch', '-q', 'release/5.0');
+}
+const trackedClean = (dir) => git(dir, 'status', '--porcelain', '--untracked-files=no');
+
+test('the sprint\'s own branch is recognised from the release branch, writes nothing, and the switch that follows is clean', (t) => {
+  const dir = trackedProject(t);
+  firstBuild(dir);
+  assert.deepEqual([agileCli(dir, 'sprint', 'show', '--id', '1').record.status, agileCli(dir, 'sprint', 'show', '--id', '1').record.branch], ['planned', '']);
+  const bytes = sprintBytes(dir);
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/5.0', created: false, on_branch: false, warnings: [] });
+  assert.equal(trackedClean(dir), '');
+  assert.equal(sprintBytes(dir), bytes);
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  const shown = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([shown.status, shown.branch], ['building', 'cadence/sprint-1']);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').on_branch, true);
+});
+
+test('the sprint\'s own branch is recognised after the release branch takes a commit of its own', (t) => {
+  const dir = trackedProject(t);
+  firstBuild(dir);
+  commit(dir, 'a fix pulled in');
+  const bytes = sprintBytes(dir);
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created, r.on_branch], [true, 'cadence/sprint-1', false, false], JSON.stringify(r));
+  assert.equal(sprintBytes(dir), bytes);
+  assert.equal(trackedClean(dir), '');
+});
+
+test('a branch of the sprint\'s name whose own copy of the record names no branch, or another one, is still taken, with its hint and nothing written', (t) => {
+  const names = {
+    'no branch': (text) => text,
+    'another branch': (text) => text.replace('"branch": ""', '"branch": "cadence/elsewhere"'),
+  };
+  for (const [name, change] of Object.entries(names)) {
+    const dir = trackedProject(t);
+    git(dir, 'switch', '-q', '-c', 'cadence/sprint-1');
+    writeFileSync(sprintFile(join(dir, 'agile'), 1), change(sprintBytes(dir)));
+    assert.equal(sprintBytes(dir).includes('cadence/elsewhere'), name === 'another branch');
+    git(dir, 'add', '--', join(dir, 'agile'));
+    commit(dir, 'its own commit');
+    git(dir, 'switch', '-q', 'release/5.0');
+    const [bytes, refs] = [sprintBytes(dir), git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')];
+    const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+    assert.deepEqual([r.ok, r.reason], [false, 'branch-taken'], `${name}: ${JSON.stringify(r)}`);
+    assert.match(r.hint, /delete or rename the branch cadence\/sprint-1/);
+    assert.equal(sprintBytes(dir), bytes, name);
+    assert.equal(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'), refs, name);
+  }
+});
+
 const guardSection1 = () => {
   const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
   return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');

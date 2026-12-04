@@ -683,6 +683,12 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // phase and a sprint, each pinned rule kept word for word (D-06, D-17, D-20) - a deliberate change, made with the phase.
 // Every pinned agent file was re-pinned when REPL joined each role's tools, so an agent scripts its tool calls in a
 // Code Mode session - a deliberate change, made with the fix.
+// The verifier contract was re-pinned when phase 7 of the agile path had it take a story dispatch and write the file
+// `story result` takes, the phase form's text kept as it was - a deliberate change, made with the phase.
+// It was re-pinned again when the story form had the verifier confirm `HEAD` is the dispatch's `built` commit before it
+// rules any line - a deliberate change, made with the fix pass.
+// It was re-pinned a third time when the check became `built` an ancestor of `HEAD` with only `.planning/agile/` changed
+// since, plus a tracked-change check outside `.planning/` - a deliberate change, made with the fix pass.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
@@ -722,7 +728,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
   'skills/cad-planner-contract/SKILL.md': 'f79c6e0c57d1a3987dc8e01a4ab19ffcaa51324690f0c614dc5677152e04820d',
   'skills/cad-reviewer-contract/SKILL.md': '08a769e7b9d078f7888fa4696a23140ecd1083048690c5718fc9c3df9b04aad6',
-  'skills/cad-verifier-contract/SKILL.md': 'c3d717df40483894629f0015d94ab671a3f4c6565e2e9aaf80e9b729559975f9',
+  'skills/cad-verifier-contract/SKILL.md': '9888705e176bf7501917960479744dbfe6dfe3f683d68cca54cf94ae2875c72a',
 };
 
 test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {

@@ -222,6 +222,6 @@ test('the command docs say /cad-task on an agile project is the urgent-fix flow 
     assert.match(row, /release branch/, name);
     assert.match(row, /cad-capture/, name);
     assert.match(row, /pushes nothing/i, name);
-    assert.doesNotMatch(text, /sprint's branch|sprint branch|merge-back|merges back|cherry-pick/i, name);
+    assert.doesNotMatch(text, /merge-back|merges back|cherry-pick/i, name);
   }
 });

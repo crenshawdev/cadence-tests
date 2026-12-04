@@ -38,6 +38,12 @@ function world(t) {
   return dir;
 }
 
+/** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
+function pass(dir, id) {
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+}
+
 /** A story walked to `to`; a sprint of its own takes it before it starts, since only a sprint's build moves a story to in-progress. */
 function walkTo(dir, id, to) {
   for (const step of ['ready', 'in-progress', 'review', 'done']) {
@@ -45,7 +51,7 @@ function walkTo(dir, id, to) {
       const epic = cli(dir, 'story', 'show', '--id', id).record.epic;
       assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic, stories: [id] })).ok, true, `${id} into a sprint`);
     }
-    assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', step).ok, true, `${id} to ${step}`);
+    assert.equal((step === 'done' ? pass(dir, id) : cli(dir, 'story', 'move', '--id', id, '--to', step)).ok, true, `${id} to ${step}`);
     if (step === to) return;
   }
 }
@@ -64,7 +70,7 @@ test('an epic closes only once every one of its stories is done, and a story rea
   assert.match(refused.detail, /ST-2/);
   assert.doesNotMatch(refused.detail, /ST-1/);
   assert.equal(epicBytes(dir, 'E-02'), before);
-  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-2', '--to', 'done').ok, true);
+  assert.equal(pass(dir, 'ST-2').ok, true);
   assert.equal(epicStatus(dir, 'E-02'), 'open');
   const closed = close(dir, 'E-02');
   assert.deepEqual([closed.ok, closed.before, closed.after], [true, 'open', 'done']);

@@ -227,3 +227,35 @@ test('a one-plan wave\'s dead slot checks git log and asks, and only a wider wav
 test('a restarted agent is named in its plan\'s relay', () => {
   assert.match(STOPS, /\*\*A restart\.\*\* A plan whose agent the host restarted is named in that plan's relay, from `restarted` in `workflow-run`'s answer/);
 });
+
+// --- a story's form of the arm (Phase 7, plan 7) ---------------------------------------------------------------------
+
+const STORY_MARK = '\n### A story\n';
+const storyArm = flat(arm.slice(arm.indexOf(STORY_MARK)));
+const STORY_LINE = 'Workflow worktree executor on branch `cadence/sprint-<N>-<story ID>` - worktree mode, workflow rules apply.';
+
+test('a story\'s mode line is the plan\'s line with the story\'s branch, and the plan\'s own line stays the first the arm writes', () => {
+  assert.ok(arm.includes(STORY_MARK), 'the arm has a story section');
+  assert.ok(storyArm.includes(`mode line reads exactly "${STORY_LINE}"`));
+  const plan = flat(arm).match(/mode line reads exactly "([^"]+)"/)[1];
+  assert.equal(STORY_LINE, plan.replace('`cadence/phase-<N>-plan-<k>`', '`cadence/sprint-<N>-<story ID>`'));
+});
+
+test('a story\'s base is confirmed before its branch is made, and any other commit halts blocked naming both', () => {
+  const base = storyArm.indexOf('- Base:');
+  const branch = storyArm.indexOf('- Branch:');
+  assert.ok(base > 0 && base < branch, 'the base check is stated before the branch');
+  assert.match(storyArm, /before you make the branch, confirm the worktree's HEAD is the commit your prompt names as the sprint branch's/);
+  assert.match(storyArm, /Any other commit -> HALT `blocked` naming both commits; repair nothing/);
+  assert.match(storyArm, /Branch: made from the worktree's HEAD under the story's name, with the arm's rules for a branch that is already current or already there/);
+});
+
+test('a story\'s brief is read outside the worktree, no PLAN file is looked for, and its lease reads the main tree by absolute paths', () => {
+  assert.match(storyArm, /confirm the brief at its absolute path outside the worktree\. It names the story's file in the main tree, and no PLAN file is looked for/);
+  assert.match(storyArm, /`lease-check` with `--dir <main tree>\/\.planning`, and the sprint's and the story's files by their main-tree absolute paths as `--sprint` and `--story`/);
+});
+
+test('a story\'s executor writes nothing under .planning/agile/ and makes no agile.mjs call', () => {
+  assert.match(storyArm, /run no `agile\.mjs` call and write nothing under `\.planning\/agile\/`/);
+  assert.match(storyArm, /are the main session's writes in the main tree/);
+});

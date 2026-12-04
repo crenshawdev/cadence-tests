@@ -60,6 +60,12 @@ function readyStory(dir, id) {
   assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
   return cut.record[0].id;
 }
+/** The result call for a story in review: a pass for each acceptance line, the only call that moves a story to done. */
+function pass(dir, id) {
+  const { acceptance: lines, range } = cli(dir, 'story', 'show', '--id', id).record;
+  return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: range.at(-1)?.last ?? '', lines: lines.map((line) => ({ line, ruling: 'pass', showed: 'checked' })) }));
+}
+
 const move = (dir, kind, id, to) => assert.equal(cli(dir, kind, 'move', '--id', String(id), '--to', to).ok, true, `${kind} ${id} to ${to}`);
 
 test('an empty backlog with no sprint has nothing waiting, and uncut items make refinement next', (t) => {
@@ -90,7 +96,7 @@ test('a building sprint with every story done makes its review next, and an acce
   const building = stepOf(dir);
   assert.deepEqual([building.step, building.sprint], ['build', 1]);
   move(dir, 'story', story, 'review');
-  move(dir, 'story', story, 'done');
+  assert.equal(pass(dir, story).ok, true);
   const done = stepOf(dir);
   assert.deepEqual([done.step, done.sprint], ['review', 1]);
   move(dir, 'sprint', 1, 'in-review');
