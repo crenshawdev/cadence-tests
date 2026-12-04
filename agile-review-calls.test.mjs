@@ -282,3 +282,28 @@ test('in a story\'s folder a ruling filed for another sprint does not clear a de
   writeFileSync(file, JSON.stringify(body));
   assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
 });
+
+test('each fire carries the sprint its record names, so a fire another sprint filed for the story is marked', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high')];
+  defer(w, 'ST-1', 'rs-10', findings);
+  const made = adjudicate(w, 'ST-1', 'rs-11', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
+  const file = join(w.dir, made.record);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), phase: 'agile/sprints/2/sprint.json' }));
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.discriminator, f.phase]), [
+    ['record', 'rs-11', 'agile/sprints/2/sprint.json'], ['queue', 'rs-10', 'agile/sprints/1/sprint.json']]);
+});
+
+test('an acceptance line edited after its check was written never pairs with the old result, which is answered whole', (t) => {
+  const dir = world(t);
+  const edit = (acceptance) => assert.equal(agileCli(dir, 'story', 'edit', '--id', 'ST-2', '--payload', payloadFile(dir, { acceptance })).ok, true);
+  edit(['export works - for CSV']);
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', 'ST-2', 'in-progress');
+  move(dir, 'story', 'ST-2', 'review');
+  assert.equal(ruled(dir, 'ST-2', () => '5 rows written').ok, true);
+  assert.equal(seen(dir, 1).stories[1].acceptance.paired, true);
+  edit(['export works']);
+  const after = seen(dir, 1).stories[1].acceptance;
+  assert.deepEqual([after.paired, after.lines.map((l) => l.ruling)], [false, ['']]);
+});
