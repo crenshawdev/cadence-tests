@@ -2,11 +2,14 @@
 // Run: node --test tests/agile-review-calls.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { agileCli, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
-import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, sprintFile, storyRecord, storyRecordsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 
+const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const review = (dir, id) => agileCli(dir, 'sprint', 'review', '--id', String(id));
 /** The call, after checking it changed nothing under the agile folder. */
 function seen(dir, id) {
@@ -103,4 +106,114 @@ test('a missing --id, one that is no sprint number, a sprint with no record and 
   assert.deepEqual([got.ok, got.reason], [false, 'not-agile']);
   assert.equal(existsSync(agileDir(off)), false);
   assert.equal(existsSync(join(dirname(off), '.planning', 'agile')), false);
+});
+
+// the findings: the records are written through the real seams, as tests/agile-story-fires.test.mjs writes them
+const planning = (cwd, ...args) => JSON.parse(spawnSync('node', [PLANNING, ...args], { cwd, encoding: 'utf8' }).stdout);
+const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
+const SPRINT = '.planning/agile/sprints/1/sprint.json';
+const storyFile = (id) => `.planning/agile/stories/${id}.json`;
+
+/** The world of the first cases in a repository of two commits; the scratch root and the range the fires cover. */
+function fireWorld(t) {
+  const dir = world(t);
+  const root = dirname(dir);
+  git(root, 'init', '-q', '-b', 'work');
+  writeFileSync(join(root, 'src.js'), 'let x = 1;\n');
+  git(root, 'add', 'src.js');
+  git(root, 'commit', '-q', '-m', 'base');
+  const base = git(root, 'rev-parse', 'HEAD');
+  writeFileSync(join(root, 'src.js'), 'let x = 2;\n');
+  git(root, 'add', 'src.js');
+  git(root, 'commit', '-q', '-m', 'head');
+  return { dir, root, base, head: git(root, 'rev-parse', 'HEAD') };
+}
+
+const raised = (n, severity) => ({ file: 'src.js', line: n, severity, claim: `claim ${n}`, failure_scenario: `scenario ${n}` });
+/** One voice's payload: each finding raised with the ruling the second argument gives it. */
+const ruledPayload = (findings, rulings) => ({ voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings },
+  rulings: findings.map((f, i) => ({ finding: i, claim: f.claim, failure_scenario: f.failure_scenario, ...rulings[i] })) }] });
+const fireFlags = (w, story, payload, discriminator) => ['--sprint', SPRINT, '--story', storyFile(story), '--trigger', 'risk_surface', '--discriminator', discriminator,
+  '--base', w.base, '--head', w.head, '--payload', payload];
+const payloadIn = (w, body, name) => { const file = join(w.root, name); writeFileSync(file, JSON.stringify(body)); return file; };
+const adjudicate = (w, story, discriminator, body) => {
+  const got = planning(w.root, 'adjudication', ...fireFlags(w, story, payloadIn(w, body, `adj-${discriminator}.json`), discriminator));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  return got;
+};
+const defer = (w, story, discriminator, findings) => {
+  const got = planning(w.root, 'deferred', 'record', ...fireFlags(w, story, payloadIn(w, { findings }, `queue-${discriminator}.json`), discriminator));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  return got;
+};
+const marks = (fire) => fire.findings.map((f) => [f.mark, f.downgraded, f.overridden, f.fix_commit, f.severity]);
+
+test('a story\'s record lists its fire with four raised, marked fixed with the commit, refuted, survived as downgraded, and survived', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high'), raised(2, 'medium'), raised(3, 'high'), raised(4, 'medium')];
+  adjudicate(w, 'ST-1', 'rs-1', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }, { ruling: 'refuted', counter_evidence: { file: 'src.js', line: 1 } },
+    { ruling: 'downgraded' }, { ruling: 'survived' }]));
+  const got = seen(w.dir, 1);
+  const [fire] = got.stories[0].fires;
+  assert.deepEqual([fire.trigger, fire.discriminator, fire.round, fire.raised, fire.source], ['risk_surface', 'rs-1', 1, 4, 'record']);
+  assert.deepEqual(fire.range, { base: w.base, head: w.head });
+  assert.deepEqual(marks(fire), [['fixed', false, false, 'abcdef1', 'high'], ['refuted', false, false, '', 'medium'], ['survived', true, false, '', 'high'], ['survived', false, false, '', 'medium']]);
+  assert.deepEqual(fire.findings.map((f) => [f.file, f.line, f.claim]), findings.map((f) => [f.file, f.line, f.claim]));
+  assert.deepEqual([got.stories[1].fires, got.sprint_fires, got.unreadable], [[], [], []]);
+});
+
+test('a survived high the user overrode is marked survived and shown as overridden', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-2', ruledPayload([raised(1, 'high')], [{ ruling: 'survived', overridden: true }]));
+  assert.deepEqual(marks(seen(w.dir, 1).stories[0].fires[0]), [['survived', false, true, '', 'high']]);
+});
+
+test('a queue member with no record beside it lists its findings as deferred, and once the adjudication is written they are listed once, with the record\'s marks', (t) => {
+  const w = fireWorld(t);
+  defer(w, 'ST-1', 'rs-3', [raised(1, 'high'), raised(2, 'low')]);
+  const queued = seen(w.dir, 1).stories[0].fires;
+  assert.equal(queued.length, 1);
+  assert.deepEqual([queued[0].source, queued[0].raised, queued[0].discriminator], ['queue', 2, 'rs-3']);
+  assert.deepEqual(marks(queued[0]).map((m) => m[0]), ['deferred', 'deferred']);
+  adjudicate(w, 'ST-1', 'rs-3', ruledPayload([raised(1, 'high'), raised(2, 'low')], [{ ruling: 'survived', fix_commit: 'abcdef1' }, { ruling: 'refuted', counter_evidence: { file: 'src.js' } }]));
+  const settled = seen(w.dir, 1).stories[0].fires;
+  assert.equal(settled.length, 1);
+  assert.deepEqual([settled[0].source, ...marks(settled[0]).map((m) => m[0])], ['record', 'fixed', 'refuted']);
+});
+
+test('a record placed in the sprint\'s own records folder is listed under the sprint and under no story', (t) => {
+  const w = fireWorld(t);
+  const made = adjudicate(w, 'ST-1', 'rs-4', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  const home = storyRecordsDir(sprintFile(agileDir(w.dir), 1));
+  mkdirSync(home, { recursive: true });
+  copyFileSync(join(w.dir, made.record), join(home, 'ADJUDICATION-risk_surface-rs-4.json'));
+  rmSync(dirname(join(w.dir, made.record)), { recursive: true });
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories.map((s) => s.fires), [[], []]);
+  assert.deepEqual(got.sprint_fires.map((f) => [f.discriminator, f.raised, f.findings[0].mark]), [['rs-4', 1, 'survived']]);
+});
+
+test('a story with no records folder has an empty list, and a records folder that is a link is named unreadable with the story\'s ID', (t) => {
+  const w = fireWorld(t);
+  assert.equal(existsSync(storyRecordsDir(storyRecord(agileDir(w.dir), 'ST-2'))), false);
+  const clean = seen(w.dir, 1);
+  assert.deepEqual([clean.stories[1].fires, clean.unreadable], [[], []]);
+  const elsewhere = join(w.root, 'elsewhere');
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, storyRecordsDir(storyRecord(agileDir(w.dir), 'ST-2')));
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[1].fires, []);
+  assert.equal(got.unreadable.length, 1);
+  assert.equal(got.unreadable[0].story, 'ST-2');
+  assert.match(got.unreadable[0].path, /ST-2\.json\.records$/);
+});
+
+test('a record that does not parse is named unreadable for its story and not answered as no findings', (t) => {
+  const w = fireWorld(t);
+  const made = adjudicate(w, 'ST-1', 'rs-5', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  writeFileSync(join(w.dir, made.record), '{ not json');
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.endsWith('ADJUDICATION-risk_surface-rs-5.json')]), [['ST-1', true]]);
+  assert.equal(readdirSync(dirname(join(w.dir, made.record))).length, 1);
 });
