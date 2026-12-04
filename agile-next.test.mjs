@@ -49,6 +49,17 @@ test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a 
   assert.doesNotMatch(REFINE, /agile\.mjs" sprint/);
 });
 
+test('refine.md takes a held ready story as an entry to refine and still skips the other ready stories, says the build held it, and splits it through the calls a split already makes', () => {
+  const read = flat(step('read'));
+  assert.match(read, /stories still in backlog status, and a held ready story, one whose `record` has a `held` that isn't empty/);
+  assert.match(read, /The build held it as too big/);
+  assert.match(read, /Other ready stories are skipped/);
+  const refine = flat(step('refine'));
+  assert.match(refine, /A held story is always split by that rule/);
+  assert.match(refine, /`story show` for its `rev` and its `built_on_by`, the sizes ask, the split, then the move of each part to ready/);
+  assert.match(flat(step('count')), /A held story is among them, with the reason its `held` gives/);
+});
+
 test('a split names the rev, the sizes step names built_on_by, and the re-pointing edit follows the first split and comes before the first move', () => {
   assert.match(step('write'), /`rev`[^]{0,200}story split/);
   assert.match(step('sizes'), /built_on_by/);

@@ -2,11 +2,11 @@
 // Run: node --test tests/agile-backlog.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { agileDir, backlogFile, oldCaptureFile, pendingFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
@@ -526,4 +526,65 @@ test('stories made by a cut and by a split hold an empty list of ranges, and a s
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record.range, held);
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, [], id);
+});
+
+/**
+ * The route a held story takes back to the backlog: a sprint of ST-1 held and ST-2 building on it, sent back in review, its landing's finish run on the release branch,
+ * and with `close` a retrospective file and the sprint's close. ST-2 goes back with ST-1, so nothing is left to land.
+ */
+function heldBack(t, close = true) {
+  const dir = started(t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: envFor(dir) });
+  git('init', '-q', '-b', 'main');
+  for (const builds_on of [[], ['ST-1']]) {
+    const made = cli(dir, 'story', 'add', '--payload', payload(dir, { ...part(`story ${builds_on.length}`, builds_on), size: 'S' }));
+    assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  }
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  for (const args of [['release-branch'], ['sprint', 'branch', '--id', '1'], ['sprint', 'move', '--id', '1', '--to', 'building'], ['story', 'hold', '--id', 'ST-1', '--why', 'too big'],
+    ['sprint', 'move', '--id', '1', '--to', 'in-review'], ['sprint', 'outcome', '--id', '1', '--to', 'sent-back'], ['sprint', 'landing-start', '--id', '1', '--back', 'ST-1']]) {
+    const got = cli(dir, ...args);
+    assert.equal(got.ok, true, `${args.join(' ')}: ${JSON.stringify(got)}`);
+  }
+  git('switch', '-q', 'release/5.0');
+  assert.equal(cli(dir, 'sprint', 'landing-finish', '--id', '1').ok, true);
+  if (close) {
+    mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
+    writeFileSync(sprintRetroFile(agileDir(dir), 1), '# Retrospective\n\nwhat the sprint taught\n');
+    assert.equal(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'closed').ok, true);
+  }
+  return dir;
+}
+const readStoryRecord = (dir, id) => cli(dir, 'story', 'show', '--id', id).record;
+
+test('a held ready story whose sprint is closed is split into backlog stories with no held mark, each part goes to ready, and sprint planning is next once they do', (t) => {
+  const dir = heldBack(t);
+  assert.deepEqual(readStoryRecord(dir, 'ST-1').held, 'too big');
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const at = order(dir);
+  const got = split(dir, 'ST-1', [{ ...part('first'), size: 'S' }, { ...part('second'), size: 'S' }]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => [r.id, r.status, r.held]), [['ST-1', 'backlog', ''], ['ST-3', 'backlog', '']]);
+  assert.deepEqual(order(dir), at.flatMap((id) => (id === 'ST-1' ? ['ST-1', 'ST-3'] : [id])));
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+  for (const id of ['ST-1', 'ST-3']) assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true);
+  assert.deepEqual(cli(dir, 'sprint', 'ready').stories.map((s) => s.id).sort(), ['ST-1', 'ST-2', 'ST-3']);
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+});
+
+test('a held ready story is refused its split while its sprint is still in review, and a ready story with no held mark is refused as not in backlog, each with every file as it was', (t) => {
+  const dir = heldBack(t, false);
+  assert.equal(cli(dir, 'sprint', 'show', '--id', '1').record.status, 'in-review');
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const before = state();
+  const open = split(dir, 'ST-1', [part('a'), part('b')]);
+  assert.deepEqual([open.ok, open.reason], [false, 'sprint-holds']);
+  assert.match(open.detail, /sprint 1, which isn't closed, still lists it/);
+  const plain = split(dir, 'ST-2', [part('a'), part('b')]);
+  assert.deepEqual([plain.ok, plain.reason], [false, 'not-backlog']);
+  assert.deepEqual(state(), before);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
