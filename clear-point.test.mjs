@@ -1,0 +1,141 @@
+// @ts-check
+// Tests for bin/clear-point.mjs, the safe-point mark a host that clears on its own (Headroom) reads.
+// The script is spawned, never imported: it reads process.argv and the environment at top level.
+// Run: node --test tests/clear-point.test.mjs
+'use strict';
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { answerSetup, scratch } from './planning.test.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(HERE, '..', 'cadence-core', 'bin', 'clear-point.mjs');
+const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
+
+const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
+
+/** Runs the script in `cwd`, with HEADROOM_CLEAR_POINT set to `point` or left out. */
+function run(cwd, args, point) {
+  const env = { ...process.env };
+  delete env.HEADROOM_CLEAR_POINT;
+  if (point !== undefined) env.HEADROOM_CLEAR_POINT = point;
+  const r = spawnSync('node', [SCRIPT, ...args], { cwd, env, encoding: 'utf8' });
+  return JSON.parse(r.stdout);
+}
+
+/** A repository with one commit, and where its clear point goes. */
+function repo(t) {
+  const root = scratch('cad-clear-point-', t);
+  git(root, 'init', '-q', '-b', 'work');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'init');
+  return { root, point: join(root, '..', `${root.split('/').pop()}.clear-point.json`) };
+}
+
+test('with HEADROOM_CLEAR_POINT unset it writes nothing and says no host asked', (t) => {
+  const { root, point } = repo(t);
+  const r = run(root, ['/cadence:cad-execute 3']);
+  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'off']);
+  assert.equal(existsSync(point), false);
+});
+
+test('it writes the next command where the session asked', (t) => {
+  const { root, point } = repo(t);
+  const r = run(root, ['/cadence:cad-execute 3'], point);
+  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-execute 3']);
+  assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next: '/cadence:cad-execute 3' });
+});
+
+test('a second mark with nothing changed is refused, and a change earns the next one', (t) => {
+  const { root, point } = repo(t);
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  const again = run(root, ['/cadence:cad-plan 2'], point);
+  assert.deepEqual([again.ok, again.marked, again.reason], [true, false, 'no-progress']);
+  writeFileSync(join(root, 'f.txt'), 'x\n');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'f');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true, 'a commit is progress too');
+});
+
+test('a different next command on the same tree is a new safe point', (t) => {
+  const { root, point } = repo(t);
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-execute 2'], point).marked, true);
+});
+
+test('a repository with no commit still marks', (t) => {
+  const root = scratch('cad-clear-point-bare-', t);
+  git(root, 'init', '-q', '-b', 'work');
+  const point = join(root, 'p.json');
+  assert.equal(run(root, ['/cadence:cad-agile'], point).marked, true);
+});
+
+test('anything but one slash command is refused', (t) => {
+  const { root, point } = repo(t);
+  for (const bad of ['rm -rf /', '/a:b:c', '/x\nrm -rf /', 'cad-plan 2', ' /cad-plan 2', '/x' + ':a'.repeat(25000)]) {
+    const r = run(root, [bad], point);
+    assert.deepEqual([r.ok, r.marked, r.reason], [false, false, 'usage'], bad);
+  }
+  assert.equal(existsSync(point), false);
+});
+
+test('arguments after a tab or many spaces are taken whole', (t) => {
+  const { root, point } = repo(t);
+  const next = '/cadence:cad-execute\t3' + ' '.repeat(5000) + 'x';
+  assert.equal(run(root, [next], point).marked, true);
+  assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next });
+});
+
+test('no argument, or two, is a usage refusal', (t) => {
+  const { root, point } = repo(t);
+  assert.equal(run(root, [], point).reason, 'usage');
+  assert.equal(run(root, ['/a', '/b'], point).reason, 'usage');
+});
+
+test('a relative HEADROOM_CLEAR_POINT is refused', (t) => {
+  const { root } = repo(t);
+  const r = run(root, ['/cadence:cad-agile'], 'rel.json');
+  assert.deepEqual([r.ok, r.marked, r.reason], [false, false, 'path']);
+});
+
+test('outside a git repository it marks nothing', (t) => {
+  const root = scratch('cad-clear-point-nogit-', t);
+  const point = join(root, 'p.json');
+  const r = spawnSync('node', [SCRIPT, '/cadence:cad-agile'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, HEADROOM_CLEAR_POINT: point, GIT_CEILING_DIRECTORIES: dirname(root) },
+  });
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.ok, out.marked, out.reason], [true, false, 'no-git']);
+  assert.equal(existsSync(point), false);
+});
+
+test('--agile marks /cadence:cad-agile while a release has a next step', (t) => {
+  const { root, point } = repo(t);
+  answerSetup(join(root, '.planning'));
+  assert.equal(JSON.parse(execFileSync('node', [AGILE, 'start', '--design', FIXTURE], { cwd: root, encoding: 'utf8' })).ok, true);
+  const r = run(root, ['--agile'], point);
+  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-agile']);
+});
+
+test('--agile marks nothing with no release open', (t) => {
+  const { root, point } = repo(t);
+  const r = run(root, ['--agile'], point);
+  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'agile']);
+  assert.equal(existsSync(point), false);
+});
+
+test('--agile marks nothing when agile.mjs refuses', (t) => {
+  const { root, point } = repo(t);
+  // a release file that isn't one: next refuses rather than guessing
+  answerSetup(join(root, '.planning'));
+  execFileSync('mkdir', ['-p', join(root, '.planning', 'agile')]);
+  writeFileSync(join(root, '.planning', 'agile', 'release.md'), 'not a release\n');
+  const r = run(root, ['--agile'], point);
+  assert.equal(r.marked, false);
+  assert.equal(r.reason, 'agile');
+});

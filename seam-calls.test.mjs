@@ -116,18 +116,18 @@ function seamCalls(text) {
 const CENSUS = [
   {
     file: join('cadence-core', 'workflows', 'context.md'),
-    calls: 8,
+    calls: 9,
     note: 'cursor get, the batched config.mjs get, recall, trace close, '
       + 'criteria-size, cursor set, plus the code map\'s `codemap scan` in analyze '
       + '(+1; its `planning.code_map` key rides the spend_gate batch) and the `spine-decisions` read in '
-      + 'resolve_phase (+1). A ninth means a call came back - most '
+      + 'resolve_phase (+1), plus the done step\'s `clear-point.mjs` mark (+1). A tenth means a call came back - most '
       + 'likely a second config.mjs get at the commit step, which is the '
       + 'round-trip task 4 removed by folding planning.commit_docs into the '
       + 'spend_gate batch.',
   },
   {
     file: join('cadence-core', 'workflows', 'plan.md'),
-    calls: 18,
+    calls: 19,
     note: 'status, config.mjs get, plan-size x2, recall, trace close x2, '
       + 'seed-reqs, cursor set (9), plus RBK-01\'s two read-back count points - '
       + '`cite-count --point planned` at count_planned and `cite-count --point '
@@ -158,6 +158,7 @@ const CENSUS = [
       + 'the inline path never reaches the step). '
       + 'The eighteenth is the phase input\'s `brief --role phase` at spawn_planner (+1; every later site that names '
       + 'the input references that call and never spells it again). '
+      + 'The nineteenth is the `clear-point.mjs` mark after the report (+1; a no-op unless the session asked). '
       + 'A nineteenth means a call came back - most likely a restated count or '
       + 'a restated census call in inline_plan, a third resolve, a second scan, a restated compose, or a '
       + '`trace append` beside the seam\'s own in-code outcome event.',
@@ -181,7 +182,7 @@ test('the census counter is not dead: it joins continuations and ignores prose',
 // joins to its row. The header's arithmetic is that number's provenance, not a
 // second reading of the tree - which is what makes it a census and not the
 // derived measurement the registry exempts.
-// CADENCE-CENSUS: seam-call-counts | asserts: workflows/plan.md instructs exactly 18 seam invocations and workflows/context.md exactly 8
+// CADENCE-CENSUS: seam-call-counts | asserts: workflows/plan.md instructs exactly 19 seam invocations and workflows/context.md exactly 9
 for (const row of CENSUS) {
   test(`${row.file} instructs exactly ${row.calls} seam invocations`, () => {
     const text = readFileSync(join(REPO, row.file), 'utf8');
