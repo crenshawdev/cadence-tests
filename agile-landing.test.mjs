@@ -981,6 +981,27 @@ test('a path under the journal\'s name on the sprint\'s branch is refused before
   assert.equal(again.ok, true, JSON.stringify(again));
 });
 
+test('a story name that differs from a record\'s only in letter case is refused before the merge, as the journal would refuse it after', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => put(root, '.planning/agile/stories/st-9.json', '{}\n') });
+  p.before = sha(p.root, REL);
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'carry-unwritable');
+  assert.match(r.hint, /landing-start/);
+  assert.equal(git(p.root, 'status', '--porcelain'), '');
+  edit(p.dir, 'ST-9', 'still writable');
+  assert.equal(readJson(storyFile(p.dir, 9)).delivers, 'still writable');
+});
+
+test('a story file no sprint lists that is not a valid story is refused before the merge', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => put(root, '.planning/agile/stories/ST-77.json', 'not json\n') });
+  p.before = sha(p.root, REL);
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'carry-unwritable');
+  assert.match(r.detail, /ST-77\.json/);
+  assert.match(r.hint, /landing-start/);
+  assert.equal(git(p.root, 'status', '--porcelain'), '');
+});
+
 test('a story record the release branch holds uncommitted is kept and the finish refused before the merge, on the first run too', (t) => {
   const p = landedProject(t, 'exit 0', { tracked: true });
   p.before = sha(p.root, REL);
