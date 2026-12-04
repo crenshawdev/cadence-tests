@@ -1178,3 +1178,70 @@ test('a branch checked out in another worktree is kept, one at the commit the la
   assert.deepEqual(deleteBranchAt(root, 'cadence/sprint-1', c.c4), { ok: true, deleted: true });
   assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
 });
+
+// --- a story that never started goes back with its held mark (D-12) ---
+
+const HELD = 'too big: the build found a migration and a rewrite in one story';
+/** project() with its four story records replaced by what `make` answers for the commits the fixture made and the sprint listing `listed`, committed with the rest, so a landing runs on them. */
+function rewritten(t, make, listed) {
+  const p = project(t);
+  const recs = make(p.c);
+  for (const n of [1, 2, 3, 4]) unlinkSync(storyFile(p.dir, n));
+  for (const r of recs) writeFileSync(storyFile(p.dir, Number(r.id.slice(3))), json(r));
+  rewrite(sprintRecord(p.dir), { stories: listed });
+  git(p.root, 'add', '.planning');
+  git(p.root, 'commit', '-q', '-m', 'held stories');
+  return p;
+}
+const heldRec = (id, builds_on, held = '') => ({ ...storyRec(id, 'ready', []), builds_on, held });
+const orderOf = (dir) => readJson(join(dir, 'agile', 'backlog.json')).order;
+/** The start, the pick and the suite call for what goes back, then HEAD on the release branch. */
+function landed(t, p, back) {
+  const global = join(scratch('cad-landing-global-', t), 'config.json');
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  const env = { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' };
+  const s = start(p.dir, back);
+  assert.equal(s.ok, true, JSON.stringify(s));
+  git(p.root, 'switch', '-q', LAND);
+  assert.equal(pick(p.dir, env).ok, true);
+  assert.equal(suite(p.dir, env).ok, true);
+  git(p.root, 'switch', '-q', REL);
+  return { env, s };
+}
+
+test('a held story and the story that builds on it go back to the top of the backlog as ready, the held reason as written, and a second finish puts nothing twice', (t) => {
+  const p = rewritten(t, (c) => [storyRec('ST-1', 'done', [{ first: c.start['ST-1'], last: c.c1 }]), heldRec('ST-2', ['ST-1'], HELD), heldRec('ST-3', ['ST-2'])], ['ST-3', 'ST-2', 'ST-1']);
+  const { dir, root } = p;
+  const st2 = readFileSync(storyFile(dir, 2));
+  const st3 = readFileSync(storyFile(dir, 3));
+  assert.equal(existsSync(join(dir, 'agile', 'backlog.json')), false);
+  const { env, s } = landed(t, p, 'ST-2');
+  assert.deepEqual([s.going_back, s.accepted.map((a) => a.story)], [['ST-2', 'ST-3'], ['ST-1']]);
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved], [true, ['ST-3', 'ST-2']]);
+  assert.deepEqual(orderOf(dir).slice(0, 2).sort(), ['ST-2', 'ST-3']);
+  assert.deepEqual([2, 3].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready']);
+  assert.equal(readJson(storyFile(dir, 2)).held, HELD);
+  assert.deepEqual([readFileSync(storyFile(dir, 2)), readFileSync(storyFile(dir, 3))], [st2, st3]);
+  assert.equal(readJson(storyFile(dir, 1)).status, 'done');
+  assert.equal(git(root, 'show', `${REL}:st1.txt`), '1');
+  const order = orderOf(dir);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged], [true, false]);
+  assert.deepEqual(orderOf(dir), order);
+  assert.deepEqual(['ST-2', 'ST-3'].map((id) => order.filter((e) => e === id).length), [1, 1]);
+});
+
+test('with every story held or building on a held one the landing has nothing to land, the finish merges nothing, and all of them are in the order', (t) => {
+  const p = rewritten(t, () => [heldRec('ST-1', [], HELD), heldRec('ST-2', ['ST-1']), heldRec('ST-3', ['ST-2'])], ['ST-3', 'ST-2', 'ST-1']);
+  const before = sha(p.root, REL);
+  const s = start(p.dir, 'ST-1');
+  assert.deepEqual([s.ok, s.nothing_to_land, s.going_back], [true, true, ['ST-1', 'ST-2', 'ST-3']]);
+  const r = finish(p.dir, { CADENCE_GLOBAL_CONFIG: join(dirname(p.dir), 'absent.json') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved], [false, ['ST-3', 'ST-2', 'ST-1']]);
+  assert.equal(sha(p.root, REL), before);
+  assert.deepEqual(orderOf(p.dir).slice(0, 3).sort(), ['ST-1', 'ST-2', 'ST-3']);
+  assert.equal(readJson(storyFile(p.dir, 1)).held, HELD);
+});

@@ -296,3 +296,17 @@ test('a story file with every field but size and item reads with both empty, an 
   assert.equal(cli(dir, 'story', 'show', '--id', 'ST-2').ok, false);
   assert.equal(edit(dir, 'ST-2', { plan: 'p' }).ok, false);
 });
+
+test('a held ready story is refused its move to ready from a sprint that is not sent back, and the backlog keeps its bytes', (t) => {
+  const dir = world(t);
+  assert.equal(move(dir, 'ST-1', 'ready').ok, true);
+  writeFileSync(file(dir, 'ST-1'), JSON.stringify({ ...JSON.parse(bytes(dir, 'ST-1')), held: 'too big' }, null, 2) + '\n');
+  sprintByHand(dir, 1, ['ST-1'], '', 'in-review');
+  const [record, backlog] = [bytes(dir, 'ST-1'), readFileSync(backlogFile(agileDir(dir)), 'utf8')];
+  for (const args of [['--sprint', '1'], []]) {
+    const got = move(dir, 'ST-1', 'ready', ...args);
+    assert.equal(got.ok, false, args.join(' '));
+    assert.equal(bytes(dir, 'ST-1'), record);
+    assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), backlog);
+  }
+});
