@@ -850,6 +850,56 @@ test('with the records committed, the finish brings the sprint branch\'s agile f
   assert.deepEqual([step.step, step.sprint], ['retrospective', 1]);
 });
 
+/** One story edited through `story edit`, the payload file gone again so the tree holds only records. */
+const edit = (dir, id, delivers) => {
+  const body = payloadFile(dir, { delivers });
+  assert.equal(cli(dir, {}, 'story', 'edit', '--id', id, '--payload', body).ok, true);
+  unlinkSync(body);
+};
+const commitRecords = (root, msg) => { git(root, 'add', '.planning'); git(root, 'commit', '-q', '-m', msg); };
+
+test('a record both branches changed stops the finish with the file listed and nothing changed, and goes on once the release branch\'s change is reverted', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', {
+    tracked: true,
+    onSprint: (_, d) => edit(d, 'ST-9', 'the sprint\'s edit'),
+    release: (r) => { edit(join(r, '.planning'), 'ST-9', 'the release branch\'s edit'); commitRecords(r, 'release edits ST-9'); },
+  });
+  const before = sha(root, REL);
+  const tree = fileTree(join(dir, 'agile'));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'records-collision', [ST9]]);
+  assert.match(r.detail, /cadence\/sprint-1/);
+  assert.match(r.detail, /release\/5\.0/);
+  assert.match(r.hint, /git revert/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.deepEqual(fileTree(join(dir, 'agile')), tree);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.tip);
+
+  git(root, 'revert', '--no-edit', git(root, 'log', '-1', '--format=%H', '--grep', 'release edits ST-9'));
+  const again = finish(dir, env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.equal(readJson(storyFile(dir, 9)).delivers, 'the sprint\'s edit');
+});
+
+test('a backlog item added only on the release branch stays through the finish, which carries only what the sprint\'s branch changed', (t) => {
+  const { dir, env } = landedProject(t, 'exit 0', {
+    tracked: true,
+    release: (r) => {
+      const d = join(r, '.planning');
+      const body = payloadFile(d, { name: 'added on the release branch' });
+      assert.equal(cli(d, {}, 'backlog', 'add', '--payload', body).ok, true);
+      unlinkSync(body);
+      commitRecords(r, 'release adds an item');
+    },
+  });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const entries = cli(dir, {}, 'backlog', 'show').record;
+  assert.equal(entries.some((e) => e.record?.name === 'added on the release branch'), true);
+  assert.deepEqual(entries.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+});
+
 test('a finish that stops before its merge leaves the sprint\'s branch and every story where they were', (t) => {
   const bad = landedProject(t, 'exit 1');
   assert.equal(finish(bad.dir, bad.env).ok, false);
