@@ -10,12 +10,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'cadence-core', 'bin', 'clear-point.mjs');
-const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const FIXTURE = join(HERE, 'fixtures', 'seldon-design');
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
 
@@ -154,8 +152,8 @@ test('no argument, or two, is a usage refusal', (t) => {
   const { root, point } = repo(t);
   assert.equal(run(root, [], point).reason, 'usage');
   assert.equal(run(root, ['/a', '/b'], point).reason, 'usage');
-  const both = run(root, ['/cadence:cad-plan 2', '--agile'], point);
-  assert.deepEqual([both.ok, both.reason], [false, 'usage'], '--agile and a command are one or the other');
+  const flagged = run(root, ['--agile'], point);
+  assert.deepEqual([flagged.ok, flagged.reason], [false, 'usage'], "5.0 has no --agile: /cad-next's mark comes with it");
   assert.equal(existsSync(point), false);
 });
 
@@ -176,40 +174,3 @@ test('outside a git repository it marks nothing', (t) => {
   assert.equal(existsSync(point), false);
 });
 
-test('--agile marks /cadence:cad-agile while a release has a next step', (t) => {
-  const { root, point } = repo(t);
-  answerSetup(join(root, '.planning'));
-  assert.equal(JSON.parse(execFileSync('node', [AGILE, 'start', '--design', FIXTURE], { cwd: root, encoding: 'utf8' })).ok, true);
-  const r = run(root, ['--agile'], point);
-  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-agile']);
-});
-
-test('--agile marks a step once: a run that stops where it stopped before is not marked again', (t) => {
-  const { root, point } = repo(t);
-  answerSetup(join(root, '.planning'));
-  assert.equal(JSON.parse(execFileSync('node', [AGILE, 'start', '--design', FIXTURE], { cwd: root, encoding: 'utf8' })).ok, true);
-  assert.equal(run(root, ['--agile'], point).marked, true);
-  // a stopped run leaves files behind, but the release's next step hasn't moved
-  writeFileSync(join(root, 'stray.txt'), 'x\n');
-  const again = run(root, ['--agile'], point);
-  assert.deepEqual([again.marked, again.reason], [false, 'no-progress']);
-});
-
-test('--agile marks nothing with no release open', (t) => {
-  const { root, point } = repo(t);
-  const r = run(root, ['--agile'], point);
-  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'agile']);
-  assert.equal(existsSync(point), false);
-});
-
-test('--agile marks nothing when agile.mjs refuses', (t) => {
-  const { root, point } = repo(t);
-  // a release file that isn't one: next refuses rather than guessing
-  answerSetup(join(root, '.planning'));
-  execFileSync('mkdir', ['-p', join(root, '.planning', 'agile')]);
-  writeFileSync(join(root, '.planning', 'agile', 'release.md'), 'not a release\n');
-  const r = run(root, ['--agile'], point);
-  assert.equal(r.marked, false);
-  assert.equal(r.reason, 'agile');
-  assert.match(r.detail, /^agile\.mjs next refused: \S+/, 'the real refusal, not "gave no answer"');
-});
