@@ -307,3 +307,103 @@ test('an acceptance line edited after its check was written never pairs with the
   const after = seen(dir, 1).stories[1].acceptance;
   assert.deepEqual([after.paired, after.lines.map((l) => l.ruling)], [false, ['']]);
 });
+
+// --- sprint outcome (D-18): the one call that writes a sprint's review field ---
+
+const outcome = (dir, id, ...to) => agileCli(dir, 'sprint', 'outcome', '--id', String(id), ...to);
+/** Sprint 1 of `world`, built: ST-1 and ST-2 done and the sprint moved to in-review. */
+function reviewed(t) {
+  const dir = world(t);
+  move(dir, 'sprint', 1, 'building');
+  for (const id of ['ST-1', 'ST-2']) {
+    move(dir, 'story', id, 'in-progress');
+    move(dir, 'story', id, 'review');
+    assert.equal(ruled(dir, id, () => 'seen').ok, true);
+  }
+  move(dir, 'sprint', 1, 'in-review');
+  return dir;
+}
+const sprintBytes = (dir) => readFileSync(sprintFile(agileDir(dir), 1), 'utf8');
+
+test('an in-review sprint with every story done takes accepted or sent-back, changes only its review field, and the move back to building clears it', (t) => {
+  const dir = reviewed(t);
+  const was = JSON.parse(sprintBytes(dir));
+  for (const to of ['accepted', 'sent-back']) {
+    const got = outcome(dir, 1, '--to', to);
+    assert.deepEqual([got.ok, got.record.review], [true, to], JSON.stringify(got));
+    assert.deepEqual(JSON.parse(sprintBytes(dir)), { ...was, review: to });
+    assert.deepEqual(agileCli(dir, 'sprint', 'show', '--id', '1').record, { ...was, review: to });
+  }
+  move(dir, 'sprint', 1, 'building');
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.review, '');
+});
+
+test('a sprint that is planned, building or closed is refused and its file keeps its bytes', (t) => {
+  const dir = world(t);
+  for (const next of [null, 'building']) {
+    if (next) move(dir, 'sprint', 1, next);
+    const before = sprintBytes(dir);
+    const got = outcome(dir, 1, '--to', 'accepted');
+    assert.deepEqual([got.ok, got.reason], [false, 'sprint-status'], JSON.stringify(got));
+    assert.match(got.detail, new RegExp(next ?? 'planned'));
+    assert.equal(sprintBytes(dir), before);
+  }
+  const done = reviewed(t);
+  writeFileSync(sprintFile(agileDir(done), 1), `${JSON.stringify({ ...JSON.parse(sprintBytes(done)), status: 'closed' }, null, 2)}\n`);
+  const before = sprintBytes(done);
+  const got = outcome(done, 1, '--to', 'sent-back');
+  assert.deepEqual([got.ok, got.reason], [false, 'sprint-status'], JSON.stringify(got));
+  assert.equal(sprintBytes(done), before);
+});
+
+test('an outcome that is not accepted or sent-back, an empty one and none at all are refused and the file keeps its bytes', (t) => {
+  const dir = reviewed(t);
+  const before = sprintBytes(dir);
+  for (const to of [['--to', 'done'], ['--to', ''], ['--to', 'in-review'], []]) {
+    const got = outcome(dir, 1, ...to);
+    assert.equal(got.ok, false, JSON.stringify([to, got]));
+    assert.equal(sprintBytes(dir), before);
+  }
+  assert.equal(outcome(dir, 1).reason, 'missing-flag');
+  assert.equal(outcome(dir, 1, '--to', 'done').reason, 'bad-outcome');
+});
+
+test('a malformed sprint number, a missing one and a project off the agile path are refused as the other record calls refuse them', (t) => {
+  const dir = reviewed(t);
+  const before = sprintBytes(dir);
+  assert.equal(outcome(dir, 'one', '--to', 'accepted').reason, 'bad-id');
+  assert.equal(outcome(dir, 0, '--to', 'accepted').reason, 'bad-id');
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--to', 'accepted').reason, 'missing-flag');
+  assert.equal(sprintBytes(dir), before);
+  const off = answerSetup(join(scratch('cad-outcome-off-', t), '.planning'));
+  assert.equal(outcome(off, 1, '--to', 'accepted').reason, 'not-agile');
+  assert.equal(existsSync(agileDir(off)), false);
+});
+
+test('a sprint holding a story that is not done is refused accepted naming the story, and sent-back is taken', (t) => {
+  const dir = world(t);
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', 'ST-1', 'in-progress');
+  move(dir, 'story', 'ST-1', 'review');
+  assert.equal(ruled(dir, 'ST-1', () => 'seen').ok, true);
+  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-2', '--why', 'too big').ok, true);
+  move(dir, 'sprint', 1, 'in-review');
+  const before = sprintBytes(dir);
+  const got = outcome(dir, 1, '--to', 'accepted');
+  assert.deepEqual([got.ok, got.reason], [false, 'not-done'], JSON.stringify(got));
+  assert.match(got.detail, /ST-2/);
+  assert.doesNotMatch(got.detail, /ST-1/);
+  assert.equal(sprintBytes(dir), before);
+  const sent = outcome(dir, 1, '--to', 'sent-back');
+  assert.deepEqual([sent.ok, sent.record.review], [true, 'sent-back'], JSON.stringify(sent));
+});
+
+test('with the agile lock held the call answers agile-locked and writes nothing', (t) => {
+  const dir = reviewed(t);
+  const before = fileTree(agileDir(dir));
+  writeFileSync(join(agileDir(dir), 'agile.lock'), '');
+  const got = outcome(dir, 1, '--to', 'accepted');
+  rmSync(join(agileDir(dir), 'agile.lock'));
+  assert.deepEqual([got.ok, got.reason], [false, 'agile-locked'], JSON.stringify(got));
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+});
