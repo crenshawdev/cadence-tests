@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
 import { AGILE_BIN, WHO, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -45,9 +45,9 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * commit, between its two commits. `grow` adds commits to the sprint's branch after those, and `ranges` answers the lists a story's file holds in place of its one range.
  * With `tracked` the base commit holds the records as planning leaves them (the sprint planned, ST-1 to ST-4 ready with no range, and ST-9, which no sprint lists), and the
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
- * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `c.tip` is the sprint branch's tip.
+ * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `atBase` is what the base commit's sprint record reads. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {} } = {}) {
+function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' } } = {}) {
   const dir = startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(root, 'init', '-q', '-b', 'main');
@@ -58,7 +58,7 @@ function project(t, { merged = false, release = () => {}, grow = () => {}, range
     mkdirSync(join(dir, 'agile', 'stories'), { recursive: true });
     mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
     for (const n of [1, 2, 3, 4, 9]) writeFileSync(storyFile(dir, n), json(storyRec(`ST-${n}`, n === 9 ? 'backlog' : 'ready', [])));
-    writeFileSync(sprintRecord(dir), json(sprintRec({ status: 'planned', review: '', branch: '' })));
+    writeFileSync(sprintRecord(dir), json(sprintRec(atBase)));
     put(root, OLD_NOTE, 'a note the sprint will drop\n');
     git(root, 'add', '.planning');
     git(root, 'commit', '-q', '-m', 'planning');
@@ -871,6 +871,7 @@ test('a record both branches changed stops the finish with the file listed and n
   assert.match(r.detail, /cadence\/sprint-1/);
   assert.match(r.detail, /release\/5\.0/);
   assert.match(r.hint, /git revert/);
+  assert.doesNotMatch(r.hint, /put it on/);
   assert.equal(sha(root, REL), before);
   assert.equal(git(root, 'status', '--porcelain'), '');
   assert.deepEqual(fileTree(join(dir, 'agile')), tree);
@@ -898,6 +899,90 @@ test('a backlog item added only on the release branch stays through the finish, 
   const entries = cli(dir, {}, 'backlog', 'show').record;
   assert.equal(entries.some((e) => e.record?.name === 'added on the release branch'), true);
   assert.deepEqual(entries.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+});
+
+// --- what the carry can refuse is refused before the merge ---
+
+const NOTES = '.planning/agile/notes';
+const GUIDE = `${NOTES}/guide`;
+const GUIDE_INDEX = `${GUIDE}/index.md`;
+/** A finish that stopped before its merge: the release branch where it was, the sprint's branch kept, the tree and the agile folder as they were, and no journal left. */
+const stoppedBefore = (p, r, reason) => {
+  assert.deepEqual([r.ok, r.reason], [false, reason], JSON.stringify(r));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(p.root, REL), p.before);
+  assert.equal(git(p.root, 'branch', '--list', 'cadence/sprint-1') === '', false);
+  assert.equal(existsSync(join(p.dir, 'agile', 'pending.json')), false);
+};
+
+test('a link under the agile folder on the sprint\'s branch is refused before the merge, and the hint\'s word is true', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => symlinkSync('../stories/ST-1.json', join(root, NOTES, 'link.md')) });
+  p.before = sha(p.root, REL);
+  stoppedBefore(p, finish(p.dir, p.env), 'carry-unsupported');
+  assert.equal(git(p.root, 'status', '--porcelain'), '');
+});
+
+test('a file on the release branch where the sprint adds a folder of that name is a records collision, and no journal is left', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => put(root, GUIDE_INDEX, 'guide\n'), release: (root) => { put(root, GUIDE, 'a file\n'); commitRecords(root, 'release adds a file'); } });
+  p.before = sha(p.root, REL);
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'records-collision');
+  assert.deepEqual(r.files.map((f) => f.replace(/^.*notes\//, '')).sort((a, b) => a.localeCompare(b)), ['guide', 'guide/index.md']);
+});
+
+test('a file the sprint turned into a folder is carried: the file goes before the folder is made', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => { unlinkSync(join(r, OLD_NOTE)); put(r, `${OLD_NOTE}/x.md`, 'x\n'); } });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(readFileSync(join(root, OLD_NOTE, 'x.md'), 'utf8'), 'x\n');
+  assert.equal(existsSync(join(dir, 'agile', 'pending.json')), false);
+});
+
+test('an untracked file the release branch holds where the carry would write a folder refuses the carry without a journal, and the store is not wedged', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => put(r, GUIDE_INDEX, 'guide\n') });
+  put(root, GUIDE, 'mine\n');
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'invalid-journal'], JSON.stringify(r));
+  assert.equal(existsSync(join(dir, 'agile', 'pending.json')), false);
+  assert.equal(readFileSync(join(root, GUIDE), 'utf8'), 'mine\n');
+  edit(dir, 'ST-9', 'still writable');
+  assert.equal(readJson(storyFile(dir, 9)).delivers, 'still writable');
+});
+
+test('an untracked file at a path the sprint deleted is kept and the finish refused before the merge', (t) => {
+  const p = landedProject(t, 'exit 0', {
+    tracked: true,
+    onSprint: (root) => unlinkSync(join(root, OLD_NOTE)),
+    release: (root) => { git(root, 'rm', '-q', OLD_NOTE); commitRecords(root, 'release drops the note'); },
+  });
+  p.before = sha(p.root, REL);
+  put(p.root, OLD_NOTE, 'mine\n');
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'unsaved-records');
+  assert.deepEqual(r.files, [OLD_NOTE]);
+  assert.equal(readFileSync(join(p.root, OLD_NOTE), 'utf8'), 'mine\n');
+});
+
+test('a sprint record the release branch changed and the sprint\'s branch did not is checked before the merge, since the stories move on it', (t) => {
+  const p = landedProject(t, 'exit 0', {
+    tracked: true,
+    atBase: { status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1' },
+    release: (root) => { rewrite(join(root, SPRINT_FILE), { review: 'accepted' }); commitRecords(root, 'release rules on the sprint'); },
+  });
+  p.before = sha(p.root, REL);
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'bad-move');
+  assert.deepEqual(readJson(storyFile(p.dir, 1)).status, 'ready');
+});
+
+test('a committed sprint record that does not read is refused by the start, naming the file, and nothing is made', (t) => {
+  const { dir, root } = project(t, { tracked: true, onSprint: (r) => writeFileSync(join(r, SPRINT_FILE), '{ not json') });
+  const r = start(dir, 'ST-1');
+  assert.deepEqual([r.ok, r.reason], [false, 'invalid-record'], JSON.stringify(r));
+  assert.match(r.detail, /sprint\.json/);
+  assert.match(r.detail, /JSON/);
+  assert.equal(branches(root), '');
+  assert.equal(existsSync(landingRecord(dir)), false);
 });
 
 test('a finish that stops before its merge leaves the sprint\'s branch and every story where they were', (t) => {
