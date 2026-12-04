@@ -249,6 +249,23 @@ test('a building sprint moves to in review only once every story it lists is don
   assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
 });
 
+test('a building sprint moves to in review with a story held for it, and a story the hold does not cover still refuses the move', (t) => {
+  const dir = world(t);
+  building(dir);
+  walkTo(dir, 'ST-1', 'done');
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-2', '--why', 'too big').ok, true);
+  assert.equal(addStory(dir, 1, 'ST-4').ok, true);
+  const before = bytes(dir, 1);
+  const got = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([got.ok, got.reason], [false, 'not-done']);
+  assert.match(got.detail, /ST-4 \(ready\)/);
+  assert.doesNotMatch(got.detail, /ST-2/);
+  assert.equal(bytes(dir, 1), before);
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-4', '--why', 'too big too').ok, true);
+  const moved = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
+});
+
 test('closing is refused without an outcome and a retrospective, and goes through with both', (t) => {
   const dir = world(t);
   building(dir);

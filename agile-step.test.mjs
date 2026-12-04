@@ -127,3 +127,63 @@ test('a project that is not on the agile path is refused as a record call refuse
   assert.equal(got.ok, false);
   assert.equal(got.reason, 'not-agile');
 });
+
+const sprintMove = (dir, n, to) => cli(dir, 'sprint', 'move', '--id', String(n), '--to', to);
+const addStoryTo = (dir, builds_on = []) => {
+  const made = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on, epic: '', size: 'S' }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  move(dir, 'story', made.record.id, 'ready');
+  return made.record.id;
+};
+
+/** A building sprint of ST-1 done, ST-2 ready and held, ST-3 on ST-2 and ST-4 on ST-3 (so on the held story through another), and ST-5 when `fifth` says how it stands. */
+function heldSprint(t, fifth) {
+  const dir = project(t);
+  addStoryTo(dir);
+  addStoryTo(dir);
+  addStoryTo(dir, ['ST-2']);
+  addStoryTo(dir, ['ST-3']);
+  const ids = ['ST-1', 'ST-2', 'ST-3', 'ST-4'];
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ids })).ok, true);
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', 'ST-1', 'in-progress');
+  move(dir, 'story', 'ST-1', 'review');
+  assert.equal(pass(dir, 'ST-1').ok, true);
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-2', '--why', 'too big').ok, true);
+  if (fifth) {
+    assert.equal(addStoryTo(dir), 'ST-5');
+    assert.equal(cli(dir, 'sprint', 'add-story', '--id', '1', '--story', 'ST-5').ok, true);
+    if (fifth !== 'ready') move(dir, 'story', 'ST-5', 'in-progress');
+    if (fifth === 'review') move(dir, 'story', 'ST-5', 'review');
+  }
+  return dir;
+}
+
+test('a building sprint whose only unfinished stories are held, or build on a held one, makes its review next, and the move to in-review goes through', (t) => {
+  const dir = heldSprint(t);
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['review', 1]);
+  const moved = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
+});
+
+test('a ready story that is not held and builds on nothing held keeps the sprint at its build, and the move names that story alone', (t) => {
+  const dir = heldSprint(t, 'ready');
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['build', 1]);
+  const refused = sprintMove(dir, 1, 'in-review');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'not-done');
+  assert.match(refused.detail, /ST-5/);
+  assert.doesNotMatch(refused.detail, /ST-[1234]\b/);
+});
+
+for (const state of ['in-progress', 'review']) {
+  test(`a story ${state} beside the held one keeps the sprint at its build and refuses the move`, (t) => {
+    const dir = heldSprint(t, state);
+    assert.equal(stepOf(dir).step, 'build');
+    const refused = sprintMove(dir, 1, 'in-review');
+    assert.deepEqual([refused.ok, refused.reason], [false, 'not-done']);
+    assert.match(refused.detail, new RegExp(`ST-5 \\(${state}\\)`));
+  });
+}
