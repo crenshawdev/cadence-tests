@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, lstatSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, lstatSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -187,3 +187,69 @@ for (const state of ['in-progress', 'review']) {
     assert.match(refused.detail, new RegExp(`ST-5 \\(${state}\\)`));
   });
 }
+
+/**
+ * The route a held story takes back to the backlog: a sprint of one story per entry of `lists` (the builds-on of each, by ID), ST-1 held, sent back in review, its landing's
+ * finish run on the release branch, then a retrospective file and the sprint's close. Everything that builds on ST-1 goes back with it, so nothing is left to land.
+ */
+function heldBack(t, lists) {
+  const dir = project(t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: ENV(dir) });
+  git('switch', '-q', '-c', 'main');
+  for (const builds_on of lists) addStoryTo(dir, builds_on);
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: lists.map((_, i) => `ST-${i + 1}`) })).ok, true);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  assert.equal(cli(dir, 'release-branch').ok, true);
+  assert.equal(cli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-1', '--why', 'too big').ok, true);
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  assert.equal(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back').ok, true);
+  assert.equal(cli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').ok, true);
+  git('switch', '-q', 'release/5.0');
+  const finished = cli(dir, 'sprint', 'landing-finish', '--id', '1');
+  assert.equal(finished.ok, true, JSON.stringify(finished));
+  mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
+  writeFileSync(sprintRetroFile(agileDir(dir), 1), '# Retrospective\n\nwhat the sprint taught\n');
+  assert.equal(sprintMove(dir, 1, 'closed').ok, true);
+  return dir;
+}
+
+test('a held story that is the only ready story in the order makes refinement next, and the call writes nothing', (t) => {
+  const dir = heldBack(t, [[]]);
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.held, 'too big');
+  assert.deepEqual(stepOf(dir), { ok: true, step: 'refinement', warnings: [] });
+});
+
+test('a held story and the story that builds on it are all the order has ready: refinement next, and one more link changes nothing', (t) => {
+  const dir = heldBack(t, [[], ['ST-1']]);
+  assert.deepEqual(cli(dir, 'backlog', 'show').record.map((e) => e.id).sort(), ['ST-1', 'ST-2']);
+  assert.equal(stepOf(dir).step, 'refinement');
+  const far = heldBack(t, [[], ['ST-1'], ['ST-2']]);
+  assert.equal(stepOf(far).step, 'refinement');
+});
+
+test('a ready story that is not held and builds on nothing held makes sprint planning next, wherever in the order it sits', (t) => {
+  const dir = heldBack(t, [[], ['ST-1'], ['ST-2']]);
+  assert.equal(addStoryTo(dir), 'ST-4');
+  assert.equal(stepOf(dir).step, 'sprint-planning');
+  assert.equal(cli(dir, 'backlog', 'move', '--id', 'ST-4', '--to', 'top').ok, true);
+  assert.equal(cli(dir, 'backlog', 'show').record[0].id, 'ST-4');
+  assert.equal(stepOf(dir).step, 'sprint-planning');
+});
+
+test('a ready story that builds on a story still in backlog is planned as before: sprint planning next beside the held one', (t) => {
+  const dir = heldBack(t, [[], ['ST-1']]);
+  const waiting = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: 'S' })).record.id;
+  assert.equal(addStoryTo(dir, [waiting]), 'ST-4');
+  assert.equal(stepOf(dir).step, 'sprint-planning');
+});
+
+test('with nothing in the order but done work, the step is nothing', (t) => {
+  const dir = heldBack(t, [[]]);
+  const file = join(agileDir(dir), 'stories', 'ST-1.json');
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), status: 'done', held: '' }, null, 2)}\n`);
+  assert.equal(stepOf(dir).step, 'nothing');
+});
