@@ -4,10 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileEnv, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileEnv, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -31,6 +31,10 @@ const storyFile = (dir, n) => join(dir, 'agile', 'stories', `ST-${n}.json`);
 const sprintRecord = (dir) => join(dir, 'agile', 'sprints', '1', 'sprint.json');
 const landingRecord = (dir) => join(dir, 'agile', 'sprints', '1', 'landing.json');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const json = (rec) => `${JSON.stringify(rec, null, 2)}\n`;
+const BUILDS_ON = { 'ST-2': ['ST-1'], 'ST-4': ['ST-3'] };
+const storyRec = (id, status, range) => ({ id, delivers: 'd', acceptance: ['a'], files: [], builds_on: BUILDS_ON[id] ?? [], epic: '', size: '', item: '', plan: '', result: '', status, range, no_commit: false });
+const sprintRec = (over) => ({ number: 1, epic: '', stories: ['ST-4', 'ST-3', 'ST-2', 'ST-1'], status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1', ...over });
 const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJson(file), ...over }, null, 2)}\n`);
 
 /**
@@ -38,14 +42,25 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * ST-4, ST-3, ST-2, ST-1, and their ranges seeded (D-25), each a list of one, ending on the sprint's branch in the order ST-3, ST-2, ST-1, ST-4. Everything under .planning/
  * is committed on the release branch, where HEAD ends. With `merged`, ST-3 was built on a branch of its own that merged the sprint's branch in, carrying ST-1's
  * commit, between its two commits. `grow` adds commits to the sprint's branch after those, and `ranges` answers the lists a story's file holds in place of its one range.
+ * With `tracked` the base commit holds the records as planning leaves them (the sprint planned, ST-1 to ST-4 ready with no range, and ST-9, which no sprint lists), and the
+ * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
+ * unless `outcome` is false. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command } = {}) {
+function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true } = {}) {
   const dir = startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(root, 'init', '-q', '-b', 'main');
   put(root, 'shared.txt', lines('base'));
   put(root, 'base.txt', 'base\n');
   save(root, 'base');
+  if (tracked) {
+    mkdirSync(join(dir, 'agile', 'stories'), { recursive: true });
+    mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
+    for (const n of [1, 2, 3, 4, 9]) writeFileSync(storyFile(dir, n), json(storyRec(`ST-${n}`, n === 9 ? 'backlog' : 'ready', [])));
+    writeFileSync(sprintRecord(dir), json(sprintRec({ status: 'planned', review: '', branch: '' })));
+    git(root, 'add', '.planning');
+    git(root, 'commit', '-q', '-m', 'planning');
+  }
   assert.equal(cli(dir, {}, 'release-branch').ok, true);
   git(root, 'switch', '-q', '-c', 'cadence/sprint-1', REL);
   const c = { R: sha(root, 'HEAD') };
@@ -76,22 +91,23 @@ function project(t, { merged = false, release = () => {}, grow = () => {}, range
   grow(c, make);
   const last = { 'ST-3': c.c3b, 'ST-2': c.c2, 'ST-1': c.c1, 'ST-4': c.c4 };
   const over = ranges(c);
-  const buildsOn = { 'ST-2': ['ST-1'], 'ST-4': ['ST-3'] };
   mkdirSync(join(dir, 'agile', 'stories'), { recursive: true });
   for (const n of [1, 2, 3, 4]) {
     const id = `ST-${n}`;
-    const rec = { id, delivers: 'd', acceptance: ['a'], files: [], builds_on: buildsOn[id] ?? [], epic: '', size: '', item: '', plan: '', result: '', status: 'done',
-      range: over[id] ?? [{ first: c.start[id], last: last[id] }], no_commit: false };
-    writeFileSync(storyFile(dir, n), `${JSON.stringify(rec, null, 2)}\n`);
+    writeFileSync(storyFile(dir, n), json(storyRec(id, 'done', over[id] ?? [{ first: c.start[id], last: last[id] }])));
   }
   mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
-  const sprint = { number: 1, epic: '', stories: ['ST-4', 'ST-3', 'ST-2', 'ST-1'], status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1' };
-  writeFileSync(sprintRecord(dir), `${JSON.stringify(sprint, null, 2)}\n`);
+  writeFileSync(sprintRecord(dir), json(sprintRec({ review: outcome ? 'sent-back' : '' })));
+  if (tracked) {
+    git(root, 'add', '.planning');
+    git(root, 'commit', '-q', '-m', 'the sprint\'s records');
+    c.tip = sha(root, 'HEAD');
+  }
   git(root, 'switch', '-q', REL);
   release(root);
   if (command !== undefined) rewrite(join(dir, 'config.json'), { workflow: { test_command: command } });
   git(root, 'add', '.planning');
-  git(root, 'commit', '-q', '-m', 'records');
+  if (git(root, 'status', '--porcelain', '--untracked-files=no') !== '') git(root, 'commit', '-q', '-m', 'records');
   assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
   return { dir, root, c };
 }
@@ -273,6 +289,39 @@ test('different stories after the landing branch moved are refused, and before i
   git(root, 'switch', '-q', REL);
   const r = start(dir, 'ST-1');
   assert.deepEqual([r.ok, r.reason], [false, 'landing-moved']);
+});
+
+// --- the records the sprint's branch committed (D-10) ---
+
+test('with the records committed, a start on the release branch judges the sprint branch\'s copy and answers as a start on the sprint\'s branch', (t) => {
+  const { dir, root, c } = project(t, { tracked: true });
+  assert.deepEqual([readJson(sprintRecord(dir)).status, readJson(storyFile(dir, 1)).status, readJson(storyFile(dir, 1)).range], ['planned', 'ready', []]);
+  const there = start(dir, 'ST-1');
+  assert.equal(there.ok, true, JSON.stringify(there));
+  assert.deepEqual(there.going_back, ['ST-1', 'ST-2']);
+  assert.deepEqual(picked(there), { 'ST-3': [c.c3a, c.c3b], 'ST-4': [c.c4] });
+  assert.equal(readJson(landingRecord(dir)).sprint_tip, c.tip);
+  quiet(root);
+  unlinkSync(landingRecord(dir));
+  git(root, 'branch', '-D', LAND);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  assert.deepEqual(start(dir, 'ST-1'), there);
+  assert.equal(readJson(landingRecord(dir)).sprint_tip, c.tip);
+});
+
+test('a start whose outcome is not committed on the sprint\'s branch is refused, its hint names the commit, and nothing is made', (t) => {
+  const { dir, root } = project(t, { tracked: true, outcome: false });
+  const refused = (where) => {
+    const r = start(dir, 'ST-1');
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-move'], where);
+    assert.match(r.hint, /commit it there first/, where);
+    assert.equal(branches(root), '', where);
+    assert.equal(existsSync(landingRecord(dir)), false, where);
+  };
+  refused('release branch');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  rewrite(sprintRecord(dir), { review: 'sent-back' });
+  refused('sprint branch, outcome only in the working file');
 });
 
 // --- the pick ---
