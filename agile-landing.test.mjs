@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileEnv, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -32,8 +32,9 @@ const sprintRecord = (dir) => join(dir, 'agile', 'sprints', '1', 'sprint.json');
 const landingRecord = (dir) => join(dir, 'agile', 'sprints', '1', 'landing.json');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const json = (rec) => `${JSON.stringify(rec, null, 2)}\n`;
+const OLD_NOTE = '.planning/agile/notes/old.md';
 const BUILDS_ON = { 'ST-2': ['ST-1'], 'ST-4': ['ST-3'] };
-const storyRec = (id, status, range) => ({ id, delivers: 'd', acceptance: ['a'], files: [], builds_on: BUILDS_ON[id] ?? [], epic: '', size: '', item: '', plan: '', result: '', status, range, no_commit: false });
+const storyRec = (id, status, range) => ({ id, delivers: 'd', acceptance: ['a'], files: [], builds_on: BUILDS_ON[id] ?? [], epic: '', size: '', item: '', plan: '', result: '', status, range, no_commit: false, held: '' });
 const sprintRec = (over) => ({ number: 1, epic: '', stories: ['ST-4', 'ST-3', 'ST-2', 'ST-1'], status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1', ...over });
 const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJson(file), ...over }, null, 2)}\n`);
 
@@ -44,9 +45,9 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * commit, between its two commits. `grow` adds commits to the sprint's branch after those, and `ranges` answers the lists a story's file holds in place of its one range.
  * With `tracked` the base commit holds the records as planning leaves them (the sprint planned, ST-1 to ST-4 ready with no range, and ST-9, which no sprint lists), and the
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
- * unless `outcome` is false. `c.tip` is the sprint branch's tip.
+ * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true } = {}) {
+function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {} } = {}) {
   const dir = startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(root, 'init', '-q', '-b', 'main');
@@ -58,6 +59,7 @@ function project(t, { merged = false, release = () => {}, grow = () => {}, range
     mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
     for (const n of [1, 2, 3, 4, 9]) writeFileSync(storyFile(dir, n), json(storyRec(`ST-${n}`, n === 9 ? 'backlog' : 'ready', [])));
     writeFileSync(sprintRecord(dir), json(sprintRec({ status: 'planned', review: '', branch: '' })));
+    put(root, OLD_NOTE, 'a note the sprint will drop\n');
     git(root, 'add', '.planning');
     git(root, 'commit', '-q', '-m', 'planning');
   }
@@ -99,6 +101,7 @@ function project(t, { merged = false, release = () => {}, grow = () => {}, range
   mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
   writeFileSync(sprintRecord(dir), json(sprintRec({ review: outcome ? 'sent-back' : '' })));
   if (tracked) {
+    onSprint(root, dir);
     git(root, 'add', '.planning');
     git(root, 'commit', '-q', '-m', 'the sprint\'s records');
     c.tip = sha(root, 'HEAD');
@@ -714,6 +717,58 @@ test('the whole landing: the stories go back to ready at the top of the backlog,
   assert.notEqual(paths.length, 0);
   assert.deepEqual(paths.filter((p) => !p.startsWith('.planning/agile/')), []);
   assert.deepEqual(cli(dir, {}, 'backlog', 'show').record.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+});
+
+// --- the records the finish carries (D-30) ---
+
+const REVIEW = '.planning/agile/stories/ST-3.json.records/REVIEW-1.md';
+const SPRINT_FILE = '.planning/agile/sprints/1/sprint.json';
+/** The sprint's branch also holds a review record under ST-3's records folder and a backlog item captured there with `backlog add`, and drops a note the base held; ST-3's file is one an earlier phase wrote, with no `held`. */
+const captured = (root, dir) => {
+  const { held, ...older } = readJson(storyFile(dir, 3));
+  writeFileSync(storyFile(dir, 3), json(older));
+  put(root, REVIEW, '# review\n\nfound nothing\n');
+  unlinkSync(join(root, OLD_NOTE));
+  const body = payloadFile(dir, { name: 'captured on the sprint' });
+  assert.equal(cli(dir, {}, 'backlog', 'add', '--payload', body).ok, true);
+  unlinkSync(body);
+};
+const shown = (root, tip, path) => git(root, 'show', `${tip}:${path}`);
+const ST9 = '.planning/agile/stories/ST-9.json';
+
+test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
+  const st9 = readFileSync(join(root, ST9));
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved, r.sprint_branch_deleted], [true, ['ST-2', 'ST-1'], true]);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  const at = (path) => readFileSync(join(root, path), 'utf8');
+  assert.equal(at(SPRINT_FILE), `${shown(root, c.tip, SPRINT_FILE)}\n`);
+  assert.deepEqual([readJson(sprintRecord(dir)).status, readJson(sprintRecord(dir)).review], ['in-review', 'sent-back']);
+  for (const n of [3, 4]) assert.equal(at(`.planning/agile/stories/ST-${n}.json`), `${shown(root, c.tip, `.planning/agile/stories/ST-${n}.json`)}\n`, `ST-${n}`);
+  for (const n of [1, 2]) {
+    const file = `.planning/agile/stories/ST-${n}.json`;
+    assert.equal(at(file), json({ ...JSON.parse(shown(root, c.tip, file)), status: 'ready' }), `ST-${n}`);
+  }
+  assert.equal(at(REVIEW), `${shown(root, c.tip, REVIEW)}\n`);
+  assert.equal(existsSync(join(root, OLD_NOTE)), false);
+  const entries = cli(dir, {}, 'backlog', 'show').record;
+  assert.deepEqual(entries.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+  assert.equal(entries.some((e) => e.record?.name === 'captured on the sprint'), true);
+  assert.deepEqual(readFileSync(join(root, ST9)), st9);
+  assert.deepEqual(dirtyPaths(root).filter((p) => !p.startsWith('.planning/agile/')), []);
+  assert.equal(git(root, 'status', '--porcelain', '--', ':(exclude).planning/agile'), '');
+
+  const tree = fileTree(join(dir, 'agile'));
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
+  assert.deepEqual(fileTree(join(dir, 'agile')), tree);
+
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'the landing\'s records');
+  const step = cli(dir, {}, 'step');
+  assert.deepEqual([step.step, step.sprint], ['retrospective', 1]);
 });
 
 test('a finish that stops before its merge leaves the sprint\'s branch and every story where they were', (t) => {
