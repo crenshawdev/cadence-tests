@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
@@ -59,7 +59,33 @@ test('a second mark with nothing changed is refused, and a change earns the next
   assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'f');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true, 'a commit is progress too');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).reason, 'no-progress', 'committing what was already there moves nothing');
+});
+
+test('an edit to a file already modified, and a new file in an untracked folder, are progress', (t) => {
+  const { root, point } = repo(t);
+  writeFileSync(join(root, 'f'), 'one\n');
+  git(root, 'add', 'f');
+  git(root, 'commit', '-q', '-m', 'f');
+  writeFileSync(join(root, 'f'), 'two\n');
+  mkdirSync(join(root, '.planning'));
+  writeFileSync(join(root, '.planning', 'x'), 'x\n');
+  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true);
+  appendFileSync(join(root, 'f'), 'three\n');
+  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true, 'git status still says M f');
+  writeFileSync(join(root, '.planning', 'y'), 'y\n');
+  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true, 'git status still says ?? .planning/');
+});
+
+test('a change inside an ignored .planning is progress', (t) => {
+  const { root, point } = repo(t);
+  writeFileSync(join(root, '.gitignore'), '.planning/\n');
+  mkdirSync(join(root, '.planning'));
+  writeFileSync(join(root, '.planning', 'STATE.md'), 'one\n');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  writeFileSync(join(root, '.planning', 'STATE.md'), 'two\n');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(git(root, 'status', '--porcelain'), '?? .gitignore', 'the real index is untouched');
 });
 
 test('a different next command on the same tree is a new safe point', (t) => {
@@ -95,6 +121,9 @@ test('no argument, or two, is a usage refusal', (t) => {
   const { root, point } = repo(t);
   assert.equal(run(root, [], point).reason, 'usage');
   assert.equal(run(root, ['/a', '/b'], point).reason, 'usage');
+  const both = run(root, ['/cadence:cad-plan 2', '--agile'], point);
+  assert.deepEqual([both.ok, both.reason], [false, 'usage'], '--agile and a command are one or the other');
+  assert.equal(existsSync(point), false);
 });
 
 test('a relative HEADROOM_CLEAR_POINT is refused', (t) => {
@@ -122,6 +151,17 @@ test('--agile marks /cadence:cad-agile while a release has a next step', (t) => 
   assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-agile']);
 });
 
+test('--agile marks a step once: a run that stops where it stopped before is not marked again', (t) => {
+  const { root, point } = repo(t);
+  answerSetup(join(root, '.planning'));
+  assert.equal(JSON.parse(execFileSync('node', [AGILE, 'start', '--design', FIXTURE], { cwd: root, encoding: 'utf8' })).ok, true);
+  assert.equal(run(root, ['--agile'], point).marked, true);
+  // a stopped run leaves files behind, but the release's next step hasn't moved
+  writeFileSync(join(root, 'stray.txt'), 'x\n');
+  const again = run(root, ['--agile'], point);
+  assert.deepEqual([again.marked, again.reason], [false, 'no-progress']);
+});
+
 test('--agile marks nothing with no release open', (t) => {
   const { root, point } = repo(t);
   const r = run(root, ['--agile'], point);
@@ -138,4 +178,5 @@ test('--agile marks nothing when agile.mjs refuses', (t) => {
   const r = run(root, ['--agile'], point);
   assert.equal(r.marked, false);
   assert.equal(r.reason, 'agile');
+  assert.match(r.detail, /^agile\.mjs next refused: \S+/, 'the real refusal, not "gave no answer"');
 });
