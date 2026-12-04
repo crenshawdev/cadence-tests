@@ -233,6 +233,9 @@ const gd = (dir, ...args) => git(dirname(dir), ...args);
 function sprintProject(t, { sprint = () => {}, release = () => {} } = {}) {
   const dir = startedAgile('cad-mergeback-', t);
   const root = dirname(dir);
+  // the records here are not tracked, which is what planning.commit_docs false says, and merge-back then judges the working record
+  const cfg = join(dir, 'config.json');
+  writeFileSync(cfg, `${JSON.stringify({ ...JSON.parse(readFileSync(cfg, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
   gd(dir, 'init', '-q', '-b', 'main');
   put(root, 'f1.txt', lines('base'));
   gd(dir, 'add', 'f1.txt');
@@ -309,10 +312,11 @@ test('merge-back answers a collision with exactly the conflicted path, and the r
 const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'commit', '-q', '-m', msg); };
 /**
  * A project whose `.planning/` is tracked: sprint 1 is planned and committed on the release branch, its branch is made and named in its record there,
- * and on that branch the sprint goes to in-review (committed) and, with `outcome`, takes `accepted` and commits it. HEAD ends on the release branch,
+ * and on that branch the sprint goes to in-review (committed) and, with `outcome`, takes `accepted` and commits it. With `planned` false the sprint's record is
+ * first committed on the sprint's branch, so the release branch's worktree has no copy of it. HEAD ends on the release branch,
  * where the working copy of the sprint's record still reads planned and names no branch.
  */
-function trackedProject(t, { outcome = true } = {}) {
+function trackedProject(t, { outcome = true, planned = true } = {}) {
   const dir = startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
   gd(dir, 'init', '-q', '-b', 'main');
@@ -323,7 +327,8 @@ function trackedProject(t, { outcome = true } = {}) {
   gd(dir, 'switch', '-q', 'release/5.0');
   assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
-  keep(dir, 'plan sprint 1');
+  if (planned) keep(dir, 'plan sprint 1');
+  else { gd(dir, 'add', '-A', '--', '.planning', ':(exclude).planning/agile/sprints'); gd(dir, 'commit', '-q', '-m', 'plan, but not the sprint'); }
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   gd(dir, 'switch', '-q', 'cadence/sprint-1');
   assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
@@ -379,4 +384,46 @@ test('a branch whose committed copy does not name it, with a working record that
   const r = back(dir);
   assert.deepEqual([r.ok, r.reason], [false, 'no-sprint-branch'], JSON.stringify(r));
   assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+});
+
+test('with the records committed, a sprint whose record exists only on its branch is judged from the branch', (t) => {
+  const dir = trackedProject(t, { planned: false });
+  assert.equal(existsSync(sprintFile(join(dir, 'agile'), 1)), false);
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged], [true, true], JSON.stringify(r));
+  assert.deepEqual([recordOn(dir, 'release/5.0').status, recordOn(dir, 'release/5.0').review], ['in-review', 'accepted']);
+});
+
+test('with the records committed, a branch tip without a copy of the record is refused, though the release worktree holds an earlier landing\'s acceptance', (t) => {
+  const dir = trackedProject(t);
+  assert.equal(back(dir).merged, true);
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  gd(dir, 'rm', '-q', '-r', '--', '.planning/agile/sprints/1');
+  put(dirname(dir), 'unreviewed.txt', 'work nobody reviewed\n');
+  gd(dir, 'add', '-A');
+  gd(dir, 'commit', '-q', '-m', 'work after the landing, and the record dropped');
+  gd(dir, 'switch', '-q', 'release/5.0');
+  const mine = JSON.parse(readFileSync(sprintFile(join(dir, 'agile'), 1), 'utf8'));
+  assert.deepEqual([mine.status, mine.review], ['in-review', 'accepted']);
+  const before = gd(dir, 'rev-parse', 'release/5.0');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'not-accepted'], JSON.stringify(r));
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+  assert.equal(existsSync(join(dirname(dir), 'unreviewed.txt')), false);
+});
+
+test('with planning.commit_docs false the working record is judged, whatever stale copy the branch tip holds', (t) => {
+  const dir = sprintProject(t);
+  const file = sprintFile(join(dir, 'agile'), 1);
+  gd(dir, 'add', '-f', file);
+  gd(dir, 'commit', '-q', '-m', 'track the record');
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  gd(dir, 'merge', '-q', '--ff-only', 'release/5.0');
+  workOn(dirname(dir));
+  gd(dir, 'switch', '-q', 'release/5.0');
+  setSprint(dir, 'in-review', 'accepted');
+  gd(dir, 'commit', '-q', '-a', '-m', 'accept');
+  assert.equal(JSON.parse(gd(dir, 'show', 'cadence/sprint-1:.planning/agile/sprints/1/sprint.json')).status, 'planned');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged], [true, true], JSON.stringify(r));
 });

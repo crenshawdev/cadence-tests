@@ -120,7 +120,7 @@ test('the accept arm\'s calls come in order: the outcome, the commit, the releas
   const acc = step('accepted');
   const at = (needle) => { const i = acc.indexOf(needle); assert.ok(i >= 0, `step 5 lacks ${needle}`); return i; };
   const order = [at('agile.mjs" sprint outcome --id <N> --to accepted'), at('config.mjs" get planning.commit_docs'), at('git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
-    at('git commit -m "docs: review sprint <N>"'), at('agile.mjs" release-branch'), at("git switch '<that branch>'"), at('agile.mjs" sprint merge-back --id <N>')];
+    at('git diff --cached --quiet -- .planning/agile/sprints/<N>/ .planning/agile/stories/'), at('git commit -m "docs: review sprint <N>"'), at('agile.mjs" release-branch'), at("git switch '<that branch>'"), at('agile.mjs" sprint merge-back --id <N>')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(flat(acc), /protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
 });
@@ -130,6 +130,11 @@ test('the commit is skipped when planning.commit_docs is false and is made befor
   assert.match(acc, /Unless it is false, stage and commit the sprint's folder and the stories folder, by path, on the sprint's branch/);
   assert.ok(acc.indexOf('git commit -m') < acc.indexOf("git switch '<that branch>'"));
   assert.ok(acc.indexOf("git switch '<that branch>'") < acc.indexOf('sprint merge-back'));
+});
+
+test('the commit runs only when something is staged, and an outcome an earlier run committed goes on to the switch with no commit', () => {
+  const acc = flat(step('accepted'));
+  assert.match(acc, /Run the commit only when the `git diff --cached --quiet` line exits 1, which means there is something staged\. When it exits 0 there is nothing to commit: an earlier run of this step already committed the outcome, so go on to call 3 with no commit/);
 });
 
 test('on ok:false the accept arm prints detail and hint and a collision\'s files, and ends, and the sprint\'s branch is not deleted', () => {
@@ -190,8 +195,10 @@ function accept({ dir, root }) {
   const outcome = agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted');
   assert.equal(outcome.ok, true, JSON.stringify(outcome));
   if (configGet(root, 'planning.commit_docs') !== false) {
-    git(root, 'add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
-    git(root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+    const paths = ['.planning/agile/sprints/1/', '.planning/agile/stories/'];
+    git(root, 'add', '--', ...paths);
+    // exit 1 is something staged; exit 0 is an outcome an earlier run already committed, so no commit is made
+    if (spawnSync('git', ['-C', root, 'diff', '--cached', '--quiet', '--', ...paths]).status === 1) git(root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', ...paths);
   }
   const found = agileCli(dir, 'release-branch');
   assert.equal(found.ok, true, JSON.stringify(found));
@@ -221,6 +228,16 @@ test('records tracked: the release branch holds the story\'s commit, its copy of
   const next = agileCli(w.dir, 'step');
   assert.equal(next.ok, true, JSON.stringify(next));
   assert.equal(next.step, 'retrospective', JSON.stringify(next));
+});
+
+test('a second run of the accept arm, with the outcome already committed, reaches merge-back and merges', (t) => {
+  const w = inReview(t, { tracked: true });
+  assert.equal(agileCli(w.dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  git(w.root, 'add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  git(w.root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  const got = accept(w);
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
 });
 
 test('a collision answers collision with that file and the release branch does not move', (t) => {
