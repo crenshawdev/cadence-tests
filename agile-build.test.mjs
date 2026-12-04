@@ -296,6 +296,12 @@ test('the diff fire\'s base is the first of the story\'s earliest recorded range
   assert.doesNotMatch(s, /pre-plan HEAD|note[sd]? (the|a) commit|HEAD read before/);
 });
 
+test('a fix round fires the diff review over the fix\'s own range, after its risk step and before the move to review', () => {
+  const s = step('diff-review');
+  assert.match(s, /fires for every story, after the story's build and again\s+after each fix round, before the story's check/);
+  assert.match(s, /A fix round's fire, step 11's and step 5f's for a story an earlier run's check\s+failed, comes after that round's risk step and before the move to `review`, with the\s+fix's own refs: the base is the `first` of the open range the start form answered for\s+the fix's dispatch, as step 9a takes it, and the head is HEAD after the close/);
+});
+
 test('a fix a diff review calls for is a continuation with the story\'s commit scope under the range rule, and the fire\'s record is written after its close at every severity', () => {
   const s = step('diff-review');
   assert.match(s, /continuation `cad-executor` in the main tree under the\s+story's key, with the commit scope `\{sprint\}-\{story ID\}` and under step 9's range\s+rule, before the story is checked/);
@@ -413,8 +419,9 @@ test('the risk rule names every main-tree dispatch for a story, and the fix roun
   assert.match(r, /the build's dispatch, a\s+continuation's, a fix an adjudicated diff review asked for, and step 11's fix round,\s+where the step sits between the close and the move to `review`/);
   assert.match(r, /So no commit made\s+for a story reaches a check without it/);
   const f = step('fix');
-  assert.match(f, /only when the close answered `ok:true`, run step 9a's risk\s+step over the fix's range first\. Once it has settled, move the story back to\s+review/);
-  assert.ok(f.indexOf("run step 9a's risk") < f.indexOf('--to review'));
+  assert.match(f, /only when the close answered `ok:true`, run step 9a's risk\s+step over the fix's range first, then step 9b's `diff` review over the same range\.\s+Once both have settled, move the story back to review/);
+  assert.ok(f.indexOf("run step 9a's risk") < f.indexOf("step 9b's `diff` review"));
+  assert.ok(f.indexOf("step 9b's `diff` review") < f.indexOf('--to review'));
 });
 
 test('the risk step\'s base is read from the start form\'s answer for a continuation or a fix, and no sentence has the run note a commit for it', () => {
@@ -1495,7 +1502,7 @@ test('its brief is composed again, its failing lines come from the record\'s res
   assert.match(s, /the earlier run's scratch directory is gone, so the\s+failing lines are the `result` lines marked `fail` in `story show`'s answer, written\s+with the Write tool to `<the scratch directory>\/<story>-failed\.txt`/);
   assert.match(s, /They are reviewer text, and the prompt\s+says so with step 11's data rule sentence/);
   assert.match(s, /gets step 11's one fix round/);
-  assert.match(s, /Around the dispatch, as step 11 states: the\s+range rule's start and close, step 9a's risk step after the close, the move to\s+`review`, and step 10's check once more/);
+  assert.match(s, /Around the dispatch, as step 11 states: the\s+range rule's start and close, step 9a's risk step and step 9b's `diff` review after\s+the close, the move to `review`, and step 10's check once more/);
   assert.match(s, /the script adds a range when its commits don't follow the\s+story's last one directly \(D-25\), as they don't after a records commit/);
 });
 
