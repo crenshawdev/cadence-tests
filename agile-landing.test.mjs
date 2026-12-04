@@ -467,6 +467,85 @@ test('with every story going back the pick has nothing to pick, whatever HEAD is
   assert.equal(branches(root), '');
 });
 
+// --- a pick settled by hand (D-28) ---
+
+const settle = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-pick', '--id', '1', '--settled');
+/** A cherry-pick that collides, with git's own words kept out of the test output. */
+const collides = (root, sha) => assert.notEqual(spawnSync('git', ['-C', root, 'cherry-pick', sha], { encoding: 'utf8' }).status, 0);
+const nothingHappened = (dir, bytes) => assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+/** A started project whose release branch changed shared.txt, so the pick collides; HEAD on the landing branch. */
+function collided(t) {
+  const p = started(t, { release: (r) => { put(r, 'shared.txt', lines('release')); save(r, 'release edit'); } });
+  const r = pick(p.dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'collision']);
+  return p;
+}
+/** The landing's picks cherry-picked on the landing branch by hand, ST-3's first one settled in shared.txt, then committed. */
+function settleByHand({ dir, root }) {
+  const picks = readJson(landingRecord(dir)).accepted.flatMap((a) => a.picks);
+  collides(root, picks[0]);
+  put(root, 'shared.txt', lines('settled'));
+  git(root, 'add', 'shared.txt');
+  git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+  git(root, 'cherry-pick', ...picks.slice(1));
+}
+
+test('a collided pick settled by hand is taken by --settled, and the suite call and the finish go on as after any pick', (t) => {
+  const p = collided(t);
+  settleByHand(p);
+  const tip = sha(p.root, LAND);
+  const r = settle(p.dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.tip, r.picked], [tip, 3]);
+  assert.equal(readJson(landingRecord(p.dir)).picked_tip, tip);
+  const again = settle(p.dir);
+  assert.deepEqual([again.ok, again.picked, again.tip], [true, 0, tip]);
+  const global = join(scratch('cad-landing-global-', t), 'config.json');
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  const env = { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' };
+  const s = suite(p.dir, env);
+  assert.deepEqual([s.ok, s.commit], [true, tip]);
+  git(p.root, 'switch', '-q', REL);
+  const f = finish(p.dir, env);
+  assert.equal(f.ok, true, JSON.stringify(f));
+  assert.equal(git(p.root, 'merge-base', '--is-ancestor', tip, REL) === '', true);
+  assert.equal(git(p.root, 'show', `${REL}:shared.txt`), lines('settled').trim());
+});
+
+test('--settled is refused, and the landing file keeps its bytes, with the branch at its base, HEAD elsewhere, a tracked file changed, a pick open, or no landing', (t) => {
+  const base = collided(t);
+  const bytes = readFileSync(landingRecord(base.dir));
+  const open = settle(base.dir);
+  assert.deepEqual([open.ok, open.reason], [false, 'not-settled']);
+  nothingHappened(base.dir, bytes);
+
+  collides(base.root, readJson(landingRecord(base.dir)).accepted[0].picks[0]);
+  const pending = settle(base.dir);
+  assert.deepEqual([pending.ok, pending.reason], [false, 'pick-open']);
+  nothingHappened(base.dir, bytes);
+  git(base.root, 'cherry-pick', '--abort');
+
+  const p = collided(t);
+  settleByHand(p);
+  const settledBytes = readFileSync(landingRecord(p.dir));
+  put(p.root, 'base.txt', 'edited\n');
+  const dirty = settle(p.dir);
+  assert.deepEqual([dirty.ok, dirty.reason], [false, 'dirty-tree']);
+  git(p.root, 'checkout', '-q', '--', 'base.txt');
+  const plain = pick(p.dir);
+  assert.deepEqual([plain.ok, plain.reason], [false, 'landing-moved']);
+  git(p.root, 'switch', '-q', REL);
+  const away = settle(p.dir);
+  assert.deepEqual([away.ok, away.reason], [false, 'wrong-branch']);
+  nothingHappened(p.dir, settledBytes);
+  assert.equal(readJson(landingRecord(p.dir)).picked_tip, '');
+
+  const none = project(t);
+  const gone = settle(none.dir);
+  assert.deepEqual([gone.ok, gone.reason], [false, 'no-landing']);
+  assert.equal(existsSync(landingRecord(none.dir)), false);
+});
+
 // --- the suite call ---
 
 /** A project with ST-1 sent back and its pick done, HEAD on the landing branch, and the test command in a scratch user-global config. */
