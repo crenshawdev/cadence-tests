@@ -217,3 +217,54 @@ test('a record that does not parse is named unreadable for its story and not ans
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.endsWith('ADJUDICATION-risk_surface-rs-5.json')]), [['ST-1', true]]);
   assert.equal(readdirSync(dirname(join(w.dir, made.record))).length, 1);
 });
+
+/** The record the writer made, changed by hand: the entries a validated write would have refused. */
+const handEdited = (w, made, change) => {
+  const file = join(w.dir, made.record);
+  const body = JSON.parse(readFileSync(file, 'utf8'));
+  change(body.entries);
+  writeFileSync(file, JSON.stringify(body));
+};
+
+test('a survived finding whose fix is a blank or malformed commit or an unusable file is not marked fixed, and a usable file is', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'medium'), raised(2, 'medium'), raised(3, 'medium'), raised(4, 'medium')];
+  const made = adjudicate(w, 'ST-1', 'rs-6', ruledPayload(findings, findings.map(() => ({ ruling: 'survived' }))));
+  handEdited(w, made, (entries) => {
+    entries[0].fix_commit = '';
+    entries[1].fix_commit = 'not-a-commit';
+    entries[2].fix_file = '../outside.js';
+    entries[3].fix_file = 'src.js';
+  });
+  const [fire] = seen(w.dir, 1).stories[0].fires;
+  assert.deepEqual(fire.findings.map((f) => [f.mark, f.fix_commit, f.fix_file]), [['survived', '', ''], ['survived', '', ''], ['survived', '', ''], ['fixed', '', 'src.js']]);
+});
+
+test('a record holding an entry with no recognized ruling is named unreadable and not listed with a mark it did not earn', (t) => {
+  const w = fireWorld(t);
+  const made = adjudicate(w, 'ST-1', 'rs-7', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  handEdited(w, made, (entries) => { delete entries[0].ruling; });
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.endsWith('ADJUDICATION-risk_surface-rs-7.json')]), [['ST-1', true]]);
+});
+
+test('a queue member whose record name holds a folder or a record that does not parse is still listed as deferred, and a record that reads supersedes it', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high')];
+  const made = defer(w, 'ST-1', 'rs-8', findings);
+  const home = dirname(join(w.dir, made.record));
+  const name = 'ADJUDICATION-risk_surface-rs-8.json';
+  mkdirSync(join(home, name));
+  let got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator, f.findings[0].mark]), [['queue', 'rs-8', 'deferred']]);
+  assert.equal(got.unreadable.filter((u) => u.path.endsWith(name)).length, 1);
+  rmSync(join(home, name), { recursive: true });
+  writeFileSync(join(home, name), '{ not json');
+  got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['queue', 'deferred']]);
+  assert.equal(got.unreadable.filter((u) => u.path.endsWith(name)).length, 1);
+  rmSync(join(home, name));
+  adjudicate(w, 'ST-1', 'rs-8', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
+});
