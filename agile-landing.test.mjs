@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
 import { AGILE_BIN, WHO, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -918,7 +918,9 @@ const stoppedBefore = (p, r, reason) => {
 test('a link under the agile folder on the sprint\'s branch is refused before the merge, and the hint\'s word is true', (t) => {
   const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => symlinkSync('../stories/ST-1.json', join(root, NOTES, 'link.md')) });
   p.before = sha(p.root, REL);
-  stoppedBefore(p, finish(p.dir, p.env), 'carry-unsupported');
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'carry-unsupported');
+  assert.match(r.hint, /landing-start/);
   assert.equal(git(p.root, 'status', '--porcelain'), '');
 });
 
@@ -938,15 +940,83 @@ test('a file the sprint turned into a folder is carried: the file goes before th
   assert.equal(existsSync(join(dir, 'agile', 'pending.json')), false);
 });
 
-test('an untracked file the release branch holds where the carry would write a folder refuses the carry without a journal, and the store is not wedged', (t) => {
-  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => put(r, GUIDE_INDEX, 'guide\n') });
-  put(root, GUIDE, 'mine\n');
-  const r = finish(dir, env);
-  assert.deepEqual([r.ok, r.reason], [false, 'invalid-journal'], JSON.stringify(r));
-  assert.equal(existsSync(join(dir, 'agile', 'pending.json')), false);
-  assert.equal(readFileSync(join(root, GUIDE), 'utf8'), 'mine\n');
-  edit(dir, 'ST-9', 'still writable');
-  assert.equal(readJson(storyFile(dir, 9)).delivers, 'still writable');
+test('an untracked file the release branch holds where the carry would write a folder is refused before the merge, and the store is not wedged', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => put(r, GUIDE_INDEX, 'guide\n') });
+  p.before = sha(p.root, REL);
+  put(p.root, GUIDE, 'mine\n');
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'carry-blocked');
+  assert.deepEqual(r.files, [GUIDE]);
+  assert.equal(readFileSync(join(p.root, GUIDE), 'utf8'), 'mine\n');
+  edit(p.dir, 'ST-9', 'still writable');
+  assert.equal(readJson(storyFile(p.dir, 9)).delivers, 'still writable');
+});
+
+test('a path under the journal\'s name on the sprint\'s branch is refused before the merge, and the hint\'s way on works', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true, onSprint: (root) => put(root, '.planning/agile/pending.json/note.md', 'x\n') });
+  p.before = sha(p.root, REL);
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'carry-reserved');
+  assert.match(r.hint, /landing-start/);
+  assert.equal(r.hint.includes(landingRecord(p.dir)), true);
+  edit(p.dir, 'ST-9', 'still writable');
+  assert.equal(readJson(storyFile(p.dir, 9)).delivers, 'still writable');
+
+  // the hint: fix it on the sprint's branch, remove the landing file and branch, start again
+  git(p.root, 'stash', '-q');
+  git(p.root, 'switch', '-q', 'cadence/sprint-1');
+  git(p.root, 'rm', '-rq', '.planning/agile/pending.json');
+  git(p.root, 'commit', '-q', '-m', 'take the journal\'s name off the branch');
+  git(p.root, 'switch', '-q', REL);
+  git(p.root, 'stash', 'pop', '-q');
+  commitRecords(p.root, 'release records');
+  unlinkSync(landingRecord(p.dir));
+  git(p.root, 'branch', '-D', LAND);
+  assert.equal(start(p.dir, 'ST-1').ok, true);
+  git(p.root, 'switch', '-q', LAND);
+  assert.equal(pick(p.dir).ok, true);
+  assert.equal(suite(p.dir, p.env).ok, true);
+  git(p.root, 'switch', '-q', REL);
+  const again = finish(p.dir, p.env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+});
+
+test('a story record the release branch holds uncommitted is kept and the finish refused before the merge, on the first run too', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true });
+  p.before = sha(p.root, REL);
+  rewrite(storyFile(p.dir, 1), { delivers: 'mine, not committed' });
+  const bytes = readFileSync(storyFile(p.dir, 1));
+  const r = finish(p.dir, p.env);
+  stoppedBefore(p, r, 'unsaved-records');
+  assert.deepEqual(r.files, ['.planning/agile/stories/ST-1.json']);
+  assert.deepEqual(readFileSync(storyFile(p.dir, 1)), bytes);
+});
+
+test('a folder the sprint turned into a file is carried from a clean tree, and a finish run again after a file turned into a folder ends in the same place', (t) => {
+  const folder = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => { unlinkSync(join(r, OLD_NOTE)); rmdirSync(join(r, NOTES)); put(r, NOTES, 'now a file\n'); } });
+  const a = finish(folder.dir, folder.env);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(readFileSync(join(folder.root, NOTES), 'utf8'), 'now a file\n');
+  assert.equal(finish(folder.dir, folder.env).ok, true);
+
+  const file = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => { unlinkSync(join(r, OLD_NOTE)); put(r, `${OLD_NOTE}/x.md`, 'x\n'); } });
+  assert.equal(finish(file.dir, file.env).ok, true);
+  const tree = fileTree(join(file.dir, 'agile'));
+  const again = finish(file.dir, file.env);
+  assert.deepEqual([again.ok, again.merged], [true, false], JSON.stringify(again));
+  assert.deepEqual(fileTree(join(file.dir, 'agile')), tree);
+});
+
+test('a checkout that converts line endings is not unsaved records', (t) => {
+  const p = landedProject(t, 'exit 0', { tracked: true });
+  git(p.root, 'config', 'core.autocrlf', 'true');
+  const file = join(p.root, SPRINT_FILE);
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\n/g, '\r\n'));
+  // what a checkout that converts leaves: the index holds the file as it stands, and the blob is the same
+  git(p.root, 'add', '--', SPRINT_FILE);
+  assert.equal(git(p.root, 'status', '--porcelain', '--untracked-files=no'), '');
+  const r = finish(p.dir, p.env);
+  assert.equal(r.ok, true, JSON.stringify(r));
 });
 
 test('an untracked file at a path the sprint deleted is kept and the finish refused before the merge', (t) => {
