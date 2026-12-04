@@ -42,7 +42,7 @@ test('the move to in-review is made for a building sprint and not for one alread
 test('the sprint review call follows the move, and the model reads no record itself', () => {
   assert.ok(REVIEW.indexOf(MOVE) > 0 && REVIEW.indexOf(MOVE) < REVIEW.indexOf(READ));
   assert.match(flat(step('show')), /the model opens no record file itself/);
-  assert.match(flat(step('end')), /The run ends after the sprint is shown, and starts no other step/);
+  assert.ok(REVIEW.indexOf(READ) < REVIEW.indexOf('<step name="ask">'));
 });
 
 test('every agile.mjs call the file names is a sprint show, a sprint move or a sprint review, and the file names no phases path and no size as a time', () => {
@@ -95,4 +95,28 @@ test('a first pass moves a building sprint to in-review with no outcome and show
   const second = pass(dir, 1);
   assert.equal(second.moved, null);
   assert.deepEqual(second.review, first.review);
+});
+
+test('one ask follows the sprint being shown, it offers acceptance and "something isn\'t right", and no option is marked recommended', () => {
+  assert.ok(REVIEW.indexOf('<step name="show">') < REVIEW.indexOf('<step name="ask">'));
+  const ask = flat(step('ask'));
+  assert.match(ask, /Ask once after the sprint is shown, through the ask-user seam \(`references\/seam-ask-user\.md`\), with no option recommended/);
+  assert.equal(REVIEW.split('- header:').length - 1, 1);
+  assert.match(ask, /options: - "Accepted[^"]*" - "Something isn't right[^"]*"/);
+  assert.doesNotMatch(REVIEW, /\(recommended\)/);
+});
+
+test('when the read names a story that is not done the file makes no acceptance ask and sends the run where "something isn\'t right" goes', () => {
+  const ask = flat(step('ask'));
+  assert.match(ask, /When its `not_done` names any story, make no ask\. Name those stories, say sprint N can't be accepted as it stands, and go to "something isn't right" in step 6/);
+  assert.ok(ask.indexOf('make no ask') < ask.indexOf('Otherwise ask'));
+  assert.match(step('not-right'), /^\s*Step 6\./);
+  assert.match(step('show'), /`not_done`/);
+});
+
+test('each answer has its own one-line step that says it is not written yet and ends the run with nothing more written', () => {
+  const lines = REVIEW.split('\n').filter((l) => l.includes("isn't written yet"));
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^Step 5\. On "Accepted".*ends here with nothing more written\.$/);
+  assert.match(lines[1], /^Step 6\. On "Something isn't right".*ends here with nothing more written\.$/);
 });
