@@ -2,12 +2,12 @@
 // Run: node --test tests/agile-review.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, payloadFile, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOWS = join(ROOT, 'cadence-core', 'workflows');
@@ -45,10 +45,10 @@ test('the sprint review call follows the move, and the model reads no record its
   assert.ok(REVIEW.indexOf(READ) < REVIEW.indexOf('<step name="ask">'));
 });
 
-test('every agile.mjs call the file names is a sprint show, a sprint move or a sprint review, and the file names no phases path and no size as a time', () => {
+test('every agile.mjs call the file names is one of the six the review and its accept arm make, and the file names no phases path and no size as a time', () => {
   const calls = REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 3);
-  for (const line of calls) assert.match(line, /agile\.mjs" sprint (show|move|review) --id <N>/, line);
+  assert.equal(calls.length, 6);
+  for (const line of calls) assert.match(line, /agile\.mjs" (sprint (show|move|review|outcome|merge-back) --id <N>|release-branch$)/, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
 });
@@ -114,9 +114,122 @@ test('when the read names a story that is not done the file makes no acceptance 
   assert.match(step('show'), /`not_done`/);
 });
 
-test('each answer has its own one-line step that says it is not written yet and ends the run with nothing more written', () => {
-  const lines = REVIEW.split('\n').filter((l) => l.includes("isn't written yet"));
-  assert.equal(lines.length, 2);
-  assert.match(lines[0], /^Step 5\. On "Accepted".*ends here with nothing more written\.$/);
-  assert.match(lines[1], /^Step 6\. On "Something isn't right".*ends here with nothing more written\.$/);
+// --- the accept arm (D-20): its calls in the file's order, then the same calls run on scratch projects ---
+
+test('the accept arm\'s calls come in order: the outcome, the commit, the release-branch call and the switch, then merge-back', () => {
+  const acc = step('accepted');
+  const at = (needle) => { const i = acc.indexOf(needle); assert.ok(i >= 0, `step 5 lacks ${needle}`); return i; };
+  const order = [at('agile.mjs" sprint outcome --id <N> --to accepted'), at('config.mjs" get planning.commit_docs'), at('git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
+    at('git commit -m "docs: review sprint <N>"'), at('agile.mjs" release-branch'), at("git switch '<that branch>'"), at('agile.mjs" sprint merge-back --id <N>')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(flat(acc), /protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
+});
+
+test('the commit is skipped when planning.commit_docs is false and is made before the switch otherwise', () => {
+  const acc = flat(step('accepted'));
+  assert.match(acc, /Unless it is false, stage and commit the sprint's folder and the stories folder, by path, on the sprint's branch/);
+  assert.ok(acc.indexOf('git commit -m') < acc.indexOf("git switch '<that branch>'"));
+  assert.ok(acc.indexOf("git switch '<that branch>'") < acc.indexOf('sprint merge-back'));
+});
+
+test('on ok:false the accept arm prints detail and hint and a collision\'s files, and ends, and the sprint\'s branch is not deleted', () => {
+  const acc = flat(step('accepted'));
+  assert.match(acc, /On `ok:false` from any call, or when git refuses the switch or the commit, print `detail` and `hint`, one line each \(what git said, for git\), and for a collision each path in `files`, and end\. Retry nothing, abort nothing and resolve nothing/);
+  assert.match(acc, /The sprint's branch is not deleted\. The run ends here and starts no other step/);
+  assert.match(acc, /the retrospective is the sprint's next step/);
+  assert.doesNotMatch(REVIEW, /branch -[dD]|git merge|git reset/);
+});
+
+test('only the not-right answer is still unwritten', () => {
+  assert.equal(REVIEW.split('\n').filter((l) => l.includes("isn't written yet")).length, 1);
+  assert.match(step('not-right'), /isn't written yet/);
+});
+
+const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
+const configGet = (root, key) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'config.mjs'), 'get', key], { cwd: root, encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).stdout).values[key];
+
+/**
+ * A project on the sprint's branch with sprint 1 in review and ST-1 done, its work committed there. `tracked` keeps `.planning/` in git, with
+ * the sprint planned on the release branch first; otherwise the project turns `planning.commit_docs` off and git never sees the records.
+ * `release` runs on the release branch before the sprint is built, so a case can make the two branches collide.
+ */
+function inReview(t, { tracked, release = () => {} }) {
+  const dir = startedAgile('cad-accept-', t);
+  const root = dirname(dir);
+  const save = (msg) => { git(root, 'add', '-A', '--', '.', ':(exclude).planning'); git(root, 'commit', '-q', '-m', msg); };
+  git(root, 'init', '-q', '-b', 'main');
+  writeFileSync(join(root, 'f1.txt'), 'one\nbase\nthree\n');
+  save('root');
+  if (!tracked) {
+    const file = join(dir, 'config.json');
+    writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+  }
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(root, 'switch', '-q', 'release/5.0');
+  const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: 'one', acceptance: ['one works'], files: ['one.mjs'], builds_on: [], epic: '', size: 'S' }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1'] })).ok, true);
+  if (tracked) { git(root, 'add', '--', '.planning'); git(root, 'commit', '-q', '-m', 'docs: plan sprint 1'); }
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  release(root, save);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  for (const to of ['in-progress', 'review']) assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', to).ok, true);
+  writeFileSync(join(root, 'one.mjs'), 'export const one = 1;\n');
+  save('feat: one');
+  const { acceptance } = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
+  const ruled = agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', payloadFile(dir, { built: '', lines: acceptance.map((line) => ({ line, ruling: 'pass', showed: 'ran it' })) }));
+  assert.equal(ruled.ok, true, JSON.stringify(ruled));
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+  return { dir, root };
+}
+
+/** Step 5's calls in the file's order. The answers of the outcome, the release-branch call and merge-back, each stopped at the first refusal. */
+function accept({ dir, root }) {
+  const outcome = agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted');
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  if (configGet(root, 'planning.commit_docs') !== false) {
+    git(root, 'add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+    git(root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  }
+  const found = agileCli(dir, 'release-branch');
+  assert.equal(found.ok, true, JSON.stringify(found));
+  git(root, 'switch', found.branch);
+  return agileCli(dir, 'sprint', 'merge-back', '--id', '1');
+}
+
+test('records not tracked: the release branch holds the story\'s commit after merge-back, which answered merged', (t) => {
+  const w = inReview(t, { tracked: false });
+  assert.equal(configGet(w.root, 'planning.commit_docs'), false);
+  const got = accept(w);
+  assert.deepEqual([got.ok, got.merged, got.release_branch], [true, true, 'release/5.0'], JSON.stringify(got));
+  assert.equal(git(w.root, 'branch', '--show-current'), 'release/5.0');
+  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(w.root, 'rev-parse', 'release/5.0'), got.commit);
+});
+
+test('records tracked: the release branch holds the story\'s commit, its copy of the sprint\'s record reads in-review and accepted, and the next step is the retrospective', (t) => {
+  const w = inReview(t, { tracked: true });
+  assert.notEqual(configGet(w.root, 'planning.commit_docs'), false);
+  const got = accept(w);
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
+  const mine = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  assert.deepEqual([mine.status, mine.review], ['in-review', 'accepted']);
+  assert.deepEqual(JSON.parse(git(w.root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json')), mine);
+  const next = agileCli(w.dir, 'step');
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.step, 'retrospective', JSON.stringify(next));
+});
+
+test('a collision answers collision with that file and the release branch does not move', (t) => {
+  const w = inReview(t, { tracked: true, release: (r, save) => { writeFileSync(join(r, 'f1.txt'), 'one\nrelease\nthree\n'); save('release edit'); } });
+  writeFileSync(join(w.root, 'f1.txt'), 'one\nsprint\nthree\n');
+  git(w.root, 'add', '--', 'f1.txt');
+  git(w.root, 'commit', '-q', '-m', 'sprint edit');
+  const before = git(w.root, 'rev-parse', 'release/5.0');
+  const got = accept(w);
+  assert.deepEqual([got.ok, got.reason, got.files], [false, 'collision', ['f1.txt']], JSON.stringify(got));
+  assert.equal(git(w.root, 'rev-parse', 'release/5.0'), before);
 });
