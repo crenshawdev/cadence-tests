@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
@@ -28,12 +28,15 @@ function run(cwd, args, point) {
   return JSON.parse(r.stdout);
 }
 
-/** A repository with one commit, and where its clear point goes. */
+/** A repository with one commit, and where its clear point goes: beside the scratch folder, as a transcript's is. */
 function repo(t) {
   const root = scratch('cad-clear-point-', t);
   git(root, 'init', '-q', '-b', 'work');
   git(root, 'commit', '-q', '--allow-empty', '-m', 'init');
-  return { root, point: join(root, '..', `${root.split('/').pop()}.clear-point.json`) };
+  const point = join(root, '..', `${root.split('/').pop()}.clear-point.json`);
+  // outside the scratch folder, so its own cleanup misses it
+  t.after(() => rmSync(point, { force: true }));
+  return { root, point };
 }
 
 test('with HEADROOM_CLEAR_POINT unset it writes nothing and says no host asked', (t) => {
@@ -59,7 +62,37 @@ test('a second mark with nothing changed is refused, and a change earns the next
   assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'f');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).reason, 'no-progress', 'committing what was already there moves nothing');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true, 'a commit moves HEAD, and that is progress');
+});
+
+test("Cadence's own logs in .planning and the transient risk carry are not progress", (t) => {
+  const { root, point } = repo(t);
+  mkdirSync(join(root, '.planning', 'records', 'risk-carry'), { recursive: true });
+  writeFileSync(join(root, '.gitignore'), '.planning/\n');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  for (const log of ['reads.jsonl', 'trace.jsonl', 'reads.1.jsonl.claim.123']) appendFileSync(join(root, '.planning', 'records', log), '{}\n');
+  writeFileSync(join(root, '.planning', 'records', 'risk-carry', 'r.json'), '{}\n');
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).reason, 'no-progress', 'the hooks write these on every tool call');
+});
+
+test('a .planning in a subfolder of the repository counts, run from that subfolder', (t) => {
+  const { root, point } = repo(t);
+  const sub = join(root, 'app');
+  mkdirSync(join(sub, '.planning'), { recursive: true });
+  writeFileSync(join(root, '.gitignore'), '.planning/\n');
+  writeFileSync(join(sub, '.planning', 'STATE.md'), 'one\n');
+  assert.equal(run(sub, ['/cadence:cad-plan 2'], point).marked, true);
+  writeFileSync(join(sub, '.planning', 'STATE.md'), 'two, longer\n');
+  assert.equal(run(sub, ['/cadence:cad-plan 2'], point).marked, true);
+});
+
+test('a mark reads no file and writes nothing into .git', (t) => {
+  const { root, point } = repo(t);
+  writeFileSync(join(root, 'big.bin'), Buffer.alloc(4 * 1024 * 1024));
+  const objects = () => git(root, 'count-objects', '-v');
+  const before = objects();
+  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(objects(), before, 'no blob was stored for the untracked file');
 });
 
 test('an edit to a file already modified, and a new file in an untracked folder, are progress', (t) => {

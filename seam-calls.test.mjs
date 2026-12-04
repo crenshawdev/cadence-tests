@@ -159,7 +159,7 @@ const CENSUS = [
       + 'The eighteenth is the phase input\'s `brief --role phase` at spawn_planner (+1; every later site that names '
       + 'the input references that call and never spells it again). '
       + 'The nineteenth is the `clear-point.mjs` mark after the report (+1; a no-op unless the session asked). '
-      + 'A nineteenth means a call came back - most likely a restated count or '
+      + 'A twentieth means a call came back - most likely a restated count or '
       + 'a restated census call in inline_plan, a third resolve, a second scan, a restated compose, or a '
       + '`trace append` beside the seam\'s own in-code outcome event.',
   },
