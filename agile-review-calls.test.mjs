@@ -268,3 +268,17 @@ test('a queue member whose record name holds a folder or a record that does not 
   adjudicate(w, 'ST-1', 'rs-8', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
   assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
 });
+
+test('in a story\'s folder a ruling filed for another sprint does not clear a deferred member, and the sprint\'s own ruling does', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high')];
+  const queued = defer(w, 'ST-1', 'rs-9', findings);
+  const made = adjudicate(w, 'ST-1', 'rs-9', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
+  const file = join(w.dir, made.record);
+  assert.equal(dirname(file), dirname(join(w.dir, queued.record)));
+  const body = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...body, phase: '.planning/agile/sprints/2/sprint.json' }));
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.discriminator, f.findings[0].mark]), [['record', 'rs-9', 'fixed'], ['queue', 'rs-9', 'deferred']]);
+  writeFileSync(file, JSON.stringify(body));
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
+});
