@@ -1353,3 +1353,90 @@ test('sprint standing is refused for a sprint with no landing file only when the
   writeFileSync(landingRecord(dir), '{ not json');
   assert.equal(standingOf(dir).ok, false);
 });
+
+// --- a backlog both branches changed is combined (D-32) ---
+
+const BACKLOG = '.planning/agile/backlog.json';
+const capture = (dir, name) => {
+  const body = payloadFile(dir, { name });
+  const r = cli(dir, {}, 'backlog', 'add', '--payload', body);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  unlinkSync(body);
+};
+const names = (dir) => cli(dir, {}, 'backlog', 'show').record.filter((e) => e.record?.name !== undefined).map((e) => [e.id, e.record.name]);
+/** An item captured on the sprint's branch and another on the release branch after it, so both hold BL-1 under different names. */
+const twoCaptures = { tracked: true, onSprint: (_, d) => capture(d, 'captured on the sprint'), release: (r) => { capture(join(r, '.planning'), 'captured on the release'); commitRecords(r, 'release captures'); } };
+
+test('a backlog both branches captured an item in is combined by the finish: both items stay, the sprint\'s under the next number', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', twoCaptures);
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.renumbered, [{ from: 'BL-1', to: 'BL-2' }]);
+  assert.deepEqual(names(dir), [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
+  const order = cli(dir, {}, 'backlog', 'show').record.map((e) => e.id);
+  assert.deepEqual(order, ['ST-1', 'ST-2', 'ST-9', 'BL-1', 'BL-2']);
+
+  const bytes = readFileSync(join(root, BACKLOG), 'utf8');
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.renumbered], [true, false, [{ from: 'BL-1', to: 'BL-2' }]]);
+  assert.equal(readFileSync(join(root, BACKLOG), 'utf8'), bytes);
+
+  commitRecords(root, 'the landing\'s records');
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(cli(dir, {}, 'backlog', 'show').ok, true);
+});
+
+test('a finish that renumbers nothing says so', (t) => {
+  const { dir, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (_, d) => capture(d, 'captured on the sprint') });
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.renumbered], [true, []]);
+});
+
+test('a story cut from the item the finish renumbers names the new number, and nothing else in its record changes', (t) => {
+  const cut = (_, d) => {
+    capture(d, 'captured on the sprint');
+    const body = payloadFile(d, { stories: [{ delivers: 'cut delivers', acceptance: ['it works'], files: ['a.mjs'], builds_on: [] }] });
+    const made = cli(d, {}, 'backlog', 'cut', '--id', 'BL-1', '--payload', body);
+    assert.equal(made.ok, true, JSON.stringify(made));
+    unlinkSync(body);
+  };
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { ...twoCaptures, onSprint: cut });
+  const file = '.planning/agile/stories/ST-10.json';
+  const theirs = JSON.parse(shown(root, c.tip, file));
+  assert.equal(theirs.item, 'BL-1');
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(readJson(storyFile(dir, 10)), { ...theirs, item: 'BL-2' });
+  assert.equal(readFileSync(join(root, file), 'utf8'), json({ ...theirs, item: 'BL-2' }));
+});
+
+test('another record both branches changed still stops the finish with that file listed and not the backlog, and nothing changes', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', {
+    tracked: true,
+    onSprint: (_, d) => { capture(d, 'captured on the sprint'); edit(d, 'ST-9', 'the sprint\'s edit'); },
+    release: (r) => { const d = join(r, '.planning'); capture(d, 'captured on the release'); edit(d, 'ST-9', 'the release branch\'s edit'); commitRecords(r, 'release captures and edits'); },
+  });
+  const before = sha(root, REL);
+  const tree = fileTree(join(dir, 'agile'));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'records-collision', [ST9]]);
+  assert.equal(sha(root, REL), before);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.deepEqual(fileTree(join(dir, 'agile')), tree);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.tip);
+});
+
+test('a committed backlog that isn\'t valid refuses the finish as invalid-record naming the file, with no files and nothing merged or written', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: (_, d) => capture(d, 'captured on the sprint') });
+  put(root, BACKLOG, '{"order": ["BL-7"], "items": []}\n');
+  commitRecords(root, 'a backlog edited by hand');
+  const before = sha(root, REL);
+  const tree = fileTree(join(dir, 'agile'));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'invalid-record', undefined], JSON.stringify(r));
+  assert.match(r.detail, /backlog\.json/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  assert.deepEqual(fileTree(join(dir, 'agile')), tree);
+  assert.equal(sha(root, 'cadence/sprint-1'), c.tip);
+});
