@@ -383,3 +383,42 @@ test('with the agile lock held the write answers agile-locked and writes nothing
   assert.equal(write(dir, 9, WORDS).ok, false);
   assert.deepEqual(fileTree(agileDir(dir)), before);
 });
+
+// --- a written retrospective is answered from its stored copy (D-07, D-10) ---
+
+test('once written, the read answers the stored record and renders it under the four headings, the Evidence included, and writes no markdown copy', (t) => {
+  const dir = acceptedSprint(t, true);
+  assert.equal(write(dir, 1, WORDS).ok, true);
+  const file = sprintRetroFile(agileDir(dir), 1);
+  const got = seen(dir, 1);
+  assert.equal(got.written, true, JSON.stringify(got));
+  assert.deepEqual(got.record, JSON.parse(bytes(file)));
+  const heads = ['Evidence', 'What went well', 'What could we do better', 'Change next'].map((h) => got.text.indexOf(`## ${h}\n`));
+  assert.ok(heads.every((at) => at >= 0) && heads.every((at, i) => i === 0 || at > heads[i - 1]), `headings out of order: ${heads}`);
+  const change = got.text.slice(heads[3]);
+  for (const [i, line] of LINES.entries()) assert.match(change, new RegExp(`${line} \\(${got.record.change_next[i].item}\\)`));
+  assert.match(got.text, /ST-1 \(done\)/);
+  assert.deepEqual(readdirSync(sprintFolder(dir)).filter((f) => f.endsWith('.md')), []);
+});
+
+test('the Evidence shown is the stored copy: with the run record removed after the write the read\'s Evidence still equals the stored one', (t) => {
+  const dir = acceptedSprint(t, true);
+  const w = { dir, root: dirname(dir) };
+  dispatched(w, SPRINT, 1200);
+  assert.equal(write(dir, 1, WORDS).ok, true);
+  const stored = JSON.parse(bytes(sprintRetroFile(agileDir(dir), 1))).evidence;
+  assert.deepEqual(stored.run_record.roles, { 'cad-executor': { dispatches: 1, tokens: 1200 } });
+  rmSync(traceFile(w));
+  assert.deepEqual(seen(dir, 1).record.evidence, stored);
+});
+
+test('a retro.json that is not a retrospective of the sprint is refused naming the file, never answered as no file', (t) => {
+  const dir = acceptedSprint(t, true);
+  const file = sprintRetroFile(agileDir(dir), 1);
+  writeFileSync(file, '{}\n');
+  const got = seen(dir, 1);
+  assert.deepEqual([got.ok, got.written], [false, undefined]);
+  assert.ok(got.detail.includes(file), got.detail);
+  writeFileSync(file, '{ not json');
+  assert.ok(seen(dir, 1).detail.includes(file));
+});
