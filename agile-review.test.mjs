@@ -167,11 +167,18 @@ test("something isn't right is one ask with send-back and fix-inside as its two 
 
 test("the user's own words, a story that is not done and a sprint the diff review holds all go to that one ask", () => {
   const s = NOT_RIGHT();
-  assert.match(s, /from "Something isn't right" in step 4, from step 4's naming of stories that aren't done, from step 4's naming of the findings the sprint's diff review holds, and on every later review of a sprint that came back from a fix\. All of them go to the one ask below/);
+  assert.match(s, /from "Something isn't right" in step 4, from step 4's naming of stories that aren't done, and from step 4's naming of the findings the sprint's diff review holds\. All of them go to the one ask below/);
   const ask = flat(step('ask'));
   assert.match(ask, /- "Something isn't right - I'll say what"/);
   assert.equal((ask.match(/go to "something isn't right" in step 6/g) ?? []).length, 2);
   assert.match(s, /What isn't right is the user's to say, in their own words[^]*The run takes those words as they are and decides nothing from them/);
+});
+
+test('step 4 is the only way into the ask, and a sprint that came back from a fix is offered acceptance like any other (review 92e81093 finding 1)', () => {
+  const s = NOT_RIGHT();
+  // a fixed sprint routed here straight would never be offered "Accepted"
+  assert.doesNotMatch(s, /on every later review of a sprint that came back from a fix/);
+  assert.match(s, /Step 4 is the only way in: a later review of a sprint that came back from a fix is asked step 4's ask like any other, and comes here only by one of those three/);
 });
 
 test('the ask is made every time and the run never picks for the user', () => {
