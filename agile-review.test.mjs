@@ -735,7 +735,7 @@ test("the user's arm prints the git lines, names /cad-next as what takes the lan
   const raw = COLLISION();
   const arm = raw.slice(at(raw, '**The user.**'));
   assert.match(arm, /git switch '<landing_branch>'\n\s*git cherry-pick <each pick, in the order the start's answer gives them>/);
-  assert.match(flat(arm), /settle the listed files and commit them there, and that `\/cad-next` then takes the landing up from the settled pick \(D-26\)/);
+  assert.match(flat(arm), /Then `\/cad-next` takes the landing up from the settled pick \(D-26\)/);
   assert.doesNotMatch(arm, /agile\.mjs/);
   assert.match(flat(arm), /prints no script call for the user to make/);
   assert.match(arm, /end the run/);
@@ -745,6 +745,44 @@ test("an open pick the agent leaves is aborted and the landing branch put back a
   const raw = COLLISION();
   const order = [at(raw, 'run `git cherry-pick --abort`'), at(raw, 'put the landing branch back at its base as below, say the collision'), at(raw, '**Back at the base.**'), at(raw, BACK_TO_BASE), at(raw, '**The user.**')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test("the user's arm says to git add and run cherry-pick --continue at each pick that stops, not a plain commit (review 92e81093 finding 7)", () => {
+  const raw = COLLISION();
+  const s = flat(raw.slice(at(raw, '**The user.**')));
+  assert.match(s, /where a pick stops, the user settles its files, `git add`s them and runs `git cherry-pick --continue`, and does the same at each pick that stops after it, until the sequence finishes\. A plain `git commit` ends only the pick it stopped on and leaves the rest unpicked\./);
+});
+
+test("an agent that leaves a later pick open: the abort, the line back to the base and the user's lines with --continue land every accepted pick (review 92e81093 findings 6 and 7)", (t) => {
+  assert.ok(COLLISION().includes(BACK_TO_BASE), 'step 7a has no line that puts the landing branch back at its base');
+  const w = sprintInReview(t, { tracked: true, clash: true });
+  const { root } = w;
+  const settled = "export const s = 'settled';\n";
+  const pick = (...args) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', ...args], { encoding: 'utf8' });
+  const open = () => spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']).status === 0;
+  const got = sendBack(w, 'ST-4', (started) => {
+    const base = git(root, 'rev-parse', 'HEAD');
+    const picks = started.accepted.flatMap((a) => a.picks);
+    assert.equal(picks.length, 3);
+    // the agent picks one at a time: ST-1 goes in, ST-3 collides, and it comes back with that pick open
+    assert.equal(pick(picks[0]).status, 0);
+    assert.notEqual(pick(picks[1]).status, 0);
+    assert.equal(open(), true);
+    git(root, 'cherry-pick', '--abort');
+    assert.notEqual(git(root, 'rev-parse', 'HEAD'), base, "the abort leaves the agent's first pick on the branch");
+    git(root, ...BACK_TO_BASE.replace("'<landing_branch>'", started.landing_branch).replace("'<the landing's base>'", base).split(' ').slice(1));
+    assert.equal(git(root, 'rev-parse', 'HEAD'), base);
+    // the user's lines: every pick from the base, then add and --continue where it stops
+    assert.notEqual(pick(...picks).status, 0);
+    assert.deepEqual(git(root, 'diff', '--name-only', '--diff-filter=U').split('\n'), ['s3.mjs']);
+    writeFileSync(join(root, 's3.mjs'), settled);
+    git(root, 'add', '--', 's3.mjs');
+    git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+    assert.equal(open(), false);
+  });
+  assert.deepEqual([got.pick.ok, got.suite.ok, got.finish.ok], [true, true, true]);
+  assert.deepEqual(landed(w).files, ['s1.mjs', 's2.mjs', 's3.mjs']);
+  assert.equal(git(root, 'show', 'release/5.0:s3.mjs'), settled.trim());
 });
 
 test("the executor's contract skips the lease check on a landing-collision dispatch beside the /cad-task one, names a sprint and no story, and has the report at the path the dispatch names", () => {
