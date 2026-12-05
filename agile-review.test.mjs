@@ -1053,8 +1053,8 @@ test("each of the five landing calls the arm can name switches to the branch tha
 
 test('the records-commit arm switches to the release branch, commits the agile folder by path and makes no agile call before its report', () => {
   const b = bullet('records-commit');
-  assert.match(b, /^`records-commit` \(D-33\): the finish ran and what it carried isn't committed\. `git switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the agile folder by path with the message `docs: send sprint <N> back` and under the same guard, then its report without a merge commit/);
-  assert.match(b, /The run makes no landing call here\. A commit git refuses prints what git said and ends/);
+  assert.match(b, /^`records-commit` \(D-33\): the finish ran and what it carried isn't committed\. `git switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the agile folder by path with the message `docs: send sprint <N> back` and under the same guard, then a report of what the answer holds: that the records are committed and the sprint's branch is deleted, with no story lists and no merge commit/);
+  assert.match(b, /The run makes no landing call here and reads no landing file\. A commit git refuses prints what git said and ends/);
   assert.doesNotMatch(b, /agile\.mjs|landing-(start|pick|suite|finish)|sprint outcome/);
   assert.ok(step('send-back').includes('git commit -m "docs: send sprint <N> back" -- .planning/agile/'));
 });

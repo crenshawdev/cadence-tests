@@ -472,6 +472,31 @@ test('a merged sprint whose branch was then deleted with git branch -D answers r
   assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
 });
 
+test('a release branch with no local ref leaves an accepted, unmerged sprint reading review, and a merged-and-gone branch still finished', (t) => {
+  const dir = sprintProject(t, { sprint: workOn });
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  gd(dir, 'branch', '-D', 'release/5.0');
+  const at = standingOf(dir);
+  assert.deepEqual([stepOf(dir).step, at.ok, at.standing, at.tip], ['review', true, 'accepted-not-merged', undefined]);
+  assert.equal(back(dir).reason, 'no-release-branch');
+  gd(dir, 'switch', '-q', 'main');
+  gd(dir, 'branch', '-D', 'cadence/sprint-1');
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+});
+
+test('a closed sprint reads finished from its record, even when git cannot list the release branch', (t) => {
+  const dir = sprintProject(t, { sprint: workOn });
+  setSprint(dir, 'closed', 'accepted');
+  const ok = standingOf(dir);
+  assert.deepEqual([ok.ok, ok.standing, ok.outcome], [true, 'finished', 'accepted']);
+  writeFileSync(join(dirname(dir), '.git', 'packed-refs'), 'not a ref line\n');
+  const at = standingOf(dir);
+  assert.deepEqual([at.ok, at.standing, at.outcome, at.next], [true, 'finished', 'accepted', null], JSON.stringify(at));
+});
+
 test('sprint standing says no outcome yet for a sprint in review that has none, naming the branch the release branch\'s record doesn\'t', (t) => {
   const dir = trackedProject(t, { outcome: false });
   const at = standingOf(dir);
