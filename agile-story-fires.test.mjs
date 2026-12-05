@@ -28,6 +28,7 @@ const STORY2 = '.planning/agile/stories/ST-2.json';
 const STORY1_REL = 'agile/stories/ST-1.json';
 const HOME1 = 'agile/stories/ST-1.json.records';
 const HOME2 = 'agile/stories/ST-2.json.records';
+const SPRINT_HOME = 'agile/sprints/1/sprint.json.records';
 const AGILE_BIN = join(BIN, 'agile.mjs');
 
 /** One agile.mjs call, answered as the JSON object it prints. */
@@ -118,7 +119,7 @@ test("a second story's fire lands in its own folder, and the same fire twice is 
   assert.equal(storyRecordsDir(join(p.dir, STORY1_REL)), join(p.dir, HOME1));
 });
 
-test('a refused story file, a sprint with no story and a story beside --phase or --task write nothing', (t) => {
+test('a refused story file, a sprint or story beside --phase or --task, and a story with no sprint write nothing', (t) => {
   const p = project(t);
   const payload = queuePayload(p.root);
   const stray = join(p.root, 'README.md');
@@ -127,7 +128,9 @@ test('a refused story file, a sprint with no story and a story beside --phase or
   const refusals = [
     [['--sprint', SPRINT, '--story', stray], /not inside/],
     [['--sprint', SPRINT, '--story', '.planning/agile/stories/ST-9.json'], /not a file/],
-    [['--sprint', SPRINT], /--sprint needs --story/],
+    [['--sprint', SPRINT, '--phase', '2'], /take the place of --phase and --task, so --phase/],
+    [['--sprint', SPRINT, '--task', 'a-slug'], /so --task/],
+    [['--sprint', '.planning/agile/sprints/9/sprint.json'], /not a file/],
     [['--story', STORY1], /--story needs --sprint/],
     [['--sprint', SPRINT, '--story', STORY1, '--phase', '2'], /take the place of --phase and --task, so --phase/],
     [['--sprint', SPRINT, '--story', STORY1, '--phase', '0', '--task', 'a-slug'], /so --phase/],
@@ -268,6 +271,98 @@ test("a story's gate_pass receipt is recounted against the story's own record: a
   const bad = receipt('0');
   assert.deepEqual([bad.ok, bad.reason], [false, 'count-disagreement'], JSON.stringify(bad));
   assert.ok(bad.detail.includes(HOME1), bad.detail);
+  assert.equal(bytes(), before);
+  const good = receipt('1');
+  assert.equal(good.ok, true, JSON.stringify(good));
+  assert.notEqual(bytes(), before);
+});
+
+/** A sprint's own fire: `--sprint` alone, where a story's passes `--story` too. */
+const sprintFire = (p, payload, trigger = 'diff', discriminator = 'sd-1') => ['--sprint', SPRINT, '--trigger', trigger, '--discriminator', discriminator,
+  '--base', p.base, '--head', p.head, '--payload', payload];
+const reviewPayload = (root) => {
+  const file = join(root, 'review.json');
+  writeFileSync(file, JSON.stringify({ raised: 1, survivors: [{ file: 'src.js', line: 1, severity: 'high', voices: ['openai'],
+    what_breaks: 'x is reassigned.', why_care: 'A reader sees 1.', what_triggers: 'Two reads.', what_proves: 'Read twice.',
+    what_uncertain: 'Nothing.', recommendation: 'Make it const.' }] }));
+  return file;
+};
+
+test("a sprint's own fire is written beside the sprint's file by each writer, names no story, and a story's fire still lands in the story's folder", (t) => {
+  const p = project(t);
+  const adj = planning(p.root, 'adjudication', ...sprintFire(p, adjPayloadFile(p.root, adjPayload())));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  assert.equal(adj.record, `${SPRINT_HOME}/ADJUDICATION-diff-sd-1.json`);
+  const body = JSON.parse(readFileSync(join(p.dir, adj.record), 'utf8'));
+  assert.deepEqual([body.phase, 'story' in body], [SPRINT_REL, false]);
+  const rf = planning(p.root, 'review-file', ...sprintFire(p, reviewPayload(p.root), 'diff', 'sd-2'));
+  assert.equal(rf.ok, true, JSON.stringify(rf));
+  assert.ok(rf.review.startsWith(`${SPRINT_HOME}/`), rf.review);
+  const rec = planning(p.root, 'deferred', 'record', ...sprintFire(p, queuePayload(p.root), 'diff', 'sd-3'));
+  assert.equal(rec.record, `${SPRINT_HOME}/DEFERRED-diff-sd-3.json`, JSON.stringify(rec));
+  const member = JSON.parse(readFileSync(join(p.dir, rec.record), 'utf8'));
+  assert.deepEqual([member.phase, 'story' in member], [SPRINT_REL, false]);
+  // the tasks folder and the stories' folders hold none of it
+  assert.equal(existsSync(join(p.dir, 'agile', 'tasks')), false);
+  assert.deepEqual(storyRecordsDirs(agileDir(p.dir)).dirs, [join(p.dir, SPRINT_HOME)]);
+
+  // a story's fire in the same project goes to the story's folder, and the sprint's folder gains nothing
+  const before = readdirSync(join(p.dir, SPRINT_HOME)).sort();
+  const mine = planning(p.root, 'deferred', 'record', ...fire(p, STORY1, queuePayload(p.root)));
+  assert.equal(mine.record, `${HOME1}/DEFERRED-risk_surface-rs-1.json`, JSON.stringify(mine));
+  assert.deepEqual(readdirSync(join(p.dir, SPRINT_HOME)).sort(), before);
+  assert.deepEqual(readdirSync(join(p.dir, HOME1)), ['DEFERRED-risk_surface-rs-1.json']);
+});
+
+test("a sprint's queue member is listed with nothing unreadable, an adjudication beside it clears it, and the sprint review lists its findings", (t) => {
+  const p = project(t);
+  const rec = planning(p.root, 'deferred', 'record', ...sprintFire(p, queuePayload(p.root)));
+  assert.equal(rec.ok, true, JSON.stringify(rec));
+  const listed = planning(p.root, 'deferred', 'list');
+  assert.deepEqual([listed.ok, listed.members.map((m) => m.path), listed.unreadable], [true, [rec.record], []], JSON.stringify(listed));
+  assert.deepEqual(readQueue(p.dir, SPRINT_REL).members.map((m) => m.path), [rec.record]);
+
+  const shown = agile(p.dir, 'sprint', 'review', '--id', '1');
+  assert.equal(shown.ok, true, JSON.stringify(shown));
+  assert.deepEqual(shown.sprint_fires.map((f) => [f.source, f.trigger, f.discriminator, f.findings.map((x) => x.mark)]), [['queue', 'diff', 'sd-1', ['deferred']]]);
+  assert.deepEqual(shown.stories.map((s) => s.fires), [[], []]);
+
+  const adj = planning(p.root, 'adjudication', ...sprintFire(p, adjPayloadFile(p.root, adjPayload())));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  const after = planning(p.root, 'deferred', 'list');
+  assert.deepEqual([after.ok, after.members], [true, []], JSON.stringify(after));
+  const settled = agile(p.dir, 'sprint', 'review', '--id', '1');
+  assert.deepEqual(settled.sprint_fires.map((f) => [f.source, f.discriminator]), [['record', 'sd-1']]);
+});
+
+test("a sprint's records folder that is a link is written through by nothing, and the list refuses it", (t) => {
+  const p = project(t);
+  const outside = scratch('cad-sprint-out-', t);
+  symlinkSync(outside, join(p.dir, SPRINT_HOME));
+  for (const args of [['deferred', 'record', ...sprintFire(p, queuePayload(p.root))],
+    ['adjudication', ...sprintFire(p, adjPayloadFile(p.root, adjPayload()))],
+    ['review-file', ...sprintFire(p, reviewPayload(p.root))]]) {
+    const r = planning(p.root, ...args);
+    assert.deepEqual([r.ok, r.reason], [false, 'records-unusable'], JSON.stringify(r));
+  }
+  assert.deepEqual(readdirSync(outside), []);
+  const listed = planning(p.root, 'deferred', 'list');
+  assert.deepEqual([listed.reason, listed.unreadable.map((u) => u.path)], ['unprovable-queue', [`${SPRINT_HOME}/`]]);
+});
+
+test("a receipt for a sprint's own fire is recounted against the record in the sprint's folder: a disagreeing figure is refused and nothing is appended", (t) => {
+  const p = project(t);
+  const range = `${p.base.slice(0, 7)}-${p.head.slice(0, 7)}`;
+  const adj = planning(p.root, 'adjudication', ...sprintFire(p, adjPayloadFile(p.root, adjPayload()), 'diff', range));
+  assert.equal(adj.record, `${SPRINT_HOME}/ADJUDICATION-diff-${range}.json`, JSON.stringify(adj));
+  const receipt = (survivors) => planning(p.root, 'trace', 'append', '--sprint', SPRINT, '--family', 'outcome', '--event', 'gate_pass',
+    '--trigger', 'diff', '--base', p.base, '--sha', p.head, '--survivors', survivors, '--downgraded', '0', '--refuted', '0');
+  const trace = join(p.dir, 'records', 'trace.jsonl');
+  const bytes = () => (existsSync(trace) ? readFileSync(trace, 'utf8') : null);
+  const before = bytes();
+  const bad = receipt('0');
+  assert.deepEqual([bad.ok, bad.reason], [false, 'count-disagreement'], JSON.stringify(bad));
+  assert.ok(bad.detail.includes(SPRINT_HOME), bad.detail);
   assert.equal(bytes(), before);
   const good = receipt('1');
   assert.equal(good.ok, true, JSON.stringify(good));
