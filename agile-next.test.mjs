@@ -470,13 +470,14 @@ test('the command docs say /cad-next refines on the release branch the way next.
 /** The sentences of the cad-next lines or of a skill that say something isn't built yet. */
 const unbuiltSentences = (text) => text.split(/(?<=\.)\s+|, and /).filter((x) => /built yet/.test(x));
 
-test('the skill, the COMMANDS row and the README say /cad-next runs the review, sprint planning and a build, and the one not-built sentence of each names the retrospective and nothing else', () => {
+test('the skill, the COMMANDS row, the README and the guide say /cad-next runs the review, sprint planning and a build, and the one not-built sentence of each names the retrospective and nothing else', () => {
   const row = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8').split('\n').filter((l) => l.includes('/cad-next')).join('\n');
   const description = /^description: (.*)$/m.exec(SKILL)[1];
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').filter((l) => l.includes('/cadence:cad-next')).join('\n');
+  const guide = readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8').split('\n').filter((l) => l.includes('/cadence:cad-next')).join('\n');
   assert.match(description, /the sprint's review when one is next/);
   assert.match(description, /names the retrospective as not built yet/);
-  for (const [name, text] of [['skill description', description], ['skill objective', flat(/<objective>[^]*<\/objective>/.exec(SKILL)[0])], ['COMMANDS row', row], ['README', readme]]) {
+  for (const [name, text] of [['skill description', description], ['skill objective', flat(/<objective>[^]*<\/objective>/.exec(SKILL)[0])], ['COMMANDS row', row], ['README', readme], ['guide row', guide]]) {
     assert.match(text, /sprint planning/i, name);
     assert.match(text, /review/i, name);
     const unbuilt = unbuiltSentences(text);
@@ -490,13 +491,16 @@ test('the skill, the COMMANDS row and the README say /cad-next runs the review, 
   assert.match(readme, /When the review is next, it shows what the sprint delivered/);
   assert.match(readme, /an accepted sprint lands on the release branch/);
   assert.match(readme, /you choose between sending it back and fixing it inside the sprint/);
+  assert.match(guide, /When the review is next, it shows what the sprint delivered/);
+  assert.match(guide, /an accepted sprint lands on the release branch/);
+  assert.match(guide, /you choose between sending it back and fixing it inside the sprint/);
   assert.match(row, /A build works the next wave of the sprint's stories on the sprint's branch/);
   assert.match(row, /one wave a run/);
   assert.doesNotMatch(row, /later steps aren't built/);
   assert.match(row, /release branch/);
 });
 
-test('README, the COMMANDS row and the guide say sprint planning and the build work, the first two name only the retrospective as not built yet, and the guide keeps what the pinned guide says', () => {
+test('README, the COMMANDS row and the guide say sprint planning and the build work, and each names only the retrospective as not built yet', () => {
   const lines = {
     COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
     README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
@@ -509,10 +513,8 @@ test('README, the COMMANDS row and the guide say sprint planning and the build w
     const sentences = text.split('\n').filter((l) => /cad-next/.test(l)).join(' ').split(/(?<=\.)\s+/);
     const unbuilt = sentences.filter((x) => /built yet/.test(x));
     assert.equal(unbuilt.length, 1, name);
-    // the guide is cadence-docs', and Plan 13 rewrites its row, so its leg keeps the pinned text until then
-    if (name === 'guide') assert.match(unbuilt[0], /review[^.]*retrospective[^.]*(not|isn't|aren't) built yet/i, name);
-    else assert.match(unbuilt[0], /retrospective[^.]*(not|isn't|aren't) built yet/i, name);
-    assert.doesNotMatch(unbuilt[0], name === 'guide' ? /sprint planning|\bbuild(s|ing)?\b/i : /\breview\b|sprint planning|\bbuild(s|ing)?\b/i, name);
+    assert.match(unbuilt[0], /retrospective[^.]*(not|isn't|aren't) built yet/i, name);
+    assert.doesNotMatch(unbuilt[0], /\breview\b|sprint planning|\bbuild(s|ing)?\b/i, name);
     assert.ok(sentences.some((x) => /sprint planning/i.test(x) && !/built yet/.test(x)), `${name} doesn't say sprint planning works`);
     assert.ok(sentences.some((x) => /\bbuild\b/i.test(x) && /acceptance lines pass/.test(x) && !/built yet/.test(x)), `${name} doesn't say a build works`);
   }
