@@ -71,6 +71,7 @@ function run(args, { env = {}, stdin } = {}) {
   delete cleanEnv.OPENAI_API_KEY;
   delete cleanEnv.GEMINI_API_KEY;
   delete cleanEnv.DEEPSEEK_API_KEY;
+  delete cleanEnv.DEEPINFRA_API_KEY;
   Object.assign(cleanEnv, env);
   try {
     return JSON.parse(execFileSync('node', [SCRIPT, ...args],
@@ -634,12 +635,59 @@ test('adapters: deepseek structuredRequest is chat/completions json_object with 
   assert.equal(minimal.body.reasoning_effort, 'low');
 });
 
-test('xhigh: openai sends it as is, gemini and deepseek send high, the top of their dials', () => {
+test('adapters: deepinfra extractText reads choices[].message.content, extractModels reads data[].id', () => {
+  assert.equal(ADAPTERS.deepinfra.extractText({
+    choices: [{ message: { role: 'assistant', content: '{"findings":[]}' } }],
+  }), '{"findings":[]}');
+  assert.equal(ADAPTERS.deepinfra.extractText({ choices: [{ message: {} }] }), undefined);
+  assert.equal(ADAPTERS.deepinfra.extractText({}), undefined);
+  assert.deepEqual(ADAPTERS.deepinfra.extractModels({ data: [{ id: 'zai-org/GLM-5.3' }, { id: 'zai-org/GLM-5.3-Flash' }] }),
+    ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
+  assert.deepEqual(ADAPTERS.deepinfra.detectRequest(), { path: '/models', method: 'GET' });
+  assert.deepEqual(ADAPTERS.deepinfra.authHeaders('k'), { authorization: 'Bearer k' });
+  assert.equal(ADAPTERS.deepinfra.base, 'https://api.deepinfra.com/v1/openai');
+});
+
+test('adapters: deepinfra extractUsage reads prompt_tokens and completion_tokens', () => {
+  assert.deepEqual(ADAPTERS.deepinfra.extractUsage({ usage: { prompt_tokens: 12, completion_tokens: 34 } }).normalized,
+    { input: 12, output: 34 });
+  assert.equal(ADAPTERS.deepinfra.extractUsage({}), undefined);
+});
+
+test('adapters: deepinfra structuredRequest is chat/completions json_object with the bare schema in-prompt', () => {
+  const schema = { type: 'object', required: ['findings'], properties: { findings: { type: 'array' } } };
+  const req = ADAPTERS.deepinfra.structuredRequest({
+    model: 'zai-org/GLM-5.3', effort: 'high', system: 'Refute this.', user: 'the artifact',
+    schema, schemaName: 'cadence_review',
+  });
+  assert.equal(req.path, '/chat/completions');
+  assert.equal(req.method, 'POST');
+  assert.equal(req.body.model, 'zai-org/GLM-5.3');
+  assert.deepEqual(req.body.response_format, { type: 'json_object' });
+  assert.equal(req.body.messages[0].role, 'system');
+  assert.equal(req.body.messages[1].content, 'the artifact');
+  assert.match(req.body.messages[0].content, /Refute this\./);
+  assert.match(req.body.messages[0].content, /json/i);
+  assert.match(req.body.messages[0].content, /findings/);
+  assert.doesNotMatch(req.body.messages[0].content, /"name"\s*:\s*"cadence_review"/);
+});
+
+test('adapters: deepinfra effort passes none|low|medium|high and clamps minimal and xhigh', () => {
+  const ask = (effort) => ADAPTERS.deepinfra.structuredRequest({
+    model: 'm', ...(effort ? { effort } : {}), system: 's', user: 'u', schema: {}, schemaName: 'x' }).body;
+  for (const v of ['none', 'low', 'medium', 'high']) assert.equal(ask(v).reasoning_effort, v);
+  assert.equal(ask('minimal').reasoning_effort, 'low');
+  assert.equal(ask('xhigh').reasoning_effort, 'high');
+  assert.equal('reasoning_effort' in ask(undefined), false);
+});
+
+test('xhigh: openai sends it as is, gemini, deepseek and deepinfra send high, the top of their dials', () => {
   const ask = (name) => ADAPTERS[name].structuredRequest({
     model: 'm', effort: 'xhigh', system: 's', user: 'u', schema: {}, schemaName: 'x' }).body;
   assert.deepEqual(ask('openai').reasoning, { effort: 'xhigh' });
   assert.deepEqual(ask('gemini').generationConfig.thinkingConfig, { thinkingLevel: 'high' });
   assert.equal(ask('deepseek').reasoning_effort, 'high');
+  assert.equal(ask('deepinfra').reasoning_effort, 'high');
 });
 
 test('parseArgs: subcommand plus --flag value pairs', () => {
@@ -705,6 +753,7 @@ test('cli: invoked through a symlink still runs (argv[1] vs import.meta.url dive
   delete cleanEnv.OPENAI_API_KEY;
   delete cleanEnv.GEMINI_API_KEY;
   delete cleanEnv.DEEPSEEK_API_KEY;
+  delete cleanEnv.DEEPINFRA_API_KEY;
   let stdout;
   try {
     stdout = execFileSync('node', [linkPath, 'detect-models', '--provider', 'skynet'],
@@ -734,6 +783,14 @@ test('cli: deepseek missing key names DEEPSEEK_API_KEY', () => {
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'no-key');
   assert.match(r.detail, /DEEPSEEK_API_KEY/);
+});
+
+test('cli: deepinfra missing key names DEEPINFRA_API_KEY', () => {
+  const r = run(['detect-models', '--provider', 'deepinfra',
+    '--key-file', join(dir, 'absent-providers.env')]);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'no-key');
+  assert.match(r.detail, /DEEPINFRA_API_KEY/);
 });
 
 test('cli: malformed payload degrades to bad-payload before any network call', () => {
@@ -897,6 +954,7 @@ function runRawIn(cwd, args, stdin) {
   delete env.OPENAI_API_KEY;
   delete env.GEMINI_API_KEY;
   delete env.DEEPSEEK_API_KEY;
+  delete env.DEEPINFRA_API_KEY;
   try {
     return execFileSync('node', [SCRIPT, ...args],
       { encoding: 'utf8', cwd, env, ...(stdin !== undefined ? { input: stdin } : {}) });
@@ -1217,6 +1275,7 @@ test('fault: the destination is the adapter base, and no environment variable mo
   assert.equal(ADAPTERS.openai.base, 'https://api.openai.com');
   assert.equal(ADAPTERS.gemini.base, 'https://generativelanguage.googleapis.com');
   assert.equal(ADAPTERS.deepseek.base, 'https://api.deepseek.com');
+  assert.equal(ADAPTERS.deepinfra.base, 'https://api.deepinfra.com/v1/openai');
   // The structural half, which a name list alone cannot give. What is asserted:
   // the source mentions the BARE token `process.env` exactly three times, and
   // erasing the two known reads - `process.env.XDG_CONFIG_HOME` (where the key
@@ -1855,6 +1914,12 @@ const DEEPSEEK_USAGE = {
   prompt_cache_miss_tokens: 340,
   completion_tokens_details: { reasoning_tokens: 208 },
 };
+/** DeepInfra Chat Completions, the OpenAI shape: `completion_tokens` already includes reasoning. */
+const DEEPINFRA_USAGE = {
+  prompt_tokens: 410,
+  completion_tokens: 127,
+  total_tokens: 537,
+};
 const CLEAN_FINDINGS = '{"findings":[]}';
 
 /** One 200 body in each provider's own response shape. */
@@ -1868,6 +1933,7 @@ const geminiBody = (usage) => JSON.stringify({
 const deepseekBody = (usage) => JSON.stringify({
   choices: [{ message: { content: CLEAN_FINDINGS } }], ...(usage ? { usage } : {}),
 });
+const deepinfraBody = deepseekBody;
 
 /** The newest provider event, which is the one the call just made wrote. */
 function lastProviderEvent() {
@@ -1890,6 +1956,9 @@ test('CST-04: every adapter records the usage ITS provider reported, in its own 
     ['deepseek', ['review', '--provider', 'deepseek', '--model', 'deepseek-fault-fixture',
       '--payload', FAULT_PAYLOAD], deepseekBody(DEEPSEEK_USAGE), DEEPSEEK_USAGE,
     { input: 980, output: 311 }, { DEEPSEEK_API_KEY: 'test-not-a-real-key' }],
+    ['deepinfra', ['review', '--provider', 'deepinfra', '--model', 'zai-org/GLM-5.3',
+      '--payload', FAULT_PAYLOAD], deepinfraBody(DEEPINFRA_USAGE), DEEPINFRA_USAGE,
+    { input: 410, output: 127 }, { DEEPINFRA_API_KEY: 'test-not-a-real-key' }],
   ];
   for (const [provider, argv, body, raw, normalized, env] of cases) {
     const before = providerEvents().length;
@@ -1917,6 +1986,8 @@ test('CST-04: a response carrying no usage writes NEITHER key - absent, never ze
       '--payload', FAULT_PAYLOAD], geminiBody(null), { GEMINI_API_KEY: 'test-not-a-real-key' }],
     [['review', '--provider', 'deepseek', '--model', 'deepseek-fault-fixture',
       '--payload', FAULT_PAYLOAD], deepseekBody(null), { DEEPSEEK_API_KEY: 'test-not-a-real-key' }],
+    [['review', '--provider', 'deepinfra', '--model', 'zai-org/GLM-5.3',
+      '--payload', FAULT_PAYLOAD], deepinfraBody(null), { DEEPINFRA_API_KEY: 'test-not-a-real-key' }],
   ]) {
     const r = await runFaked(argv, { status: 200, body }, env);
     assert.equal(r.envelope.ok, true, r.line);
@@ -2336,6 +2407,16 @@ test('model id: review and consult refuse a malformed --model as bad-args before
   }
 });
 
+test('model id: detectEnvelope keeps one org/name id (DeepInfra) and --model accepts it', async () => {
+  const env = detectEnvelope('deepinfra', ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
+  assert.deepEqual(env.models.map((m) => m.id), ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
+  assert.equal('warnings' in env, false);
+  const r = await runFaked(['review', '--provider', 'openai', '--model', 'zai-org/GLM-5.3',
+    '--payload', FAULT_PAYLOAD], { status: 200, body: '{}' });
+  assert.notEqual(r.envelope.reason, 'bad-args', r.line);
+  assert.equal(r.seen.length, 1);
+});
+
 test('model id: a conforming --model still reaches the transport', async () => {
   const r = await runFaked(REVIEW_ARGS, { status: 200, body: JSON.stringify({}) });
   assert.equal(r.seen.length, 1);
@@ -2407,16 +2488,6 @@ test('consult bound: the bounds ride the schema sent to openai, gemini loses onl
     '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: '{}' }, { GEMINI_API_KEY: 'test-not-a-real-key' });
   const gAngles = JSON.parse(g.seen[0].body).generationConfig.responseSchema.properties.angles;
   assert.equal('maxItems' in gAngles, false);
-test('model id: detectEnvelope keeps one org/name id (DeepInfra) and --model accepts it', async () => {
-  const env = detectEnvelope('deepinfra', ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
-  assert.deepEqual(env.models.map((m) => m.id), ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
-  assert.equal('warnings' in env, false);
-  const r = await runFaked(['review', '--provider', 'openai', '--model', 'zai-org/GLM-5.3',
-    '--payload', FAULT_PAYLOAD], { status: 200, body: '{}' });
-  assert.notEqual(r.envelope.reason, 'bad-args', r.line);
-  assert.equal(r.seen.length, 1);
-});
-
   for (const k of ['hypothesis', 'rationale', 'how_to_check']) {
     assert.equal(gAngles.items.properties[k].maxLength, 2000, k);
   }
