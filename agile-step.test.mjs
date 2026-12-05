@@ -240,10 +240,23 @@ test('a ready story that is not held and builds on nothing held makes sprint pla
   assert.equal(stepOf(dir).step, 'sprint-planning');
 });
 
-test('a ready story that builds on a story still in backlog is planned as before: sprint planning next beside the held one', (t) => {
+const backlogStory = (dir) => cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: 'S' })).record.id;
+
+test('a ready story that builds on a story still in backlog can not be planned: refinement next, beside the held one or alone', (t) => {
   const dir = heldBack(t, [[], ['ST-1']]);
-  const waiting = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: 'S' })).record.id;
-  assert.equal(addStoryTo(dir, [waiting]), 'ST-4');
+  assert.equal(addStoryTo(dir, [backlogStory(dir)]), 'ST-4');
+  assert.equal(stepOf(dir).step, 'refinement');
+  const alone = project(t);
+  assert.equal(addStoryTo(alone, [backlogStory(alone)]), 'ST-2');
+  assert.deepEqual(stepOf(alone), { ok: true, step: 'refinement', warnings: [] });
+});
+
+test('a ready story that builds on a backlog story through another ready story waits too, and a plannable story anywhere makes sprint planning next', (t) => {
+  const dir = project(t);
+  const mid = addStoryTo(dir, [backlogStory(dir)]);
+  addStoryTo(dir, [mid]);
+  assert.equal(stepOf(dir).step, 'refinement');
+  addStoryTo(dir);
   assert.equal(stepOf(dir).step, 'sprint-planning');
 });
 
