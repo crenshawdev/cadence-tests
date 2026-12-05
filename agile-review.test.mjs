@@ -680,6 +680,13 @@ test("the agent's arm writes one task on the landing branch, dispatches cad-exec
   }
 });
 
+test("the agent's task takes in a file a later pick stops on, so a second collision isn't outside its files (review 92e81093 finding 4)", () => {
+  const raw = COLLISION();
+  assert.match(raw, /files:\n {2}- <each path in the answer's files>\n {2}- any file a later pick stops on\n/);
+  assert.match(raw, /- \*\*Files:\*\* <each path in the answer's files>, and any file a later pick stops on\n/);
+  assert.match(flat(raw), /The pick collides in the files above, and a later pick may stop on other files: settling those is this task too\./);
+});
+
 test('an open cherry-pick after the agent returns is aborted and ends the run, and the diff fire comes after the agent and before the settled pick', () => {
   const s = flat(COLLISION());
   assert.match(s, /run `git rev-parse -q --verify CHERRY_PICK_HEAD`\. A commit means a cherry-pick is still open: run `git cherry-pick --abort`, say the collision is unresolved, print the user's lines below and end/);
