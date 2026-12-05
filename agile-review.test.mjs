@@ -336,6 +336,8 @@ test("every scoped call the step names passes --sprint and no --story", () => {
   const calls = raw.split('\n').filter((l) => /planning\.mjs"|route\.mjs"/.test(l));
   assert.ok(calls.length >= 1);
   for (const line of calls) {
+    // `deferred list` takes no scope: it names every member and the run picks the sprint's own by path
+    if (/deferred list$/.test(line)) { assert.doesNotMatch(line, /--sprint|--story|--phase/, line); continue; }
     assert.match(line, /--sprint <the sprint's file>/, line);
     assert.doesNotMatch(line, /--story/, line);
   }
@@ -379,12 +381,44 @@ test("at deferred a member found for the range means the fire settled and the as
   assert.match(flat(step('ask')), /At `deferred` a member found for this range means the fire settled, and the ask goes ahead/);
 });
 
-test("the next fire settles its own range only: the held member stays until the user rules it, and nothing claims the next review settles it (finding 3)", () => {
+test("the next fire settles its own range only: the held member stays until a later fire rules it, and nothing claims the next fire's gate settles it (finding 3)", () => {
   const s = DIFF();
-  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until it is ruled/);
-  assert.match(s, /`planning\.mjs adjudication --sprint <the sprint's file>` at the member's own trigger, discriminator and round/);
-  assert.match(s, /`\/cad-land` stops on it until then/);
+  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until a later fire rules it \(below\), and `\/cad-land` stops on it until then/);
   assert.doesNotMatch(s, /settles what this one held/);
+});
+
+test("a later fire rules the members an earlier one held, only at blocking and adjudicated, once its own fire settled without holding the sprint, and before the read call (D-38)", () => {
+  const s = DIFF();
+  assert.match(s, /\*\*A later fire rules what an earlier one held\*\* \(D-38\)\. At `blocking` and `adjudicated`, once the fire over the sprint's present range has settled without holding the sprint, because its gate passed or the user picked nothing to fix, the run rules the members earlier fires left, before step 3's call\. At any other gate, or when the present fire held the sprint, it rules none/);
+  assert.ok(REVIEW.indexOf('A later fire rules what an earlier one held') > REVIEW.indexOf('<step name="sprint-diff">'));
+  assert.ok(REVIEW.indexOf('A later fire rules what an earlier one held') < REVIEW.indexOf('<step name="show">'));
+  assert.ok(REVIEW.indexOf('A later fire rules what an earlier one held') < REVIEW.indexOf(READ));
+});
+
+test("the settling names deferred list and an adjudication call that passes --sprint and no --story, at the member's own trigger, discriminator, base and head", () => {
+  const raw = step('sprint-diff');
+  const s = flat(raw);
+  assert.match(raw, /planning\.mjs" deferred list$/m);
+  assert.match(s, /Each entry of `members` whose `path` is in the sprint's records folder and whose discriminator is not the present range's is one/);
+  const rule = raw.split('\n').filter((l) => /planning\.mjs" adjudication/.test(l));
+  assert.equal(rule.length, 1);
+  assert.match(rule[0], /--sprint <the sprint's file> --trigger diff --discriminator <the member's discriminator> --base <the member's base> --head <the member's head> --payload /);
+  assert.doesNotMatch(rule[0], /--story|--phase/);
+  assert.match(s, /Pass `--round <the member's round>` when it is not 1/);
+  assert.match(s, /the later triage of a queue member that step 5 of `references\/review-triggers\.md` names, with the payload and the receipts as `references\/review-record\.md` states them, and `--sprint` alone, with no `--story`\. The record supersedes its member/);
+});
+
+test("a closed finding is ruled survived with its fixing commit, a wrong one refuted, the run makes no fix, and a finding with neither is left in the queue", () => {
+  const s = DIFF();
+  assert.match(s, /A finding the fix story closed is ruled `survived` with `fix_commit` naming the commit on the sprint's branch, made after the held fire's head, that closed it/);
+  assert.match(s, /A finding that proved wrong is ruled `refuted` with its counter-evidence/);
+  assert.match(s, /When the run can name neither for a finding, it writes no record for that member, says which finding is still unruled, and goes on: the member stays in the queue/);
+  assert.match(s, /The run makes no fix here: the narrowed round and the fix dispatch a queue's triage can lead to are never taken in the review run \(D-13, D-31\), and a finding that still stands is the present fire's to hold/);
+  assert.match(s, /Step 3's read then lists a settled finding once, from its record, as `fixed` with its commit/);
+});
+
+test("where the sprint is shown, a deferred finding of the sprint's own review is printed as open with the range of the fire that raised it", () => {
+  assert.match(flat(step('show')), /A finding of `sprint_fires` marked `deferred` is printed as open, with the `range` of the fire that raised it/);
 });
 
 test('the ask names the move to in-review and the sprint\'s diff review records as written before it, and no sentence says the move is the only write', () => {
@@ -467,6 +501,25 @@ test('a fire that holds the sprint leaves its findings as a queue member in the 
   assert.deepEqual(shown.sprint_fires.map((f) => [f.source, f.trigger, f.findings.map((x) => [x.mark, x.severity, x.claim])]), [['queue', 'diff', [['deferred', 'high', 'the story breaks']]]]);
   assert.deepEqual(shown.stories.map((s) => s.fires), [[], []]);
   assert.deepEqual(shown.unreadable, []);
+});
+
+test("a held member is ruled survived with the commit that fixed it: the review lists the finding once as fixed with that commit, and the queue names no member (D-38)", (t) => {
+  const w = twoCommits(t);
+  const base = rangeOf(w).base;
+  const [first, second] = git(w.root, 'rev-list', '--reverse', `${base}..cadence/sprint-1`).split('\n');
+  const name = `${git(w.root, 'rev-parse', '--short', base)}-${git(w.root, 'rev-parse', '--short', first)}`;
+  const finding = { file: 's0.mjs', line: 1, severity: 'high', claim: 'the story breaks', failure_scenario: 'a reader sees 0' };
+  const held = planningCall(w, 'deferred', 'record', '--sprint', SPRINT_FILE, '--trigger', 'diff', '--discriminator', name, '--base', base, '--head', first, '--payload', payloadFile(w.dir, { findings: [finding] }));
+  assert.equal(held.ok, true, JSON.stringify(held));
+  const marks = () => agileCli(w.dir, 'sprint', 'review', '--id', '1').sprint_fires.flatMap((f) => f.findings.map((x) => [x.mark, x.claim, x.fix_commit]));
+  assert.deepEqual(marks(), [['deferred', 'the story breaks', '']]);
+  assert.equal(planningCall(w, 'deferred', 'list').members.length, 1);
+  const body = { voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings: [finding] },
+    rulings: [{ finding: 0, claim: finding.claim, failure_scenario: finding.failure_scenario, ruling: 'survived', fix_commit: second }] }] };
+  const ruled = planningCall(w, 'adjudication', '--sprint', SPRINT_FILE, '--trigger', 'diff', '--discriminator', name, '--base', base, '--head', first, '--payload', payloadFile(w.dir, body));
+  assert.equal(ruled.ok, true, JSON.stringify(ruled));
+  assert.deepEqual(marks(), [['fixed', 'the story breaks', second]]);
+  assert.deepEqual(planningCall(w, 'deferred', 'list').members, []);
 });
 
 // --- send it back (D-21): the outcome and its commit, the landing's four calls with the switches between them, then the records ---
