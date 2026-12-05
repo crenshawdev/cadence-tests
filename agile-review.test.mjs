@@ -54,11 +54,11 @@ test('the sprint review call follows the move, and the model reads no record its
 
 /** Every call line of review.md that runs agile.mjs, as the code blocks spell it. */
 const agileCalls = () => REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|add-story|landing-start|landing-pick|landing-suite|landing-finish|landing-drop) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
+const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|catch-up|add-story|landing-start|landing-pick|landing-suite|landing-finish|landing-drop) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
 
 test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 21);
+  assert.equal(calls.length, 22);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -150,7 +150,7 @@ test('the commit runs only when something is staged, and an outcome an earlier r
 
 test('on ok:false the accept arm prints detail and hint and a collision\'s files, and ends, and the sprint\'s branch is not deleted', () => {
   const acc = flat(step('accepted'));
-  assert.match(acc, /On `ok:false` from any call, or when git refuses the switch or the commit, print `detail` and `hint`, one line each \(what git said, for git\), and for a collision each path in `files`, and end\. Retry nothing, abort nothing and resolve nothing/);
+  assert.match(acc, /On `ok:false` from any call, or when git refuses the switch or the commit, print `detail` and `hint`, one line each \(what git said, for git\), and for a collision each path in `files`, and end, unless the answer is merge-back's `collision`, which goes on to the route below after that print\. Retry nothing, abort nothing and resolve nothing/);
   assert.match(acc, /The sprint's branch is not deleted\. The run ends here and starts no other step/);
   assert.match(acc, /the retrospective is the sprint's next step/);
   assert.doesNotMatch(REVIEW, /branch -[dD]|git merge(?!-base)|git reset/);
@@ -954,9 +954,9 @@ test('for an accepted sprint that is not merged the step asks nothing, shows not
   const raw = step('standing');
   const arm = flat(raw.slice(raw.indexOf('- `accepted-not-merged`'), raw.indexOf('- `sent-back-not-landed`')));
   assert.match(arm, /say that sprint N was accepted and that its merge didn't finish\. The user already accepted, so the run doesn't show the sprint again, fires no review, asks nothing and doesn't call `sprint outcome` again/);
-  assert.doesNotMatch(arm, /sprint review|sprint outcome --id|sprint show|ask-user|header:|diff/);
+  assert.doesNotMatch(arm, /sprint review|sprint outcome --id|sprint show|ask-user|header:|`diff`/);
   const at = (needle) => { const i = arm.indexOf(needle); assert.ok(i >= 0, `the arm lacks ${needle}`); return i; };
-  const order = [at('git branch --show-current'), at("git switch '<branch>'"), at('git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
+  const order = [at('git rev-parse -q --verify MERGE_HEAD'), at('git branch --show-current'), at("git switch '<branch>'"), at('git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
     at("step 5's call 2 commit, `docs: review sprint <N>`"), at("step 5's calls 3 and 4"), at('sprint merge-back --id <N>')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
@@ -968,6 +968,81 @@ test('the records commit of the resumed accept arm is made only when the status 
 
 test('the accept arm\'s refusal says /cad-next takes the sprint up again once what the answer names is settled', () => {
   assert.match(flat(step('accepted')), /Retry nothing, abort nothing and resolve nothing\. Once what the answer names is settled, `\/cad-next` takes the sprint up again\./);
+});
+
+// --- an accept's collision is settled on the sprint's branch through `sprint catch-up` (D-37) ---
+
+/** The accept step's route for a merge-back that answers collision, from its heading to the report. */
+const ROUTE = () => { const raw = step('accepted'); return raw.slice(raw.indexOf('**A merge-back that answers `collision`**'), raw.indexOf('On `ok:true`, report:')); };
+
+test('after a merge-back that answers collision the accept arm prints the answer, switches to the sprint\'s branch and makes the catch-up call, in that order, and asks nothing', () => {
+  const raw = step('accepted');
+  const order = [raw.indexOf('which goes on to the route below after that print'), raw.indexOf('**A merge-back that answers `collision`**'), raw.indexOf("git switch '<the sprint's branch>'"), raw.indexOf('agile.mjs" sprint catch-up --id <N>')];
+  assert.ok(order.every((i) => i > 0), JSON.stringify(order));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.doesNotMatch(ROUTE(), /ask-user|ask once|header:|sprint outcome --id/);
+  assert.match(flat(ROUTE()), /puts no question to the user, settles no file itself \(D-20\) and makes no `sprint outcome` call/);
+});
+
+test('an open merge prints the files and the renumbered items, says the backlog is settled and not to be edited, names git commit and /cad-next, and ends the run', () => {
+  const s = flat(ROUTE());
+  assert.match(s, /On `ok:true` with `open` true the merge is open: print each path in the answer's `files`, and for each item in `renumbered` the line `BL-<old> is now BL-<new>` \(D-32\)\. Say that the backlog is already settled and staged and isn't to be edited, that the listed files are settled, staged and committed with `git commit`, and that `\/cad-next` then takes the sprint up again/);
+  assert.match(s, /On `ok:true` with `merged` true nothing else collided and the merge is made/);
+  assert.match(s, /The run ends here, aborts nothing and starts no other step\./);
+  assert.match(s, /On `ok:false`, or when git refuses the switch, print `detail` and `hint`, one line each \(what git said, for git\), and end/);
+});
+
+test('the first step\'s arm for an accepted sprint tests for an open merge before anything else, and ends the run on one with no abort and no commit', () => {
+  const raw = step('standing');
+  const arm = flat(raw.slice(raw.indexOf('- `accepted-not-merged`'), raw.indexOf('- `sent-back-not-landed`')));
+  assert.match(arm, /1\. Test for an open merge before anything else, with `git rev-parse -q --verify MERGE_HEAD`\. When it prints a commit, step 5's catch-up merge is still open: say the collision isn't settled yet, print what `git diff --name-only --diff-filter=U` lists, and end\. The run aborts nothing and commits nothing, since the open merge holds the script's backlog and may hold the user's work\./);
+  assert.ok(arm.indexOf('MERGE_HEAD') < arm.indexOf('git branch --show-current'));
+});
+
+test('a collided accept is settled through catch-up as the file orders it: the merge is open with the code file alone, the run stays accepted-not-merged until it is committed, and the next run merges with both items (AC2, AC3)', (t) => {
+  const capture = (dir, name) => {
+    const r = agileCli(dir, 'backlog', 'add', '--payload', payloadFile(dir, { name }));
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r;
+  };
+  const w = inReview(t, { tracked: true, release: (root, save) => {
+    capture(join(root, '.planning'), 'captured on the release');
+    git(root, 'add', '--', '.planning/agile/backlog.json');
+    writeFileSync(join(root, 'f1.txt'), 'one\nrelease\nthree\n');
+    save('release edit and capture');
+  } });
+  const { dir, root } = w;
+  capture(dir, 'captured on the sprint');
+  writeFileSync(join(root, 'f1.txt'), 'one\nsprint\nthree\n');
+  git(root, 'add', '--', 'f1.txt', '.planning/agile/backlog.json');
+  git(root, 'commit', '-q', '-m', 'sprint edit and capture');
+  const refused = accept(w);
+  assert.deepEqual([refused.ok, refused.reason, refused.files], [false, 'collision', ['f1.txt']], JSON.stringify(refused));
+  assert.match(refused.hint, /sprint catch-up --id 1/);
+  // the route: the switch, then the call
+  git(root, 'switch', 'cadence/sprint-1');
+  const route = agileCli(dir, 'sprint', 'catch-up', '--id', '1');
+  assert.deepEqual([route.ok, route.open, route.files, route.renumbered], [true, true, ['f1.txt'], [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(route));
+  assert.equal(git(root, 'diff', '--name-only', '--diff-filter=U'), 'f1.txt');
+  // a run taken up while the merge is open: the arm's first test prints a commit and ends the run
+  assert.equal(spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'MERGE_HEAD']).status, 0);
+  const at = agileCli(dir, 'sprint', 'standing', '--id', '1');
+  assert.deepEqual([at.ok, at.standing], [true, 'accepted-not-merged'], JSON.stringify(at));
+  assert.equal(agileCli(dir, 'step').step, 'review');
+  // the user settles the code file and commits
+  writeFileSync(join(root, 'f1.txt'), 'one\nsettled\nthree\n');
+  git(root, 'add', '--', 'f1.txt');
+  git(root, 'commit', '-q', '--no-edit');
+  // the next run: no merge is open, the status line prints nothing, so merge-back is the call
+  const resumed = resume(w);
+  assert.equal(spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'MERGE_HEAD']).status, 1);
+  assert.equal(resumed.committed, false);
+  assert.deepEqual([resumed.got.ok, resumed.got.merged], [true, true], JSON.stringify(resumed.got));
+  const names = JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/backlog.json')).items.map((i) => [i.id, i.name]);
+  assert.deepEqual(names, [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
+  assert.equal(git(root, 'show', 'release/5.0:f1.txt'), 'one\nsettled\nthree');
+  assert.equal(agileCli(dir, 'step').step, 'retrospective');
 });
 
 /** Step 0's accepted arm, with its calls and git lines in the file's order, then step 5's calls 3 and 4. `committed` is whether the records commit was made. */
