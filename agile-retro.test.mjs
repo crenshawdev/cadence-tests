@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
-import { agileDir, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { ROTATION_EVENT } from '../cadence-core/bin/lib/jsonl-rotation.mjs';
 import { CYCLE, MAX_TRACE_BYTES, appendEvent } from '../cadence-core/bin/lib/trace.mjs';
 
@@ -148,6 +148,9 @@ function sentBackLanded(t) {
   git(root, 'switch', '-q', 'release/5.0');
   const finished = agileCli(dir, 'sprint', 'landing-finish', '--id', '1');
   assert.equal(finished.ok, true, JSON.stringify(finished));
+  // the records commit review.md's step 6 makes, which is what finishes a sent-back review
+  git(root, 'add', '--', '.planning/agile/');
+  git(root, 'commit', '-q', '-m', 'docs: send sprint 1 back', '--', '.planning/agile/');
   return dir;
 }
 
@@ -234,4 +237,149 @@ test('a record holding a rotation marker reads as rotated, and one at the size b
   appendFileSync(traceFile(w), `${' '.repeat(MAX_TRACE_BYTES)}\n`);
   run = seen(w.dir, 1).evidence.run_record;
   assert.deepEqual([run.capped, run.roles['cad-executor'].dispatches], [true, 1]);
+});
+
+// --- sprint retro-write (D-18): retro.json and one backlog item for each Change next line, in one journaled write ---
+
+const write = (dir, id, body) => agileCli(dir, 'sprint', 'retro-write', '--id', String(id), '--payload', payloadFile(dir, body));
+const LINES = ['review the plan before the build starts', 'split a story that holds three files'];
+const WORDS = { went_well: ['the landing was clean'], do_better: ['stories ran long'], change_next: LINES.map((line) => ({ line })) };
+const bytes = (file) => readFileSync(file, 'utf8');
+const sprintFolder = (dir) => dirname(sprintRetroFile(agileDir(dir), 1));
+
+/**
+ * A project in a repository holding sprint 1 of ST-1, done, in review and accepted, its branch carrying one commit the release branch doesn't hold. With `merge` the branch is merged back,
+ * which finishes the review.
+ */
+function acceptedSprint(t, merge) {
+  const root = scratch('cad-retro-acc-', t);
+  const dir = answerSetup(join(root, '.planning'));
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.name', 'A');
+  git(root, 'config', 'user.email', 'a@b.c');
+  assert.equal(agileCli(dir, 'start').ok, true);
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  git(root, 'add', 'a.txt');
+  git(root, 'commit', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  assert.equal(agileCli(dir, 'backlog', 'add', '--payload', payloadFile(dir, { name: 'only', done_when: ['it works'] })).ok, true);
+  const cut = agileCli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payloadFile(dir, { stories: [{ delivers: 'only', acceptance: ['only works'], files: ['only.mjs'], size: 'S', builds_on: [] }] }));
+  assert.equal(cut.ok, true, JSON.stringify(cut));
+  move(dir, 'story', 'ST-1', 'ready');
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1'] })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  move(dir, 'sprint', 1, 'building');
+  finish(dir, 'ST-1');
+  move(dir, 'sprint', 1, 'in-review');
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  writeFileSync(join(root, 'b.txt'), 'b\n');
+  git(root, 'add', 'b.txt');
+  git(root, 'commit', '-q', '-m', 'sprint work');
+  git(root, 'switch', '-q', 'release/5.0');
+  if (merge) assert.equal(agileCli(dir, 'sprint', 'merge-back', '--id', '1').merged, true);
+  return dir;
+}
+
+test('a write on an accepted sprint whose review finished stores the Evidence the read answered, and each Change next line becomes an item at the bottom of the backlog in the payload\'s order', (t) => {
+  const dir = acceptedSprint(t, true);
+  const had = retro(dir, 1);
+  assert.equal(had.written, false, JSON.stringify(had));
+  const folder = readdirSync(sprintFolder(dir));
+  const order = agileCli(dir, 'backlog', 'show').record.map((e) => e.id);
+  const got = write(dir, 1, WORDS);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const stored = JSON.parse(bytes(sprintRetroFile(agileDir(dir), 1)));
+  assert.deepEqual(stored.evidence, had.evidence);
+  assert.deepEqual([stored.sprint, stored.went_well, stored.do_better], [1, WORDS.went_well, WORDS.do_better]);
+  const shown = agileCli(dir, 'backlog', 'show').record;
+  const made = shown.slice(order.length);
+  assert.deepEqual(shown.slice(0, order.length).map((e) => e.id), order);
+  assert.deepEqual(made.map((e) => [e.record.name, e.record.epic, e.record.done_when]), LINES.map((line) => [line, '', []]));
+  assert.deepEqual(stored.change_next, LINES.map((line, i) => ({ line, item: made[i].id })));
+  assert.deepEqual(got.items.map((i) => i.id), made.map((e) => e.id));
+  assert.deepEqual(readdirSync(sprintFolder(dir)).sort(), [...folder, 'retro.json'].sort());
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.status, 'in-review');
+});
+
+test('a payload holding evidence is refused and nothing is written, and a second write is refused and leaves both files as they were', (t) => {
+  const dir = acceptedSprint(t, true);
+  const backlog = bytes(backlogFile(agileDir(dir)));
+  const evidence = write(dir, 1, { ...WORDS, evidence: {} });
+  assert.equal(evidence.ok, false);
+  assert.match(evidence.detail, /evidence/i);
+  assert.equal(existsSync(sprintRetroFile(agileDir(dir), 1)), false);
+  assert.equal(bytes(backlogFile(agileDir(dir))), backlog);
+  assert.equal(write(dir, 1, WORDS).ok, true);
+  const [retroBytes, backlogBytes] = [bytes(sprintRetroFile(agileDir(dir), 1)), bytes(backlogFile(agileDir(dir)))];
+  const again = write(dir, 1, { ...WORDS, change_next: [{ line: 'something else' }] });
+  assert.deepEqual([again.ok, again.reason], [false, 'already-written']);
+  assert.equal(bytes(sprintRetroFile(agileDir(dir), 1)), retroBytes);
+  assert.equal(bytes(backlogFile(agileDir(dir))), backlogBytes);
+});
+
+test('a write a stop interrupted is finished by the next locked call: both files land, each line is one item, and a write after it is refused', (t) => {
+  const dir = acceptedSprint(t, true);
+  const agile = agileDir(dir);
+  const [before, retroFile, backlog] = [bytes(backlogFile(agile)), sprintRetroFile(agile, 1), backlogFile(agile)];
+  assert.equal(write(dir, 1, WORDS).ok, true);
+  const journal = { writes: [retroFile, backlog].map((file) => ({ path: file.slice(agile.length + 1), text: bytes(file) })) };
+  const [retroBytes, backlogBytes] = [bytes(retroFile), bytes(backlog)];
+  rmSync(retroFile);
+  writeFileSync(backlog, before);
+  writeFileSync(pendingFile(agile), JSON.stringify(journal));
+  const shown = agileCli(dir, 'backlog', 'show');
+  assert.equal(shown.ok, true, JSON.stringify(shown));
+  assert.equal(existsSync(pendingFile(agile)), false);
+  assert.deepEqual([bytes(retroFile), bytes(backlog)], [retroBytes, backlogBytes]);
+  for (const line of LINES) assert.equal(shown.record.filter((e) => e.record.name === line).length, 1);
+  assert.equal(write(dir, 1, WORDS).ok, false);
+});
+
+test('a payload with an empty change_next is written and adds no item', (t) => {
+  const dir = acceptedSprint(t, true);
+  const backlog = bytes(backlogFile(agileDir(dir)));
+  const got = write(dir, 1, { ...WORDS, change_next: [] });
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([got.items, JSON.parse(bytes(sprintRetroFile(agileDir(dir), 1))).change_next], [[], []]);
+  assert.equal(bytes(backlogFile(agileDir(dir))), backlog);
+});
+
+test('a building sprint and an accepted one whose branch is not merged are refused with nothing written, and a sent-back sprint whose landing finished takes the write', (t) => {
+  const building = world(t);
+  move(building.dir, 'sprint', 1, 'building');
+  const open = fileTree(agileDir(building.dir));
+  const early = write(building.dir, 1, WORDS);
+  assert.deepEqual([early.ok, early.reason], [false, 'review-not-finished']);
+  assert.deepEqual(fileTree(agileDir(building.dir)), open);
+  const dir = acceptedSprint(t, false);
+  const waiting = fileTree(agileDir(dir));
+  const unmerged = write(dir, 1, WORDS);
+  assert.deepEqual([unmerged.ok, unmerged.reason], [false, 'review-not-finished']);
+  assert.match(unmerged.detail, /accepted-not-merged/);
+  assert.deepEqual(fileTree(agileDir(dir)), waiting);
+  const landed = sentBackLanded(t);
+  const sent = write(landed, 1, WORDS);
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  assert.deepEqual(JSON.parse(bytes(sprintRetroFile(agileDir(landed), 1))).evidence.sent_back, { went_back: ['ST-1'], held: ['ST-1'] });
+});
+
+test('with the agile lock held the write answers agile-locked and writes nothing, and a missing flag, a payload that is not JSON, an unknown key and an empty line each answer ok:false', (t) => {
+  const dir = acceptedSprint(t, true);
+  const before = fileTree(agileDir(dir));
+  writeFileSync(join(agileDir(dir), 'agile.lock'), '');
+  const locked = write(dir, 1, WORDS);
+  rmSync(join(agileDir(dir), 'agile.lock'));
+  assert.deepEqual([locked.ok, locked.reason], [false, 'agile-locked'], JSON.stringify(locked));
+  assert.deepEqual(agileCli(dir, 'sprint', 'retro-write', '--payload', payloadFile(dir, WORDS)).reason, 'missing-flag');
+  assert.deepEqual(agileCli(dir, 'sprint', 'retro-write', '--id', '1').reason, 'missing-flag');
+  const notJson = join(dirname(dir), 'not-json.txt');
+  writeFileSync(notJson, 'not json');
+  assert.equal(agileCli(dir, 'sprint', 'retro-write', '--id', '1', '--payload', notJson).ok, false);
+  assert.equal(write(dir, 1, { ...WORDS, extra: [] }).ok, false);
+  assert.equal(write(dir, 1, { ...WORDS, change_next: [{ line: '  ' }] }).ok, false);
+  assert.equal(write(dir, 1, { ...WORDS, change_next: [{ line: 'a', epic: 'E-01' }] }).ok, false);
+  assert.equal(write(dir, 'one', WORDS).ok, false);
+  assert.equal(write(dir, 9, WORDS).ok, false);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
 });
