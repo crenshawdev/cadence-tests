@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
+import { addItem, backlogProblem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
 import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
@@ -587,4 +587,69 @@ test('a held ready story is refused its split while its sprint is still in revie
   assert.deepEqual([plain.ok, plain.reason], [false, 'not-backlog']);
   assert.deepEqual(state(), before);
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+// --- combining two copies of a backlog over the one they started from (D-32) ---
+
+const item = (id, name) => ({ id, name, epic: '', done_when: [], ...NO_DESIGN });
+const baseTwo = { order: ['BL-1', 'BL-2'], items: [item('BL-1', 'one'), item('BL-2', 'two')] };
+const grown = (b, adds, order = [...b.order, ...adds.map((i) => i.id)]) => ({ order, items: [...b.items, ...adds] });
+const combined = (release, sprint, base = baseTwo) => {
+  const r = combineBacklogs(base, release, sprint);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(backlogProblem(r.backlog), null);
+  return r;
+};
+
+test('combine: an item new on each branch under one number keeps the release\'s number and renumbers the sprint\'s', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'release')]), grown(baseTwo, [item('BL-3', 'sprint')]));
+  assert.deepEqual(r.backlog.items.map((i) => [i.id, i.name]), [['BL-1', 'one'], ['BL-2', 'two'], ['BL-3', 'release'], ['BL-4', 'sprint']]);
+  assert.deepEqual(r.renumbered, [{ from: 'BL-3', to: 'BL-4' }]);
+  assert.deepEqual(r.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: a sprint number the release doesn\'t hold stays, and the new number is past the highest either side holds', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'release')]), grown(baseTwo, [item('BL-3', 'sprint a'), item('BL-4', 'sprint b')]));
+  assert.deepEqual(r.backlog.items.map((i) => [i.id, i.name]).slice(2), [['BL-3', 'release'], ['BL-5', 'sprint a'], ['BL-4', 'sprint b']]);
+  assert.deepEqual(r.renumbered, [{ from: 'BL-3', to: 'BL-5' }]);
+  assert.deepEqual(r.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-5', 'BL-4']);
+});
+
+test('combine: the release\'s new entry comes before the sprint\'s, and a story the sprint appended is kept', () => {
+  const release = grown(baseTwo, [item('BL-3', 'release')], ['BL-1', 'BL-2', 'ST-7', 'BL-3']);
+  const sprint = grown(baseTwo, [item('BL-3', 'sprint')], ['BL-1', 'BL-2', 'BL-3', 'ST-5']);
+  assert.deepEqual(combined(release, sprint).backlog.order, ['BL-1', 'BL-2', 'ST-7', 'BL-3', 'BL-4', 'ST-5']);
+});
+
+test('combine: an entry one side took out stays out, whichever side it was', () => {
+  const base = { order: ['BL-1', 'BL-2', 'ST-1'], items: baseTwo.items };
+  const kept = { order: ['BL-1', 'BL-2', 'ST-1'], items: baseTwo.items };
+  const sprintCut = grown(base, [item('BL-3', 'sprint')], ['BL-1', 'BL-2', 'BL-3']);
+  assert.deepEqual(combined(grown(kept, [item('BL-3', 'release')]), sprintCut, base).backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+  const releaseCut = grown(base, [item('BL-3', 'release')], ['BL-2', 'BL-3']);
+  assert.deepEqual(combined(releaseCut, grown(kept, [item('BL-3', 'sprint')]), base).backlog.order, ['BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: the side that rearranged the base\'s entries is the spine, and the release is when both did', () => {
+  const sprintTop = grown(baseTwo, [item('BL-3', 'sprint')], ['BL-2', 'BL-1', 'BL-3']);
+  const releaseNew = grown(baseTwo, [item('BL-3', 'release')]);
+  assert.deepEqual(combined(releaseNew, sprintTop).backlog.order, ['BL-2', 'BL-1', 'BL-4', 'BL-3']);
+  const releaseTop = { ...releaseNew, order: ['BL-2', 'BL-1', 'BL-3'] };
+  const three = { order: ['BL-1', 'BL-2', 'ST-4'], items: baseTwo.items };
+  assert.deepEqual(combined({ ...three, order: ['BL-2', 'BL-1', 'ST-4'] }, { ...three, order: ['ST-4', 'BL-1', 'BL-2'] }, three).backlog.order, ['BL-2', 'BL-1', 'ST-4']);
+  assert.deepEqual(combined(releaseTop, sprintTop).backlog.order, ['BL-2', 'BL-1', 'BL-3', 'BL-4']);
+});
+
+test('combine: two items with the same words under one number are two items', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'same')]), grown(baseTwo, [item('BL-3', 'same')]));
+  assert.deepEqual(r.backlog.items.map((i) => i.id), ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: a counter the sprint\'s item needs and can\'t get refuses with nothing answered', () => {
+  const release = grown(baseTwo, [item('BL-9007199254740991', 'release')]);
+  const sprint = grown(baseTwo, [item('BL-9007199254740991', 'sprint')]);
+  const r = combineBacklogs(baseTwo, release, sprint);
+  assert.deepEqual([r.ok, r.reason, r.backlog], [false, 'counter-exhausted', undefined]);
+  const spared = combineBacklogs(baseTwo, release, grown(baseTwo, [item('BL-3', 'sprint')]));
+  assert.equal(spared.ok, true);
 });
