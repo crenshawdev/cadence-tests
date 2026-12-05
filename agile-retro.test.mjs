@@ -422,3 +422,12 @@ test('a retro.json that is not a retrospective of the sprint is refused naming t
   writeFileSync(file, '{ not json');
   assert.ok(seen(dir, 1).detail.includes(file));
 });
+
+test('a retro.json whose Evidence lacks what the rendering reads is refused naming the file, not thrown on', (t) => {
+  const dir = acceptedSprint(t, true);
+  const file = sprintRetroFile(agileDir(dir), 1);
+  writeFileSync(file, JSON.stringify({ sprint: 1, evidence: { sprint: 1, stories: [] }, went_well: [], do_better: [], change_next: [] }));
+  const got = seen(dir, 1);
+  assert.deepEqual([got.ok, got.reason], [false, 'invalid-record']);
+  assert.ok(got.detail.includes(file), got.detail);
+});
