@@ -587,6 +587,20 @@ test('adapters: extractModels strips the Gemini models/ prefix and filters metho
   assert.deepEqual(ADAPTERS.openai.extractModels({ data: [{ id: 'gpt-x' }] }), ['gpt-x']);
 });
 
+test('adapters: extractModels drops a null or non-object entry and still returns the valid ids', () => {
+  const bad = [null, 'gpt-str', 42, undefined, [], { id: 7 }, {}];
+  for (const p of ['openai', 'deepseek', 'deepinfra']) {
+    assert.deepEqual(ADAPTERS[p].extractModels({ data: [null, { id: 'ok-1' }, 'x', 7, { id: 'ok-2' }, ...bad] }),
+      ['ok-1', 'ok-2'], p);
+    assert.deepEqual(ADAPTERS[p].extractModels({ data: 'nope' }), [], p);
+    assert.deepEqual(ADAPTERS[p].extractModels(null), [], p);
+  }
+  assert.deepEqual(ADAPTERS.gemini.extractModels({
+    models: [null, 'x', 7, { name: 'models/gemini-pro' }, { name: 5 }, { name: 'models/embed-only', supportedGenerationMethods: ['embedContent'] }, { name: 'models/g2', supportedGenerationMethods: 3 }],
+  }), ['gemini-pro', 'g2']);
+  assert.deepEqual(ADAPTERS.gemini.extractModels({ models: 'nope' }), []);
+});
+
 test('classify: deepseek families map to tiers, non-thinking gets no high_effort', () => {
   const ds = classify('deepseek', ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner']);
   assert.deepEqual(ds[0], { id: 'deepseek-v4-pro', tier: 'flagship', high_effort: true });
