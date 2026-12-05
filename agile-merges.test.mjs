@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -313,7 +313,7 @@ const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'c
  * first committed on the sprint's branch, so the release branch's worktree has no copy of it. HEAD ends on the release branch,
  * where the working copy of the sprint's record still reads planned and names no branch.
  */
-function trackedProject(t, { outcome = true, planned = true } = {}) {
+function trackedProject(t, { outcome = true, planned = true, onSprint = () => {}, onRelease = () => {} } = {}) {
   const dir = startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
   gd(dir, 'init', '-q', '-b', 'main');
@@ -331,12 +331,14 @@ function trackedProject(t, { outcome = true, planned = true } = {}) {
   assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
   assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
   workOn(root);
+  onSprint(dir);
   keep(dir, 'review sprint 1: in review');
   if (outcome) {
     assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
     keep(dir, 'docs: review sprint 1');
   }
   gd(dir, 'switch', '-q', 'release/5.0');
+  onRelease(dir);
   return dir;
 }
 const recordOn = (dir, branch) => JSON.parse(gd(dir, 'show', `${branch}:.planning/agile/sprints/1/sprint.json`));
@@ -514,4 +516,87 @@ test('sprint standing is refused for no --id, a bad one, a sprint with no record
   mkdirSync(off, { recursive: true });
   const r = agileCli(off, 'sprint', 'standing', '--id', '1');
   assert.deepEqual([r.ok, r.reason], [false, 'not-agile']);
+});
+
+// --- a backlog both branches changed is combined by the merge (D-32) ---
+
+const BACKLOG = '.planning/agile/backlog.json';
+const capture = (dir, name) => {
+  const body = payloadFile(dir, { name });
+  const r = agileCli(dir, 'backlog', 'add', '--payload', body);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  unlinkSync(body);
+};
+const itemNames = (dir) => agileCli(dir, 'backlog', 'show').record.filter((e) => e.record?.name !== undefined).map((e) => [e.id, e.record.name]);
+/** An item captured on the sprint's branch and another on the release branch after the sprint's branch was made: both hold BL-1, under different names. */
+const bothCaptured = {
+  onSprint: (dir) => capture(dir, 'captured on the sprint'),
+  onRelease: (dir) => { capture(dir, 'captured on the release'); keep(dir, 'release captures'); },
+};
+
+test('merge-back combines a backlog both branches captured an item in: both stay, the sprint\'s under the next number, and the merge commit holds them', (t) => {
+  const dir = trackedProject(t, bothCaptured);
+  const [relTip, sprintTip] = [gd(dir, 'rev-parse', 'release/5.0'), gd(dir, 'rev-parse', 'cadence/sprint-1')];
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(r));
+  assert.deepEqual(itemNames(dir), [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
+  assert.deepEqual(gd(dir, 'rev-list', '--parents', '--max-count=1', 'release/5.0').split(' '), [r.commit, relTip, sprintTip]);
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+  const now = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([now.status, now.review], ['in-review', 'accepted']);
+
+  const bytes = readFileSync(join(dirname(dir), BACKLOG), 'utf8');
+  const again = back(dir);
+  assert.deepEqual([again.ok, again.merged, again.renumbered], [true, false, []], JSON.stringify(again));
+  assert.equal(readFileSync(join(dirname(dir), BACKLOG), 'utf8'), bytes);
+});
+
+test('merge-back with a story cut from the renumbered item names the new number in the merge commit\'s copy of the story', (t) => {
+  const dir = trackedProject(t, {
+    ...bothCaptured,
+    onSprint: (d) => {
+      capture(d, 'captured on the sprint');
+      const body = payloadFile(d, { stories: [{ delivers: 'cut delivers', acceptance: ['it works'], files: ['a.mjs'], builds_on: [] }] });
+      const made = agileCli(d, 'backlog', 'cut', '--id', 'BL-1', '--payload', body);
+      assert.equal(made.ok, true, JSON.stringify(made));
+      unlinkSync(body);
+    },
+  });
+  const file = '.planning/agile/stories/ST-1.json';
+  const theirs = JSON.parse(gd(dir, 'show', `cadence/sprint-1:${file}`));
+  assert.equal(theirs.item, 'BL-1');
+  const r = back(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(JSON.parse(gd(dir, 'show', `release/5.0:${file}`)), { ...theirs, item: 'BL-2' });
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+});
+
+test('merge-back with a code file both branches changed on one line answers that collision alone, and nothing moves', (t) => {
+  const dir = trackedProject(t, {
+    onSprint: (d) => { capture(d, 'captured on the sprint'); put(dirname(d), 'f1.txt', lines('sprint')); save(dirname(d), 'sprint edit'); },
+    onRelease: (d) => { capture(d, 'captured on the release'); put(dirname(d), 'f1.txt', lines('release')); save(dirname(d), 'release edit'); keep(d, 'release captures'); },
+  });
+  const before = gd(dir, 'rev-parse', 'release/5.0');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']], JSON.stringify(r));
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+  assert.equal(existsSync(join(dirname(dir), '.git', 'MERGE_HEAD')), false);
+});
+
+test('merge-back with an item added on the sprint\'s branch alone leaves the release branch\'s backlog the sprint\'s copy, byte for byte', (t) => {
+  const dir = trackedProject(t, { onSprint: (d) => capture(d, 'captured on the sprint') });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, []], JSON.stringify(r));
+  assert.equal(gd(dir, 'show', `release/5.0:${BACKLOG}`), gd(dir, 'show', `cadence/sprint-1:${BACKLOG}`));
+});
+
+test('texts worked out against another commit than the one HEAD is at are refused, and the branch does not move', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const before = sha(root, 'HEAD');
+  const r = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', settled: { at: sha(root, 'topic'), files: [{ path: 'f3.txt', text: 'settled\n' }] } });
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(status(root), '');
 });
