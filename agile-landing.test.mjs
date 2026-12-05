@@ -654,7 +654,9 @@ test('a suite that prints more than 2 MiB and then fails is failed, not killed, 
   const { dir, root, env } = pickedProject(t, 'head -c 3000000 /dev/zero | tr "\\0" x; echo; echo LAST-MARKER; exit 1');
   const r = suite(dir, env);
   assert.deepEqual([r.ok, r.reason], [false, 'suite-failed']);
-  assert.equal(readFileSync(join(root, r.output_file), 'utf8').endsWith('LAST-MARKER\n'), true);
+  const log = readFileSync(join(root, r.output_file), 'utf8');
+  assert.equal(log.endsWith('LAST-MARKER\n'), true);
+  assert.equal(log.length <= 256 * 1024, true, `the file keeps the tail, not the ${log.length} bytes the command printed`);
 });
 
 test('with no command in the user-global config the call refuses and says how to set it, and a command a clone brought is not run', (t) => {
