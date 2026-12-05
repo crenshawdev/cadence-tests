@@ -3,12 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
-import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { ROTATION_EVENT } from '../cadence-core/bin/lib/jsonl-rotation.mjs';
+import { CYCLE, MAX_TRACE_BYTES, appendEvent } from '../cadence-core/bin/lib/trace.mjs';
 
+const SPRINT = '.planning/agile/sprints/1/sprint.json';
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const retro = (dir, id) => agileCli(dir, 'sprint', 'retro', '--id', String(id));
 /** The read, after checking it changed nothing under the agile folder. */
@@ -88,7 +91,6 @@ test('a held story shows its reason, and a story with the no-commit mark shows t
 
 // the findings: the records are written through the real seams, as tests/agile-review-calls.test.mjs writes them
 const planning = (cwd, ...args) => JSON.parse(spawnSync('node', [PLANNING, ...args], { cwd, encoding: 'utf8' }).stdout);
-const SPRINT = '.planning/agile/sprints/1/sprint.json';
 const raised = (n, severity) => ({ file: 'src.js', line: n, severity, claim: `claim ${n}`, failure_scenario: `scenario ${n}` });
 const ruledPayload = (findings, rulings) => ({ voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings },
   rulings: findings.map((f, i) => ({ finding: i, claim: f.claim, failure_scenario: f.failure_scenario, ...rulings[i] })) }] });
@@ -169,4 +171,67 @@ test('no --id, an --id that is no sprint number, a sprint with no record and a p
   const got = retro(off, 1);
   assert.deepEqual([got.ok, got.reason], [false, 'not-agile']);
   assert.equal(existsSync(agileDir(off)), false);
+});
+
+// --- the run record's dispatch figures: made through the two calls build.md's build makes for an executor, never a hand-written line ---
+
+const ROUTE = join(dirname(PLANNING), 'route.mjs');
+const call = (w, script, ...args) => JSON.parse(spawnSync('node', [script, ...args], { cwd: w.root, encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
+const SPRINT_2 = '.planning/agile/sprints/2/sprint.json';
+const STORY_1 = '.planning/agile/stories/ST-1.json';
+/** One executor dispatch for ST-1 of the sprint file given, opened by the router's resolve and closed with the tokens given (none when `tokens` is null). */
+function dispatched(w, sprint, tokens) {
+  const opened = call(w, ROUTE, 'resolve', '--role', 'cad-executor', '--sprint', sprint, '--story', STORY_1, '--bracket-read', 'CLAUDE.md');
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  const closed = call(w, PLANNING, 'trace', 'close', '--sprint', sprint, '--story', STORY_1, '--role', 'cad-executor', ...(tokens === null ? [] : ['--tokens', String(tokens)]));
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+}
+/** A second sprint's file, which a dispatch can be filed under. */
+function secondSprint(w) {
+  mkdirSync(dirname(join(w.root, SPRINT_2)), { recursive: true });
+  writeFileSync(join(w.root, SPRINT_2), '{}\n');
+}
+const traceFile = (w) => join(w.dir, 'records', 'trace.jsonl');
+
+test('an executor dispatch made through resolve and trace close shows its role with 1 dispatch and 1200 tokens, and a dispatch under another sprint\'s file is not counted', (t) => {
+  const w = world(t);
+  secondSprint(w);
+  dispatched(w, SPRINT, 1200);
+  dispatched(w, SPRINT_2, 800);
+  const run = seen(w.dir, 1).evidence.run_record;
+  assert.deepEqual(run, { present: true, capped: false, rotated: false, cut: false, roles: { 'cad-executor': { dispatches: 1, tokens: 1200 } } });
+});
+
+test('a close that carries no --tokens shows the dispatch with its tokens unrecorded and no token figure', (t) => {
+  const w = world(t);
+  dispatched(w, SPRINT, null);
+  const row = seen(w.dir, 1).evidence.run_record.roles['cad-executor'];
+  assert.deepEqual(row, { dispatches: 1, unrecorded: 1 });
+});
+
+test('with no run record file the Evidence says the record is absent and holds no role row and no figure', (t) => {
+  const w = world(t);
+  assert.equal(existsSync(traceFile(w)), false);
+  const run = seen(w.dir, 1).evidence.run_record;
+  assert.deepEqual(run, { present: false, capped: false, rotated: false, cut: false, roles: {} });
+});
+
+test('a cycle boundary after the sprint\'s dispatch says the record was cut and the dispatch before it is not shown as a figure', (t) => {
+  const w = world(t);
+  dispatched(w, SPRINT, 1200);
+  // the writer milestone close and a new phase's entry use for the marker
+  assert.ok(appendEvent(w.dir, { family: 'lifecycle', event: CYCLE }).written);
+  const run = seen(w.dir, 1).evidence.run_record;
+  assert.deepEqual([run.present, run.cut, run.roles], [true, true, {}]);
+});
+
+test('a record holding a rotation marker reads as rotated, and one at the size bound as capped', (t) => {
+  const w = world(t);
+  dispatched(w, SPRINT, 1200);
+  appendFileSync(traceFile(w), `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', family: 'lifecycle', event: ROTATION_EVENT })}\n`);
+  let run = seen(w.dir, 1).evidence.run_record;
+  assert.deepEqual([run.rotated, run.capped, run.cut, run.roles['cad-executor'].dispatches], [true, false, false, 1]);
+  appendFileSync(traceFile(w), `${' '.repeat(MAX_TRACE_BYTES)}\n`);
+  run = seen(w.dir, 1).evidence.run_record;
+  assert.deepEqual([run.capped, run.roles['cad-executor'].dispatches], [true, 1]);
 });
