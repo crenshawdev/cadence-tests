@@ -68,7 +68,8 @@ test('an answer with none left out says the sprint\'s review is next, and a held
   assert.match(s, /With no story left out, every story is done: say the sprint's review is next and to run `\/cad-next` again/);
   assert.match(s, /A story marked `held` is named as held, with why/);
   assert.match(s, /the sprint's review is where it goes back to be split/);
-  assert.match(s, /every story left is held or builds on a held one[^.]*`\/cad-next` keeps answering the build step for this sprint until the sprint's review is built/);
+  assert.match(s, /every story left is held or builds on a held one[^.]*also say that nothing more builds in this sprint, that the sprint's review is next, and to run `\/cad-next` again/);
+  assert.doesNotMatch(s, /keeps answering the build step/);
 });
 
 // ---- the calls, in the file's order, on a scratch repository ----
@@ -944,7 +945,9 @@ test('the report names each outcome, a held story as held, what is next, and say
   assert.match(s, /The stories the wave left out, each with its reason/);
   assert.match(s, /A held story is named as\s+held, with why, and the sprint's review is where it goes back to be split/);
   assert.match(s, /`\/cad-next` again while a story that isn't held is still to be\s+built, and the sprint's review once every story is done/);
-  assert.match(s, /When the only stories\s+left are held or build on a held one, say nothing more builds in this sprint\s+before its review, and that `\/cad-next` keeps answering the build step for this\s+sprint until the sprint's review is built/);
+  assert.match(s, /When the only stories\s+left are held or build on a held one, say nothing more builds in this sprint, that\s+the sprint's review is next, and to run `\/cad-next` again/);
+  assert.doesNotMatch(s, /keeps answering the build step/);
+  assert.doesNotMatch(FLAT, /until the sprint's review is built/);
   assert.match(s, /The run ends here\. It builds one wave and starts no second wave and no review/);
 });
 
