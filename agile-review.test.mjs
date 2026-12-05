@@ -19,8 +19,8 @@ const step = (name) => {
   assert.ok(m, `review.md has no step ${name}`);
   return m[1];
 };
-// the choices' steps that are still one unwritten line each; the tasks that write them take them out
-const UNWRITTEN = 1;
+// the choices' steps that are still one unwritten line each; each task that writes one took its line out
+const UNWRITTEN = 0;
 const SHOW = 'agile.mjs" sprint show --id <N>';
 const MOVE = 'agile.mjs" sprint move --id <N> --to in-review';
 const READ = 'agile.mjs" sprint review --id <N>';
@@ -49,11 +49,11 @@ test('the sprint review call follows the move, and the model reads no record its
 
 /** Every call line of review.md that runs agile.mjs, as the code blocks spell it. */
 const agileCalls = () => REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|outcome|merge-back|landing-start|landing-pick|landing-suite|landing-finish) --id <N>|release-branch$)/;
+const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|outcome|merge-back|add-story|landing-start|landing-pick|landing-suite|landing-finish) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
 
-test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm and its send-back make, and the file names no phases path and no size as a time', () => {
+test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 13);
+  assert.equal(calls.length, 17);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -189,7 +189,7 @@ test("a held story is named in the ask before the options: it can't be built in 
 test("the two choices' own steps follow the ask, and the unwritten ones are counted by their lines", () => {
   const lines = REVIEW.split('\n').filter((l) => l.includes("isn't written yet"));
   assert.equal(lines.length, UNWRITTEN);
-  for (const line of lines) assert.match(line, /^Step 8\. .*: this step isn't written yet, so the run ends here with nothing more written\.$/);
+  for (const line of lines) assert.match(line, /^Step [78]\. .*: this step isn't written yet, so the run ends here with nothing more written\.$/);
   assert.ok(REVIEW.indexOf('<step name="not-right">') < REVIEW.indexOf('<step name="send-back">'));
 });
 
@@ -510,11 +510,11 @@ const callWith = (dir, env, ...args) => JSON.parse(spawnSync('node', [AGILE_BIN,
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 /**
- * A project on `cadence/sprint-1` with sprint 1 in review: ST-1 done, ST-2 done and building on ST-1, ST-3 done, ST-4 held, each done story's commit built in that
+ * A project on `cadence/sprint-1` with sprint 1 in review: ST-1 done, ST-2 done and building on ST-1, ST-3 done, ST-4 held (unless `held` is false, which leaves ST-4 out), each done story's commit built in that
  * order on the sprint's branch and its range recorded, and a backlog item added with `backlog add` on the sprint's branch while it was building. `tracked` keeps `.planning/`
  * in git and commits the item there; otherwise `planning.commit_docs` is off and git never sees the records.
  */
-function sprintInReview(t, { tracked, clash = false }) {
+function sprintInReview(t, { tracked, clash = false, held = true }) {
   const dir = startedAgile('cad-sendback-', t);
   const root = dirname(dir);
   const side = scratch('cad-sendback-side-', t);
@@ -531,11 +531,12 @@ function sprintInReview(t, { tracked, clash = false }) {
   }
   must(agileCli(dir, 'release-branch'));
   git(root, 'switch', '-q', 'release/5.0');
-  for (const n of [1, 2, 3, 4]) {
+  const ids = held ? [1, 2, 3, 4] : [1, 2, 3];
+  for (const n of ids) {
     must(agileCli(dir, 'story', 'add', '--payload', payload({ delivers: `s${n}`, acceptance: ['works'], files: [`s${n}.mjs`], builds_on: n === 2 ? ['ST-1'] : [], epic: '', size: 'S' })));
     must(agileCli(dir, 'story', 'move', '--id', `ST-${n}`, '--to', 'ready'));
   }
-  must(agileCli(dir, 'sprint', 'add', '--payload', payload({ stories: ['ST-1', 'ST-2', 'ST-3', 'ST-4'] })));
+  must(agileCli(dir, 'sprint', 'add', '--payload', payload({ stories: ids.map((n) => `ST-${n}`) })));
   if (tracked) { git(root, 'add', '--', '.planning'); git(root, 'commit', '-q', '-m', 'docs: plan sprint 1'); }
   must(agileCli(dir, 'sprint', 'branch', '--id', '1'));
   if (clash) { writeFileSync(join(root, 's3.mjs'), 'export const s = 99;\n'); save('release edit'); }
@@ -552,13 +553,13 @@ function sprintInReview(t, { tracked, clash = false }) {
     const file = join(dir, 'agile', 'stories', `${id}.json`);
     writeFileSync(file, `${JSON.stringify({ ...readJson(file), range: [{ first, last }] }, null, 2)}\n`);
   }
-  must(agileCli(dir, 'story', 'hold', '--id', 'ST-4', '--why', 'the build found it too big'));
+  if (held) must(agileCli(dir, 'story', 'hold', '--id', 'ST-4', '--why', 'the build found it too big'));
   const item = must(agileCli(dir, 'backlog', 'add', '--payload', payload({ name: 'an idea from the sprint' }))).record;
   if (tracked) { git(root, 'add', '--', '.planning/agile/backlog.json'); git(root, 'commit', '-q', '-m', 'docs: capture an idea'); }
   must(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review'));
   const global = join(side, 'global.json');
   writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 0' } }));
-  return { dir, root, item, env: { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' } };
+  return { dir, root, side, item, env: { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' } };
 }
 
 /** The send-back step's calls and git lines in the file's order. The answers, stopped at the first refusal. `settle` is what the collision step's agent does, between the pick and the settled pick. */
@@ -721,3 +722,102 @@ test('a collided pick settled by the agent goes on to the settled pick, the suit
   assert.deepEqual(landed(w).subjects, ['feat: story 3']);
   assert.deepEqual([...landed(w).order.slice(0, 3)].sort(), ['ST-1', 'ST-2', 'ST-4']);
 });
+
+// --- fixing inside the sprint (D-13): the sprint goes back to building and takes a standalone fix story ---
+
+const FIX = () => step('fix-inside');
+const FIX_CALL = /agile\.mjs" (sprint (move --id <N> --to building|add-story --id <N> --story <its ID>)|story (add --payload <the story's file>|move --id <its ID> --to ready))$/;
+
+test('the fix story is proposed and approved before the first write, and a size is only ever one the user approved', () => {
+  const raw = FIX();
+  const s = flat(raw);
+  assert.match(s, /From what the user said isn't right, and from the findings the sprint's diff review holds when that is why the run is here \(step 3 lists them under the sprint as `deferred`\), propose one fix story: what it delivers, its acceptance lines with one check a line, the files it will change, the stories it builds on, and a size of S or M/);
+  assert.match(s, /Work that would be an L is proposed as more than one fix story\. A fix story is standalone: it names no epic and comes from no backlog item/);
+  assert.match(s, /Show each proposed story, then ask once, through the ask-user seam, whether to write them at those sizes or change them/);
+  assert.match(s, /Nothing is written until the user approves, so a size in a record is always one the user approved/);
+  const order = [at(s, 'propose one fix story'), at(s, 'then ask once'), at(s, 'Nothing is written until the user approves'), at(s, 'sprint move --id <N> --to building')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test("the move to building comes before story add, and each story's move to ready comes before sprint add-story", () => {
+  const raw = FIX();
+  const order = [at(raw, 'sprint move --id <N> --to building'), at(raw, 'story add --payload <the story\'s file>'), at(raw, 'story move --id <its ID> --to ready'), at(raw, 'sprint add-story --id <N> --story <its ID>')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(flat(raw), /Move the sprint, which clears its outcome/);
+});
+
+test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is one of the four", () => {
+  const raw = FIX();
+  const s = flat(raw);
+  assert.match(s, /No done story is reopened, edited or moved, and the sprint's "done when" lines are not touched \(D-08\)/);
+  const calls = raw.split('\n').filter((l) => l.includes('agile.mjs'));
+  assert.equal(calls.length, 4);
+  for (const line of calls) assert.match(line, FIX_CALL, line);
+  assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
+  assert.match(s, /On `ok:false` from any call, print `detail` and `hint`, one line each, go to the commit above so what was written is committed, and end/);
+  assert.match(s, /Each fix story with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
+  assert.doesNotMatch(REVIEW, /isn't written yet/);
+});
+
+/** The fix step's calls in the file's order, for one fix story. The story's file is written the way the step has the Write tool do it. */
+function fixInside(w, delivers) {
+  const { dir, root, env } = w;
+  const call = (...args) => callWith(dir, env, ...args);
+  const must = (answer) => { assert.equal(answer.ok, true, JSON.stringify(answer)); return answer; };
+  must(call('sprint', 'move', '--id', '1', '--to', 'building'));
+  const file = join(w.side, `fix-${delivers.replace(/\W/g, '-')}.json`);
+  writeFileSync(file, JSON.stringify({ delivers, acceptance: ['the fix holds'], files: ['fix.mjs'], builds_on: [], epic: '', size: 'S' }));
+  const added = must(call('story', 'add', '--payload', file)).record;
+  must(call('story', 'move', '--id', added.id, '--to', 'ready'));
+  must(call('sprint', 'add-story', '--id', '1', '--story', added.id));
+  if (configGet(root, 'planning.commit_docs') !== false) {
+    const paths = ['.planning/agile/backlog.json', '.planning/agile/sprints/1/', '.planning/agile/stories/'];
+    git(root, 'add', '--', ...paths);
+    if (spawnSync('git', ['-C', root, 'diff', '--cached', '--quiet', '--', ...paths]).status === 1) git(root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', ...paths);
+  }
+  return added;
+}
+
+/** What a fix story's build ends with, as the build's run case ends a story: moves to review, the check's result with every line passed. */
+function buildFix(w, id) {
+  const { dir, env } = w;
+  const call = (...args) => callWith(dir, env, ...args);
+  for (const to of ['in-progress', 'review']) assert.equal(call('story', 'move', '--id', id, '--to', to).ok, true, `${id} to ${to}`);
+  const { acceptance } = call('story', 'show', '--id', id).record;
+  const file = join(w.side, `result-${id}.json`);
+  writeFileSync(file, JSON.stringify({ built: '', lines: acceptance.map((line) => ({ line, ruling: 'pass', showed: 'ran it' })) }));
+  assert.equal(call('story', 'result', '--id', id, '--payload', file).ok, true, `${id} result`);
+}
+
+for (const tracked of [true, false]) {
+  test(`records ${tracked ? '' : 'not '}tracked: fixing inside a sprint whose stories are all done leaves it building with a ready standalone fix story, no done story changed, and review again once the fix is done, twice over (AC4)`, (t) => {
+    const w = sprintInReview(t, { tracked, held: false });
+    const { dir, root } = w;
+    const sprintJson = join(dir, 'agile', 'sprints', '1', 'sprint.json');
+    const planned = [{ item: 'BL-9', lines: ['it works'] }];
+    writeFileSync(sprintJson, `${JSON.stringify({ ...readJson(sprintJson), done_when: planned }, null, 2)}\n`);
+    const storyFile = (id) => join(dir, 'agile', 'stories', `${id}.json`);
+    const done = ['ST-1', 'ST-2', 'ST-3'];
+    const before = Object.fromEntries(done.map((id) => [id, readFileSync(storyFile(id), 'utf8')]));
+    assert.equal(agileCli(dir, 'step').step, 'review');
+    for (const round of [1, 2]) {
+      const fix = fixInside(w, `fix ${round}`);
+      const shown = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+      assert.deepEqual([shown.status, shown.review], ['building', '']);
+      assert.equal(shown.stories.length, 3 + round);
+      assert.equal(shown.stories.at(-1), fix.id);
+      assert.deepEqual(shown.done_when, planned);
+      const made = readJson(storyFile(fix.id));
+      assert.deepEqual([made.status, made.epic, made.item, made.size], ['ready', '', '', 'S']);
+      for (const id of done) assert.equal(readFileSync(storyFile(id), 'utf8'), before[id], `${id} changed`);
+      if (tracked) assert.equal(git(root, 'status', '--porcelain'), '');
+      const next = agileCli(dir, 'step');
+      assert.equal(next.step, 'build', JSON.stringify(next));
+      assert.match(JSON.stringify(next), /"sprint":1\b/);
+      buildFix(w, fix.id);
+      assert.equal(agileCli(dir, 'step').step, 'review');
+      assert.equal(callWith(dir, w.env, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+      assert.equal(agileCli(dir, 'step').step, 'review');
+    }
+  });
+}
