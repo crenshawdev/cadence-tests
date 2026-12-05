@@ -266,3 +266,37 @@ test('with nothing in the order but done work, the step is nothing', (t) => {
   writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), status: 'done', held: '' }, null, 2)}\n`);
   assert.equal(stepOf(dir).step, 'nothing');
 });
+
+test('an accepted sprint the release branch does not hold answers review, and the call writes no agile file and moves no ref', (t) => {
+  const dir = project(t);
+  const root = dirname(dir);
+  const env = ENV(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env }).trim();
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  git('add', 'a.txt');
+  git('commit', '-q', '-m', 'root');
+  git('branch', '-M', 'main');
+  assert.equal(cli(dir, 'release-branch').ok, true);
+  item(dir, 'only');
+  const story = readyStory(dir, 'BL-1');
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [story] })).ok, true);
+  assert.equal(cli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', story, 'in-progress');
+  move(dir, 'story', story, 'review');
+  assert.equal(pass(dir, story).ok, true);
+  move(dir, 'sprint', 1, 'in-review');
+  assert.equal(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  const release = 'release/5.0';
+  git('switch', '-q', 'cadence/sprint-1');
+  writeFileSync(join(root, 'b.txt'), 'b\n');
+  git('add', 'b.txt');
+  git('commit', '-q', '-m', 'sprint work');
+  git('switch', '-q', release);
+  const refs = git('for-each-ref');
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['review', 1]);
+  assert.equal(git('for-each-ref'), refs);
+  assert.equal(cli(dir, 'sprint', 'merge-back', '--id', '1').merged, true);
+  assert.equal(stepOf(dir).step, 'retrospective');
+});

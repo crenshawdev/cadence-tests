@@ -1245,3 +1245,111 @@ test('with every story held or building on a held one the landing has nothing to
   assert.deepEqual(orderOf(p.dir).slice(0, 3).sort(), ['ST-1', 'ST-2', 'ST-3']);
   assert.equal(readJson(storyFile(p.dir, 1)).held, HELD);
 });
+
+// --- a stopped landing (D-26, D-33): `step` answers review until the landing has finished, and `sprint standing` names the call that comes next ---
+
+const stepOf = (dir) => cli(dir, {}, 'step');
+const standingOf = (dir) => cli(dir, {}, 'sprint', 'standing', '--id', '1');
+const refs = (root) => git(root, 'for-each-ref');
+/** The two read-only calls at the point the last call left the project: both are made, neither writes, `step` says review exactly when the review hasn't finished, and the next call is the one named. */
+function reads(dir, root, next, where) {
+  const files = fileTree(join(dir, 'agile'));
+  const heads = refs(root);
+  const s = stepOf(dir);
+  const at = standingOf(dir);
+  assert.equal(at.ok, true, `${where}: ${JSON.stringify(at)}`);
+  assert.equal(at.next, next, where);
+  assert.equal(s.step, next === null ? 'retrospective' : 'review', where);
+  assert.equal(s.step === 'review', at.standing !== 'finished', where);
+  assert.deepEqual(fileTree(join(dir, 'agile')), files, `${where}: the calls wrote under the agile folder`);
+  assert.equal(refs(root), heads, `${where}: the calls moved a ref`);
+  return at;
+}
+
+for (const tracked of [true, false]) {
+  const kind = tracked ? 'on the tracked repository' : 'on the untracked fixture';
+  test(`${kind}, a sent-back outcome with no landing started is review from the release branch (and, tracked, from the sprint's branch), and the start is next`, (t) => {
+    const { dir, root } = project(t, { tracked });
+    const at = reads(dir, root, 'landing-start', 'release branch');
+    assert.deepEqual([at.standing, at.outcome, at.branch, at.release_branch, at.landing], ['sent-back-not-landed', 'sent-back', 'cadence/sprint-1', REL, null]);
+    // the untracked fixture commits .planning/ on the release branch alone, so there is no records folder to read once HEAD is on the sprint's branch
+    if (!tracked) return;
+    git(root, 'switch', '-q', 'cadence/sprint-1');
+    reads(dir, root, 'landing-start', 'sprint branch');
+  });
+
+  test(`${kind}, a pick that collided, a settled pick and a failed suite each leave review, and each names the call that comes next`, (t) => {
+    const p = started(t, { tracked, release: (r) => { put(r, 'shared.txt', lines('release')); save(r, 'release edit'); } });
+    const { dir, root } = p;
+    const at = reads(dir, root, 'landing-pick', 'after the start');
+    assert.deepEqual([at.landing.landing_branch, at.landing.landing_base, at.landing.nothing_to_land, at.landing.going_back], [LAND, sha(root, LAND), false, ['ST-1', 'ST-2']]);
+    const r = pick(dir);
+    assert.deepEqual([r.ok, r.reason], [false, 'collision']);
+    reads(dir, root, 'landing-pick', 'after a pick that collided, HEAD on the landing branch');
+    settleByHand(p);
+    reads(dir, root, 'landing-pick-settled', 'after the collision was settled by hand');
+    assert.equal(settle(dir).ok, true);
+    reads(dir, root, 'landing-suite', 'after the settled pick');
+    const global = join(scratch('cad-landing-global-', t), 'config.json');
+    writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 1' } }));
+    const env = { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' };
+    assert.equal(suite(dir, env).ok, false);
+    reads(dir, root, 'landing-suite', 'after a suite that failed');
+    writeFileSync(global, JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+    assert.equal(suite(dir, env).ok, true);
+    reads(dir, root, 'landing-finish', 'after a suite that passed');
+    git(root, 'switch', '-q', REL);
+    reads(dir, root, 'landing-finish', 'after the suite, HEAD on the release branch');
+  });
+}
+
+test('on the tracked repository, a pick that ran clean names the suite call, and the finish leaves review until the records it carried are committed', (t) => {
+  const { dir, root, env } = pickedProject(t, 'exit 0', { tracked: true });
+  const picked = reads(dir, root, 'landing-suite', 'after a pick that ran clean');
+  assert.deepEqual([picked.landing.landing_branch, picked.landing.accepted.map((a) => a.story)], [LAND, ['ST-3', 'ST-4']]);
+  assert.equal(suite(dir, env).ok, true);
+  reads(dir, root, 'landing-finish', 'after the suite passed');
+  git(root, 'switch', '-q', REL);
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.notEqual(dirtyPaths(root).length, 0);
+  const at = reads(dir, root, 'records-commit', 'after the finish, the records uncommitted');
+  assert.deepEqual([at.standing, at.outcome], ['sent-back-not-landed', 'sent-back']);
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'the landing\'s records');
+  assert.equal(reads(dir, root, null, 'after the records were committed').standing, 'finished');
+});
+
+test('on the untracked fixture, the finish that deletes the sprint\'s branch is the end of the review, from the release branch', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  reads(dir, root, 'landing-finish', 'before the finish');
+  assert.equal(finish(dir, env).ok, true);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.equal(reads(dir, root, null, 'after the finish').standing, 'finished');
+});
+
+test('with every story going back the finish is next right after the start, and with planning.commit_docs false the review is over right after the finish, with nothing committed', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root } = project(t, { tracked: true, release: off });
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const at = reads(dir, root, 'landing-finish', 'every story going back');
+  assert.deepEqual([at.landing.landing_branch, at.landing.nothing_to_land], [null, true]);
+  const env = { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') };
+  assert.equal(finish(dir, env).ok, true);
+  assert.notEqual(dirtyPaths(root).length, 0);
+  assert.equal(reads(dir, root, null, 'commit_docs false, after the finish').standing, 'finished');
+
+  const on = project(t, { tracked: true });
+  assert.equal(start(on.dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  assert.equal(finish(on.dir, env).ok, true);
+  reads(on.dir, on.root, 'records-commit', 'commit_docs on, after the finish');
+});
+
+test('sprint standing is refused for a sprint with no landing file only when the sprint has no record, and a landing file that does not read is refused', (t) => {
+  const { dir } = project(t, { tracked: true });
+  assert.deepEqual([cli(dir, {}, 'sprint', 'standing', '--id', '9').ok, cli(dir, {}, 'sprint', 'standing', '--id', '9').reason], [false, 'no-record']);
+  assert.equal(start(dir, 'ST-1').ok, true);
+  writeFileSync(landingRecord(dir), '{ not json');
+  assert.equal(standingOf(dir).ok, false);
+});

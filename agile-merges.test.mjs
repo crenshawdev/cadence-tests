@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -396,4 +396,97 @@ test('a sprint with no record in the worktree and none on its branch is refused 
   gd(dir, 'branch', '-q', '-D', 'cadence/sprint-1');
   const r = back(dir);
   assert.deepEqual([r.ok, r.reason], [false, 'no-record'], JSON.stringify(r));
+});
+
+// --- a stopped review (D-26): `step` answers review until the accepted sprint is merged, and `sprint standing` says where it stands ---
+
+const stepOf = (dir) => agileCli(dir, 'step');
+const standingOf = (dir) => agileCli(dir, 'sprint', 'standing', '--id', '1');
+/** Every file under the agile folder with its bytes, and every ref: what a read-only call must leave as it was. */
+function digest(dir) {
+  const walk = (rel) => readdirSync(join(dir, rel)).sort().flatMap((name) => {
+    const p = `${rel}/${name}`;
+    return lstatSync(join(dir, p)).isDirectory() ? walk(p) : [`${p}\n${readFileSync(join(dir, p), 'utf8')}`];
+  });
+  return `${walk('agile').join('\n')}\n${gd(dir, 'for-each-ref')}`;
+}
+/** The sprint's branch and the release branch changed one file two ways, so the merge-back collides. */
+const clash = (dir) => {
+  const root = dirname(dir);
+  put(root, 'sprint.txt', 'the release branch wrote this\n');
+  save(root, 'release edit');
+};
+
+test('records not tracked: step answers review once the outcome is recorded, until the merge-back is made', (t) => {
+  const dir = sprintProject(t, { sprint: workOn });
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['review', 'no-outcome']);
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  const before = digest(dir);
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['review', 1]);
+  const at = standingOf(dir);
+  assert.deepEqual([at.ok, at.standing, at.outcome, at.branch, at.release_branch, at.next, at.landing], [true, 'accepted-not-merged', 'accepted', 'cadence/sprint-1', 'release/5.0', null, null]);
+  assert.equal(digest(dir), before);
+  assert.equal(back(dir).merged, true);
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+  assert.equal(digest(dir).includes('"review": "accepted"'), true);
+});
+
+test('records tracked: an accepted outcome committed on the sprint\'s branch makes step answer review from the release branch, through a collision, until the merge is made', (t) => {
+  const dir = trackedProject(t);
+  const root = dirname(dir);
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.status, 'planned');
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['review', 1]);
+  const at = standingOf(dir);
+  assert.deepEqual([at.standing, at.branch, at.outcome], ['accepted-not-merged', 'cadence/sprint-1', 'accepted']);
+  clash(dir);
+  const refused = back(dir);
+  assert.deepEqual([refused.ok, refused.reason, refused.files], [false, 'collision', ['sprint.txt']]);
+  assert.equal(stepOf(dir).step, 'review');
+  assert.equal(standingOf(dir).standing, 'accepted-not-merged');
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(stepOf(dir).step, 'review');
+  assert.throws(() => gd(dir, 'merge', '-q', 'release/5.0'));
+  put(root, 'sprint.txt', 'settled\n');
+  gd(dir, 'add', 'sprint.txt');
+  gd(dir, '-c', 'core.editor=true', 'commit', '-q', '--no-edit');
+  assert.equal(stepOf(dir).step, 'review');
+  gd(dir, 'switch', '-q', 'release/5.0');
+  const merged = back(dir);
+  assert.deepEqual([merged.ok, merged.merged], [true, true], JSON.stringify(merged));
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+  gd(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+  gd(dir, 'switch', '-q', 'release/5.0');
+  gd(dir, 'branch', '-q', '-D', 'cadence/sprint-1');
+  assert.equal(stepOf(dir).step, 'retrospective');
+});
+
+test('a merged sprint whose branch was then deleted with git branch -D answers retrospective, and an unmerged one with no branch does too', (t) => {
+  const dir = trackedProject(t);
+  assert.equal(back(dir).merged, true);
+  gd(dir, 'branch', '-q', '-D', 'cadence/sprint-1');
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+});
+
+test('sprint standing says no outcome yet for a sprint in review that has none, naming the branch the release branch\'s record doesn\'t', (t) => {
+  const dir = trackedProject(t, { outcome: false });
+  const at = standingOf(dir);
+  assert.deepEqual([at.ok, at.standing, at.outcome, at.next, at.branch], [true, 'no-outcome', '', null, 'cadence/sprint-1']);
+  assert.equal(stepOf(dir).step, 'build');
+});
+
+test('sprint standing is refused for no --id, a bad one, a sprint with no record, and a project off the agile path', (t) => {
+  const dir = trackedProject(t);
+  const refused = (...args) => agileCli(dir, 'sprint', 'standing', ...args);
+  assert.deepEqual([refused().ok, refused().reason], [false, 'missing-flag']);
+  assert.deepEqual([refused('--id', 'x').ok, refused('--id', 'x').reason], [false, 'bad-id']);
+  assert.equal(refused('--id', '7').ok, false);
+  const off = join(scratch('cad-standing-off-', t), '.planning');
+  mkdirSync(off, { recursive: true });
+  const r = agileCli(off, 'sprint', 'standing', '--id', '1');
+  assert.deepEqual([r.ok, r.reason], [false, 'not-agile']);
 });
