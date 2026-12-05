@@ -493,6 +493,13 @@ test('with nothing_to_land the send-back step makes no pick and no suite call, a
   assert.match(s, /An ID the sprint doesn't list is named back to the user and asked for again, and nothing is written until the list stands/);
 });
 
+test("send-back asks which done stories aren't right in one open question that ends the turn, before the outcome is recorded (review 92e81093 finding 8)", () => {
+  const s = flat(BACK());
+  assert.match(s, /The run asks for them in one open question and ends the turn\. The question lists by ID each story in step 3's `stories` that isn't in `not_done`, asks which of those aren't right, and says that every story in `not_done` goes back whatever the answer\./);
+  assert.match(s, /None is an answer only when `not_done` names a story, since a send-back needs one story going back\./);
+  assert.ok(at(BACK(), 'one open question') < at(BACK(), 'agile.mjs" sprint outcome --id <N> --to sent-back'));
+});
+
 test('the records commit on the release branch takes the agile folder by path and is skipped when planning.commit_docs is false', () => {
   const s = flat(BACK());
   assert.match(s, /Unless `planning\.commit_docs` is false, stage and commit the agile folder, by path, on the release branch, with the message `docs: send sprint <N> back`, under the protected-branch guard \(`references\/git-guard\.md` rail 1\)/);
