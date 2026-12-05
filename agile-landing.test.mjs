@@ -1480,3 +1480,99 @@ test('a sprint branch that deleted the backlog the release branch changed refuse
   assert.equal(readFileSync(join(root, BACKLOG), 'utf8'), bytes);
   assert.equal(git(root, 'status', '--porcelain'), '');
 });
+
+// --- dropping a started landing (D-35) ---
+
+// the drop runs with HEAD on the sprint's branch, which holds the records only when they are committed there
+const TRACKED = { tracked: true };
+const drop = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-drop', '--id', '1');
+const asRecorded = (dir) => { const r = cli(dir, {}, 'sprint', 'show', '--id', '1').record; return [r.status, r.review]; };
+
+test('a drop after a clean pick removes the landing branch and file and nothing else, and the same start with another set then lands', (t) => {
+  const { dir, root, c } = started(t, TRACKED);
+  assert.equal(pick(dir).ok, true);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  const refused = start(dir, 'ST-1,ST-4');
+  assert.deepEqual([refused.ok, refused.reason], [false, 'landing-moved']);
+  const heads = [REL, 'cadence/sprint-1'].map((b) => sha(root, b));
+  const sprintBytes = readFileSync(sprintRecord(dir));
+  const r = drop(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.going_back, r.landing_branch_deleted], [['ST-1', 'ST-2'], true]);
+  assert.equal(existsSync(landingRecord(dir)), false);
+  assert.equal(branches(root), '');
+  assert.deepEqual([REL, 'cadence/sprint-1'].map((b) => sha(root, b)), heads);
+  assert.deepEqual(readFileSync(sprintRecord(dir)), sprintBytes);
+  assert.deepEqual(asRecorded(dir), ['in-review', 'sent-back']);
+  quiet(root);
+  const again = start(dir, 'ST-1,ST-4');
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual(again.going_back, ['ST-1', 'ST-2', 'ST-4']);
+  assert.equal(sha(root, LAND), sha(root, REL));
+  const second = drop(dir);
+  assert.deepEqual([second.ok, second.reason], [true, undefined]);
+  const third = drop(dir);
+  assert.deepEqual([third.ok, third.reason], [false, 'no-landing']);
+});
+
+test('a landing branch holding commits made by hand with no pick recorded is dropped the same way', (t) => {
+  const { dir, root } = started(t, TRACKED);
+  put(root, 'by-hand.txt', 'x\n');
+  save(root, 'by hand');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  const r = drop(dir);
+  assert.deepEqual([r.ok, r.landing_branch_deleted], [true, true], JSON.stringify(r));
+  assert.deepEqual([existsSync(landingRecord(dir)), branches(root)], [false, '']);
+});
+
+test('a drop after a failed suite removes the suite\'s output file too', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo WHY; exit 1', TRACKED);
+  const s = suite(dir, env);
+  assert.equal(existsSync(join(root, s.output_file)), true);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(drop(dir).ok, true);
+  assert.equal(existsSync(join(root, s.output_file)), false);
+  assert.equal(existsSync(landingRecord(dir)), false);
+});
+
+test('a drop is refused with HEAD on the landing branch, in another worktree, with no landing, and once the merge is made, and nothing changes', (t) => {
+  const kept = (p, reason, bytes, at) => {
+    const r = drop(p.dir);
+    assert.deepEqual([r.ok, r.reason], [false, reason], JSON.stringify(r));
+    assert.ok(r.hint);
+    assert.deepEqual(readFileSync(landingRecord(p.dir)), bytes);
+    assert.equal(sha(p.root, LAND), at);
+  };
+  const on = started(t, TRACKED);
+  assert.equal(pick(on.dir).ok, true);
+  kept(on, 'on-landing-branch', readFileSync(landingRecord(on.dir)), sha(on.root, LAND));
+
+  git(on.root, 'switch', '-q', 'cadence/sprint-1');
+  const wt = join(scratch('cad-landing-drop-wt-', t), 'wt');
+  git(on.root, 'worktree', 'add', '-q', wt, LAND);
+  kept(on, 'landing-checked-out', readFileSync(landingRecord(on.dir)), sha(on.root, LAND));
+
+  const none = project(t, TRACKED);
+  const r = drop(none.dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'no-landing']);
+  assert.equal(existsSync(landingRecord(none.dir)), false);
+
+  const done = landedProject(t, 'exit 0', TRACKED);
+  assert.equal(finish(done.dir, done.env).ok, true);
+  const bytes = readFileSync(landingRecord(done.dir));
+  const at = sha(done.root, LAND);
+  kept(done, 'landing-merged', bytes, at);
+});
+
+test('with the merge lock held the drop answers merge-locked, and the branch and the file stay', (t) => {
+  const { dir, root } = started(t, TRACKED);
+  assert.equal(pick(dir).ok, true);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  const bytes = readFileSync(landingRecord(dir));
+  const at = sha(root, LAND);
+  writeFileSync(join(root, '.git', 'cadence-merge.lock'), '');
+  const r = drop(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'merge-locked']);
+  assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+  assert.equal(sha(root, LAND), at);
+});
