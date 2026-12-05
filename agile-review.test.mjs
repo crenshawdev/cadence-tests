@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -45,9 +45,9 @@ test('the sprint review call follows the move, and the model reads no record its
   assert.ok(REVIEW.indexOf(READ) < REVIEW.indexOf('<step name="ask">'));
 });
 
-test('every agile.mjs call the file names is one of the six the review and its accept arm make, and the file names no phases path and no size as a time', () => {
+test('every agile.mjs call the file names is one of the seven the review, its sprint diff review and its accept arm make, and the file names no phases path and no size as a time', () => {
   const calls = REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 7);
   for (const line of calls) assert.match(line, /agile\.mjs" (sprint (show|move|review|outcome|merge-back) --id <N>|release-branch$)/, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -142,7 +142,7 @@ test('on ok:false the accept arm prints detail and hint and a collision\'s files
   assert.match(acc, /On `ok:false` from any call, or when git refuses the switch or the commit, print `detail` and `hint`, one line each \(what git said, for git\), and for a collision each path in `files`, and end\. Retry nothing, abort nothing and resolve nothing/);
   assert.match(acc, /The sprint's branch is not deleted\. The run ends here and starts no other step/);
   assert.match(acc, /the retrospective is the sprint's next step/);
-  assert.doesNotMatch(REVIEW, /branch -[dD]|git merge|git reset/);
+  assert.doesNotMatch(REVIEW, /branch -[dD]|git merge(?!-base)|git reset/);
 });
 
 test('only the not-right answer is still unwritten', () => {
@@ -249,4 +249,148 @@ test('a collision answers collision with that file and the release branch does n
   const got = accept(w);
   assert.deepEqual([got.ok, got.reason, got.files], [false, 'collision', ['f1.txt']], JSON.stringify(got));
   assert.equal(git(w.root, 'rev-parse', 'release/5.0'), before);
+});
+
+// --- the sprint's own diff review (D-11): step 2a, between the move and the read ---
+
+const DIFF = () => flat(step('sprint-diff'));
+
+test("the sprint's diff review sits after the move to in-review and before the sprint review call", () => {
+  const at = REVIEW.indexOf('<step name="sprint-diff">');
+  assert.ok(at > REVIEW.indexOf('<step name="move">') && at < REVIEW.indexOf('<step name="show">'));
+  assert.ok(REVIEW.indexOf(MOVE) < at && at < REVIEW.indexOf(READ));
+});
+
+test('the review fires only at phase_end, and at any other value it fires nothing and says nothing', () => {
+  const s = DIFF();
+  assert.match(s, /config\.mjs" get review\.triggers\.diff\.when review\.triggers\.diff\.gate/);
+  assert.match(s, /At `phase_end` the run fires one `diff` review over the sprint's branch now, before the sprint is shown\. At any other value, `null` included, it fires nothing, says nothing and goes on to step 3/);
+  assert.match(s, /Risk reviews are not fired here, they stay per story in the build/);
+});
+
+test("the range is the merge-base of the release branch and the sprint's branch up to the sprint branch's tip", () => {
+  const s = DIFF();
+  assert.match(s, /agile\.mjs" release-branch/);
+  assert.match(s, /git merge-base '<release branch>' '<sprint branch>' git rev-parse '<sprint branch>'/);
+  assert.match(s, /The first line prints the base, the commit the sprint's branch was made at, and the second the head, the sprint branch's tip/);
+  assert.ok(s.indexOf('release-branch') < s.indexOf('git merge-base'));
+});
+
+test("every scoped call the step names passes --sprint and no --story", () => {
+  const raw = step('sprint-diff');
+  assert.match(raw, /`--sprint <the sprint's file>` alone wherever a call takes a scope,\s+with no `--story`/);
+  const calls = raw.split('\n').filter((l) => /planning\.mjs"|route\.mjs"/.test(l));
+  assert.ok(calls.length >= 1);
+  for (const line of calls) {
+    assert.match(line, /--sprint <the sprint's file>/, line);
+    assert.doesNotMatch(line, /--story/, line);
+  }
+  assert.doesNotMatch(raw, /--story <|--phase/);
+});
+
+test('a settled record for the range stops a second fire at deferred, blocking and adjudicated, and a held fire\'s member does at blocking and adjudicated', () => {
+  const s = DIFF();
+  assert.match(s, /isn't fired a second time over the same range[^]*the fire's settled record for that base and head is in the sprint's records folder, `\.planning\/agile\/sprints\/<N>\/sprint\.json\.records\/`, and reads nothing in it/);
+  assert.match(s, /- `blocking` and `adjudicated`: `ADJUDICATION-diff-<short base>-<short head>\.json`/);
+  assert.match(s, /- `deferred`: the fire's queue member, `DEFERRED-diff-<short base>-<short head>\.json`/);
+  assert.match(s, /`advisory` leaves no record, so it fires again/);
+  assert.match(s, /At `blocking` and `adjudicated` the queue member a fire that held the sprint left for that base and head \(below\) stops a second fire too/);
+  assert.match(s, /so the run goes on to step 3, and then to "something isn't right"/);
+});
+
+test("the review run makes no fix and writes the held sprint's findings as the fire's queue member before it shows the sprint (D-38)", () => {
+  const s = DIFF();
+  assert.match(s, /the review run never makes the fix itself \(D-13, D-31\)/);
+  assert.match(s, /the fire holds the sprint, and the run does this before it goes on/);
+  assert.match(s, /It writes the findings that hold the sprint to the sprint's records \(D-38\), as the fire's queue member/);
+  assert.match(s, /planning\.mjs" deferred record --sprint <the sprint's file> --trigger diff --discriminator <short base>-<short head> --base <base> --head <head> --payload <the scratch directory>\/sprint-diff-findings\.json/);
+  assert.match(s, /The read lists the member's findings under the sprint with the mark `deferred`/);
+  assert.match(s, /An override the user gives under a blocking gate is recorded as that gate's own file states, and the review goes on to its ask/);
+  // no sentence says a fire whose fix is still to come leaves no record; the one `no record` sentence is advisory's
+  for (const sentence of flat(REVIEW).split(/(?<=\.)\s+/).filter((x) => /no record/.test(x))) assert.doesNotMatch(sentence, /fix|holds? the sprint|held/, sentence);
+  // the member is written before the sprint is read, and the ask names it as open
+  assert.ok(REVIEW.indexOf('deferred record') < REVIEW.indexOf(READ));
+  assert.match(flat(step('ask')), /When step 2a's fire held the sprint, or found the queue member an earlier fire left for this range, make no ask\. Name that member's findings as open, say sprint N can't be accepted while they stand, and go to "something isn't right" in step 6/);
+});
+
+test('the ask names the move to in-review and the sprint\'s diff review records as written before it, and no sentence says the move is the only write', () => {
+  const ask = flat(step('ask'));
+  assert.match(ask, /Before the ask, nothing has been written but the move to in-review and the records the sprint's own diff review wrote/);
+  assert.doesNotMatch(REVIEW, /nothing but the move|only (?:write|move)|the move is the only/i);
+});
+
+// the run cases: a sprint branch with two story commits past the release branch, in a scratch repository
+
+/** A project on its sprint branch `cadence/sprint-1`, two story commits past the release branch, records not tracked. */
+function twoCommits(t) {
+  const dir = startedAgile('cad-sprint-diff-', t);
+  const root = dirname(dir);
+  const save = (msg) => { git(root, 'add', '-A', '--', '.', ':(exclude).planning'); git(root, 'commit', '-q', '-m', msg); };
+  git(root, 'init', '-q', '-b', 'main');
+  writeFileSync(join(root, 'f1.txt'), 'one\nbase\nthree\n');
+  save('root');
+  const file = join(dir, 'config.json');
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(root, 'switch', '-q', 'release/5.0');
+  for (let n = 0; n < 2; n += 1) {
+    assert.equal(agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `s${n}`, acceptance: ['works'], files: [`s${n}.mjs`], builds_on: [], epic: '', size: 'S' })).ok, true);
+    assert.equal(agileCli(dir, 'story', 'move', '--id', `ST-${n + 1}`, '--to', 'ready').ok, true);
+  }
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  const madeAt = git(root, 'rev-parse', 'release/5.0');
+  // the release branch moves on after the sprint's branch was made, so a base read off the release tip would be wrong
+  writeFileSync(join(root, 'f1.txt'), 'one\nrelease\nthree\n');
+  save('release edit');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  for (let n = 0; n < 2; n += 1) { writeFileSync(join(root, `s${n}.mjs`), `export const s = ${n};\n`); save(`feat: story ${n}`); }
+  return { dir, root, madeAt };
+}
+const PLANNING = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
+const planningCall = (w, ...args) => JSON.parse(spawnSync('node', [PLANNING, ...args], { cwd: w.root, encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
+const SPRINT_FILE = '.planning/agile/sprints/1/sprint.json';
+const SPRINT_HOME = 'sprints/1/sprint.json.records';
+
+/** The step's two git lines, run as it states them, with the release branch's name from its call. */
+function rangeOf(w) {
+  const release = agileCli(w.dir, 'release-branch').branch;
+  const base = git(w.root, 'merge-base', release, 'cadence/sprint-1');
+  const head = git(w.root, 'rev-parse', 'cadence/sprint-1');
+  const short = (ref) => git(w.root, 'rev-parse', '--short', ref);
+  return { base, head, name: `${short(base)}-${short(head)}` };
+}
+
+test("the merge-base the step's git line prints is the commit the sprint's branch was made at, and an adjudication over it and the tip lands in the sprint's folder and is listed under the sprint (AC6)", (t) => {
+  const w = twoCommits(t);
+  const r = rangeOf(w);
+  assert.equal(r.base, w.madeAt);
+  assert.notEqual(r.base, git(w.root, 'rev-parse', 'release/5.0'));
+  assert.equal(git(w.root, 'rev-list', '--count', `${r.base}..${r.head}`), '2');
+  const home = join(w.dir, 'agile', SPRINT_HOME);
+  const file = `ADJUDICATION-diff-${r.name}.json`;
+  assert.equal(existsSync(join(home, file)), false);
+  const body = { voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings: [{ file: 's0.mjs', line: 1, severity: 'medium', claim: 'a claim', failure_scenario: 'a scenario' }] },
+    rulings: [{ finding: 0, claim: 'a claim', failure_scenario: 'a scenario', ruling: 'survived' }] }] };
+  const got = planningCall(w, 'adjudication', '--sprint', SPRINT_FILE, '--trigger', 'diff', '--discriminator', r.name, '--base', r.base, '--head', r.head, '--payload', payloadFile(w.dir, body));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record, `agile/${SPRINT_HOME}/${file}`);
+  assert.equal(existsSync(join(home, file)), true);
+  const shown = agileCli(w.dir, 'sprint', 'review', '--id', '1');
+  assert.deepEqual(shown.sprint_fires.map((f) => [f.trigger, f.discriminator, f.findings.map((x) => x.mark)]), [['diff', r.name, ['survived']]]);
+  assert.deepEqual(shown.stories.map((s) => s.fires), [[], []]);
+});
+
+test('a fire that holds the sprint leaves its findings as a queue member in the sprint\'s folder, and the review lists them under the sprint with the mark deferred and under no story (D-38)', (t) => {
+  const w = twoCommits(t);
+  const r = rangeOf(w);
+  const finding = { file: 's1.mjs', line: 1, severity: 'high', claim: 'the story breaks', failure_scenario: 'a reader sees 1' };
+  const got = planningCall(w, 'deferred', 'record', '--sprint', SPRINT_FILE, '--trigger', 'diff', '--discriminator', r.name, '--base', r.base, '--head', r.head, '--payload', payloadFile(w.dir, { findings: [finding] }));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.record, `agile/${SPRINT_HOME}/DEFERRED-diff-${r.name}.json`);
+  assert.equal(existsSync(join(w.dir, got.record)), true);
+  const shown = agileCli(w.dir, 'sprint', 'review', '--id', '1');
+  assert.deepEqual(shown.sprint_fires.map((f) => [f.source, f.trigger, f.findings.map((x) => [x.mark, x.severity, x.claim])]), [['queue', 'diff', [['deferred', 'high', 'the story breaks']]]]);
+  assert.deepEqual(shown.stories.map((s) => s.fires), [[], []]);
+  assert.deepEqual(shown.unreadable, []);
 });
