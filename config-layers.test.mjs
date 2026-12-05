@@ -153,6 +153,13 @@ test('a stored value that is not a model id reads as null and is named', () => {
   assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
 });
 
+test('a stored org/name value is a model id, a three-part one is not', () => {
+  assert.equal(rowOf(read({ repo: { model: { m: 'zai-org/GLM-5.3' } } }), 'model.m').value, 'zai-org/GLM-5.3');
+  const r = read({ repo: { model: { m: 'a/b/c' } } });
+  assert.equal(rowOf(r, 'model.m').value, null);
+  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
+});
+
 test('groups come in walk order, shown rows by position and Advanced rows last', () => {
   const r = read({});
   assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 4, 0], [2, 'Two', 6, 1]]);

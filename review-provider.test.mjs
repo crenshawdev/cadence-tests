@@ -2316,7 +2316,7 @@ test('model id: review and consult refuse a malformed --model as bad-args before
   const nokeyEnv = { OPENAI_API_KEY: '' };
   for (const cmd of ['review', 'consult']) {
     const payload = cmd === 'review' ? FAULT_PAYLOAD : FAULT_PAYLOAD_CONSULT;
-    for (const model of ['gpt 5', 'a/b']) {
+    for (const model of ['gpt 5', 'a//b', 'a/../b', 'a/b/c', '/x', 'x/']) {
       // With a key in the environment: the refusal is not a transport outcome.
       const keyed = await runFaked([cmd, '--provider', 'openai', '--model', model,
         '--payload', payload], { status: 200, body: '{}' });
@@ -2342,10 +2342,10 @@ test('model id: a conforming --model still reaches the transport', async () => {
 });
 
 test('model id: detectEnvelope drops a non-conforming id and names each in warnings[]', () => {
-  const env = detectEnvelope('openai', ['gpt-6-astra', "x'y", 'a b', 'm/n']);
+  const env = detectEnvelope('openai', ['gpt-6-astra', "x'y", 'a b', 'm//n', 'm/n/o']);
   assert.deepEqual(env.models.map((m) => m.id), ['gpt-6-astra']);
-  assert.equal(env.warnings.length, 3);
-  for (const id of ["x'y", 'a b', 'm/n']) {
+  assert.equal(env.warnings.length, 4);
+  for (const id of ["x'y", 'a b', 'm//n', 'm/n/o']) {
     assert.ok(env.warnings.some((w) => w.includes(JSON.stringify(id))), `${id}: ${env.warnings}`);
   }
   // A hints file that fails to parse adds its own warning beside them.
@@ -2407,6 +2407,16 @@ test('consult bound: the bounds ride the schema sent to openai, gemini loses onl
     '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: '{}' }, { GEMINI_API_KEY: 'test-not-a-real-key' });
   const gAngles = JSON.parse(g.seen[0].body).generationConfig.responseSchema.properties.angles;
   assert.equal('maxItems' in gAngles, false);
+test('model id: detectEnvelope keeps one org/name id (DeepInfra) and --model accepts it', async () => {
+  const env = detectEnvelope('deepinfra', ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
+  assert.deepEqual(env.models.map((m) => m.id), ['zai-org/GLM-5.3', 'zai-org/GLM-5.3-Flash']);
+  assert.equal('warnings' in env, false);
+  const r = await runFaked(['review', '--provider', 'openai', '--model', 'zai-org/GLM-5.3',
+    '--payload', FAULT_PAYLOAD], { status: 200, body: '{}' });
+  assert.notEqual(r.envelope.reason, 'bad-args', r.line);
+  assert.equal(r.seen.length, 1);
+});
+
   for (const k of ['hypothesis', 'rationale', 'how_to_check']) {
     assert.equal(gAngles.items.properties[k].maxLength, 2000, k);
   }

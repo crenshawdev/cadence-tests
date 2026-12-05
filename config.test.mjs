@@ -2010,7 +2010,9 @@ const modelIdFile = (name) => {
 
 test('set: a malformed model id on a tier key is refused, the file untouched', () => {
   const refused = {
-    space: 'gpt 5', 'double quote': 'gpt"5', 'single quote': "gpt'5", slash: 'a/b',
+    space: 'gpt 5', 'double quote': 'gpt"5', 'single quote': "gpt'5",
+    'leading slash': '/x', 'trailing slash': 'x/', 'double slash': 'a//b', 'dot-dot segment': 'a/../b',
+    'two slashes': 'a/b/c', 'slash then dash': 'a/-b', 'slash over 128': `a/${'b'.repeat(127)}`,
     question: 'gpt?5', hash: 'gpt#5', dollar: 'gpt$5', backtick: 'gpt`5',
     'leading dash': '-gpt-5', '129 characters': 'a'.repeat(129),
   };
@@ -2025,9 +2027,10 @@ test('set: a malformed model id on a tier key is refused, the file untouched', (
   }
 });
 
-test('set: a conforming model id is written, a 128-character one included', () => {
+test('set: a conforming model id is written, a 128-character one and an org/name one included', () => {
   const ids = ['gpt-6-astra', 'gemini-3.1-pro-preview', 'deepseek-v4-pro',
-    'ft:gpt-4o-mini-2024-07-18:acme:support-bot:9AbCdEfG', 'a'.repeat(128)];
+    'ft:gpt-4o-mini-2024-07-18:acme:support-bot:9AbCdEfG', 'a'.repeat(128),
+    'zai-org/GLM-5.3', `a/${'b'.repeat(126)}`];
   for (const [i, id] of ids.entries()) {
     const file = modelIdFile(`mid-accept-${i}.json`);
     const r = run(['set', '--file', file, `${TIER_KEY}=${JSON.stringify(id)}`],
