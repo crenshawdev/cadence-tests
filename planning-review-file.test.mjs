@@ -297,7 +297,7 @@ test("review-file: a story's REVIEW file lands in its records folder beside its 
   assert.match(readOut(p.dir, r.review), /^Re-ruled: refuted\. What the check found:$/m);
 });
 
-test('review-file: a story file the judge refuses writes nothing', (t) => {
+test('review-file: a story file the judge refuses, or a story with no sprint, writes nothing', (t) => {
   const p = storyProject(t);
   const pf = join(p.root, 'survivors.json');
   writeFileSync(pf, JSON.stringify({ raised: 1, survivors: [survivor()] }));
@@ -305,7 +305,8 @@ test('review-file: a story file the judge refuses writes nothing', (t) => {
   for (const [flags, detail] of [
     [['--sprint', SPRINT, '--story', stray], /not inside/],
     [['--sprint', SPRINT, '--story', '.planning/agile/stories/ST-9.json'], /not a file/],
-    [['--sprint', SPRINT], /--sprint needs --story/],
+    [['--story', STORY], /--story needs --sprint/],
+    [['--sprint', SPRINT, '--phase', '1'], /so --phase/],
     [['--sprint', SPRINT, '--story', STORY, '--phase', '1'], /so --phase/],
   ]) {
     const r = planning(p.root, 'review-file', ...storyFire(p, pf, flags));

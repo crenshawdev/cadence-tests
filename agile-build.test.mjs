@@ -68,7 +68,8 @@ test('an answer with none left out says the sprint\'s review is next, and a held
   assert.match(s, /With no story left out, every story is done: say the sprint's review is next and to run `\/cad-next` again/);
   assert.match(s, /A story marked `held` is named as held, with why/);
   assert.match(s, /the sprint's review is where it goes back to be split/);
-  assert.match(s, /every story left is held or builds on a held one[^.]*`\/cad-next` keeps answering the build step for this sprint until the sprint's review is built/);
+  assert.match(s, /every story left is held or builds on a held one[^.]*also say that nothing more builds in this sprint, that the sprint's review is next, and to run `\/cad-next` again/);
+  assert.doesNotMatch(s, /keeps answering the build step/);
 });
 
 // ---- the calls, in the file's order, on a scratch repository ----
@@ -318,15 +319,41 @@ test('a plan review\'s picks reach the plan through story edit, followed by the 
   assert.match(s, /Do not run the checker again afterward/);
 });
 
-test('the diff fire is per story whatever review.triggers.diff.when holds, and phase_end prints one line saying so', () => {
-  const key = 'review.triggers.diff.when';
+test('at phase_end no story\'s diff review fires in a build and the sprint\'s review fires one, any other value means per_plan, and the scratch step prints no line for it', () => {
   assert.match(step('scratch'), /config\.mjs" get [^`]*review\.triggers\.diff\.when/);
-  assert.match(step('scratch'), /With `review\.triggers\.diff\.when` at `phase_end`, print one line, once for the run: the diff review runs per story until the sprint's review is built/);
-  assert.match(step('diff-review'), /It is per\s+story whatever `review\.triggers\.diff\.when` holds: no sentence of this file skips\s+or delays it for that key/);
-  const sentences = FLAT.split(/(?<=\.)\s+/).filter((x) => x.includes(key));
-  assert.ok(sentences.length >= 2);
-  for (const x of sentences) assert.match(x, /per\s+story/, x);
-  assert.doesNotMatch(FLAT, /phase_end[^.]*\b(skip|delay|wait|after the last story)/i);
+  assert.doesNotMatch(step('scratch'), /print one line/);
+  const s = step('diff-review');
+  assert.match(s, /With\s+`review\.triggers\.diff\.when` at `phase_end`, as step 5's settings call read it, no\s+story's diff review fires in a build, and the sprint's review fires one over the\s+sprint's branch/);
+  assert.match(s, /Any other value, `null` included, means `per_plan`, and the review\s+fires for every story as above/);
+  assert.match(s, /A build never fires the sprint's review itself/);
+  assert.doesNotMatch(FLAT, /per story whatever/);
+  assert.doesNotMatch(FLAT, /diff review runs per story until/);
+  assert.doesNotMatch(FLAT, /no sentence of this file skips/);
+});
+
+test('the fix round, the reviews after a wave\'s merges and the unfinished arm each send a story to the diff review only when the key is not phase_end', () => {
+  const nine = step('diff-review');
+  assert.match(nine, /Every place in this file that sends a story to this review sends it only when the\s+key isn't `phase_end`: the\s+build's dispatch, a continuation's, the fix round, the reviews after a wave's merges\s+and the unfinished arm/);
+  assert.match(step('fix'), /The `diff` review below is step 9b's, so it is sent only when\s+`review\.triggers\.diff\.when` isn't `phase_end`, and at `phase_end` the risk step alone\s+comes before the move/);
+  assert.match(step('after-merge'), /each story's `diff` review is\s+step 9b's, sent only when `review\.triggers\.diff\.when` isn't `phase_end`, with its\s+pair as the refs/);
+  const u = UNFINISHED();
+  assert.match(u, /step 5's settings call, which reads `review\.triggers\.diff\.when` for this arm as it does\s+for a build, so step 9b's rule holds for a story a stopped run left/);
+  assert.match(u, /with no `diff` review\s+at `phase_end`/);
+});
+
+test('in the unfinished arm at phase_end a range owes no diff review and no record is tested for it', () => {
+  const s = UNFINISHED();
+  assert.match(s, /unless `review\.triggers\.diff\.when` is\s+`phase_end`: then no range owes one, no settled record is tested for it, and the story\s+goes on to its check once its risk gate passes \(D-11\)/);
+  // the owed-review sentence sits before the record tests, so a record is only looked for where a review is owed
+  assert.ok(s.indexOf('no settled record is tested for it') < s.indexOf('ADJUDICATION-diff-<short first>'));
+});
+
+test('the risk step still says its fire is blocking whatever the setting holds, and no sentence ties the risk review to the diff key', () => {
+  assert.match(step('risk'), /\*\*The fire's gate is `blocking`, whatever the resolve's review map says for\s+`risk_surface`\.\*\*/);
+  assert.match(step('risk'), /A story whose\s+range touches an answered risk surface gets a blocking risk review whatever the\s+settings say/);
+  // the step holds no word of the diff key, and the wave's risk fires are still blocking whatever the setting holds
+  assert.doesNotMatch(step('risk'), /diff\.when|phase_end/);
+  assert.match(step('after-merge'), /Each `risk_surface` fire a run called for is blocking whatever\s+the setting holds, as step 9a states it \(D-13\)/);
 });
 
 test('neither review fire is conditional on a story field', () => {
@@ -918,7 +945,9 @@ test('the report names each outcome, a held story as held, what is next, and say
   assert.match(s, /The stories the wave left out, each with its reason/);
   assert.match(s, /A held story is named as\s+held, with why, and the sprint's review is where it goes back to be split/);
   assert.match(s, /`\/cad-next` again while a story that isn't held is still to be\s+built, and the sprint's review once every story is done/);
-  assert.match(s, /When the only stories\s+left are held or build on a held one, say nothing more builds in this sprint\s+before its review, and that `\/cad-next` keeps answering the build step for this\s+sprint until the sprint's review is built/);
+  assert.match(s, /When the only stories\s+left are held or build on a held one, say nothing more builds in this sprint, that\s+the sprint's review is next, and to run `\/cad-next` again/);
+  assert.doesNotMatch(s, /keeps answering the build step/);
+  assert.doesNotMatch(FLAT, /until the sprint's review is built/);
   assert.match(s, /The run ends here\. It builds one wave and starts no second wave and no review/);
 });
 

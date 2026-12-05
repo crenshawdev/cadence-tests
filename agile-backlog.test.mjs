@@ -2,11 +2,11 @@
 // Run: node --test tests/agile-backlog.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { addItem, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { agileDir, backlogFile, oldCaptureFile, pendingFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { dirname, join } from 'node:path';
+import { addItem, backlogProblem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
+import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
@@ -526,4 +526,130 @@ test('stories made by a cut and by a split hold an empty list of ranges, and a s
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record.range, held);
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual(cli(dir, 'story', 'show', '--id', id).record.range, [], id);
+});
+
+/**
+ * The route a held story takes back to the backlog: a sprint of ST-1 held and ST-2 building on it, sent back in review, its landing's finish run on the release branch,
+ * and with `close` a retrospective file and the sprint's close. ST-2 goes back with ST-1, so nothing is left to land.
+ */
+function heldBack(t, close = true) {
+  const dir = started(t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: envFor(dir) });
+  git('init', '-q', '-b', 'main');
+  for (const builds_on of [[], ['ST-1']]) {
+    const made = cli(dir, 'story', 'add', '--payload', payload(dir, { ...part(`story ${builds_on.length}`, builds_on), size: 'S' }));
+    assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
+  }
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  for (const args of [['release-branch'], ['sprint', 'branch', '--id', '1'], ['sprint', 'move', '--id', '1', '--to', 'building'], ['story', 'hold', '--id', 'ST-1', '--why', 'too big'],
+    ['sprint', 'move', '--id', '1', '--to', 'in-review'], ['sprint', 'outcome', '--id', '1', '--to', 'sent-back'], ['sprint', 'landing-start', '--id', '1', '--back', 'ST-1']]) {
+    const got = cli(dir, ...args);
+    assert.equal(got.ok, true, `${args.join(' ')}: ${JSON.stringify(got)}`);
+  }
+  git('switch', '-q', 'release/5.0');
+  assert.equal(cli(dir, 'sprint', 'landing-finish', '--id', '1').ok, true);
+  if (close) {
+    mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
+    writeFileSync(sprintRetroFile(agileDir(dir), 1), '# Retrospective\n\nwhat the sprint taught\n');
+    assert.equal(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'closed').ok, true);
+  }
+  return dir;
+}
+const readStoryRecord = (dir, id) => cli(dir, 'story', 'show', '--id', id).record;
+
+test('a held ready story whose sprint is closed is split into backlog stories with no held mark, each part goes to ready, and sprint planning is next once they do', (t) => {
+  const dir = heldBack(t);
+  assert.deepEqual(readStoryRecord(dir, 'ST-1').held, 'too big');
+  assert.equal(cli(dir, 'step').step, 'refinement');
+  const at = order(dir);
+  const got = split(dir, 'ST-1', [{ ...part('first'), size: 'S' }, { ...part('second'), size: 'S' }]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => [r.id, r.status, r.held]), [['ST-1', 'backlog', ''], ['ST-3', 'backlog', '']]);
+  assert.deepEqual(order(dir), at.flatMap((id) => (id === 'ST-1' ? ['ST-1', 'ST-3'] : [id])));
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+  for (const id of ['ST-1', 'ST-3']) assert.equal(cli(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true);
+  assert.deepEqual(cli(dir, 'sprint', 'ready').stories.map((s) => s.id).sort(), ['ST-1', 'ST-2', 'ST-3']);
+  assert.equal(cli(dir, 'step').step, 'sprint-planning');
+});
+
+test('a held ready story is refused its split while its sprint is still in review, and a ready story with no held mark is refused as not in backlog, each with every file as it was', (t) => {
+  const dir = heldBack(t, false);
+  assert.equal(cli(dir, 'sprint', 'show', '--id', '1').record.status, 'in-review');
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
+  const before = state();
+  const open = split(dir, 'ST-1', [part('a'), part('b')]);
+  assert.deepEqual([open.ok, open.reason], [false, 'sprint-holds']);
+  assert.match(open.detail, /sprint 1, which isn't closed, still lists it/);
+  const plain = split(dir, 'ST-2', [part('a'), part('b')]);
+  assert.deepEqual([plain.ok, plain.reason], [false, 'not-backlog']);
+  assert.deepEqual(state(), before);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+// --- combining two copies of a backlog over the one they started from (D-32) ---
+
+const item = (id, name) => ({ id, name, epic: '', done_when: [], ...NO_DESIGN });
+const baseTwo = { order: ['BL-1', 'BL-2'], items: [item('BL-1', 'one'), item('BL-2', 'two')] };
+const grown = (b, adds, order = [...b.order, ...adds.map((i) => i.id)]) => ({ order, items: [...b.items, ...adds] });
+const combined = (release, sprint, base = baseTwo) => {
+  const r = combineBacklogs(base, release, sprint);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(backlogProblem(r.backlog), null);
+  return r;
+};
+
+test('combine: an item new on each branch under one number keeps the release\'s number and renumbers the sprint\'s', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'release')]), grown(baseTwo, [item('BL-3', 'sprint')]));
+  assert.deepEqual(r.backlog.items.map((i) => [i.id, i.name]), [['BL-1', 'one'], ['BL-2', 'two'], ['BL-3', 'release'], ['BL-4', 'sprint']]);
+  assert.deepEqual(r.renumbered, [{ from: 'BL-3', to: 'BL-4' }]);
+  assert.deepEqual(r.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: a sprint number the release doesn\'t hold stays, and the new number is past the highest either side holds', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'release')]), grown(baseTwo, [item('BL-3', 'sprint a'), item('BL-4', 'sprint b')]));
+  assert.deepEqual(r.backlog.items.map((i) => [i.id, i.name]).slice(2), [['BL-3', 'release'], ['BL-5', 'sprint a'], ['BL-4', 'sprint b']]);
+  assert.deepEqual(r.renumbered, [{ from: 'BL-3', to: 'BL-5' }]);
+  assert.deepEqual(r.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-5', 'BL-4']);
+});
+
+test('combine: the release\'s new entry comes before the sprint\'s, and a story the sprint appended is kept', () => {
+  const release = grown(baseTwo, [item('BL-3', 'release')], ['BL-1', 'BL-2', 'ST-7', 'BL-3']);
+  const sprint = grown(baseTwo, [item('BL-3', 'sprint')], ['BL-1', 'BL-2', 'BL-3', 'ST-5']);
+  assert.deepEqual(combined(release, sprint).backlog.order, ['BL-1', 'BL-2', 'ST-7', 'BL-3', 'BL-4', 'ST-5']);
+});
+
+test('combine: an entry one side took out stays out, whichever side it was', () => {
+  const base = { order: ['BL-1', 'BL-2', 'ST-1'], items: baseTwo.items };
+  const kept = { order: ['BL-1', 'BL-2', 'ST-1'], items: baseTwo.items };
+  const sprintCut = grown(base, [item('BL-3', 'sprint')], ['BL-1', 'BL-2', 'BL-3']);
+  assert.deepEqual(combined(grown(kept, [item('BL-3', 'release')]), sprintCut, base).backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+  const releaseCut = grown(base, [item('BL-3', 'release')], ['BL-2', 'BL-3']);
+  assert.deepEqual(combined(releaseCut, grown(kept, [item('BL-3', 'sprint')]), base).backlog.order, ['BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: the side that rearranged the base\'s entries is the spine, and the release is when both did', () => {
+  const sprintTop = grown(baseTwo, [item('BL-3', 'sprint')], ['BL-2', 'BL-1', 'BL-3']);
+  const releaseNew = grown(baseTwo, [item('BL-3', 'release')]);
+  assert.deepEqual(combined(releaseNew, sprintTop).backlog.order, ['BL-2', 'BL-1', 'BL-4', 'BL-3']);
+  const releaseTop = { ...releaseNew, order: ['BL-2', 'BL-1', 'BL-3'] };
+  const three = { order: ['BL-1', 'BL-2', 'ST-4'], items: baseTwo.items };
+  assert.deepEqual(combined({ ...three, order: ['BL-2', 'BL-1', 'ST-4'] }, { ...three, order: ['ST-4', 'BL-1', 'BL-2'] }, three).backlog.order, ['BL-2', 'BL-1', 'ST-4']);
+  assert.deepEqual(combined(releaseTop, sprintTop).backlog.order, ['BL-2', 'BL-1', 'BL-3', 'BL-4']);
+});
+
+test('combine: two items with the same words under one number are two items', () => {
+  const r = combined(grown(baseTwo, [item('BL-3', 'same')]), grown(baseTwo, [item('BL-3', 'same')]));
+  assert.deepEqual(r.backlog.items.map((i) => i.id), ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+});
+
+test('combine: a counter the sprint\'s item needs and can\'t get refuses with nothing answered', () => {
+  const release = grown(baseTwo, [item('BL-9007199254740991', 'release')]);
+  const sprint = grown(baseTwo, [item('BL-9007199254740991', 'sprint')]);
+  const r = combineBacklogs(baseTwo, release, sprint);
+  assert.deepEqual([r.ok, r.reason, r.backlog], [false, 'counter-exhausted', undefined]);
+  const spared = combineBacklogs(baseTwo, release, grown(baseTwo, [item('BL-3', 'sprint')]));
+  assert.equal(spared.ok, true);
 });

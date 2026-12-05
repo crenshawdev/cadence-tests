@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileDir, oldCaptureFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, oldCaptureFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -202,4 +202,42 @@ test('twelve ready stories of one epic pass the check and the sprint takes all t
   const made = cli(dir, 'sprint', 'add', '--payload', payload(dir, { epic: got.epic, stories: got.stories }));
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.deepEqual(made.record.stories, twelve);
+});
+
+/**
+ * The route a held story takes back to the backlog: a sprint of ST-1 held and ST-2 building on it, sent back in review, its landing's finish run on the release
+ * branch, then a retrospective file and the sprint's close. ST-2 goes back with ST-1, so nothing is left to land.
+ */
+function heldBack(t) {
+  const dir = project(t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: ENV(dir) });
+  git('switch', '-q', '-c', 'main');
+  const held = story(dir);
+  const dependent = story(dir, { builds_on: [held] });
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [held, dependent] })).ok, true);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  for (const args of [['release-branch'], ['sprint', 'branch', '--id', '1'], ['sprint', 'move', '--id', '1', '--to', 'building'], ['story', 'hold', '--id', held, '--why', 'too big'],
+    ['sprint', 'move', '--id', '1', '--to', 'in-review'], ['sprint', 'outcome', '--id', '1', '--to', 'sent-back'], ['sprint', 'landing-start', '--id', '1', '--back', held]]) {
+    const got = cli(dir, ...args);
+    assert.equal(got.ok, true, `${args.join(' ')}: ${JSON.stringify(got)}`);
+  }
+  git('switch', '-q', 'release/5.0');
+  assert.equal(cli(dir, 'sprint', 'landing-finish', '--id', '1').ok, true);
+  mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
+  writeFileSync(sprintRetroFile(agileDir(dir), 1), '# Retrospective\n\nwhat the sprint taught\n');
+  assert.equal(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'closed').ok, true);
+  return { dir, held, dependent };
+}
+
+test('a held story that went back is left out of the listing, and a story that builds on it is listed with a problem that names it', (t) => {
+  const { dir, held, dependent } = heldBack(t);
+  const free = story(dir);
+  const got = ready(dir);
+  assert.deepEqual(ids(got).sort(), [dependent, free].sort());
+  const problem = Object.fromEntries(got.stories.map((s) => [s.id, s.problem]));
+  assert.match(problem[dependent], new RegExp(`${held} \\(ready\\)`));
+  assert.equal(problem[free], '');
+  assert.equal(check(dir, dependent).reason, 'waiting');
 });

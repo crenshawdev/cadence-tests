@@ -249,6 +249,23 @@ test('a building sprint moves to in review only once every story it lists is don
   assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
 });
 
+test('a building sprint moves to in review with a story held for it, and a story the hold does not cover still refuses the move', (t) => {
+  const dir = world(t);
+  building(dir);
+  walkTo(dir, 'ST-1', 'done');
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-2', '--why', 'too big').ok, true);
+  assert.equal(addStory(dir, 1, 'ST-4').ok, true);
+  const before = bytes(dir, 1);
+  const got = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([got.ok, got.reason], [false, 'not-done']);
+  assert.match(got.detail, /ST-4 \(ready\)/);
+  assert.doesNotMatch(got.detail, /ST-2/);
+  assert.equal(bytes(dir, 1), before);
+  assert.equal(cli(dir, 'story', 'hold', '--id', 'ST-4', '--why', 'too big too').ok, true);
+  const moved = sprintMove(dir, 1, 'in-review');
+  assert.deepEqual([moved.ok, moved.before, moved.after], [true, 'building', 'in-review']);
+});
+
 test('closing is refused without an outcome and a retrospective, and goes through with both', (t) => {
   const dir = world(t);
   building(dir);
@@ -518,4 +535,120 @@ test('after planning, add-story refuses a story cut from an item and takes a sta
   const added = addStory(dir, 1, 'ST-4');
   assert.deepEqual([added.ok, added.record.stories], [true, [first, 'ST-4']], JSON.stringify(added));
   assert.deepEqual(added.record.done_when, made.record.done_when);
+});
+
+// ---- fix-inside in one write (D-39): sprint fix-story ----
+
+const FIX_STORY = { delivers: 'the fix', acceptance: ['it holds'], files: ['fix.mjs'], builds_on: [], size: 'S' };
+const fixStory = (dir, body, id = '1') => cli(dir, 'sprint', 'fix-story', '--id', String(id), '--payload', payload(dir, body));
+const PLANNED = [{ item: 'BL-9', lines: ['it works', 'and again'] }];
+
+/** Sprint 1 in review with ST-1 and ST-2 done, its done_when as planning left it, and the outcome `review` when one is given. */
+function inReview(dir, review = '') {
+  building(dir);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  writeFileSync(sprintFile(agileDir(dir), 1), `${JSON.stringify({ ...JSON.parse(bytes(dir, 1)), done_when: PLANNED }, null, 2)}\n`);
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  if (review) setReview(dir, 1, review);
+}
+
+test('a fix story goes into a sprint in review in one call: the sprint is building with no outcome, the story is last and ready with no epic, no done story changed, and step answers build (AC4)', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  assert.equal(cli(dir, 'step').step, 'review');
+  const done = ['ST-1', 'ST-2'].map((id) => readFileSync(storyRecord(agileDir(dir), id), 'utf8'));
+  const backlogBefore = cli(dir, 'backlog', 'show');
+  const got = fixStory(dir, FIX_STORY);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const shown = cli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([shown.status, shown.review, shown.stories], ['building', '', ['ST-1', 'ST-2', 'ST-6']]);
+  assert.deepEqual(shown.done_when, PLANNED);
+  assert.deepEqual([got.record.id, got.sprint], ['ST-6', shown]);
+  const made = cli(dir, 'story', 'show', '--id', 'ST-6').record;
+  assert.deepEqual([made.status, made.epic, made.item, made.size], ['ready', '', '', 'S']);
+  assert.deepEqual(made, got.record);
+  assert.equal(JSON.stringify(cli(dir, 'backlog', 'show')).includes('ST-6'), false);
+  assert.deepEqual(cli(dir, 'backlog', 'show').record.order, backlogBefore.record.order);
+  assert.deepEqual(['ST-1', 'ST-2'].map((id) => readFileSync(storyRecord(agileDir(dir), id), 'utf8')), done);
+  assert.equal(cli(dir, 'step').step, 'build');
+});
+
+test('a sprint sent back and still in review goes to building with no outcome, and a second fix story may build on the first (AC4)', (t) => {
+  const dir = world(t);
+  inReview(dir, 'sent-back');
+  assert.equal(fixStory(dir, FIX_STORY).ok, true);
+  const shown = cli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([shown.status, shown.review], ['building', '']);
+  const second = fixStory(dir, { ...FIX_STORY, delivers: 'more', builds_on: ['ST-6'] });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.deepEqual([second.record.id, second.sprint.status, second.sprint.stories], ['ST-7', 'building', ['ST-1', 'ST-2', 'ST-6', 'ST-7']]);
+});
+
+test('a fix story that is refused writes nothing: the sprint is still in review, and step still answers review', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const refused = [
+    ['a size of L', { ...FIX_STORY, size: 'L' }, 'not-refined'],
+    ['no acceptance line', { ...FIX_STORY, acceptance: [] }, 'not-refined'],
+    ['a builds-on link to a story with no record', { ...FIX_STORY, builds_on: ['ST-99'] }, 'not-refined'],
+    ['an epic key', { ...FIX_STORY, epic: '' }, null],
+    ['a key the story add call does not take', { ...FIX_STORY, status: 'ready' }, null],
+  ];
+  for (const [why, body, reason] of refused) {
+    const before = fileTree(agileDir(dir));
+    const got = fixStory(dir, body);
+    assert.equal(got.ok, false, why);
+    if (reason) assert.equal(got.reason, reason, why);
+    assert.ok(got.detail && got.hint, why);
+    if (why.includes('builds-on')) assert.match(got.detail, /ST-99/);
+    assert.deepEqual(fileTree(agileDir(dir)), before, `${why} wrote something`);
+    assert.equal(sprintStatus(dir, 1), 'in-review', why);
+    assert.equal(cli(dir, 'step').step, 'review', why);
+  }
+});
+
+test('a fix story is refused when another open sprint already lists the ID it would take, and nothing is written', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  // a dangling member: ST-6 has no story directory, and sprint 2 lists it
+  mkdirSync(dirname(sprintFile(agileDir(dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(dir), 2), `${JSON.stringify({ ...JSON.parse(bytes(dir, 1)), number: 2, status: 'planned', review: '', stories: ['ST-6'], done_when: [] }, null, 2)}\n`);
+  const before = fileTree(agileDir(dir));
+  const got = fixStory(dir, FIX_STORY);
+  assert.deepEqual([got.ok, got.reason], [false, 'story-taken'], JSON.stringify(got));
+  assert.match(got.detail, /ST-6.*sprint 2/);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+  assert.equal(sprintStatus(dir, 1), 'in-review');
+});
+
+test('a planned sprint and a closed sprint are refused, naming their state, and write nothing', (t) => {
+  const dir = world(t);
+  assert.equal(sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', 'ST-2'] }).ok, true);
+  const planned = fileTree(agileDir(dir));
+  const got = fixStory(dir, FIX_STORY);
+  assert.deepEqual([got.ok, got.reason], [false, 'sprint-shut']);
+  assert.match(got.detail, /planned/);
+  assert.deepEqual(fileTree(agileDir(dir)), planned);
+  assert.equal(sprintMove(dir, 1, 'building').ok, true);
+  for (const id of ['ST-1', 'ST-2']) walkTo(dir, id, 'done');
+  assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
+  setReview(dir, 1, 'accepted');
+  writeRetro(dir, 1);
+  assert.equal(sprintMove(dir, 1, 'closed').ok, true);
+  const closed = fileTree(agileDir(dir));
+  const again = fixStory(dir, FIX_STORY);
+  assert.deepEqual([again.ok, again.reason], [false, 'sprint-shut']);
+  assert.match(again.detail, /closed/);
+  assert.deepEqual(fileTree(agileDir(dir)), closed);
+});
+
+test('with the agile lock held the fix story call answers agile-locked and writes nothing', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const before = fileTree(agileDir(dir));
+  writeFileSync(join(agileDir(dir), 'agile.lock'), '');
+  const got = fixStory(dir, FIX_STORY);
+  rmSync(join(agileDir(dir), 'agile.lock'));
+  assert.deepEqual([got.ok, got.reason], [false, 'agile-locked'], JSON.stringify(got));
+  assert.deepEqual(fileTree(agileDir(dir)), before);
 });
