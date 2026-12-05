@@ -264,7 +264,7 @@ test("the sprint's diff review sits after the move to in-review and before the s
 test('the review fires only at phase_end, and at any other value it fires nothing and says nothing', () => {
   const s = DIFF();
   assert.match(s, /config\.mjs" get review\.triggers\.diff\.when review\.triggers\.diff\.gate/);
-  assert.match(s, /At `phase_end` the run fires one `diff` review over the sprint's branch now, before the sprint is shown\. At any other value, `null` included, it fires nothing, says nothing and goes on to step 3/);
+  assert.match(s, /At `phase_end` the run fires one `diff` review over the sprint's branch now, before the sprint is shown\. At any other value, `null` included, it fires nothing, says nothing and goes on to step 3: at `per_plan` the build fired each story's review, unless the key was changed after the build \(below\)/);
   assert.match(s, /Risk reviews are not fired here, they stay per story in the build/);
 });
 
@@ -310,7 +310,27 @@ test("the review run makes no fix and writes the held sprint's findings as the f
   for (const sentence of flat(REVIEW).split(/(?<=\.)\s+/).filter((x) => /no record/.test(x))) assert.doesNotMatch(sentence, /fix|holds? the sprint|held/, sentence);
   // the member is written before the sprint is read, and the ask names it as open
   assert.ok(REVIEW.indexOf('deferred record') < REVIEW.indexOf(READ));
-  assert.match(flat(step('ask')), /When step 2a's fire held the sprint, or found the queue member an earlier fire left for this range, make no ask\. Name that member's findings as open, say sprint N can't be accepted while they stand, and go to "something isn't right" in step 6/);
+  assert.match(flat(step('ask')), /When the gate is `blocking` or `adjudicated` and step 2a's fire held the sprint, or found the queue member an earlier fire left for this range, make no ask\. Name that member's findings as open, say sprint N can't be accepted while they stand, and go to "something isn't right" in step 6/);
+});
+
+test("a key changed after the build fires the sprint's review for a story with no diff fire of its own, and a skip at any other value is tested first", () => {
+  const s = DIFF();
+  assert.match(s, /\*\*A key changed after the build\.\*\* At a value other than `phase_end`, with the gate read above at `deferred`, `blocking` or `adjudicated`/);
+  assert.match(s, /makes step 3's call below, which writes nothing, and looks at each story in `stories` that isn't in `not_done` and whose `no_commit` is false/);
+  assert.match(s, /When any of them has no `diff` fire in its `fires`[^]*the run fires the sprint's review as at `phase_end`, over the same range/);
+  assert.match(s, /When every one has a `diff` fire, it skips as above/);
+});
+
+test("at deferred a member found for the range means the fire settled and the ask goes ahead (finding 2)", () => {
+  assert.match(flat(step('ask')), /At `deferred` a member found for this range means the fire settled, and the ask goes ahead/);
+});
+
+test("the next fire settles its own range only: the held member stays until the user rules it, and nothing claims the next review settles it (finding 3)", () => {
+  const s = DIFF();
+  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until it is ruled/);
+  assert.match(s, /`planning\.mjs adjudication --sprint <the sprint's file>` at the member's own trigger, discriminator and round/);
+  assert.match(s, /`\/cad-land` stops on it until then/);
+  assert.doesNotMatch(s, /settles what this one held/);
 });
 
 test('the ask names the move to in-review and the sprint\'s diff review records as written before it, and no sentence says the move is the only write', () => {
