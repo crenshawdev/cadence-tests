@@ -19,15 +19,20 @@ const step = (name) => {
   assert.ok(m, `review.md has no step ${name}`);
   return m[1];
 };
-// the choices' steps that are still one unwritten line each; each task that writes one took its line out
-const UNWRITTEN = 0;
+// the arms that are still one unwritten line each; each task that writes one took its line out
+const UNWRITTEN = 1;
 const SHOW = 'agile.mjs" sprint show --id <N>';
 const MOVE = 'agile.mjs" sprint move --id <N> --to in-review';
 const READ = 'agile.mjs" sprint review --id <N>';
 
-test('the sprint show call comes first, the switch is made only when HEAD is off the record\'s branch, and a refused switch ends the run', () => {
+const STANDING = 'agile.mjs" sprint standing --id <N>';
+
+test('the sprint standing call is the file\'s first call and sprint show follows it, the switch is made only when HEAD is off the record\'s branch, and a refused switch ends the run', () => {
   const branch = flat(step('branch'));
-  assert.ok(REVIEW.indexOf(SHOW) > 0 && REVIEW.indexOf(SHOW) < REVIEW.indexOf("git switch '<branch>'"));
+  assert.equal(agileCalls()[0].includes(STANDING), true);
+  assert.ok(REVIEW.indexOf(STANDING) > 0 && REVIEW.indexOf(STANDING) < REVIEW.indexOf(SHOW));
+  assert.ok(REVIEW.indexOf('<step name="standing">') < REVIEW.indexOf('<step name="branch">'));
+  assert.ok(step('branch').indexOf(SHOW) > 0 && step('branch').indexOf(SHOW) < step('branch').indexOf("git switch '<branch>'"));
   assert.ok(REVIEW.indexOf(SHOW) < REVIEW.indexOf(MOVE) && REVIEW.indexOf(SHOW) < REVIEW.indexOf(READ));
   assert.match(branch, /When HEAD isn't on that branch, run `git switch '<branch>'` with the branch single-quoted, and if git refuses, print what git said and end/);
   assert.match(branch, /When it is empty, say in one line that sprint N records no branch, and end/);
@@ -49,11 +54,11 @@ test('the sprint review call follows the move, and the model reads no record its
 
 /** Every call line of review.md that runs agile.mjs, as the code blocks spell it. */
 const agileCalls = () => REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|outcome|merge-back|add-story|landing-start|landing-pick|landing-suite|landing-finish) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
+const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|add-story|landing-start|landing-pick|landing-suite|landing-finish) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
 
 test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 17);
+  assert.equal(calls.length, 18);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -193,10 +198,10 @@ test("a held story is named in the ask before the options: it can't be built in 
   assert.ok(s.indexOf('A held story is named in the ask') > s.indexOf('- options:'));
 });
 
-test("the two choices' own steps follow the ask, and the unwritten ones are counted by their lines", () => {
+test("the two choices' own steps follow the ask, and the unwritten arms are counted by their lines", () => {
   const lines = REVIEW.split('\n').filter((l) => l.includes("isn't written yet"));
   assert.equal(lines.length, UNWRITTEN);
-  for (const line of lines) assert.match(line, /^Step [78]\. .*: this step isn't written yet, so the run ends here with nothing more written\.$/);
+  for (const line of lines) assert.match(line, /^- `sent-back-not-landed`: sprint N was sent back and its landing didn't finish; this step isn't written yet, so the run ends here with nothing more written\.$/);
   assert.ok(REVIEW.indexOf('<step name="not-right">') < REVIEW.indexOf('<step name="send-back">'));
 });
 
@@ -855,7 +860,7 @@ test("no done story is reopened and the sprint's done-when lines stay as planned
   assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
   assert.match(s, /On `ok:false` from any call, print `detail` and `hint`, one line each, go to the commit above so what was written is committed, and end/);
   assert.match(s, /Each fix story with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
-  assert.doesNotMatch(REVIEW, /isn't written yet/);
+  assert.doesNotMatch(raw, /isn't written yet/);
 });
 
 /** The fix step's calls in the file's order, for one fix story. The story's file is written the way the step has the Write tool do it. */
@@ -920,3 +925,95 @@ for (const tracked of [true, false]) {
     }
   });
 }
+
+// --- a review that stopped is taken up again (D-26): step 0 and the accept arm it resumes ---
+
+const STANDING_STEP = () => flat(step('standing'));
+
+test('step 0 asks sprint standing first, goes on to step 1 only for a sprint with no outcome, and ends for a finished one with nothing written', () => {
+  const s = STANDING_STEP();
+  assert.match(s, /^ ?Step 0\. Where the review stands \(D-26\)\. The first call, which writes nothing:/);
+  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. The run acts on the answer's `standing` and never on its own reading of a record, a branch or the landing file/);
+  assert.match(s, /- `no-outcome`: go on to step 1, with nothing changed there/);
+  assert.match(s, /- `finished`: say that sprint N's review has finished and that the retrospective is next, and end with nothing written/);
+  assert.equal(agileCalls().findIndex((l) => l.includes(STANDING)), 0);
+  assert.equal(REVIEW.split(STANDING).length - 1, 1);
+});
+
+test('for an accepted sprint that is not merged the step asks nothing, shows nothing, fires nothing and records no outcome, and its calls come in order', () => {
+  const raw = step('standing');
+  const arm = flat(raw.slice(raw.indexOf('- `accepted-not-merged`'), raw.indexOf('- `sent-back-not-landed`')));
+  assert.match(arm, /say that sprint N was accepted and that its merge didn't finish\. The user already accepted, so the run doesn't show the sprint again, fires no review, asks nothing and doesn't call `sprint outcome` again/);
+  assert.doesNotMatch(arm, /sprint review|sprint outcome --id|sprint show|ask-user|header:|diff/);
+  const at = (needle) => { const i = arm.indexOf(needle); assert.ok(i >= 0, `the arm lacks ${needle}`); return i; };
+  const order = [at('git branch --show-current'), at("git switch '<branch>'"), at('git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
+    at("step 5's call 2 commit, `docs: review sprint <N>`"), at("step 5's calls 3 and 4"), at('sprint merge-back --id <N>')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test('the records commit of the resumed accept arm is made only when the status line prints something, and never when planning.commit_docs is false', () => {
+  const s = STANDING_STEP();
+  assert.match(s, /Read `planning\.commit_docs` as step 5's call 2 does\. Unless it is false, run `git status --porcelain -- [^`]*`\. When it prints anything, make step 5's call 2 commit, `docs: review sprint <N>`, with its three lines and under its guard\. When it prints nothing, make no commit/);
+});
+
+test('the accept arm\'s refusal says /cad-next takes the sprint up again once what the answer names is settled', () => {
+  assert.match(flat(step('accepted')), /Retry nothing, abort nothing and resolve nothing\. Once what the answer names is settled, `\/cad-next` takes the sprint up again\./);
+});
+
+/** Step 0's accepted arm, with its calls and git lines in the file's order, then step 5's calls 3 and 4. `committed` is whether the records commit was made. */
+function resume({ dir, root }) {
+  const at = agileCli(dir, 'sprint', 'standing', '--id', '1');
+  assert.equal(at.ok, true, JSON.stringify(at));
+  assert.equal(at.standing, 'accepted-not-merged', JSON.stringify(at));
+  if (git(root, 'branch', '--show-current') !== at.branch) git(root, 'switch', at.branch);
+  const paths = ['.planning/agile/sprints/1/', '.planning/agile/stories/'];
+  let committed = false;
+  if (configGet(root, 'planning.commit_docs') !== false && git(root, 'status', '--porcelain', '--', ...paths) !== '') {
+    git(root, 'add', '--', ...paths);
+    if (spawnSync('git', ['-C', root, 'diff', '--cached', '--quiet', '--', ...paths]).status === 1) { git(root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', ...paths); committed = true; }
+  }
+  const found = agileCli(dir, 'release-branch');
+  assert.equal(found.ok, true, JSON.stringify(found));
+  git(root, 'switch', found.branch);
+  return { committed, got: agileCli(dir, 'sprint', 'merge-back', '--id', '1') };
+}
+
+test('a merge that stopped on a collision is made by the next review run once the collision is settled (AC2)', (t) => {
+  const w = inReview(t, { tracked: true, release: (r, save) => { writeFileSync(join(r, 'f1.txt'), 'one\nrelease\nthree\n'); save('release edit'); } });
+  const { dir, root } = w;
+  writeFileSync(join(root, 'f1.txt'), 'one\nsprint\nthree\n');
+  git(root, 'add', '--', 'f1.txt');
+  git(root, 'commit', '-q', '-m', 'sprint edit');
+  const refused = accept(w);
+  assert.deepEqual([refused.ok, refused.reason, refused.files], [false, 'collision', ['f1.txt']], JSON.stringify(refused));
+  assert.equal(agileCli(dir, 'step').step, 'review');
+  // the user settles it: the release branch into the sprint's branch, the file as they want it, committed
+  git(root, 'switch', 'cadence/sprint-1');
+  assert.notEqual(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'merge', 'release/5.0'], { encoding: 'utf8' }).status, 0);
+  writeFileSync(join(root, 'f1.txt'), 'one\nsettled\nthree\n');
+  git(root, 'add', '--', 'f1.txt');
+  git(root, 'commit', '-q', '-m', 'settle the collision');
+  assert.equal(agileCli(dir, 'step').step, 'review');
+  const { committed, got } = resume(w);
+  assert.equal(committed, false);
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(git(root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(root, 'show', 'release/5.0:f1.txt'), 'one\nsettled\nthree');
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
+  assert.equal(agileCli(dir, 'step').step, 'retrospective');
+  assert.equal(agileCli(dir, 'sprint', 'standing', '--id', '1').standing, 'finished');
+});
+
+test('a run stopped before the records commit is taken up again: the commit is made, then the merge', (t) => {
+  const w = inReview(t, { tracked: true });
+  const { dir, root } = w;
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  assert.notEqual(git(root, 'status', '--porcelain', '--', '.planning/agile/sprints/1/'), '');
+  assert.equal(JSON.parse(git(root, 'show', 'cadence/sprint-1:.planning/agile/sprints/1/sprint.json')).review, '');
+  assert.equal(agileCli(dir, 'step').step, 'review');
+  const { committed, got } = resume(w);
+  assert.equal(committed, true);
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json')).review, 'accepted');
+  assert.equal(agileCli(dir, 'step').step, 'retrospective');
+});
