@@ -607,6 +607,20 @@ test('a fix story that is refused writes nothing: the sprint is still in review,
   }
 });
 
+test('a fix story is refused when another open sprint already lists the ID it would take, and nothing is written', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  // a dangling member: ST-6 has no story directory, and sprint 2 lists it
+  mkdirSync(dirname(sprintFile(agileDir(dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(dir), 2), `${JSON.stringify({ ...JSON.parse(bytes(dir, 1)), number: 2, status: 'planned', review: '', stories: ['ST-6'], done_when: [] }, null, 2)}\n`);
+  const before = fileTree(agileDir(dir));
+  const got = fixStory(dir, FIX_STORY);
+  assert.deepEqual([got.ok, got.reason], [false, 'story-taken'], JSON.stringify(got));
+  assert.match(got.detail, /ST-6.*sprint 2/);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+  assert.equal(sprintStatus(dir, 1), 'in-review');
+});
+
 test('a planned sprint and a closed sprint are refused, naming their state, and write nothing', (t) => {
   const dir = world(t);
   assert.equal(sprintAdd(dir, { epic: 'E-02', stories: ['ST-1', 'ST-2'] }).ok, true);
