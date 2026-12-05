@@ -19,6 +19,8 @@ const step = (name) => {
   assert.ok(m, `review.md has no step ${name}`);
   return m[1];
 };
+// the choices' steps that are still one unwritten line each; the tasks that write them take them out
+const UNWRITTEN = 2;
 const SHOW = 'agile.mjs" sprint show --id <N>';
 const MOVE = 'agile.mjs" sprint move --id <N> --to in-review';
 const READ = 'agile.mjs" sprint review --id <N>';
@@ -101,7 +103,7 @@ test('one ask follows the sprint being shown, it offers acceptance and "somethin
   assert.ok(REVIEW.indexOf('<step name="show">') < REVIEW.indexOf('<step name="ask">'));
   const ask = flat(step('ask'));
   assert.match(ask, /Ask once after the sprint is shown, through the ask-user seam \(`references\/seam-ask-user\.md`\), with no option recommended/);
-  assert.equal(REVIEW.split('- header:').length - 1, 1);
+  assert.equal(ask.split('- header:').length - 1, 1);
   assert.match(ask, /options: - "Accepted[^"]*" - "Something isn't right[^"]*"/);
   assert.doesNotMatch(REVIEW, /\(recommended\)/);
 });
@@ -145,9 +147,46 @@ test('on ok:false the accept arm prints detail and hint and a collision\'s files
   assert.doesNotMatch(REVIEW, /branch -[dD]|git merge(?!-base)|git reset/);
 });
 
-test('only the not-right answer is still unwritten', () => {
-  assert.equal(REVIEW.split('\n').filter((l) => l.includes("isn't written yet")).length, 1);
-  assert.match(step('not-right'), /isn't written yet/);
+// --- something isn't right (D-19, D-29): one ask, both choices, every time ---
+
+const NOT_RIGHT = () => flat(step('not-right'));
+
+test("something isn't right is one ask with send-back and fix-inside as its two options, and neither is marked recommended", () => {
+  const s = NOT_RIGHT();
+  assert.match(s, /Then ask once, through the ask-user seam, with no option recommended: - header: "Not right" - question: "Send sprint \{N\} back, or fix it inside the sprint\? Nothing is written until you answer\." - options: - "Send it back - [^"]*" - "Fix it inside the sprint - [^"]*"/);
+  assert.equal(step('not-right').split('- header:').length - 1, 1);
+  assert.match(s, /"Send it back - the stories you're satisfied with land on the release branch, the rest return to the backlog as ready, and the sprint ends"/);
+  assert.match(s, /"Fix it inside the sprint - a fix story is added, and the sprint stays open until it's accepted"/);
+  assert.doesNotMatch(REVIEW, /\(recommended\)/);
+  assert.match(s, /"Send it back" goes to step 7 and "Fix it inside the sprint" goes to step 8/);
+});
+
+test("the user's own words, a story that is not done and a sprint the diff review holds all go to that one ask", () => {
+  const s = NOT_RIGHT();
+  assert.match(s, /from "Something isn't right" in step 4, from step 4's naming of stories that aren't done, from step 4's naming of the findings the sprint's diff review holds, and on every later review of a sprint that came back from a fix\. All of them go to the one ask below/);
+  const ask = flat(step('ask'));
+  assert.match(ask, /- "Something isn't right - I'll say what"/);
+  assert.equal((ask.match(/go to "something isn't right" in step 6/g) ?? []).length, 2);
+  assert.match(s, /What isn't right is the user's to say, in their own words[^]*The run takes those words as they are and decides nothing from them/);
+});
+
+test('the ask is made every time and the run never picks for the user', () => {
+  const s = NOT_RIGHT();
+  assert.match(s, /\*\*The ask is made every time\*\* \(D-19\), at every way into this step, and the run never picks for the user/);
+  assert.match(s, /It asks even when the user's words already seem to name one of the two, and no setting, no earlier answer and no default answers for the user/);
+});
+
+test("a held story is named in the ask before the options: it can't be built in this sprint, only a send-back takes it out, and both options are still offered (D-29)", () => {
+  const s = NOT_RIGHT();
+  assert.match(s, /When a story in step 3's `stories` has a `held` reason, the question says, before the two options, which story is held, that it can't be built in this sprint, and that only a send-back takes it out of the sprint\. Both options are still offered, and fixing inside stays a choice the user can make/);
+  assert.ok(s.indexOf('A held story is named in the ask') > s.indexOf('- options:'));
+});
+
+test("the two choices' own steps follow the ask, and the unwritten ones are counted by their lines", () => {
+  const lines = REVIEW.split('\n').filter((l) => l.includes("isn't written yet"));
+  assert.equal(lines.length, UNWRITTEN);
+  for (const line of lines) assert.match(line, /^Step [78]\. .*: this step isn't written yet, so the run ends here with nothing more written\.$/);
+  assert.ok(REVIEW.indexOf('<step name="not-right">') < REVIEW.indexOf('<step name="send-back">'));
 });
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
