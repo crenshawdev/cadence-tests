@@ -54,11 +54,11 @@ test('the sprint review call follows the move, and the model reads no record its
 
 /** Every call line of review.md that runs agile.mjs, as the code blocks spell it. */
 const agileCalls = () => REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
-const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|catch-up|add-story|landing-start|landing-pick|landing-suite|landing-finish|landing-drop) --id <N>|story (add --payload <the story's file>|move --id <its ID> --to ready)$|release-branch$)/;
+const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|catch-up|landing-start|landing-pick|landing-suite|landing-finish|landing-drop) --id <N>|sprint fix-story --id <N> --payload <the story's file>$|release-branch$)/;
 
 test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 22);
+  assert.equal(calls.length, 19);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -893,7 +893,7 @@ test('a collided pick settled by the agent goes on to the settled pick, the suit
 // --- fixing inside the sprint (D-13): the sprint goes back to building and takes a standalone fix story ---
 
 const FIX = () => step('fix-inside');
-const FIX_CALL = /agile\.mjs" (sprint (move --id <N> --to building|add-story --id <N> --story <its ID>)|story (add --payload <the story's file>|move --id <its ID> --to ready))$/;
+const FIX_CALL = /agile\.mjs" sprint fix-story --id <N> --payload <the story's file>$/;
 
 test('the fix story is proposed and approved before the first write, and a size is only ever one the user approved', () => {
   const raw = FIX();
@@ -902,26 +902,30 @@ test('the fix story is proposed and approved before the first write, and a size 
   assert.match(s, /Work that would be an L is proposed as more than one fix story\. A fix story is standalone: it names no epic and comes from no backlog item/);
   assert.match(s, /Show each proposed story, then ask once, through the ask-user seam, whether to write them at those sizes or change them/);
   assert.match(s, /Nothing is written until the user approves, so a size in a record is always one the user approved/);
-  const order = [at(s, 'propose one fix story'), at(s, 'then ask once'), at(s, 'Nothing is written until the user approves'), at(s, 'sprint move --id <N> --to building')];
+  const order = [at(s, 'propose one fix story'), at(s, 'then ask once'), at(s, 'Nothing is written until the user approves'), at(s, 'sprint fix-story --id <N> --payload <the story\'s file>')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test("the move to building comes before story add, and each story's move to ready comes before sprint add-story", () => {
+test("each approved fix story is one sprint fix-story call, with its story file written before it, no epic in the file, and a later story naming the ID the earlier call answered (D-39)", () => {
   const raw = FIX();
-  const order = [at(raw, 'sprint move --id <N> --to building'), at(raw, 'story add --payload <the story\'s file>'), at(raw, 'story move --id <its ID> --to ready'), at(raw, 'sprint add-story --id <N> --story <its ID>')];
-  assert.deepEqual(order, [...order].sort((a, b) => a - b));
-  assert.match(flat(raw), /Move the sprint, which clears its outcome/);
+  const s = flat(raw);
+  assert.match(s, /\*\*Then the writes,\*\* one call for each approved fix story, in the order the user approved them/);
+  assert.match(s, /write the story to a file in it with the Write tool as one JSON object: `delivers`, `acceptance`, `files`, `builds_on` and `size`, with no `epic`/);
+  assert.match(s, /puts it last in the sprint and moves a sprint in review back to building, which clears its outcome, in one write \(D-39\)/);
+  assert.match(s, /A fix story that builds on an earlier one names the ID the earlier call answered in `record\.id`/);
+  assert.ok(at(raw, 'Write tool') < at(raw, 'sprint fix-story --id <N>'));
+  assert.doesNotMatch(raw, /sprint move|story add|story move|add-story/);
 });
 
-test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is one of the four", () => {
+test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is the one fix-story call", () => {
   const raw = FIX();
   const s = flat(raw);
   assert.match(s, /No done story is reopened, edited or moved, and the sprint's "done when" lines are not touched \(D-08\)/);
   const calls = raw.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 1);
   for (const line of calls) assert.match(line, FIX_CALL, line);
   assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
-  assert.match(s, /On `ok:false` from any call, print `detail` and `hint`, one line each, go to the commit above so what was written is committed, and end/);
+  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, go to the records commit above so the fix stories already taken are committed, and end\. The refused call wrote nothing, so the sprint is in review still when the first call was the one refused, and building with the earlier fix stories in it otherwise\. Either way the next `\/cad-next` finds no fix story outside the sprint/);
   assert.match(s, /Each fix story with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
   assert.doesNotMatch(raw, /isn't written yet/);
 });
@@ -931,12 +935,9 @@ function fixInside(w, delivers) {
   const { dir, root, env } = w;
   const call = (...args) => callWith(dir, env, ...args);
   const must = (answer) => { assert.equal(answer.ok, true, JSON.stringify(answer)); return answer; };
-  must(call('sprint', 'move', '--id', '1', '--to', 'building'));
   const file = join(w.side, `fix-${delivers.replace(/\W/g, '-')}.json`);
-  writeFileSync(file, JSON.stringify({ delivers, acceptance: ['the fix holds'], files: ['fix.mjs'], builds_on: [], epic: '', size: 'S' }));
-  const added = must(call('story', 'add', '--payload', file)).record;
-  must(call('story', 'move', '--id', added.id, '--to', 'ready'));
-  must(call('sprint', 'add-story', '--id', '1', '--story', added.id));
+  writeFileSync(file, JSON.stringify({ delivers, acceptance: ['the fix holds'], files: ['fix.mjs'], builds_on: [], size: 'S' }));
+  const added = must(call('sprint', 'fix-story', '--id', '1', '--payload', file)).record;
   if (configGet(root, 'planning.commit_docs') !== false) {
     const paths = ['.planning/agile/backlog.json', '.planning/agile/sprints/1/', '.planning/agile/stories/'];
     git(root, 'add', '--', ...paths);
@@ -988,6 +989,23 @@ for (const tracked of [true, false]) {
     }
   });
 }
+
+test('a fix story the call refuses leaves the sprint in review with no new story, and step still answers review (D-39)', (t) => {
+  const w = sprintInReview(t, { tracked: false, held: false });
+  const { dir, env } = w;
+  const backlog = () => callWith(dir, env, 'backlog', 'show');
+  const before = JSON.stringify(backlog());
+  const file = join(w.side, 'fix-too-big.json');
+  writeFileSync(file, JSON.stringify({ delivers: 'too much', acceptance: ['it holds'], files: ['fix.mjs'], builds_on: [], size: 'L' }));
+  const got = callWith(dir, env, 'sprint', 'fix-story', '--id', '1', '--payload', file);
+  assert.deepEqual([got.ok, got.reason], [false, 'not-refined'], JSON.stringify(got));
+  assert.ok(got.detail && got.hint);
+  const shown = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([shown.status, shown.stories.length], ['in-review', 3]);
+  assert.equal(agileCli(dir, 'step').step, 'review');
+  assert.equal(JSON.stringify(backlog()), before);
+  assert.equal(existsSync(join(dir, 'agile', 'stories', 'ST-4.json')), false);
+});
 
 // --- a review that stopped is taken up again (D-26): step 0 and the accept arm it resumes ---
 
