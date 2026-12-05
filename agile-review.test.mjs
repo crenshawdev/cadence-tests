@@ -1198,3 +1198,15 @@ test('a run that stopped after the finish and before the records commit is taken
   assert.equal(git(w.root, 'rev-parse', 'HEAD~1'), before);
   endsAsALandingDoes(w);
 });
+
+// --- an item the accept or the send-back renumbered is named in the report (D-32) ---
+
+test('the accept report and the send-back report each print the items the call renumbered, old number and new, and nothing when there are none', () => {
+  for (const [name, call] of [['accepted', 'merge-back'], ['send-back', 'landing-finish']]) {
+    const prose = flat(step(name));
+    assert.ok(prose.includes(call), `${name} makes ${call}`);
+    assert.match(prose, /`renumbered` lists items/, name);
+    assert.match(prose, /one line for each: `BL-<old> is now BL-<new>`, its number on the sprint's branch and its new one/, name);
+    assert.match(prose, /lists none, (print )?nothing about it/i, name);
+  }
+});
