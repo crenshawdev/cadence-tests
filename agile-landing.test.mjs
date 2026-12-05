@@ -47,7 +47,7 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
  * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `atBase` is what the base commit's sprint record reads. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' } } = {}) {
+function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
   const dir = startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(root, 'init', '-q', '-b', 'main');
@@ -60,6 +60,7 @@ function project(t, { merged = false, release = () => {}, grow = () => {}, range
     for (const n of [1, 2, 3, 4, 9]) writeFileSync(storyFile(dir, n), json(storyRec(`ST-${n}`, n === 9 ? 'backlog' : 'ready', [])));
     writeFileSync(sprintRecord(dir), json(sprintRec(atBase)));
     put(root, OLD_NOTE, 'a note the sprint will drop\n');
+    if (baseCapture) capture(dir, baseCapture);
     git(root, 'add', '.planning');
     git(root, 'commit', '-q', '-m', 'planning');
   }
@@ -1439,4 +1440,18 @@ test('a committed backlog that isn\'t valid refuses the finish as invalid-record
   assert.equal(mergeOpen(root), false);
   assert.deepEqual(fileTree(join(dir, 'agile')), tree);
   assert.equal(sha(root, 'cadence/sprint-1'), c.tip);
+});
+
+test('a sprint branch that deleted the backlog the release branch changed refuses the finish, and the release branch keeps its backlog', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, baseCapture: 'captured at the base', onSprint: (_, d) => unlinkSync(join(d, 'agile', 'backlog.json')) });
+  // the base holds the backlog the sprint's branch deleted
+  assert.match(git(root, 'show', `${c.R}:${BACKLOG}`), /items/);
+  capture(dir, 'captured on the release');
+  commitRecords(root, 'release captures');
+  const [before, bytes] = [sha(root, REL), readFileSync(join(root, BACKLOG), 'utf8')];
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'records-collision', [BACKLOG]], JSON.stringify(r));
+  assert.equal(sha(root, REL), before);
+  assert.equal(readFileSync(join(root, BACKLOG), 'utf8'), bytes);
+  assert.equal(git(root, 'status', '--porcelain'), '');
 });
