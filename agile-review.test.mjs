@@ -689,7 +689,7 @@ test("the agent's task takes in a file a later pick stops on, so a second collis
 
 test('an open cherry-pick after the agent returns is aborted and ends the run, and the diff fire comes after the agent and before the settled pick', () => {
   const s = flat(COLLISION());
-  assert.match(s, /run `git rev-parse -q --verify CHERRY_PICK_HEAD`\. A commit means a cherry-pick is still open: run `git cherry-pick --abort`, say the collision is unresolved, print the user's lines below and end/);
+  assert.match(s, /run `git rev-parse -q --verify CHERRY_PICK_HEAD`\. A commit means a cherry-pick is still open: run `git cherry-pick --abort`, which leaves any pick the agent finished on the branch, put the landing branch back at its base as below, say the collision is unresolved, print the user's lines below and end/);
   const raw = COLLISION();
   const order = [at(raw, 'landing-plan.md'), at(raw, 'route.mjs" resolve --role cad-executor'), at(raw, 'CHERRY_PICK_HEAD`. A'), at(raw, 'fire the `diff` trigger'), at(raw, 'sprint landing-pick --id <N> --settled')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -704,7 +704,7 @@ test('a fix the diff review holds puts the landing branch back at its base, with
   const s = flat(raw);
   assert.match(s, /print those findings, say the landing isn't going on, put the landing branch back at its base as below, and end\. A later `landing-pick --settled` then refuses `not-settled` rather than take the held tip/);
   assert.match(s, /\*\*Back at the base\.\*\* Print the tip the agent left, `git rev-parse HEAD`, as the commit its work can be recovered from, then move the landing branch to the base noted above, with HEAD on it: ``` git switch -C '<landing_branch>' '<the landing's base>' ``` When git refuses, print what git said and end/);
-  const order = [at(raw, 'fire the `diff` trigger'), at(raw, 'put the landing branch back at its base'), at(raw, '`git rev-parse HEAD`, as the commit'), at(raw, BACK_TO_BASE), at(raw, 'sprint landing-pick --id <N> --settled')];
+  const order = [at(raw, 'fire the `diff` trigger'), at(raw, "say the landing isn't going on, put the landing branch back at its base"), at(raw, '`git rev-parse HEAD`, as the commit'), at(raw, BACK_TO_BASE), at(raw, 'sprint landing-pick --id <N> --settled')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
@@ -739,6 +739,12 @@ test("the user's arm prints the git lines, names /cad-next as what takes the lan
   assert.doesNotMatch(arm, /agile\.mjs/);
   assert.match(flat(arm), /prints no script call for the user to make/);
   assert.match(arm, /end the run/);
+});
+
+test("an open pick the agent leaves is aborted and the landing branch put back at its base before the user's lines print (review 92e81093 finding 6)", () => {
+  const raw = COLLISION();
+  const order = [at(raw, 'run `git cherry-pick --abort`'), at(raw, 'put the landing branch back at its base as below, say the collision'), at(raw, '**Back at the base.**'), at(raw, BACK_TO_BASE), at(raw, '**The user.**')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
 test("the executor's contract skips the lease check on a landing-collision dispatch beside the /cad-task one, names a sprint and no story, and has the report at the path the dispatch names", () => {
