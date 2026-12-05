@@ -153,6 +153,13 @@ test('a stored value that is not a model id reads as null and is named', () => {
   assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
 });
 
+test('a stored org/name value is a model id, a three-part one is not', () => {
+  assert.equal(rowOf(read({ repo: { model: { m: 'zai-org/GLM-5.3' } } }), 'model.m').value, 'zai-org/GLM-5.3');
+  const r = read({ repo: { model: { m: 'a/b/c' } } });
+  assert.equal(rowOf(r, 'model.m').value, null);
+  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
+});
+
 test('groups come in walk order, shown rows by position and Advanced rows last', () => {
   const r = read({});
   assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 4, 0], [2, 'Two', 6, 1]]);
@@ -216,11 +223,11 @@ test('layers: auto_close set in only the repo reads off with no winner; a repo t
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: a fresh template repo sets 44, 43 of them the shipped default', () => {
+test('layers: a fresh template repo sets 47, 46 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 99);
-  assert.equal(json.totals.repo, 44);
-  assert.equal(json.totals.at_default, 43);
+  assert.equal(json.totals.settings, 102);
+  assert.equal(json.totals.repo, 47);
+  assert.equal(json.totals.at_default, 46);
   assert.equal(json.totals.global, 0);
   assert.equal(json.groups.length, 6);
 });
@@ -231,7 +238,7 @@ test('layers: a corrupt global file is named as unreadable and no global count s
   assert.deepEqual(json.unreadable, [{ layer: 'global', file: f.g }]);
   assert.equal(json.totals.global, 'unreadable');
   assert.ok(json.groups.every((g) => g.global === 'unreadable'));
-  assert.equal(json.totals.repo, 44);
+  assert.equal(json.totals.repo, 47);
 });
 
 test('layers: each row value equals config.mjs get, group totals sum, and the selectors cover every key once', () => {

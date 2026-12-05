@@ -254,6 +254,19 @@ test('a provider with no model id at the trigger\'s tier falls back, naming both
   assert.match(plan, /review\.triggers\.plan\.tier's schema default/);
 });
 
+test('an org/name tier id (one slash) keeps the provider, a path-shaped one drops it', () => {
+  const g = globalNaming(['openai']);
+  const at = (id, name) => resolve('cad-reviewer', rawCfg({
+    review: { reviewers: ['openai'], providers: { openai: { tiers: { cheap: id } } } },
+  }, name), [], { global: g });
+  assert.deepEqual(at('zai-org/GLM-5.3', 'reviewers-slash-ok.json').reviewers.plan, ['openai']);
+  for (const [i, id] of ['/x', 'x/', 'a//b', 'a/../b', 'a/b/c'].entries()) {
+    const r = at(id, `reviewers-slash-bad-${i}.json`);
+    assert.deepEqual(r.reviewers.plan, ['claude-subagent'], id);
+    assert.match(r.warnings.find((w) => w.startsWith('plan:')), /not a model id/, id);
+  }
+});
+
 test('a provider WITH a model id at that tier is the resolved reviewer', () => {
   // Every trigger defaults to `cheap`, so that is the tier this provider has to
   // be configured at to be placed at all.
