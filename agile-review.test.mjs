@@ -662,7 +662,8 @@ test("the agent's arm writes one task on the landing branch, dispatches cad-exec
   assert.equal((raw.match(/^### Task /gm) ?? []).length, 1);
   assert.match(s, /On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order/);
   assert.match(s, /each pick of step 7's start answer, taking its `accepted` entries in the answer's order/);
-  assert.match(s, /resolve --role cad-executor --sprint <the sprint's file> --bracket-read/);
+  assert.match(s, /Resolve the executor with the sprint alone.*`--plan` is refused beside `--sprint`/);
+  assert.match(raw, /route\.mjs" resolve --role cad-executor --sprint <the sprint's file>\n/);
   assert.match(s, /"Landing-collision dispatch: sprint <N>, no story\."/);
   assert.match(s, /the report path `<the scratch directory>\/landing-report\.md`/);
   assert.match(s, /the plan by its absolute path, `<the scratch directory>\/landing-plan\.md`/);
@@ -676,7 +677,7 @@ test('an open cherry-pick after the agent returns is aborted and ends the run, a
   const s = flat(COLLISION());
   assert.match(s, /run `git rev-parse -q --verify CHERRY_PICK_HEAD`\. A commit means a cherry-pick is still open: run `git cherry-pick --abort`, say the collision is unresolved, print the user's lines below and end/);
   const raw = COLLISION();
-  const order = [at(raw, 'landing-plan.md'), at(raw, 'route.mjs" resolve --role cad-executor'), at(raw, 'trace close'), at(raw, 'CHERRY_PICK_HEAD`. A'), at(raw, 'fire the `diff` trigger'), at(raw, 'sprint landing-pick --id <N> --settled')];
+  const order = [at(raw, 'landing-plan.md'), at(raw, 'route.mjs" resolve --role cad-executor'), at(raw, 'CHERRY_PICK_HEAD`. A'), at(raw, 'fire the `diff` trigger'), at(raw, 'sprint landing-pick --id <N> --settled')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(s, /with the landing's base noted above as `base_ref` and `git rev-parse HEAD` as `head_ref`/);
   assert.match(s, /print those findings, say the landing isn't going on, and end: the pick stays unsettled/);
