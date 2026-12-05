@@ -2010,7 +2010,9 @@ const modelIdFile = (name) => {
 
 test('set: a malformed model id on a tier key is refused, the file untouched', () => {
   const refused = {
-    space: 'gpt 5', 'double quote': 'gpt"5', 'single quote': "gpt'5", slash: 'a/b',
+    space: 'gpt 5', 'double quote': 'gpt"5', 'single quote': "gpt'5",
+    'leading slash': '/x', 'trailing slash': 'x/', 'double slash': 'a//b', 'dot-dot segment': 'a/../b',
+    'two slashes': 'a/b/c', 'slash then dash': 'a/-b', 'slash over 128': `a/${'b'.repeat(127)}`,
     question: 'gpt?5', hash: 'gpt#5', dollar: 'gpt$5', backtick: 'gpt`5',
     'leading dash': '-gpt-5', '129 characters': 'a'.repeat(129),
   };
@@ -2025,9 +2027,10 @@ test('set: a malformed model id on a tier key is refused, the file untouched', (
   }
 });
 
-test('set: a conforming model id is written, a 128-character one included', () => {
+test('set: a conforming model id is written, a 128-character one and an org/name one included', () => {
   const ids = ['gpt-6-astra', 'gemini-3.1-pro-preview', 'deepseek-v4-pro',
-    'ft:gpt-4o-mini-2024-07-18:acme:support-bot:9AbCdEfG', 'a'.repeat(128)];
+    'ft:gpt-4o-mini-2024-07-18:acme:support-bot:9AbCdEfG', 'a'.repeat(128),
+    'zai-org/GLM-5.3', `a/${'b'.repeat(126)}`];
   for (const [i, id] of ids.entries()) {
     const file = modelIdFile(`mid-accept-${i}.json`);
     const r = run(['set', '--file', file, `${TIER_KEY}=${JSON.stringify(id)}`],
@@ -2053,6 +2056,23 @@ test('set: the gemini and deepseek tier keys refuse a malformed id the same way'
     assert.equal(r.reason, 'invalid', key);
     assert.equal(readFileSync(file, 'utf8'), '{}', key);
   }
+});
+
+test('set: deepinfra is a reviewer and its three tier keys take an org/name id, defaulting to null', () => {
+  const file = modelIdFile('mid-deepinfra.json');
+  const gp = join(dir, 'no-global-mid.json');
+  const keys = ['flagship', 'balanced', 'cheap'].map((t) => `review.providers.deepinfra.tiers.${t}`);
+  const defaults = run(['get', '--file', file, ...keys], gp);
+  assert.deepEqual(keys.map((k) => defaults.values[k]), [null, null, null], JSON.stringify(defaults));
+  const r = run(['set', '--file', file, 'review.reviewers=["claude-subagent","deepinfra"]',
+    `${keys[0]}=${JSON.stringify('zai-org/GLM-5.3')}`, `${keys[1]}=${JSON.stringify('zai-org/GLM-5.3-Flash')}`], gp);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const got = JSON.parse(readFileSync(file, 'utf8')).review;
+  assert.deepEqual(got.reviewers, ['claude-subagent', 'deepinfra']);
+  assert.deepEqual(got.providers.deepinfra.tiers, { flagship: 'zai-org/GLM-5.3', balanced: 'zai-org/GLM-5.3-Flash' });
+  const bad = run(['set', '--file', file, `${keys[2]}=${JSON.stringify('zai-org/../x')}`], gp);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'invalid');
 });
 
 test('get: a malformed tier id in a layer comes back null with a warning naming the key', () => {
