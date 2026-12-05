@@ -687,8 +687,41 @@ test('an open cherry-pick after the agent returns is aborted and ends the run, a
   const order = [at(raw, 'landing-plan.md'), at(raw, 'route.mjs" resolve --role cad-executor'), at(raw, 'CHERRY_PICK_HEAD`. A'), at(raw, 'fire the `diff` trigger'), at(raw, 'sprint landing-pick --id <N> --settled')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(s, /with the landing's base noted above as `base_ref` and `git rev-parse HEAD` as `head_ref`/);
-  assert.match(s, /print those findings, say the landing isn't going on, and end: the pick stays unsettled/);
   assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. On `ok:true`, go on as step 7 does from its suite call/);
+});
+
+const BACK_TO_BASE = "git switch -C '<landing_branch>' '<the landing's base>'";
+
+test('a fix the diff review holds puts the landing branch back at its base, with its tip printed to recover it, before the run ends (review 92e81093 finding 3)', () => {
+  const raw = COLLISION();
+  const s = flat(raw);
+  assert.match(s, /print those findings, say the landing isn't going on, put the landing branch back at its base as below, and end\. A later `landing-pick --settled` then refuses `not-settled` rather than take the held tip/);
+  assert.match(s, /\*\*Back at the base\.\*\* Print the tip the agent left, `git rev-parse HEAD`, as the commit its work can be recovered from, then move the landing branch to the base noted above, with HEAD on it: ``` git switch -C '<landing_branch>' '<the landing's base>' ``` When git refuses, print what git said and end/);
+  const order = [at(raw, 'fire the `diff` trigger'), at(raw, 'put the landing branch back at its base'), at(raw, '`git rev-parse HEAD`, as the commit'), at(raw, BACK_TO_BASE), at(raw, 'sprint landing-pick --id <N> --settled')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test("a held fix's landing branch, put back at its base by the step's line, leaves the settled pick refusing not-settled and the held tip still there to recover (review 92e81093 finding 3)", (t) => {
+  assert.ok(COLLISION().includes(BACK_TO_BASE), 'step 7a has no line that puts the landing branch back at its base');
+  const w = sprintInReview(t, { tracked: true, clash: true });
+  const { root } = w;
+  let base, branch, held;
+  assert.throws(() => sendBack(w, 'ST-1,ST-4', (started) => {
+    branch = started.landing_branch;
+    base = git(root, 'rev-parse', 'HEAD');
+    // the agent's fix, as the settled case above makes it; the review then holds it
+    const picks = started.accepted.flatMap((a) => a.picks);
+    spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', ...picks], { encoding: 'utf8' });
+    writeFileSync(join(root, 's3.mjs'), "export const s = 'held';\n");
+    git(root, 'add', '--', 's3.mjs');
+    git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+    held = git(root, 'rev-parse', 'HEAD');
+    git(root, ...BACK_TO_BASE.replace("'<landing_branch>'", branch).replace("'<the landing's base>'", base).split(' ').slice(1));
+  }), /pick: .*"reason":"not-settled"/);
+  assert.equal(git(root, 'branch', '--show-current'), branch);
+  assert.equal(git(root, 'rev-parse', 'HEAD'), base);
+  assert.notEqual(held, base);
+  assert.equal(git(root, 'cat-file', '-t', held), 'commit');
 });
 
 test("the user's arm prints the git lines, names /cad-next as what takes the landing up, names no agile.mjs call and ends the run", () => {
