@@ -53,7 +53,7 @@ const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|outcome|merge-back|l
 
 test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm and its send-back make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 12);
+  assert.equal(calls.length, 13);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -514,7 +514,7 @@ const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
  * order on the sprint's branch and its range recorded, and a backlog item added with `backlog add` on the sprint's branch while it was building. `tracked` keeps `.planning/`
  * in git and commits the item there; otherwise `planning.commit_docs` is off and git never sees the records.
  */
-function sprintInReview(t, { tracked }) {
+function sprintInReview(t, { tracked, clash = false }) {
   const dir = startedAgile('cad-sendback-', t);
   const root = dirname(dir);
   const side = scratch('cad-sendback-side-', t);
@@ -538,6 +538,7 @@ function sprintInReview(t, { tracked }) {
   must(agileCli(dir, 'sprint', 'add', '--payload', payload({ stories: ['ST-1', 'ST-2', 'ST-3', 'ST-4'] })));
   if (tracked) { git(root, 'add', '--', '.planning'); git(root, 'commit', '-q', '-m', 'docs: plan sprint 1'); }
   must(agileCli(dir, 'sprint', 'branch', '--id', '1'));
+  if (clash) { writeFileSync(join(root, 's3.mjs'), 'export const s = 99;\n'); save('release edit'); }
   git(root, 'switch', '-q', 'cadence/sprint-1');
   must(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building'));
   for (const n of [1, 3, 2]) {
@@ -560,8 +561,8 @@ function sprintInReview(t, { tracked }) {
   return { dir, root, item, env: { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' } };
 }
 
-/** The send-back step's calls and git lines in the file's order. The answers, stopped at the first refusal. */
-function sendBack(w, back) {
+/** The send-back step's calls and git lines in the file's order. The answers, stopped at the first refusal. `settle` is what the collision step's agent does, between the pick and the settled pick. */
+function sendBack(w, back, settle) {
   const { dir, root, env } = w;
   const call = (...args) => callWith(dir, env, ...args);
   const out = {};
@@ -577,7 +578,13 @@ function sendBack(w, back) {
   const started = stop('start', call('sprint', 'landing-start', '--id', '1', '--back', back));
   if (!started.nothing_to_land) {
     git(root, 'switch', started.landing_branch);
-    stop('pick', call('sprint', 'landing-pick', '--id', '1'));
+    let picked = call('sprint', 'landing-pick', '--id', '1');
+    if (settle && picked.reason === 'collision') {
+      out.collision = picked;
+      settle(started);
+      picked = call('sprint', 'landing-pick', '--id', '1', '--settled');
+    }
+    stop('pick', picked);
     stop('suite', call('sprint', 'landing-suite', '--id', '1'));
   }
   git(root, 'switch', started.release_branch);
@@ -629,4 +636,88 @@ for (const tracked of [true, false]) {
 test('the landing ends with the same commits and the same backlog order whether the records are tracked or not', (t) => {
   const seen = [true, false].map((tracked) => { const w = sprintInReview(t, { tracked }); sendBack(w, 'ST-1,ST-4'); const { files, subjects, order, statuses } = landed(w); return { files, subjects, order: order.map((id) => (id === w.item.id ? 'ITEM' : id)), statuses }; });
   assert.deepEqual(seen[0], seen[1]);
+});
+
+// --- a collision in the landing's pick (D-21, D-28): an agent or the user fixes it ---
+
+const COLLISION = () => step('collision');
+const CONTRACT = readFileSync(join(ROOT, 'skills', 'cad-executor-contract', 'SKILL.md'), 'utf8');
+
+test('a pick that answers collision goes to its own step, which prints the files and asks once with two options, neither recommended', () => {
+  assert.match(flat(BACK()), /A pick that answers `collision` goes to step 7a/);
+  assert.ok(REVIEW.indexOf('<step name="send-back">') < REVIEW.indexOf('<step name="collision">'));
+  assert.ok(REVIEW.indexOf('<step name="collision">') < REVIEW.indexOf('<step name="fix-inside">'));
+  const s = flat(COLLISION());
+  assert.match(s, /Print the answer's `files`, then ask once, through the ask-user seam, with no option recommended: - header: "Collision" - question: "[^"]*Who fixes it\?" - options: - "An agent - [^"]*" - "I will - [^"]*"/);
+  assert.doesNotMatch(s, /\(recommended\)|recommended -/i);
+  assert.match(s, /offers no third option, such as sending the colliding story back/);
+  assert.match(s, /settles no file itself and never resolves a conflict in the main session/);
+});
+
+test("the agent's arm writes one task on the landing branch, dispatches cad-executor with the sprint and no story, and names the dispatch and its report", () => {
+  const raw = COLLISION();
+  const s = flat(raw);
+  assert.match(s, /### Task 1: Settle the landing's picks/);
+  assert.equal((raw.match(/^### Task /gm) ?? []).length, 1);
+  assert.match(s, /On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order/);
+  assert.match(s, /each pick of step 7's start answer, taking its `accepted` entries in the answer's order/);
+  assert.match(s, /resolve --role cad-executor --sprint <the sprint's file> --bracket-read/);
+  assert.match(s, /"Landing-collision dispatch: sprint <N>, no story\."/);
+  assert.match(s, /the report path `<the scratch directory>\/landing-report\.md`/);
+  assert.match(s, /the plan by its absolute path, `<the scratch directory>\/landing-plan\.md`/);
+  for (const line of raw.split('\n').filter((l) => /planning\.mjs"|route\.mjs"/.test(l))) {
+    assert.match(line, /--sprint <the sprint's file>/, line);
+    assert.doesNotMatch(line, /--story/, line);
+  }
+});
+
+test('an open cherry-pick after the agent returns is aborted and ends the run, and the diff fire comes after the agent and before the settled pick', () => {
+  const s = flat(COLLISION());
+  assert.match(s, /run `git rev-parse -q --verify CHERRY_PICK_HEAD`\. A commit means a cherry-pick is still open: run `git cherry-pick --abort`, say the collision is unresolved, print the user's lines below and end/);
+  const raw = COLLISION();
+  const order = [at(raw, 'landing-plan.md'), at(raw, 'route.mjs" resolve --role cad-executor'), at(raw, 'trace close'), at(raw, 'CHERRY_PICK_HEAD`. A'), at(raw, 'fire the `diff` trigger'), at(raw, 'sprint landing-pick --id <N> --settled')];
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(s, /with the landing's base noted above as `base_ref` and `git rev-parse HEAD` as `head_ref`/);
+  assert.match(s, /print those findings, say the landing isn't going on, and end: the pick stays unsettled/);
+  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. On `ok:true`, go on as step 7 does from its suite call/);
+});
+
+test("the user's arm prints the git lines, names /cad-next as what takes the landing up, names no agile.mjs call and ends the run", () => {
+  const raw = COLLISION();
+  const arm = raw.slice(at(raw, '**The user.**'));
+  assert.match(arm, /git switch '<landing_branch>'\n\s*git cherry-pick <each pick, in the order the start's answer gives them>/);
+  assert.match(flat(arm), /settle the listed files and commit them there, and that `\/cad-next` then takes the landing up from the settled pick \(D-26\)/);
+  assert.doesNotMatch(arm, /agile\.mjs/);
+  assert.match(flat(arm), /prints no script call for the user to make/);
+  assert.match(arm, /end the run/);
+});
+
+test("the executor's contract skips the lease check on a landing-collision dispatch beside the /cad-task one, names a sprint and no story, and has the report at the path the dispatch names", () => {
+  const c = flat(CONTRACT);
+  assert.match(c, /Skip this step on a `\/cad-task` dispatch, which runs from `\.planning\/tasks\/<slug>\/`, where there is no lease, and on a landing-collision dispatch: the one a sprint's review makes with a sprint named and no story/);
+  assert.match(c, /A story's dispatch, and a landing-collision dispatch, name their report path: write there, and derive nothing/);
+  assert.match(c, /`lease-check --sprint <sprint> --story <story>`/);
+  assert.ok(CONTRACT.split('\n').filter((l) => l.includes('landing')).length >= 2);
+});
+
+test('a collided pick settled by the agent goes on to the settled pick, the suite call and the finish, and the release branch holds the settled commit (AC3)', (t) => {
+  const w = sprintInReview(t, { tracked: true, clash: true });
+  const settled = "export const s = 'settled';\n";
+  const { root } = w;
+  const got = sendBack(w, 'ST-1,ST-4', (started) => {
+    // what the agent's task states: cherry-pick the landing's picks in the start's order, settle the listed files, commit
+    const picks = started.accepted.flatMap((a) => a.picks);
+    const first = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', picks[0]], { encoding: 'utf8' });
+    assert.notEqual(first.status, 0);
+    writeFileSync(join(root, 's3.mjs'), settled);
+    git(root, 'add', '--', 's3.mjs');
+    git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+    if (picks.length > 1) git(root, 'cherry-pick', ...picks.slice(1));
+    assert.equal(spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']).status, 1);
+  });
+  assert.deepEqual([got.collision.reason, got.collision.files], ['collision', ['s3.mjs']]);
+  assert.deepEqual([got.pick.ok, got.suite.ok, got.finish.ok], [true, true, true]);
+  assert.equal(git(w.root, 'show', 'release/5.0:s3.mjs'), settled.trim());
+  assert.deepEqual(landed(w).subjects, ['feat: story 3']);
+  assert.deepEqual([...landed(w).order.slice(0, 3)].sort(), ['ST-1', 'ST-2', 'ST-4']);
 });
