@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
+import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
 import { WHO, agileCli, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
@@ -599,4 +599,68 @@ test('texts worked out against another commit than the one HEAD is at are refuse
   assert.match(r.hint, /nothing was merged/);
   assert.equal(sha(root, 'HEAD'), before);
   assert.equal(status(root), '');
+});
+
+const editSprint = (dir, over) => {
+  const file = sprintFile(join(dir, 'agile'), 1);
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...over }, null, 2)}\n`);
+};
+
+test('merge-back refuses a sprint record both branches changed that names a renumbered item, with that file listed and nothing moved', (t) => {
+  const dir = trackedProject(t, {
+    onSprint: (d) => { capture(d, 'captured on the sprint'); editSprint(d, { done_when: [{ item: 'BL-1', lines: ['it works'] }] }); },
+    onRelease: (d) => { capture(d, 'captured on the release'); editSprint(d, { epic: '' }); keep(d, 'release captures and edits the sprint'); },
+  });
+  const before = gd(dir, 'rev-parse', 'release/5.0');
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'records-collision', ['.planning/agile/sprints/1/sprint.json']], JSON.stringify(r));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(gd(dir, 'rev-parse', 'release/5.0'), before);
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+  assert.equal(existsSync(join(dirname(dir), '.git', 'MERGE_HEAD')), false);
+});
+
+test('merge-back keeps a sprint record both branches changed that names no renumbered item, for git to merge', (t) => {
+  const dir = trackedProject(t, {
+    onSprint: (d) => capture(d, 'captured on the sprint'),
+    onRelease: (d) => { editSprint(d, { epic: '' }); keep(d, 'release edits the sprint'); },
+  });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged], [true, true], JSON.stringify(r));
+});
+
+test('a merge whose files were worked out against the commit HEAD is at goes on with no file settled, and one worked out against another is refused', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const stale = sha(root, 'topic');
+  const before = sha(root, 'HEAD');
+  const r = mergeInto(root, { into: 'release', sha: stale, name: 'topic', settled: { at: stale, files: [] } });
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(sha(root, 'HEAD'), before);
+  const ok = mergeInto(root, { into: 'release', sha: stale, name: 'topic', settled: { at: before, files: [] } });
+  assert.deepEqual([ok.ok, ok.merged], [true, true], JSON.stringify(ok));
+});
+
+test('a release branch and a sprint branch that merged each other\'s side commits have no one commit they left at, and the four reads that need it refuse', (t) => {
+  const root = scratch('cad-crisscross-', t);
+  git(root, 'init', '-q', '-b', 'release');
+  put(root, 'f.txt', 'base\n');
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'sprint');
+  put(root, 'b.txt', 'b\n');
+  save(root, 'b');
+  git(root, 'switch', '-q', 'release');
+  put(root, 'a.txt', 'a\n');
+  save(root, 'a');
+  const a = sha(root, 'HEAD');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'release takes b', 'sprint');
+  git(root, 'switch', '-q', 'sprint');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'sprint takes a', a);
+  git(root, 'switch', '-q', 'release');
+  assert.equal(git(root, 'merge-base', '--all', 'release', 'sprint').split('\n').length, 2);
+  const tip = sha(root, 'sprint');
+  const answers = [copiesAt(root, { release: 'release', tip, path: 'f.txt' }), changedPaths(root, { release: 'release', tip, dir: '.' }), changedByBoth(root, { tip, dir: '.' }), changedSince(root, { tip, dir: '.' })];
+  for (const r of answers) {
+    assert.deepEqual([r.ok, r.reason], [false, 'ambiguous-base'], JSON.stringify(r));
+    assert.match(r.hint, /nothing was merged/);
+  }
 });
