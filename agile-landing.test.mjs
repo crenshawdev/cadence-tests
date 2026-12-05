@@ -632,6 +632,31 @@ test('a suite that prints more than 2 MiB and exits 0 passes', (t) => {
   assert.equal(suite(dir, env).ok, true);
 });
 
+test('a failed suite leaves what the command printed in a file the answer names, ignored by git, and each run starts the file again', (t) => {
+  const { dir, root, env, global } = pickedProject(t, 'echo OUT-ONE; echo ERR-ONE >&2; exit 1');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'suite-failed']);
+  assert.equal(a.output_file, '.planning/agile/sprints/1/landing-suite.log');
+  const first = readFileSync(join(root, a.output_file), 'utf8');
+  assert.match(first, /OUT-ONE/);
+  assert.match(first, /ERR-ONE/);
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=all'), '');
+  writeFileSync(global, JSON.stringify({ workflow: { test_command: 'echo OUT-THREE; exit 1' } }));
+  const b = suite(dir, env);
+  assert.equal(b.output_file, a.output_file);
+  const second = readFileSync(join(root, b.output_file), 'utf8');
+  assert.match(second, /OUT-THREE/);
+  assert.doesNotMatch(second, /OUT-ONE|ERR-ONE/);
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('a suite that prints more than 2 MiB and then fails is failed, not killed, and its file ends with the last line', (t) => {
+  const { dir, root, env } = pickedProject(t, 'head -c 3000000 /dev/zero | tr "\\0" x; echo; echo LAST-MARKER; exit 1');
+  const r = suite(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'suite-failed']);
+  assert.equal(readFileSync(join(root, r.output_file), 'utf8').endsWith('LAST-MARKER\n'), true);
+});
+
 test('with no command in the user-global config the call refuses and says how to set it, and a command a clone brought is not run', (t) => {
   const none = pickedProject(t, undefined);
   const a = suite(none.dir, none.env);
