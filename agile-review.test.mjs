@@ -678,7 +678,7 @@ test("the agent's arm writes one task on the landing branch, dispatches cad-exec
   const s = flat(raw);
   assert.match(s, /### Task 1: Settle the landing's picks/);
   assert.equal((raw.match(/^### Task /gm) ?? []).length, 1);
-  assert.match(s, /On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order/);
+  assert.match(s, /On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order with `git cherry-pick -x`, pick by pick/);
   assert.match(s, /each pick of step 7's start answer, taking its `accepted` entries in the answer's order/);
   assert.match(s, /Resolve the executor with the sprint alone.*`--plan` is refused beside `--sprint`/);
   assert.match(raw, /route\.mjs" resolve --role cad-executor --sprint <the sprint's file>\n/);
@@ -745,11 +745,22 @@ test("a held fix's landing branch, put back at its base by the step's line, leav
 test("the user's arm prints the git lines, names /cad-next as what takes the landing up, names no agile.mjs call and ends the run", () => {
   const raw = COLLISION();
   const arm = raw.slice(at(raw, '**The user.**'));
-  assert.match(arm, /git switch '<landing_branch>'\n\s*git cherry-pick <each pick, in the order the start's answer gives them>/);
+  assert.match(arm, /git switch '<landing_branch>'\n\s*git cherry-pick -x <each pick, in the order the start's answer gives them>/);
   assert.match(flat(arm), /Then `\/cad-next` takes the landing up from the settled pick \(D-26\)/);
   assert.doesNotMatch(arm, /agile\.mjs/);
   assert.match(flat(arm), /prints no script call for the user to make/);
   assert.match(arm, /end the run/);
+});
+
+test("both by-hand replays carry the mark: the agent's task says -x, the start's order and an empty pick kept, and the user's lines say a pick without it is refused (D-36)", () => {
+  const raw = COLLISION();
+  const agent = flat(raw.slice(at(raw, '**Action:**'), at(raw, '- **Verify:**')));
+  assert.match(agent, /cherry-pick these commits in this order with `git cherry-pick -x`, pick by pick, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>/);
+  assert.match(agent, /Every pick has to end up on the branch: a pick that leaves nothing to commit is still committed, as an empty commit with `git commit --allow-empty --no-edit`, and never skipped/);
+  const user = raw.slice(at(raw, '**The user.**'));
+  assert.match(user, /git cherry-pick -x <each pick/);
+  assert.match(flat(user), /every pick has to be there, and that a pick replayed without `-x`, skipped or left out is refused when `\/cad-next` takes the landing up/);
+  assert.ok((REVIEW.match(/cherry-pick -x/g) ?? []).length >= 2);
 });
 
 test("an open pick the agent leaves is aborted and the landing branch put back at its base before the user's lines print (review 92e81093 finding 6)", () => {
