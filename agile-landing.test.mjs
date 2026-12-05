@@ -472,7 +472,7 @@ test('with every story going back the pick has nothing to pick, whatever HEAD is
 
 const settle = (dir, env = {}) => cli(dir, env, 'sprint', 'landing-pick', '--id', '1', '--settled');
 /** A cherry-pick that collides, with git's own words kept out of the test output. */
-const collides = (root, sha) => assert.notEqual(spawnSync('git', ['-C', root, 'cherry-pick', sha], { encoding: 'utf8' }).status, 0);
+const collides = (root, sha, mark = true) => assert.notEqual(spawnSync('git', ['-C', root, 'cherry-pick', ...(mark ? ['-x'] : []), sha], { encoding: 'utf8' }).status, 0);
 const nothingHappened = (dir, bytes) => assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
 /** A started project whose release branch changed shared.txt, so the pick collides; HEAD on the landing branch. */
 function collided(t) {
@@ -481,14 +481,16 @@ function collided(t) {
   assert.deepEqual([r.ok, r.reason], [false, 'collision']);
   return p;
 }
-/** The landing's picks cherry-picked on the landing branch by hand, ST-3's first one settled in shared.txt, then committed. */
-function settleByHand({ dir, root }) {
+/** The landing's picks cherry-picked on the landing branch by hand, ST-3's first one settled in shared.txt, then committed. With `mark` false the picks go without -x, and with `only` just that many go. */
+function settleByHand({ dir, root }, { mark = true, only } = {}) {
   const picks = readJson(landingRecord(dir)).accepted.flatMap((a) => a.picks);
-  collides(root, picks[0]);
+  collides(root, picks[0], mark);
   put(root, 'shared.txt', lines('settled'));
   git(root, 'add', 'shared.txt');
   git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
-  git(root, 'cherry-pick', ...picks.slice(1));
+  const rest = picks.slice(1, only);
+  if (rest.length) git(root, 'cherry-pick', ...(mark ? ['-x'] : []), ...rest);
+  return picks;
 }
 
 test('a collided pick settled by hand is taken by --settled, and the suite call and the finish go on as after any pick', (t) => {
@@ -511,6 +513,49 @@ test('a collided pick settled by hand is taken by --settled, and the suite call 
   assert.equal(f.ok, true, JSON.stringify(f));
   assert.equal(git(p.root, 'merge-base', '--is-ancestor', tip, REL) === '', true);
   assert.equal(git(p.root, 'show', `${REL}:shared.txt`), lines('settled').trim());
+});
+
+test('--settled takes a hand-settled pick only when every recorded pick is on the landing branch, marked and in order, and names the ones that are missing (D-36)', (t) => {
+  const part = collided(t);
+  const bytes = readFileSync(landingRecord(part.dir));
+  const picks = settleByHand(part, { only: 1 });
+  assert.equal(picks.length, 3);
+  const short = (sha) => sha.slice(0, 10);
+  const first = settle(part.dir);
+  assert.deepEqual([first.ok, first.reason], [false, 'picks-missing']);
+  assert.ok(first.detail.includes(short(picks[1])) && first.detail.includes(short(picks[2])), first.detail);
+  assert.ok(!first.detail.includes(short(picks[0])), first.detail);
+  assert.match(first.hint, /git cherry-pick -x, in the landing's order/);
+  nothingHappened(part.dir, bytes);
+  git(part.root, 'cherry-pick', '-x', ...picks.slice(1));
+  const tip = sha(part.root, LAND);
+  const done = settle(part.dir);
+  assert.deepEqual([done.ok, done.tip], [true, tip]);
+
+  const bare = collided(t);
+  const bareBytes = readFileSync(landingRecord(bare.dir));
+  const all = settleByHand(bare, { mark: false });
+  const unmarked = settle(bare.dir);
+  assert.deepEqual([unmarked.ok, unmarked.reason], [false, 'picks-missing']);
+  assert.ok(all.every((sha) => unmarked.detail.includes(short(sha))), unmarked.detail);
+  nothingHappened(bare.dir, bareBytes);
+
+  const swapped = started(t);
+  const swapBytes = readFileSync(landingRecord(swapped.dir));
+  const order = readJson(landingRecord(swapped.dir)).accepted.flatMap((a) => a.picks);
+  git(swapped.root, 'cherry-pick', '-x', ...[...order].reverse());
+  const out = settle(swapped.dir);
+  assert.deepEqual([out.ok, out.reason], [false, 'picks-missing']);
+  assert.match(out.detail, /not in the landing's order/);
+  nothingHappened(swapped.dir, swapBytes);
+
+  const extra = collided(t);
+  settleByHand(extra);
+  put(extra.root, 'extra.txt', 'a fix after the replay\n');
+  save(extra.root, 'settles a file after the replay');
+  const tail = sha(extra.root, LAND);
+  const kept = settle(extra.dir);
+  assert.deepEqual([kept.ok, kept.tip], [true, tail]);
 });
 
 test('--settled is refused, and the landing file keeps its bytes, with the branch at its base, HEAD elsewhere, a tracked file changed, a pick open, or no landing', (t) => {

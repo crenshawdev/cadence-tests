@@ -729,7 +729,7 @@ test("a held fix's landing branch, put back at its base by the step's line, leav
     base = git(root, 'rev-parse', 'HEAD');
     // the agent's fix, as the settled case above makes it; the review then holds it
     const picks = started.accepted.flatMap((a) => a.picks);
-    spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', ...picks], { encoding: 'utf8' });
+    spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', '-x', ...picks], { encoding: 'utf8' });
     writeFileSync(join(root, 's3.mjs'), "export const s = 'held';\n");
     git(root, 'add', '--', 's3.mjs');
     git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
@@ -780,7 +780,7 @@ test("an agent that leaves a later pick open: the abort, the line back to the ba
   const w = sprintInReview(t, { tracked: true, clash: true });
   const { root } = w;
   const settled = "export const s = 'settled';\n";
-  const pick = (...args) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', ...args], { encoding: 'utf8' });
+  const pick = (...args) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', '-x', ...args], { encoding: 'utf8' });
   const open = () => spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']).status === 0;
   const got = sendBack(w, 'ST-4', (started) => {
     const base = git(root, 'rev-parse', 'HEAD');
@@ -822,12 +822,12 @@ test('a collided pick settled by the agent goes on to the settled pick, the suit
   const got = sendBack(w, 'ST-1,ST-4', (started) => {
     // what the agent's task states: cherry-pick the landing's picks in the start's order, settle the listed files, commit
     const picks = started.accepted.flatMap((a) => a.picks);
-    const first = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', picks[0]], { encoding: 'utf8' });
+    const first = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', '-x', picks[0]], { encoding: 'utf8' });
     assert.notEqual(first.status, 0);
     writeFileSync(join(root, 's3.mjs'), settled);
     git(root, 'add', '--', 's3.mjs');
     git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
-    if (picks.length > 1) git(root, 'cherry-pick', ...picks.slice(1));
+    if (picks.length > 1) git(root, 'cherry-pick', '-x', ...picks.slice(1));
     assert.equal(spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']).status, 1);
   });
   assert.deepEqual([got.collision.reason, got.collision.files], ['collision', ['s3.mjs']]);
@@ -1175,11 +1175,11 @@ test('a landing whose pick collided and was settled by hand is finished by the n
   const { root } = w;
   assert.throws(() => sendBack(w, 'ST-1,ST-4', (started) => {
     const picks = started.accepted.flatMap((a) => a.picks);
-    assert.notEqual(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', picks[0]], { encoding: 'utf8' }).status, 0);
+    assert.notEqual(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'cherry-pick', '-x', picks[0]], { encoding: 'utf8' }).status, 0);
     writeFileSync(join(root, 's3.mjs'), "export const s = 'settled';\n");
     git(root, 'add', '--', 's3.mjs');
     git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
-    if (picks.length > 1) git(root, 'cherry-pick', ...picks.slice(1));
+    if (picks.length > 1) git(root, 'cherry-pick', '-x', ...picks.slice(1));
     throw new Error('the run stopped here');
   }), /the run stopped here/);
   assert.equal(agileCli(w.dir, 'step').step, 'review');
