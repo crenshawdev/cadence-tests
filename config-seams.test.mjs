@@ -160,6 +160,7 @@ export function seam(script, args, { globalFile, cwd, stdin }) {
   delete env.OPENAI_API_KEY;
   delete env.GEMINI_API_KEY;
   delete env.DEEPSEEK_API_KEY;
+  delete env.DEEPINFRA_API_KEY;
   let out;
   try {
     out = execFileSync('node', [join(BIN, script), ...args], {
