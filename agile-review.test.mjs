@@ -383,6 +383,12 @@ test("a diff fire covers a story only when its phase is this sprint's file, agil
   assert.match(s, /says in one line which stories had none/);
 });
 
+test("step 4 makes no ask when, at blocking or adjudicated, the read names the settled record step 2a found as unreadable, and the run ends there rather than going to step 6", () => {
+  const ask = flat(step('ask'));
+  assert.match(ask, /When the gate is `blocking` or `adjudicated` and step 3's `unreadable` names the settled record step 2a's test found for this base and head, make no ask\. Name that file and its detail, say the review of that range has no ruling that reads, so sprint N can't be accepted yet, and say that repairing or removing the file lets the next run fire the review again\. End with nothing written\. This doesn't go to "something isn't right", since there is no finding to send back or fix\. At `deferred`, `advisory` and `off` the ask goes ahead/);
+  assert.ok(ask.indexOf('step 3\'s `unreadable` names') < ask.indexOf('- Otherwise ask:'));
+});
+
 test("at deferred a member found for the range means the fire settled and the ask goes ahead (finding 2)", () => {
   assert.match(flat(step('ask')), /At `deferred` a member found for this range means the fire settled, and the ask goes ahead/);
 });
