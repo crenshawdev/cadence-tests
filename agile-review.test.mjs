@@ -383,7 +383,7 @@ test("at deferred a member found for the range means the fire settled and the as
 
 test("the next fire settles its own range only: the held member stays until a later fire rules it, and nothing claims the next fire's gate settles it (finding 3)", () => {
   const s = DIFF();
-  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until a later fire rules it \(below\), and `\/cad-land` stops on it until then/);
+  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until a later fire rules it \(below\) or the sprint is sent back, and `\/cad-land` stops on it until then/);
   assert.doesNotMatch(s, /settles what this one held/);
 });
 
@@ -1587,6 +1587,13 @@ test('a finish refused release-moved for a commit that touches nothing of the la
   assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
   assert.equal(git(root, 'show', 'release/5.0:other.txt'), 'the release branch moved');
   assert.equal(run.status(), 'retrospective');
+});
+
+test("step 7's report prints a line for each held member the finish left behind, and step 2a says /cad-land stops on a held member until a later fire rules it or the sprint is sent back", () => {
+  const report = flat(BACK().slice(BACK().indexOf('**The report.**')));
+  assert.match(report, /When the answer's `left_behind` names members, print one line for each: those findings were about the sprint's branch, which is gone, and didn't come onto the release branch/);
+  assert.ok(report.indexOf('`left_behind`') < report.indexOf("That the sprint's branch is deleted"));
+  assert.match(flat(step('sprint-diff')), /until a later fire rules it \(below\) or the sprint is sent back, and `\/cad-land` stops on it until then/);
 });
 
 // --- an item the accept or the send-back renumbered is named in the report (D-32) ---
