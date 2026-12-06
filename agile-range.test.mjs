@@ -303,3 +303,24 @@ test('a project not on the agile path answers ok:false', (t) => {
   assert.equal(got.ok, false);
   assert.ok(got.reason && got.detail && got.hint);
 });
+
+test('a story taken to done takes no range in any form, and its file keeps its bytes', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
+  const payload = join(scratch('cad-range-result-', t), 'result.json');
+  writeFileSync(payload, JSON.stringify({ built: c1, lines: [{ line: 'a', ruling: 'pass', showed: 'it held' }] }));
+  const done = cli(dir, 'story', 'result', '--id', 'ST-1', '--payload', payload);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.equal(stored(dir, 'ST-1').status, 'done');
+
+  const c2 = make(root, 'after the verdict');
+  const bytes = storyBytes(dir, 'ST-1');
+  for (const [form, got] of [['pair', pair(dir, 'ST-1', c1, c2)], ['start', open(dir, 'ST-1')], ['close', close(dir, 'ST-1', c2)]]) {
+    assert.deepEqual([got.ok, got.reason], [false, 'story-done'], `${form}: ${JSON.stringify(got)}`);
+    assert.ok(got.detail && got.hint, form);
+  }
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c1 }]);
+});
