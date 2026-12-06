@@ -1748,6 +1748,19 @@ test('with every story going back the finish is next right after the start, and 
   reads(on.dir, on.root, 'records-commit', 'commit_docs on, after the finish');
 });
 
+test('with planning.commit_docs on and no commit holding the sprint\'s record, a finished landing names the records commit as next, until the records are committed', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  git(root, 'rm', '-q', '--cached', '.planning/agile/sprints/1/sprint.json');
+  git(root, 'commit', '-q', '-m', 'no commit holds the sprint\'s record');
+  assert.equal(finish(dir, env).ok, true);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  const at = reads(dir, root, 'records-commit', 'after the finish, no commit holds the record');
+  assert.deepEqual([at.standing, at.outcome], ['sent-back-not-landed', 'sent-back']);
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'the landing\'s records');
+  assert.equal(reads(dir, root, null, 'after the records were committed').standing, 'finished');
+});
+
 test('sprint standing is refused for a sprint with no landing file only when the sprint has no record, and a landing file that does not read is refused', (t) => {
   const { dir } = project(t, { tracked: true });
   assert.deepEqual([cli(dir, {}, 'sprint', 'standing', '--id', '9').ok, cli(dir, {}, 'sprint', 'standing', '--id', '9').reason], [false, 'no-record']);
