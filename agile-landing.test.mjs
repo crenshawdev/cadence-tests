@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { leftBehindDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -1160,6 +1160,31 @@ test('a link where the sprint\'s records folder should be is refused, and the me
   assert.equal(existsSync(join(root, leftBehindDir(join(root, SPRINT_FILE)))), false);
 });
 
+test('a link where the folder beside the sprint\'s records should be is refused, and nothing is written through it', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  const elsewhere = join(scratch('cad-landing-beside-', t), 'elsewhere');
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, leftBehindDir(join(root, SPRINT_FILE)));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.equal(existsSync(join(root, OWN_HELD)), true);
+  assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+test('a records folder the finish can\'t read is refused, not passed over as empty', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads any folder');
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  chmodSync(join(root, OWN_DIR), 0o000);
+  let r;
+  try { r = finish(dir, env); } finally { chmodSync(join(root, OWN_DIR), 0o755); }
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.match(r.detail, /EACCES/);
+});
+
 test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
   const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
   const st9 = readFileSync(join(root, ST9));
@@ -1513,7 +1538,7 @@ test('a branch of the sprint\'s name that points anywhere else is kept, and the 
   const other = sha(root, 'HEAD');
   git(root, 'switch', '-q', REL);
   const r = finish(dir, env);
-  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved']);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-kept']);
   assert.equal(r.detail.includes(other.slice(0, 10)), true);
   assert.equal(sha(root, 'cadence/sprint-1'), other);
 });
@@ -1550,7 +1575,7 @@ test('a branch checked out in another worktree is kept, one at the commit the la
   assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
   git(root, 'worktree', 'remove', '--force', tree);
   const moved = deleteBranchAt(root, 'cadence/sprint-1', c.c1);
-  assert.deepEqual([moved.ok, moved.reason], [false, 'sprint-branch-moved']);
+  assert.deepEqual([moved.ok, moved.reason], [false, 'sprint-branch-kept']);
   assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
   assert.deepEqual(deleteBranchAt(root, 'cadence/sprint-1', c.c4), { ok: true, deleted: true });
   assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
