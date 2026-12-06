@@ -120,7 +120,7 @@ test('a call made twice, or an earlier call sent again after a later range, writ
   const once = pair(dir, 'ST-1', t0, c1);
   assert.equal(once.ok, true);
   const bytes = storyBytes(dir, 'ST-1');
-  assert.deepEqual(pair(dir, 'ST-1', t0, c1), once);
+  assert.deepEqual(pair(dir, 'ST-1', t0, c1), { ...once, unmarked: [] });
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
 
   make(root, 'docs: a note');
@@ -323,4 +323,26 @@ test('a story taken to done takes no range in any form, and its file keeps its b
   }
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
   assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c1 }]);
+});
+
+test('a range call names the commits it took in whose subject is not the story\'s scope, and writes the range all the same', (t) => {
+  const { dir, root, t0 } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const mine = make(root, 'feat(1-ST-1): a');
+  const hand = make(root, 'chore: by hand');
+  const got = close(dir, 'ST-1', hand);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.range, [{ first: t0, last: hand }]);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [mine, hand]);
+  assert.deepEqual(got.unmarked, [{ id: hand, subject: 'chore: by hand' }]);
+});
+
+test('a range whose every commit carries the scope answers an empty list, as does a call that writes no range', (t) => {
+  const { dir, root, t0 } = world(t);
+  const [a, b] = [make(root, 'feat(1-ST-2): a'), make(root, 'fix(1-ST-2): b')];
+  const got = pair(dir, 'ST-2', t0, b);
+  assert.deepEqual([got.ok, got.unmarked], [true, []], JSON.stringify(got));
+  assert.deepEqual(picks(root, dir, 'ST-2'), [a, b]);
+  const again = pair(dir, 'ST-2', t0, b);
+  assert.deepEqual([again.ok, again.unmarked], [true, []]);
 });
