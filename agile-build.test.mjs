@@ -1751,3 +1751,18 @@ test('a story branch merges with --no-ff, because a fast-forward leaves no merge
   assert.match(step('merge'), /run `git merge --no-ff --no-edit '<branch>'`/);
   assert.doesNotMatch(BUILD, /git merge '<branch>'/);
 });
+
+test("the inline plan, the planner's prompt and the executor's prompt each say the standing rules of the input or the brief bind the work, and no rules file is opened", () => {
+  const plan = step('plan');
+  const inline = /\*\*At or under `workflow\.inline_plan_threshold`:\*\*(.*?)\*\*Over it:\*\*/.exec(plan);
+  assert.ok(inline, 'the inline arm');
+  assert.match(inline[1], /The plan follows the `## Standing rules` of the story input read above; an input with no such section has none\./);
+  const context = /<planning_context>([\s\S]*?)<\/planning_context>/.exec(BUILD);
+  assert.ok(context, 'the planner prompt');
+  assert.match(context[1], /The story input's `## Standing rules` bind the plan; an input with no such section has none\./);
+  assert.match(step('build'), /The prompt says the brief's `## Standing rules` bind the build, and that a brief with no such section has none\./);
+  // the script composed the section into what each run already reads, so the file opens no rules file and makes no call it didn't make before
+  assert.doesNotMatch(BUILD, /rules\.json/);
+  const before = ['sprint branch', 'sprint move', 'sprint wave', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story show', 'story size'];
+  assert.deepEqual([...new Set(calls())].sort(), before);
+});
