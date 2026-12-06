@@ -199,6 +199,18 @@ test('a build with no commit sets the no-commit mark, and a later range clears i
   assert.deepEqual(picks(root, dir, 'ST-1'), [c1]);
 });
 
+test('a ready story an older send-back left with its old build starts its next build with no range, mark or result', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  const stale = { range: [{ first: t0, last: c1 }], no_commit: true, result: '1. pass: a - checked' };
+  write(storyRecord(agileDir(dir), 'ST-1'), { ...stored(dir, 'ST-1'), status: 'ready', ...stale });
+  const moved = cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress');
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  const got = open(dir, 'ST-1');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([stored(dir, 'ST-1').range, stored(dir, 'ST-1').no_commit, stored(dir, 'ST-1').result], [[{ first: c1, last: '' }], false, '']);
+});
+
 test('a build that stopped keeps its start, one story holds an open range at a time, and the close holds every commit', (t) => {
   const { dir, root } = world(t);
   const t1 = sha(root);

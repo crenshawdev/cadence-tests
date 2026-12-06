@@ -24,9 +24,10 @@ function seen(dir, id) {
 const move = (dir, kind, id, to) => assert.equal(agileCli(dir, kind, 'move', '--id', String(id), '--to', to).ok, true, `${kind} ${id} to ${to}`);
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).trim();
 const edit = (file, change) => writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...change }, null, 2)}\n`);
-/** Make a story done through the result call: in-progress, review, then a pass for each acceptance line. */
-function finish(dir, id) {
+/** Make a story done through the result call: in-progress, then `change` on its record (a ready story's build is dropped as it starts), review, then a pass for each acceptance line. */
+function finish(dir, id, change = {}) {
   move(dir, 'story', id, 'in-progress');
+  edit(storyRecord(agileDir(dir), id), change);
   move(dir, 'story', id, 'review');
   const { acceptance, range } = agileCli(dir, 'story', 'show', '--id', id).record;
   const got = agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: range.at(-1)?.last ?? '',
@@ -67,8 +68,7 @@ function world(t, { repo = true } = {}) {
 test('a done story shows each line passed with what its check showed and its commit count, and the read writes nothing', (t) => {
   const w = world(t);
   move(w.dir, 'sprint', 1, 'building');
-  edit(storyRecord(agileDir(w.dir), 'ST-1'), { range: [{ first: w.base, last: w.head }] });
-  finish(w.dir, 'ST-1');
+  finish(w.dir, 'ST-1', { range: [{ first: w.base, last: w.head }] });
   const got = seen(w.dir, 1);
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.equal(got.written, false);
