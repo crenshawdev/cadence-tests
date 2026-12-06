@@ -3,7 +3,7 @@
 // Run: node --test tests/agile-landing.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -953,6 +953,59 @@ test('a sprint branch that moved since the landing started refuses the finish be
   assert.equal(sha(root, REL), before);
   assert.equal(sha(root, 'cadence/sprint-1'), moved);
   assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a commit that lands on the release branch after the finish\'s checks and before its merge is refused release-moved, and nothing is merged', async (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  const lock = join(root, '.git', 'cadence-merge.lock');
+  // the merge lock held, the finish's checks pass and its merge waits on the lock: the commit goes in there. No seam sits between the two inside one call, so the wait is timed
+  writeFileSync(lock, '');
+  const child = spawn('node', [AGILE_BIN, 'sprint', 'landing-finish', '--id', '1', '--dir', dir], { env: { ...process.env, ...agileEnv(dir), ...env } });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const exited = new Promise((res) => child.on('close', res));
+  await sleep(1000);
+  put(root, 'late.txt', 'a commit between the checks and the merge\n');
+  save(root, 'release moves under the finish');
+  const moved = sha(root, REL);
+  unlinkSync(lock);
+  await exited;
+  const r = JSON.parse(out);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], out);
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), moved);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a release branch that took a commit of the landing and undid it is release-moved, though its tip differs from the start in no file', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  const base = sha(root, REL);
+  const [first] = git(root, 'rev-list', '--reverse', `${base}..${LAND}`).split('\n');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'take a pick by hand', first);
+  git(root, 'revert', '-m', '1', '--no-edit', 'HEAD');
+  assert.equal(git(root, 'diff', '--name-only', base, REL), '');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+});
+
+test('a submodule bump on the release branch outside the records folder is release-moved, with diff.ignoreSubmodules set to all', (t) => {
+  const link = (root, at) => git(root, 'update-index', '--add', '--cacheinfo', `160000,${at},vendor/dep`);
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { release: (root) => { mkdirSync(join(root, 'vendor', 'dep'), { recursive: true }); link(root, '1'.repeat(40)); git(root, 'commit', '-q', '-m', 'a submodule'); } });
+  git(root, 'config', 'diff.ignoreSubmodules', 'all');
+  link(root, '2'.repeat(40));
+  git(root, 'commit', '-q', '-m', 'bump the submodule');
+  assert.equal(git(root, 'diff', '--name-only', 'HEAD~1', 'HEAD'), '');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(sha(root, REL), before);
+  keptBack(dir, root, c.c4);
 });
 
 test('the finish refuses from the landing branch and with no start made', (t) => {
