@@ -669,6 +669,17 @@ test('a failing suite records no pass, and the last run is the one that counts',
   assert.deepEqual([REL, LAND, 'cadence/sprint-1'].map((b) => sha(root, b)), heads);
 });
 
+test('a suite that changes a tracked file, or switches the branch, while it runs records no pass', (t) => {
+  for (const [what, command] of [['a tracked file', 'echo more >> base.txt'], ['the branch', `git switch -q ${REL}`]]) {
+    const { dir, root, env } = pickedProject(t, command);
+    const r = suite(dir, env);
+    assert.deepEqual([r.ok, r.reason], [false, 'stale-run'], what + ': ' + JSON.stringify(r));
+    assert.match(r.hint, /again/, what);
+    assert.equal(readJson(landingRecord(dir)).passed, '', what);
+    git(root, 'checkout', '-q', '--', '.');
+  }
+});
+
 test('a suite whose pick was skipped holds no pass, and its command does not run', (t) => {
   const p = started(t);
   const global = join(scratch('cad-landing-global-', t), 'config.json');
