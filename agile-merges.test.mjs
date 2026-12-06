@@ -510,7 +510,7 @@ const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'c
  * first committed on the sprint's branch, so the release branch's worktree has no copy of it. HEAD ends on the release branch,
  * where the working copy of the sprint's record still reads planned and names no branch.
  */
-function trackedProject(t, { sub = false, outcome = true, planned = true, onSprint = () => {}, onRelease = () => {} } = {}) {
+function trackedProject(t, { sub = false, outcome = true, planned = true, onSprint = () => {}, onRelease = () => {}, onBase = () => {} } = {}) {
   const dir = sub ? startedBelow('cad-mergeback-tracked-', t) : startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
   git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
@@ -521,6 +521,7 @@ function trackedProject(t, { sub = false, outcome = true, planned = true, onSpri
   gd(dir, 'switch', '-q', 'release/5.0');
   assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  onBase(dir);
   if (planned) keep(dir, 'plan sprint 1');
   else { gd(dir, 'add', '-A', '--', '.planning', ':(exclude).planning/agile/sprints'); gd(dir, 'commit', '-q', '-m', 'plan, but not the sprint'); }
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
@@ -782,6 +783,32 @@ test('merge-back with a story cut from the renumbered item names the new number 
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(JSON.parse(gd(dir, 'show', `release/5.0:${file}`)), { ...theirs, item: 'BL-2' });
   assert.equal(gd(dir, 'status', '--porcelain'), '');
+});
+
+test('merge-back keeps both items when each branch captured the same sentence under the same number, and answers the renumbering', (t) => {
+  const dir = trackedProject(t, {
+    onSprint: (d) => capture(d, 'the same sentence'),
+    onRelease: (d) => { capture(d, 'the same sentence'); keep(d, 'release captures'); },
+  });
+  assert.equal(gd(dir, 'show', `release/5.0:${BACKLOG}`), gd(dir, 'show', `cadence/sprint-1:${BACKLOG}`));
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(r));
+  assert.deepEqual(itemNames(dir), [['BL-1', 'the same sentence'], ['BL-2', 'the same sentence']]);
+});
+
+test('merge-back with the same reorder made on both branches and no item added answers no renumbering and one copy of each entry', (t) => {
+  const reorder = (d) => {
+    const ids = agileCli(d, 'backlog', 'show').record.map((e) => e.id);
+    assert.equal(ids.length >= 2, true, ids.join(','));
+    assert.equal(agileCli(d, 'backlog', 'move', '--id', ids.at(-1), '--to', 'top').ok, true);
+  };
+  const dir = trackedProject(t, { onBase: (d) => { capture(d, 'first'); capture(d, 'second'); }, onSprint: reorder, onRelease: (d) => { reorder(d); keep(d, 'release reorders'); } });
+  const want = gd(dir, 'show', `release/5.0:${BACKLOG}`);
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, []], JSON.stringify(r));
+  assert.equal(gd(dir, 'show', `release/5.0:${BACKLOG}`), want);
+  const ids = agileCli(dir, 'backlog', 'show').record.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('merge-back with a code file both branches changed on one line answers that collision alone, and nothing moves', (t) => {
