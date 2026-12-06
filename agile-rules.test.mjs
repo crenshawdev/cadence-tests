@@ -29,12 +29,14 @@ function project(t) {
   return { root, dir };
 }
 
-/** Story `id` made, ready and put in a new sprint, which takes the next number. */
-function planned(dir, id) {
-  const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `d ${id}`, acceptance: ['a'], files: [`${id}.mjs`], builds_on: [], epic: '', size: 'S' }));
-  assert.equal(made.ok, true, JSON.stringify(made));
-  move(dir, 'story', id, 'ready');
-  const sprint = agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: [id] }));
+/** Each story made and ready, and all of them put in a new sprint, which takes the next number. */
+function planned(dir, ...ids) {
+  for (const id of ids) {
+    const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `d ${id}`, acceptance: ['a'], files: [`${id}.mjs`], builds_on: [], epic: '', size: 'S' }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    move(dir, 'story', id, 'ready');
+  }
+  const sprint = agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids }));
   assert.equal(sprint.ok, true, JSON.stringify(sprint));
   return sprint.record.number;
 }
@@ -248,4 +250,90 @@ test('with the agile lock held the promotion answers agile-locked and writes not
   const damaged = promote(w.dir, 2, 1, w.first);
   assert.deepEqual([damaged.ok, damaged.reason], [false, 'invalid-record']);
   assert.equal(bytes(rulesFile(agileDir(w.dir))), '{ not json');
+});
+
+// --- on a sent-back sprint the landed copy of a story's commit passes the commit test (D-15) ---
+
+const landing = (dir, ...args) => agileCli(dir, 'sprint', `landing-${args[0]}`, '--id', '2', ...args.slice(1));
+const landingJson = (dir) => join(agileDir(dir), 'sprints', '2', 'landing.json');
+
+/**
+ * Sprint 1 written and closed as `ruled` has it. Sprint 2 was sent back: ST-2 built one commit, whose range was recorded, and ST-3 was held and went back. The release branch had moved on since the sprint's branch was made, so the landing's
+ * copy of that commit is a commit of its own, landed through the real calls and merged, the records committed and sprint 2's retrospective written, its first lesson linked to sprint 1's and its second to nothing.
+ * With `settled` the landing branch's copy was cherry-picked by hand with -x and taken with `landing-pick --settled`, where the script's own pick leaves no such line.
+ */
+function sentBack(t, { settled = false } = {}) {
+  const w = project(t);
+  const { root, dir } = w;
+  assert.equal(planned(dir, 'ST-1'), 1);
+  accepted(dir, 1, 'ST-1');
+  assert.equal(retroWrite(dir, 1, words('lesson 1a', 'lesson 1b')).ok, true);
+  move(dir, 'sprint', 1, 'closed');
+  assert.equal(planned(dir, 'ST-2', 'ST-3'), 2);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '2').ok, true);
+  move(dir, 'sprint', 2, 'building');
+  const base = git(root, 'rev-parse', 'release/5.0');
+  git(root, 'switch', '-q', 'cadence/sprint-2');
+  writeFileSync(join(root, 'one.txt'), 'one\n');
+  git(root, 'add', 'one.txt');
+  git(root, 'commit', '-q', '-m', 'one');
+  const original = git(root, 'rev-parse', 'HEAD');
+  git(root, 'switch', '-q', 'release/5.0');
+  writeFileSync(join(root, 'moved.txt'), 'moved\n');
+  git(root, 'add', 'moved.txt');
+  git(root, 'commit', '-q', '-m', 'the release branch moves on');
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', original).ok, true);
+  move(dir, 'story', 'ST-2', 'in-progress');
+  move(dir, 'story', 'ST-2', 'review');
+  const result = agileCli(dir, 'story', 'result', '--id', 'ST-2', '--payload', payloadFile(dir, { built: original, lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-3', '--why', 'too big').ok, true);
+  move(dir, 'sprint', 2, 'in-review');
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '2', '--to', 'sent-back').ok, true);
+  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'true' } }));
+  const started = landing(dir, 'start', '--back', 'ST-3');
+  assert.equal(started.ok, true, JSON.stringify(started));
+  git(root, 'switch', '-q', started.landing_branch);
+  if (settled) git(root, 'cherry-pick', '-x', original);
+  const picked = settled ? landing(dir, 'pick', '--settled') : landing(dir, 'pick');
+  assert.equal(picked.ok, true, JSON.stringify(picked));
+  assert.equal(landing(dir, 'suite').ok, true);
+  git(root, 'switch', '-q', 'release/5.0');
+  const finished = landing(dir, 'finish');
+  assert.equal(finished.ok, true, JSON.stringify(finished));
+  git(root, 'add', '--', '.planning/agile/');
+  git(root, 'commit', '-q', '-m', 'docs: send sprint 2 back', '--', '.planning/agile/');
+  const done = retroWrite(dir, 2, words({ line: 'rule a', repeats: { sprint: 1, lesson: 1 } }, 'rule b'));
+  assert.equal(done.ok, true, JSON.stringify(done));
+  return { ...w, original, copy: picked.tip, merge: git(root, 'rev-parse', 'release/5.0') };
+}
+
+test('the release branch\'s copy of a landed story\'s commit is promoted, and the landing\'s merge commit, which is no story\'s, is refused for the commit', (t) => {
+  const w = sentBack(t);
+  assert.notEqual(w.copy, w.original);
+  const got = promote(w.dir, 2, 1, w.copy);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(JSON.parse(bytes(rulesFile(agileDir(w.dir)))).rules[0].commit, w.copy);
+  const merge = promote(w.dir, 2, 1, w.merge);
+  assert.deepEqual([merge.ok, merge.reason], [false, 'commit-outside'], JSON.stringify(merge));
+  assert.ok(merge.detail.includes(w.merge.slice(0, 10)), merge.detail);
+});
+
+test('with the landing\'s working file removed the landed copy is refused, and the detail names the landing\'s file', (t) => {
+  const w = sentBack(t);
+  rmSync(landingJson(w.dir));
+  const got = promote(w.dir, 2, 1, w.copy);
+  assert.deepEqual([got.ok, got.reason], [false, 'commit-outside'], JSON.stringify(got));
+  assert.ok(got.detail.includes(landingJson(w.dir)), got.detail);
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+  writeFileSync(landingJson(w.dir), '{}\n');
+  assert.ok(promote(w.dir, 2, 1, w.copy).detail.includes(landingJson(w.dir)));
+});
+
+test('a pick settled by hand with -x and taken with --settled is told by the line that names its original, and passes', (t) => {
+  const w = sentBack(t, { settled: true });
+  assert.match(git(w.root, 'log', '-1', '--format=%B', w.copy), new RegExp(`\\(cherry picked from commit ${w.original}\\)`));
+  const got = promote(w.dir, 2, 1, w.copy);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.rule.commit, w.copy);
 });
