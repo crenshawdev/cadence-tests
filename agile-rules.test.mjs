@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch } from './planning.test.mjs';
-import { agileDir, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).trim();
 const move = (dir, kind, id, to) => assert.equal(agileCli(dir, kind, 'move', '--id', String(id), '--to', to).ok, true, `${kind} ${id} to ${to}`);
@@ -39,9 +39,9 @@ function planned(dir, id) {
   return sprint.record.number;
 }
 
-/** The sprint's one story done through the result call, the sprint in review and accepted. */
-function accepted(dir, n, id) {
-  move(dir, 'sprint', n, 'building');
+/** The sprint's one story done through the result call, the sprint in review and accepted; `building` is false for a sprint already moved there. */
+function accepted(dir, n, id, { building = true } = {}) {
+  if (building) move(dir, 'sprint', n, 'building');
   move(dir, 'story', id, 'in-progress');
   move(dir, 'story', id, 'review');
   const { range } = agileCli(dir, 'story', 'show', '--id', id).record;
@@ -135,4 +135,117 @@ test('a repeats that is no object, one with a sprint that is no sprint number, o
   }
   assert.equal(existsSync(sprintRetroFile(agileDir(dir), 2)), false);
   assert.deepEqual(fileTree(agileDir(dir)), before);
+});
+
+// --- sprint promote (D-14, D-15): a linked lesson that cites a commit inside a story's recorded range ---
+
+const promote = (dir, id, lesson, commit) => agileCli(dir, 'sprint', 'promote', '--id', String(id), '--lesson', String(lesson), '--commit', commit);
+const LINKS = [{ sprint: 1, lesson: 1 }, null, { sprint: 2, lesson: 1 }, { sprint: 7, lesson: 1 }, { sprint: 1, lesson: 9 }];
+
+/**
+ * Sprint 1 written with two lessons and closed, no branch of its own. Sprint 2 builds on a branch: its story's recorded range holds two commits, made through the real `story range` call,
+ * and its retrospective's five lessons link to sprint 1's lesson 1, to nothing, to sprint 2 itself, to a sprint with no retrospective and to a position sprint 1 doesn't hold.
+ */
+function ruled(t) {
+  const w = project(t);
+  const { root, dir } = w;
+  assert.equal(planned(dir, 'ST-1'), 1);
+  accepted(dir, 1, 'ST-1');
+  assert.equal(retroWrite(dir, 1, words('lesson 1a', 'lesson 1b')).ok, true);
+  move(dir, 'sprint', 1, 'closed');
+  assert.equal(planned(dir, 'ST-2'), 2);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '2').ok, true);
+  move(dir, 'sprint', 2, 'building');
+  const base = git(root, 'rev-parse', 'release/5.0');
+  git(root, 'switch', '-q', 'cadence/sprint-2');
+  const made = [];
+  for (const name of ['one', 'two']) {
+    writeFileSync(join(root, `${name}.txt`), `${name}\n`);
+    git(root, 'add', `${name}.txt`);
+    git(root, 'commit', '-q', '-m', name);
+    made.push(git(root, 'rev-parse', 'HEAD'));
+  }
+  git(root, 'switch', '-q', 'release/5.0');
+  const ranged = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', made[1]);
+  assert.equal(ranged.ok, true, JSON.stringify(ranged));
+  accepted(dir, 2, 'ST-2', { building: false });
+  assert.equal(agileCli(dir, 'sprint', 'merge-back', '--id', '2').merged, true);
+  const lines = ['rule a', 'rule b', 'rule c', 'rule d', 'rule e'];
+  const done = retroWrite(dir, 2, words(...lines.map((line, i) => (LINKS[i] ? { line, repeats: LINKS[i] } : line))));
+  assert.equal(done.ok, true, JSON.stringify(done));
+  return { ...w, base, first: made[0], last: made[1], main: git(root, 'rev-parse', 'main') };
+}
+
+test('a linked lesson citing a commit of the story\'s range is promoted to rules.json, which only that call makes, and it makes no PROJECT.md', (t) => {
+  const w = ruled(t);
+  const file = rulesFile(agileDir(w.dir));
+  assert.equal(existsSync(file), false);
+  const got = promote(w.dir, 2, 1, w.first.slice(0, 12));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.added, true);
+  const rule = { text: 'rule a', sprint: 2, lesson: 1, repeats: { sprint: 1, lesson: 1 }, commit: w.first };
+  assert.deepEqual(JSON.parse(bytes(file)), { rules: [rule] });
+  assert.deepEqual(got.rule, rule);
+  assert.equal(readdirSync(w.dir).includes('PROJECT.md'), false);
+  assert.equal(agileCli(w.dir, 'check').action, 'already');
+  // the same promotion again adds nothing and leaves the file's bytes
+  const held = bytes(file);
+  const again = promote(w.dir, 2, 1, w.last);
+  assert.deepEqual([again.ok, again.added], [true, false], JSON.stringify(again));
+  assert.equal(bytes(file), held);
+});
+
+test('a lesson with no link, one that links its own sprint, a sprint with no retrospective or a position the other holds is refused for its link and not its commit, with rules.json as it was', (t) => {
+  const w = ruled(t);
+  assert.equal(promote(w.dir, 2, 1, w.first).ok, true);
+  const file = rulesFile(agileDir(w.dir));
+  const held = bytes(file);
+  for (const lesson of [2, 3, 4, 5]) {
+    const got = promote(w.dir, 2, lesson, w.first);
+    assert.deepEqual([got.ok, got.reason], [false, 'no-link'], `lesson ${lesson}: ${JSON.stringify(got)}`);
+    assert.match(got.detail, /link/);
+    assert.doesNotMatch(got.detail, /commit/);
+  }
+  assert.equal(bytes(file), held);
+});
+
+test('a commit that is the range\'s first, one on main no range holds and a name that is no commit are each refused for the commit and not the link', (t) => {
+  const w = ruled(t);
+  for (const commit of [w.base, w.main, 'no-such-commit']) {
+    const got = promote(w.dir, 2, 1, commit);
+    assert.deepEqual([got.ok, got.reason], [false, 'commit-outside'], `${commit}: ${JSON.stringify(got)}`);
+    assert.match(got.detail, /commit/);
+    assert.doesNotMatch(got.detail, /link/);
+  }
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+});
+
+test('an unlinked lesson that cites a commit outside every range is refused naming both', (t) => {
+  const w = ruled(t);
+  const got = promote(w.dir, 2, 2, w.main);
+  assert.deepEqual([got.ok, got.reason], [false, 'no-link-commit-outside'], JSON.stringify(got));
+  assert.match(got.detail, /link/);
+  assert.match(got.detail, /commit/);
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+});
+
+test('with the agile lock held the promotion answers agile-locked and writes nothing, and a missing --id, --lesson or --commit, a bad lesson and an unread rules.json each answer ok:false', (t) => {
+  const w = ruled(t);
+  const before = fileTree(agileDir(w.dir));
+  writeFileSync(join(agileDir(w.dir), 'agile.lock'), '');
+  const locked = promote(w.dir, 2, 1, w.first);
+  rmSync(join(agileDir(w.dir), 'agile.lock'));
+  assert.deepEqual([locked.ok, locked.reason], [false, 'agile-locked'], JSON.stringify(locked));
+  assert.deepEqual(agileCli(w.dir, 'sprint', 'promote', '--lesson', '1', '--commit', w.first).reason, 'missing-flag');
+  assert.deepEqual(agileCli(w.dir, 'sprint', 'promote', '--id', '2', '--commit', w.first).reason, 'missing-flag');
+  assert.deepEqual(agileCli(w.dir, 'sprint', 'promote', '--id', '2', '--lesson', '1').reason, 'missing-flag');
+  assert.equal(promote(w.dir, 2, 0, w.first).ok, false);
+  assert.equal(promote(w.dir, 2, 6, w.first).reason, 'no-lesson');
+  assert.equal(promote(w.dir, 'two', 1, w.first).ok, false);
+  assert.equal(promote(w.dir, 3, 1, w.first).ok, false, 'a sprint with no retrospective');
+  assert.deepEqual(fileTree(agileDir(w.dir)), before);
+  writeFileSync(rulesFile(agileDir(w.dir)), '{ not json');
+  const damaged = promote(w.dir, 2, 1, w.first);
+  assert.deepEqual([damaged.ok, damaged.reason], [false, 'invalid-record']);
+  assert.equal(bytes(rulesFile(agileDir(w.dir))), '{ not json');
 });
