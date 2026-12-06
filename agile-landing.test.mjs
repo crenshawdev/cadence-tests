@@ -1148,6 +1148,18 @@ test('with planning.commit_docs false the finish moves the sprint\'s own held fi
   assert.equal(existsSync(join(beside, 'DEFERRED-diff-sprint-1.json')), true);
 });
 
+test('a link where the sprint\'s records folder should be is refused, and the members it points at stay where they are', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  const other = '.planning/agile/stories/ST-3.json.records';
+  put(root, `${other}/DEFERRED-diff-story-3.json`, json({ ...JSON.parse(member('story-3')), phase: 'agile/stories/ST-3.json' }));
+  symlinkSync(join(root, other), join(root, OWN_DIR));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.equal(existsSync(join(root, other, 'DEFERRED-diff-story-3.json')), true);
+  assert.equal(existsSync(join(root, leftBehindDir(join(root, SPRINT_FILE)))), false);
+});
+
 test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
   const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
   const st9 = readFileSync(join(root, ST9));
