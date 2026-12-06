@@ -23,10 +23,16 @@ const step = (name) => {
 /** Every agile.mjs call the file names, as `release-branch`, `step` or the two words after it. */
 const callsNamed = () => RETRO.split('\n').filter((l) => l.includes('agile.mjs"')).map((l) => /agile\.mjs" (release-branch|step|[a-z-]+ [a-z-]+)/.exec(l)[1]);
 
+test('every git switch the file names carries --no-overwrite-ignore', () => {
+  const named = [...RETRO.matchAll(/git\s+switch\s+(\S+)/g)].map((m) => m[1]);
+  assert.ok(named.length >= 1);
+  assert.deepEqual(named.filter((a) => a !== '--no-overwrite-ignore'), []);
+});
+
 test('the release-branch call comes first, the switch is made only when on_branch is false, and a refused switch ends the run', () => {
   assert.equal(callsNamed()[0], 'release-branch');
   const branch = flat(step('branch'));
-  assert.match(branch, /switch only when the answer's `on_branch` is false: run `git switch '<branch>'` with the answer's `branch` single-quoted, and if git refuses, print what git said and end/);
+  assert.match(branch, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's `branch` single-quoted, since git's default writes over an ignored local file the target branch tracks, and if git refuses, print what git said and end/);
   assert.match(branch, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
   assert.match(branch, /After a switch the records are the release branch's, so run the `step` call again/);
   assert.match(branch, /When its answer isn't `retrospective` for sprint N, say what the answer is and end with nothing written/);

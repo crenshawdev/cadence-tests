@@ -30,11 +30,18 @@ const tip = (dir, branch) => git(dir, 'rev-parse', `refs/heads/${branch}`);
 
 // ---- the opening ----
 
+test('every git switch the file names carries --no-overwrite-ignore, and the step says why', () => {
+  const named = [...BUILD.matchAll(/git\s+switch\s+(\S+)/g)].map((m) => m[1]);
+  assert.ok(named.length >= 1);
+  assert.deepEqual(named.filter((a) => a !== '--no-overwrite-ignore'), []);
+  assert.match(step('branch'), /since git's default writes over an ignored local file the target branch tracks/);
+});
+
 test('the first call is the sprint branch call, and the switch is made only when on_branch is false, with the branch quoted', () => {
   assert.equal(calls()[0], 'sprint branch');
   const s = step('branch');
   assert.match(s, /Switch only when the answer's `on_branch` is false/);
-  assert.match(s, /git switch '<branch>'/);
+  assert.match(s, /git switch --no-overwrite-ignore '<branch>'/);
   assert.match(s, /`branch` single-quoted/);
   assert.match(s, /if git refuses, print what git said and end/);
 });
