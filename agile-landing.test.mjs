@@ -1761,6 +1761,20 @@ test('with planning.commit_docs on and no commit holding the sprint\'s record, a
   assert.equal(reads(dir, root, null, 'after the records were committed').standing, 'finished');
 });
 
+test('with no commit holding the sprint\'s record, the owed commit is answered from the release branch only: from another branch that ignores the record it is refused', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  git(root, 'rm', '-q', '--cached', '.planning/agile/sprints/1/sprint.json');
+  git(root, 'commit', '-q', '-m', 'no commit holds the sprint\'s record');
+  assert.equal(finish(dir, env).ok, true);
+  git(root, 'switch', '-q', '-c', 'elsewhere');
+  put(root, '.gitignore', '.planning/agile/sprints/1/sprint.json\n');
+  git(root, 'add', '.gitignore');
+  git(root, 'commit', '-q', '-m', 'this branch ignores the record');
+  for (const got of [standingOf(dir), stepOf(dir)]) assert.deepEqual([got.ok, got.reason], [false, 'wrong-branch'], JSON.stringify(got));
+  git(root, 'switch', '-q', REL);
+  assert.equal(reads(dir, root, 'records-commit', 'back on the release branch').standing, 'sent-back-not-landed');
+});
+
 test('sprint standing is refused for a sprint with no landing file only when the sprint has no record, and a landing file that does not read is refused', (t) => {
   const { dir } = project(t, { tracked: true });
   assert.deepEqual([cli(dir, {}, 'sprint', 'standing', '--id', '9').ok, cli(dir, {}, 'sprint', 'standing', '--id', '9').reason], [false, 'no-record']);

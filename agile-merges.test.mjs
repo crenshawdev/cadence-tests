@@ -1028,3 +1028,48 @@ test('a commit added to an accepted sprint\'s branch after its merge does not re
     assert.deepEqual([stepOf(dir).step, at.standing], ['retrospective', 'finished'], `tracked ${tracked}: ${JSON.stringify(at)}`);
   }
 });
+
+/** An accepted sprint, in review, with its record written straight in, in a project that tracks no records. */
+function acceptedUntracked(t, o) {
+  const dir = sprintProject(t, o);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  return dir;
+}
+
+test('a sprint and the release branch that each merged a third branch\'s commit, the sprint never merged back, read accepted-not-merged until the merge-back is made', (t) => {
+  const dir = acceptedUntracked(t, {
+    sprint: (r) => {
+      workOn(r);
+      git(r, 'switch', '-q', '-c', 'third', 'release/5.0');
+      put(r, 'third.txt', 'third\n');
+      save(r, 'third');
+      git(r, 'switch', '-q', 'cadence/sprint-1');
+      git(r, 'merge', '--no-ff', '-q', '-m', 'the sprint takes third', 'third');
+    },
+    release: (r) => git(r, 'merge', '--no-ff', '-q', '-m', 'the release takes third', 'third'),
+  });
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['review', 'accepted-not-merged']);
+  assert.equal(back(dir).merged, true);
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+});
+
+test('the merge read for an accepted sprint is made against the release tip commit it read, never the branch name again', (t) => {
+  const dir = acceptedUntracked(t, { sprint: workOn });
+  const bin = scratch('cad-gitshim-', t);
+  const log = join(bin, 'calls.log');
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    assert.equal(standingOf(dir).standing, 'accepted-not-merged');
+  } finally {
+    process.env.PATH = path;
+  }
+  const reads = readFileSync(log, 'utf8').split('\n').filter((c) => c.includes('--merges'));
+  assert.equal(reads.length, 1, reads.join('\n'));
+  assert.ok(reads[0].includes(gd(dir, 'rev-parse', 'release/5.0')), reads[0]);
+  assert.equal(reads[0].includes('refs/heads/release/5.0'), false, reads[0]);
+});
