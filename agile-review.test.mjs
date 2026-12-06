@@ -421,6 +421,10 @@ test("where the sprint is shown, a deferred finding of the sprint's own review i
   assert.match(flat(step('show')), /A finding of `sprint_fires` marked `deferred` is printed as open, with the `range` of the fire that raised it/);
 });
 
+test("where the sprint is shown, an advisory fire's findings are printed as raised and not ruled on, never as open or fixed", () => {
+  assert.match(flat(step('show')), /A fire whose `source` is `advisory` is an advisory review's: it has no ruling and no range, so print its findings as raised and not ruled on, and never call them open or fixed/);
+});
+
 test('the ask names the move to in-review and the sprint\'s diff review records as written before it, and no sentence says the move is the only write', () => {
   const ask = flat(step('ask'));
   assert.match(ask, /Before the ask, nothing has been written but the move to in-review and the records the sprint's own diff review wrote/);

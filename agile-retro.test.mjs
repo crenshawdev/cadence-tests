@@ -113,6 +113,17 @@ test('a story\'s findings read by mark: a fixed, a refuted and a survived one, a
   assert.deepEqual(seen(w.dir, 1).evidence.stories[0].findings, { own: { refuted: 0, fixed: 0, survived: 0, deferred: 2 }, other_sprints: { refuted: 1, fixed: 1, survived: 1, deferred: 0 } });
 });
 
+test('an advisory review\'s findings file, which has no ruling, leaves the four counts as they were', (t) => {
+  const w = world(t);
+  const adjudged = planning(w.root, 'adjudication', ...fireFlags(w, 'rs-1', ruledPayload([raised(1, 'high')], [{ ruling: 'survived', fix_commit: 'abcdef1' }])));
+  assert.equal(adjudged.ok, true, JSON.stringify(adjudged));
+  const without = seen(w.dir, 1).evidence;
+  writeFileSync(join(dirname(join(w.dir, adjudged.record)), 'REVIEW-plan.md'), JSON.stringify({ findings: [raised(7, 'high'), raised(8, 'low')] }));
+  const withFile = seen(w.dir, 1).evidence;
+  assert.deepEqual(withFile.stories.map((s) => s.findings), without.stories.map((s) => s.findings));
+  assert.deepEqual([withFile.sprint_findings, withFile.unreadable], [without.sprint_findings, []]);
+});
+
 test('a range naming a commit the repository does not hold reads as unread and never 0, and so does every count on a project outside a repository', (t) => {
   const w = world(t);
   edit(storyRecord(agileDir(w.dir), 'ST-1'), { range: [{ first: 'a'.repeat(40), last: 'b'.repeat(40) }] });

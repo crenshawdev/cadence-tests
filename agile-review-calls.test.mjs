@@ -407,3 +407,38 @@ test('with the agile lock held the call answers agile-locked and writes nothing'
   assert.deepEqual([got.ok, got.reason], [false, 'agile-locked'], JSON.stringify(got));
   assert.deepEqual(fileTree(agileDir(dir)), before);
 });
+
+/** A story's records folder, made, with the file the name and body give written in it. */
+const inRecords = (w, story, name, body) => {
+  const home = storyRecordsDir(storyRecord(agileDir(w.dir), story));
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, name), body);
+  return home;
+};
+
+test('an advisory review\'s findings file is listed as a fire of raised findings with no ruling, and a record or member of its name beside it is that fire\'s alone', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high'), raised(2, 'low')];
+  inRecords(w, 'ST-1', 'REVIEW-plan.md', JSON.stringify({ findings }));
+  const got = seen(w.dir, 1);
+  assert.equal(got.stories[0].fires.length, 1);
+  const [fire] = got.stories[0].fires;
+  assert.deepEqual([fire.source, fire.trigger, fire.discriminator, fire.round, fire.raised, fire.phase], ['advisory', 'plan', '', 1, 2, '']);
+  assert.deepEqual(fire.findings.map((f) => [f.file, f.line, f.severity, f.claim, f.mark]), findings.map((f) => [f.file, f.line, f.severity, f.claim, 'raised']));
+  assert.deepEqual([got.stories[1].fires, got.sprint_fires, got.unreadable], [[], [], []]);
+  // the same file beside an adjudication record of its trigger and discriminator is the record's fire, listed once
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-12.md', '# a review the adjudication below rules on\n');
+  adjudicate(w, 'ST-1', 'rs-12', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  const both = seen(w.dir, 1);
+  assert.deepEqual(both.stories[0].fires.map((f) => [f.source, f.trigger, f.discriminator]), [['record', 'risk_surface', 'rs-12'], ['advisory', 'plan', '']]);
+  assert.deepEqual(both.unreadable, []);
+});
+
+test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
+  const w = fireWorld(t);
+  inRecords(w, 'ST-1', 'REVIEW-plan-1.md', '# prose, not the JSON a reviewer returns\n');
+  inRecords(w, 'ST-1', 'REVIEW-diff-2.md', JSON.stringify({ findings: 'none' }));
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-diff-2.md'], ['ST-1', 'REVIEW-plan-1.md']]);
+});
