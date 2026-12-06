@@ -142,8 +142,20 @@ function commitDocsOn(root) {
   return got.values['planning.commit_docs'] !== false;
 }
 
+/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the old capture file's removal added when git lists it deleted, and made only when something is staged. */
+function recordsCommit(w) {
+  if (!commitDocsOn(w.root)) return false;
+  const paths = ['.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json'];
+  if (w.git('ls-files', '--deleted', '--', '.planning/agile/backlog.md') === '.planning/agile/backlog.md') paths.push('.planning/agile/backlog.md');
+  w.git('add', '--', ...paths);
+  const staged = spawnSync('git', ['-C', w.root, 'diff', '--cached', '--quiet', '--', ...paths], { env: agileEnv(w.dir) }).status;
+  assert.ok(staged === 0 || staged === 1, `git diff --cached --quiet exited ${staged}`);
+  if (staged === 1) w.git('commit', '-q', '-m', 'docs: retrospective for sprint 1', '--', ...paths);
+  return staged === 1;
+}
+
 /**
- * One pass of retrospective.md's calls, in the file's order, through the step named by `through`. `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
+ * One pass of retrospective.md's calls, in the file's order, through the step named by `through` (`write` or `records`). `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
  * The model's part, the draft, is the test's `payload`.
  */
 function pass(w, { through = 'write', payload = { went_well: ['The stories were small'], do_better: ['Reviews found late problems'], change_next: CHANGES } } = {}) {
@@ -159,6 +171,8 @@ function pass(w, { through = 'write', payload = { went_well: ['The stories were 
   const read = ok(cli('sprint', 'retro', '--id', '1'));
   out.written = read.written;
   if (!read.written) out.made = ok(cli('sprint', 'retro-write', '--id', '1', '--payload', payloadFile(w.dir, payload))).items;
+  if (through === 'write') return out;
+  out.committed = recordsCommit(w);
   return out;
 }
 
@@ -189,4 +203,76 @@ test('a pass taken as the file states it for written: true makes no write call a
   assert.deepEqual(fileTree(agileDir(w.dir)), before);
   assert.equal(readdirSync(join(agileDir(w.dir), 'sprints', '1')).filter((f) => f === 'retro.json').length, 1);
   assert.equal(ok(agileCli(w.dir, 'backlog', 'show')).record.filter((e) => CHANGES.some((c) => c.line === e.record.name)).length, 2);
+});
+
+test('the records commit follows the write, names backlog.json and the sprint\'s retro.json, and is skipped when planning.commit_docs is false', () => {
+  assert.ok(RETRO.indexOf('<step name="records">') > RETRO.indexOf('agile.mjs" sprint retro-write'));
+  const records = flat(step('records'));
+  assert.match(records, /Read `planning\.commit_docs`: ```[^`]*config\.mjs" get planning\.commit_docs ```/);
+  assert.match(records, /Unless it is false, stage and commit the backlog and the sprint's `retro\.json`, by path, on the release branch/);
+  assert.match(records, /git add -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/<N>\/retro\.json/);
+  assert.match(records, /git commit -m "docs: retrospective for sprint <N>" -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/<N>\/retro\.json/);
+  assert.match(records, /protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
+});
+
+test('the commit step holds the line that takes the old capture file\'s removal in, runs the commit only when the quiet diff exits 1, and ends on a git refusal', () => {
+  const records = flat(step('records'));
+  assert.match(records, /When `git ls-files --deleted -- \.planning\/agile\/backlog\.md` prints that path, the write moved the old capture file: add it to all three commands, so its removal lands with the backlog/);
+  assert.match(records, /git diff --cached --quiet -- /);
+  assert.match(records, /Run the commit only when the `git diff --cached --quiet` line exits 1/);
+  assert.match(records, /Any other exit is git refusing, and so is a refused `git add` or `git commit`: print what git said and end/);
+  assert.match(records, /The sprint is still in review here, so a stop before or during this commit is taken up by the next `\/cad-next`/);
+});
+
+test('a pass through the records commit makes the release branch\'s tip a retrospective commit holding retro.json and backlog.json, and main stays where it was', (t) => {
+  const w = world(t);
+  const main = w.git('rev-parse', 'main');
+  const got = pass(w, { through: 'records' });
+  assert.equal(got.committed, true);
+  assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: retrospective for sprint 1');
+  assert.deepEqual(w.git('show', '--name-only', '--format=', w.release).split('\n').sort(), ['.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json']);
+  assert.equal(w.git('rev-parse', 'main'), main);
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('a tracked old capture file the write moved has its removal in the records commit beside backlog.json', (t) => {
+  const w = world(t);
+  w.git('switch', w.release);
+  writeFileSync(join(agileDir(w.dir), 'backlog.md'), '## Todos\n\n- [ ] an old capture\n');
+  w.git('add', '--', '.planning/agile/backlog.md');
+  w.git('commit', '-q', '-m', 'docs: an old capture', '--', '.planning/agile/backlog.md');
+  w.git('switch', 'main');
+  pass(w, { through: 'records' });
+  assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: retrospective for sprint 1');
+  assert.deepEqual(w.git('show', '--name-status', '--format=', w.release).split('\n').sort(), ['D\t.planning/agile/backlog.md', 'M\t.planning/agile/backlog.json', 'A\t.planning/agile/sprints/1/retro.json'].sort());
+  assert.equal(ok(agileCli(w.dir, 'backlog', 'show')).record.filter((e) => e.record.name === 'an old capture').length, 1);
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('a run stopped after the write is taken up by the next one, which writes nothing again, commits the records, and leaves each Change next line in the backlog once', (t) => {
+  const w = world(t);
+  const first = pass(w);
+  assert.deepEqual(first.calls.slice(-1), ['sprint retro-write']);
+  assert.equal(agileCli(w.dir, 'step').step, 'retrospective');
+  assert.notEqual(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+  const next = pass(w, { through: 'records' });
+  assert.equal(next.written, true);
+  assert.ok(!next.calls.includes('sprint retro-write'), next.calls.join());
+  assert.equal(next.committed, true);
+  assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: retrospective for sprint 1');
+  const lines = CHANGES.map((c) => c.line);
+  assert.deepEqual(ok(agileCli(w.dir, 'backlog', 'show')).record.map((e) => e.record.name).filter((n) => lines.includes(n)), lines);
+  // a third pass has nothing left to commit
+  const tip = w.git('rev-parse', w.release);
+  assert.equal(pass(w, { through: 'records' }).committed, false);
+  assert.equal(w.git('rev-parse', w.release), tip);
+});
+
+test('with planning.commit_docs false a pass writes the retrospective and makes no commit', (t) => {
+  const w = world(t, { commitDocs: false });
+  const before = w.git('rev-parse', w.release);
+  const got = pass(w, { through: 'records' });
+  assert.equal(got.committed, false);
+  assert.equal(w.git('rev-parse', w.release), before);
+  assert.equal(existsSync(sprintRetroFile(agileDir(w.dir), 1)), true);
 });

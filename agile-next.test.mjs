@@ -15,6 +15,7 @@ const ROOT = join(HERE, '..');
 const NEXT = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'next.md'), 'utf8');
 const REFINE = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'refine.md'), 'utf8');
 const SKILL = readFileSync(join(ROOT, 'skills', 'cad-next', 'SKILL.md'), 'utf8');
+const RETRO = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'retrospective.md'), 'utf8');
 
 /** One of refine.md's steps, by its name. */
 const step = (name) => {
@@ -81,12 +82,12 @@ test('a split uses the rev of a story show run right before it, a changed record
   assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
 });
 
-test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move and /cad-next\'s refinement commit step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /cad-next\'s refinement commit step and the retrospective\'s records step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
   const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
   const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
-  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))]]) {
+  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
   }
