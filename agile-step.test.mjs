@@ -300,3 +300,37 @@ test('an accepted sprint the release branch does not hold answers review, and th
   assert.equal(cli(dir, 'sprint', 'merge-back', '--id', '1').merged, true);
   assert.equal(stepOf(dir).step, 'retrospective');
 });
+
+test('with the records committed, a sent-back outcome the user cleared with a fix story is not put back from the sprint branch\'s last commit', (t) => {
+  const dir = project(t);
+  const root = dirname(dir);
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: ENV(dir) }).trim();
+  const keep = (msg) => { git('add', '-A', '--', '.planning'); git('commit', '-q', '-m', msg); };
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  git('add', 'a.txt');
+  git('commit', '-q', '-m', 'root');
+  git('branch', '-M', 'main');
+  assert.equal(cli(dir, 'release-branch').ok, true);
+  git('switch', '-q', 'release/5.0');
+  item(dir, 'only');
+  const story = readyStory(dir, 'BL-1');
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [story] })).ok, true);
+  keep('plan sprint 1');
+  assert.equal(cli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  git('switch', '-q', 'cadence/sprint-1');
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', story, 'in-progress');
+  move(dir, 'story', story, 'review');
+  assert.equal(pass(dir, story).ok, true);
+  move(dir, 'sprint', 1, 'in-review');
+  assert.equal(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back').ok, true);
+  keep('review sprint 1: sent back');
+  assert.deepEqual([stepOf(dir).step, cli(dir, 'sprint', 'standing', '--id', '1').standing], ['review', 'sent-back-not-landed']);
+  const fix = cli(dir, 'sprint', 'fix-story', '--id', '1', '--payload', payload(dir, { delivers: 'the fix', acceptance: ['it is fixed'], files: ['fix.mjs'], builds_on: [], size: 'S' }));
+  assert.equal(fix.ok, true, JSON.stringify(fix));
+  assert.notEqual(git('status', '--porcelain', '--untracked-files=no'), '');
+  const got = stepOf(dir);
+  assert.deepEqual([got.step, got.sprint], ['build', 1]);
+  const at = cli(dir, 'sprint', 'standing', '--id', '1');
+  assert.deepEqual([at.standing, at.outcome], ['no-outcome', '']);
+});
