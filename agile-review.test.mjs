@@ -1419,7 +1419,14 @@ test("a finish that answers release-moved or sprint-branch-moved goes to step 7c
   const s = flat(COLLIDED());
   assert.match(s, /with the reason `collision`[^.]*or `release-moved` or `sprint-branch-moved`, the release branch or the sprint's branch moved since the start with or without a file in common/);
   assert.match(s, /`release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's `detail` there/);
-  assert.match(s, /Nothing is asked/);
+  assert.match(s, /A `collision` or `release-moved` asks nothing/);
+});
+
+test("a sprint-branch-moved finish asks the user before the landing is dropped and started again, and a collision or release-moved does not", () => {
+  const raw = COLLIDED();
+  const s = flat(raw);
+  assert.match(s, /A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved"[^]*options "Start again" and "Stop"; on "Stop" end as the refusals do\. Then, with HEAD on the release branch/);
+  assert.ok(raw.indexOf('A `sprint-branch-moved` asks once first') < raw.indexOf(DROP));
 });
 
 test("the finish-collision arm drops, starts again with the stories the drop answered, then picks, runs the suite and finishes, and asks nothing", () => {
@@ -1428,9 +1435,9 @@ test("the finish-collision arm drops, starts again with the stories the drop ans
   const o = [raw.indexOf(DROP), raw.indexOf('agile.mjs" sprint landing-start --id <N> --back <the going_back the drop answered, comma separated>'), raw.indexOf("the switch to the new landing branch, the pick,\n   the suite call, the finish and the records commit")];
   assert.ok(o.every((n) => n > 0), JSON.stringify(o));
   assert.deepEqual(o, [...o].sort((a, b) => a - b));
-  assert.match(s, /Print the answer's `files` and say that the release branch, or the sprint's branch, changed under the landing\. `release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's `detail` there\. Nothing is asked, since the stories are the ones the user already sent back\. Then, with HEAD on the release branch/);
+  assert.match(s, /Print the answer's `files` and say that the release branch, or the sprint's branch, changed under the landing\. `release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's `detail` there\. A `collision` or `release-moved` asks nothing, since the stories are the ones the user already sent back\. A `sprint-branch-moved` asks once first/);
   assert.match(s, /Go on as step 7 does from its call 4: the switch to the new landing branch, the pick, the suite call, the finish and the records commit/);
-  assert.doesNotMatch(raw, /header:|ask-user/);
+  assert.doesNotMatch(raw, /header:/);
   assert.match(s, /A finish that collides again takes this arm again/);
   assert.match(s, /The release branch is never merged into a landing branch: the picks are replayed on a new one/);
 });
