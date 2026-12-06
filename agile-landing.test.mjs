@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { leftBehindDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, run, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -1091,6 +1092,60 @@ test('in a project below the repository\'s top, the finish brings the sprint bra
   assert.deepEqual([readJson(sprintRecord(dir)).status, readJson(sprintRecord(dir)).review], ['in-review', 'sent-back']);
   const again = finish(dir, env);
   assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
+});
+
+// --- the sprint's own held findings stay off the release branch (phase 8 review finding 7) ---
+
+const OWN_DIR = '.planning/agile/sprints/1/sprint.json.records';
+const OWN_HELD = `${OWN_DIR}/DEFERRED-diff-sprint-1.json`;
+const OWN_REVIEW = `${OWN_DIR}/REVIEW-diff-sprint-1.md`;
+const CLEAN_REVIEW = `${OWN_DIR}/REVIEW-diff-sprint-2.md`;
+const STORY_HELD = '.planning/agile/stories/ST-3.json.records/DEFERRED-diff-story-3.json';
+const member = (discriminator) => json({ phase: 'agile/sprints/1/sprint.json', trigger: 'diff', discriminator, round: 1, findings: [] });
+/** The sprint's own held fire, and the review file of its fire; a fire that held nothing has a review file and no member. */
+const heldFire = (root) => {
+  put(root, OWN_HELD, member('sprint-1'));
+  put(root, OWN_REVIEW, '# review\n\na finding\n');
+  put(root, CLEAN_REVIEW, '# review\n\nnothing held\n');
+};
+const listed = (dir) => run(['deferred', 'list'], dir).members.map((m) => `.planning/${m.path}`);
+
+test('a send-back with the records committed leaves the sprint\'s own held finding and its review file off the release branch, names both, and the queue lists none of it', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => { heldFire(r); put(r, STORY_HELD, json({ ...JSON.parse(member('story-3')), phase: 'agile/sprints/1/sprint.json' })); } });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.left_behind, { members: [OWN_HELD], review_files: [OWN_REVIEW] });
+  for (const f of [OWN_HELD, OWN_REVIEW]) assert.equal(existsSync(join(root, f)), false, f);
+  assert.equal(existsSync(join(root, leftBehindDir(join(root, SPRINT_FILE)))), false);
+  // a story's member and a review file whose fire held nothing are carried as before
+  assert.equal(existsSync(join(root, STORY_HELD)), true);
+  assert.equal(existsSync(join(root, CLEAN_REVIEW)), true);
+  assert.deepEqual(listed(dir), ['.planning/agile/stories/ST-3.json.records/DEFERRED-diff-story-3.json']);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged], [true, false], JSON.stringify(again));
+  git(root, 'add', '--', '.planning/agile/');
+  git(root, 'commit', '-q', '-m', 'docs: send sprint 1 back');
+  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', REL).split('\n').filter((f) => f.startsWith(OWN_DIR)), [CLEAN_REVIEW]);
+});
+
+test('with planning.commit_docs false the finish moves the sprint\'s own held finding and its review file into the folder beside the records, bytes as they were, and moves nothing on a run again', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  assert.deepEqual(listed(dir), [OWN_HELD]);
+  const bytes = [OWN_HELD, OWN_REVIEW].map((f) => readFileSync(join(root, f)));
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.left_behind, { members: [OWN_HELD], review_files: [OWN_REVIEW] });
+  assert.deepEqual(listed(dir), []);
+  const beside = leftBehindDir(join(root, SPRINT_FILE));
+  assert.deepEqual([OWN_HELD, OWN_REVIEW].map((f) => readFileSync(join(beside, f.slice(OWN_DIR.length + 1)))), bytes);
+  for (const f of [OWN_HELD, OWN_REVIEW]) assert.equal(existsSync(join(root, f)), false, f);
+  assert.equal(existsSync(join(root, CLEAN_REVIEW)), true);
+  const again = finish(dir, env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual(listed(dir), []);
+  assert.equal(existsSync(join(beside, 'DEFERRED-diff-sprint-1.json')), true);
 });
 
 test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
