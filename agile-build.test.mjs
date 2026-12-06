@@ -293,7 +293,9 @@ test('a build\'s or a continuation\'s diff fire reads the final entry of the sto
   const s = step('diff-review');
   assert.match(s, /with the sprint and the story where it names the phase and the plan, and the refs\s+`\{base_ref, head_ref\}`\. After a build's or a continuation's dispatch:/);
   assert.match(s, /A dispatch that landed no commit, told the way step 9a tells it, fires no diff\s+review\. The run says so in one line and goes on/);
-  assert.match(s, /the refs are the `first` and the `last` of the final entry of the story's\s+`range`, read with `story show --id <story>` after the close\. That is the entry this\s+dispatch's close wrote or extended, so a build a checkpoint split is still reviewed\s+whole/);
+  assert.match(s, /the refs are the `first` and the `last` of the final entry of the story's\s+`range`, read with `story show --id <story>` after the close\. That is the entry this\s+dispatch's close wrote or extended/);
+  assert.match(s, /A continuation of a dispatch that got no risk step takes its base as step 9a does, so a\s+checkpoint's commits in an earlier entry, which the close leaves when HEAD moved since,\s+are reviewed too/);
+  assert.doesNotMatch(s, /so a build a checkpoint split is still reviewed\s+whole/);
   assert.match(s, /An earlier entry is not this fire's\. Step 5f's gate already owes each closed range\s+its own review before any dispatch/);
   assert.doesNotMatch(BUILD, /earliest entry of the story's/);
   assert.doesNotMatch(s, /the start form answered before the build's last dispatch/);
@@ -314,6 +316,20 @@ test('a story with two ranges and another story\'s commit between them: that com
   assert.ok(!between(fin.first, fin.last).includes(c2), 'the final entry\'s refs leave the other story\'s commit out');
   assert.deepEqual(between(fin.first, fin.last), [c3]);
   assert.ok(between(range[0].first, 'HEAD').includes(c2), 'the earliest first to HEAD reads it');
+});
+
+test('a checkpoint split by a moved HEAD leaves two entries: the final entry\'s refs miss the first, the 9a base to the last reads both', (t) => {
+  const { dir, build } = resumed(t, ['a.mjs', 'b.mjs']);
+  for (const id of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+  const t0 = git(dir, 'rev-parse', 'HEAD');
+  const c1 = build('ST-1', 'a.mjs', 1);
+  build('ST-2', 'b.mjs', 2);
+  const c3 = build('ST-1', 'a.mjs', 3);
+  const { range } = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
+  assert.deepEqual(range, [{ first: t0, last: c1 }, { first: range[1].first, last: c3 }]);
+  const read = (base, head) => git(dir, 'rev-list', `${base}..${head}`).split('\n');
+  assert.ok(!read(range.at(-1).first, range.at(-1).last).includes(c1), 'the final entry alone leaves the checkpoint\'s commit unreviewed');
+  assert.ok(read(range[0].first, range.at(-1).last).includes(c1), 'the earliest entry\'s first to the final last reads it');
 });
 
 test('a fix round fires the diff review over the fix\'s own range, after its risk step and before the move to review', () => {
@@ -488,7 +504,7 @@ test('the build\'s risk base comes from the story\'s recorded range, so a build 
 test('a continuation of a dispatch that got no risk step takes the build dispatch\'s base, and step 9 item 6 says its risk step covers the commits of the dispatch it continues', () => {
   const s = step('risk');
   assert.match(s, /A dispatch that ended in a checkpoint, a `PLAN PARTIAL`, a turn cap\s+or an unusable return did the same: its range is closed and no risk step ran, so its\s+continuation's start opens at HEAD, past those commits/);
-  assert.match(s, /The close\s+extends the range the earlier dispatch left, so for a continuation that entry starts\s+where the earlier dispatch started/);
+  assert.match(s, /The close\s+extends the range the earlier dispatch left when HEAD hasn't moved since and adds an\s+entry when it has, so for a continuation that entry starts where the earlier dispatch\s+started either way/);
   const b = step('build');
   assert.match(b, /The dispatch it continues got no risk step,\s+so the continuation's risk step covers the commits of the dispatch it continues:\s+its base is read as step 9a reads a build's, from `story show` after the close, and\s+its `risk-check status` call is made over that same base and head, never over the\s+continuation's own start/);
 });
@@ -1010,10 +1026,37 @@ test('an open merge is tested after step 1\'s switch and before the wave call, e
   assert.ok(at < BUILD.indexOf('sprint wave --id'));
   const s = step('branch');
   assert.match(s, /\*\*An open merge stops the run here\*\*, after the switch and before step 2's wave call/);
-  assert.match(s, /When it prints a commit, a merge is still\s+open on the sprint's branch: say so, print what `git diff --name-only --diff-filter=U`\s+lists, and end/);
   assert.match(s, /The run aborts nothing and settles nothing, makes no script call after\s+this and no records commit, since a commit would conclude the merge/);
+  assert.match(s, /Run `git rev-parse -q --verify MERGE_HEAD`\. When it prints a commit, or `git diff\s+--name-only --diff-filter=U` lists a path \(`git merge --quit` drops MERGE_HEAD and leaves\s+the unmerged entries\), a merge is still open on the sprint's branch: say so, print\s+those paths, and end/);
   assert.match(step('records'), /step 1's open merge, which ends the run before any call, and step 5d's\s+merge conflict/);
   assert.match(step('merge'), /`git rev-parse -q --verify MERGE_HEAD`\s+answers, the user hasn't finished the merge: stop and say so/);
+});
+
+test('a merge quit with git merge --quit leaves no MERGE_HEAD and the unmerged paths, which the guard\'s second test lists', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-quit-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...args) => {
+    try {
+      return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    } catch (e) {
+      return e;
+    }
+  };
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'f'), '0\n');
+  g('add', 'f');
+  g('commit', '-q', '-m', 'root');
+  const pre = g('rev-parse', 'HEAD');
+  g('switch', '-q', '-c', 'side', pre);
+  writeFileSync(join(dir, 'f'), '1\n');
+  g('commit', '-q', '-am', 'side edit');
+  g('switch', '-q', 'main');
+  writeFileSync(join(dir, 'f'), '2\n');
+  g('commit', '-q', '-am', 'main edit');
+  assert.ok(g('merge', 'side') instanceof Error, 'the conflict exits non-zero');
+  assert.equal(g('merge', '--quit'), '');
+  assert.ok(g('rev-parse', '-q', '--verify', 'MERGE_HEAD') instanceof Error, 'MERGE_HEAD is gone');
+  assert.equal(g('diff', '--name-only', '--diff-filter=U'), 'f');
 });
 
 test('the report names each outcome, a held story as held, what is next, and says the run builds one wave and starts no other step', () => {
