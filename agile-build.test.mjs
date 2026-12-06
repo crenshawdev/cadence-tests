@@ -1787,3 +1787,11 @@ test("the inline plan, the planner's prompt and the executor's prompt each say t
   const before = ['sprint branch', 'sprint move', 'sprint wave', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story show', 'story size'];
   assert.deepEqual([...new Set(calls())].sort(), before);
 });
+
+test("the range rule has the run print the commits a range call took in that aren't the story's, at every call that closes a range, and the report names them", () => {
+  const s = step('build');
+  assert.match(s, /A range call that writes a closed range answers `unmarked`, the commits it took in whose subject doesn't carry the story's commit scope/);
+  assert.match(s, /the run prints each one's short id and subject, says the story's range took in a commit that isn't marked as its own and that a sent-back sprint's landing would pick it with the story, and goes on/);
+  assert.match(s, /That holds for the close after a dispatch, step 5d's pair, step 5f's close and step 12's close, and step 13's report names the commits under the story/);
+  assert.match(step('report'), /Under a story whose range call listed `unmarked` commits, each one's short id and subject/);
+});
