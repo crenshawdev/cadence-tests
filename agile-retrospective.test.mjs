@@ -54,10 +54,11 @@ test('the payload holds went_well, do_better and change_next, Evidence is the sc
   assert.doesNotMatch(RETRO, /\.planning\/agile\/(?!sprints\/<N>|backlog)/);
 });
 
-test('every agile.mjs call the file names is release-branch, step, sprint retro or sprint retro-write, and the file names no phases path and no size as a time', () => {
+test('every agile.mjs call the file names is release-branch, step, sprint retro, sprint retro-write or the one move to closed, and the file names no phases path and no size as a time', () => {
   const named = callsNamed();
-  assert.ok(named.length >= 4, 'retrospective.md names too few calls to be read');
-  for (const c of named) assert.ok(['release-branch', 'step', 'sprint retro', 'sprint retro-write'].includes(c), `not a call the retrospective may make: ${c}`);
+  assert.ok(named.length >= 5, 'retrospective.md names too few calls to be read');
+  for (const c of named) assert.ok(['release-branch', 'step', 'sprint retro', 'sprint retro-write', 'sprint move'].includes(c), `not a call the retrospective may make: ${c}`);
+  assert.deepEqual(RETRO.split('\n').filter((l) => l.includes('agile.mjs" sprint move')).map((l) => /--to (\S+)/.exec(l)[1]), ['closed']);
   assert.doesNotMatch(RETRO, /phases\//);
   assert.doesNotMatch(RETRO, /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i);
 });
@@ -154,8 +155,19 @@ function recordsCommit(w) {
   return staged === 1;
 }
 
+/** The closed record's commit, as the file states it: the sprint's sprint.json alone, skipped when `planning.commit_docs` is false, made only when something is staged. */
+function closedCommit(w) {
+  if (!commitDocsOn(w.root)) return false;
+  const path = '.planning/agile/sprints/1/sprint.json';
+  w.git('add', '--', path);
+  const staged = spawnSync('git', ['-C', w.root, 'diff', '--cached', '--quiet', '--', path], { env: agileEnv(w.dir) }).status;
+  assert.ok(staged === 0 || staged === 1, `git diff --cached --quiet exited ${staged}`);
+  if (staged === 1) w.git('commit', '-q', '-m', 'docs: close sprint 1', '--', path);
+  return staged === 1;
+}
+
 /**
- * One pass of retrospective.md's calls, in the file's order, through the step named by `through` (`write` or `records`). `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
+ * One pass of retrospective.md's calls, in the file's order, through the step named by `through` (`write`, `records` or `close`). `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
  * The model's part, the draft, is the test's `payload`.
  */
 function pass(w, { through = 'write', payload = { went_well: ['The stories were small'], do_better: ['Reviews found late problems'], change_next: CHANGES } } = {}) {
@@ -173,6 +185,11 @@ function pass(w, { through = 'write', payload = { went_well: ['The stories were 
   if (!read.written) out.made = ok(cli('sprint', 'retro-write', '--id', '1', '--payload', payloadFile(w.dir, payload))).items;
   if (through === 'write') return out;
   out.committed = recordsCommit(w);
+  if (through === 'records') return out;
+  const closed = cli('sprint', 'move', '--id', '1', '--to', 'closed');
+  out.closed = closed;
+  if (closed.ok === false) return out;
+  out.closedCommitted = closedCommit(w);
   return out;
 }
 
@@ -275,4 +292,88 @@ test('with planning.commit_docs false a pass writes the retrospective and makes 
   assert.equal(got.committed, false);
   assert.equal(w.git('rev-parse', w.release), before);
   assert.equal(existsSync(sprintRetroFile(agileDir(w.dir), 1)), true);
+});
+
+test('the close comes after the records commit, and across the workflows retrospective.md is the only file that holds --to closed', () => {
+  assert.ok(RETRO.indexOf('--to closed') > RETRO.indexOf('git commit -m "docs: retrospective for sprint <N>"'));
+  assert.ok(RETRO.indexOf('<step name="close">') > RETRO.indexOf('<step name="records">'));
+  const dir = join(ROOT, 'cadence-core', 'workflows');
+  const holders = readdirSync(dir).filter((f) => f.endsWith('.md') && readFileSync(join(dir, f), 'utf8').includes('--to closed'));
+  assert.deepEqual(holders, ['retrospective.md']);
+  assert.match(flat(step('close')), /An accepted sprint and a sent-back one close with the same call, which refuses a close before the retrospective\. It is the run's last write/);
+  assert.match(flat(step('close')), /On `ok:false`, print `detail` and `hint`, one line each, and end/);
+});
+
+test('the closed-record commit follows the close, names only the sprint\'s sprint.json, and is skipped when planning.commit_docs is false', () => {
+  assert.ok(RETRO.indexOf('<step name="closed-commit">') > RETRO.indexOf('--to closed'));
+  const commit = flat(step('closed-commit'));
+  assert.match(commit, /Unless `planning\.commit_docs` is false, as step 5 read it, stage and commit the closed sprint's record alone, by path, on the release branch/);
+  assert.match(commit, /The message is `docs: close sprint <N>`, and the protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
+  assert.match(commit, /Run the commit only when the `git diff --cached --quiet` line exits 1/);
+  assert.match(commit, /If git refuses, print what git said and end/);
+  const paths = [...commit.matchAll(/(?:--|git add --) (\.planning\/agile\/\S+)/g)].map((m) => m[1]);
+  assert.ok(paths.length >= 3 && paths.every((p) => p === '.planning/agile/sprints/<N>/sprint.json'), paths.join());
+});
+
+test('the file reads no refine.md, sprint-planning.md, build.md or review.md, and says the run ends after the report', () => {
+  assert.doesNotMatch(RETRO, /refine\.md|sprint-planning\.md|build\.md|review\.md/);
+  assert.doesNotMatch(RETRO, /\bRead `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows/);
+  const report = flat(step('report'));
+  assert.match(report, /The run ends here\. It starts no refinement and no sprint planning, and reads no other workflow file/);
+  assert.ok(RETRO.indexOf('<step name="report">') > RETRO.indexOf('<step name="closed-commit">'));
+  assert.doesNotMatch(RETRO, /The run ends after the (write|records commit)/);
+});
+
+/** What every end state holds: step no longer answers retrospective for the sprint, and the records are committed. */
+function closedEnd(w) {
+  assert.equal(ok(agileCli(w.dir, 'sprint', 'show', '--id', '1')).record.status, 'closed');
+  assert.notEqual(agileCli(w.dir, 'step').step, 'retrospective');
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+}
+
+test('an accepted sprint closes after the pass: closed, two docs commits in order with the closed record alone in the last, and main where it was', (t) => {
+  const w = world(t);
+  const main = w.git('rev-parse', 'main');
+  const base = w.git('rev-parse', w.release);
+  const got = pass(w, { through: 'close' });
+  assert.deepEqual([got.committed, got.closed.ok, got.closedCommitted], [true, true, true]);
+  assert.deepEqual(w.git('log', '--format=%s', `${base}..${w.release}`).split('\n'), ['docs: close sprint 1', 'docs: retrospective for sprint 1']);
+  assert.equal(w.git('show', '--name-only', '--format=', w.release), '.planning/agile/sprints/1/sprint.json');
+  assert.equal(w.git('rev-parse', `${w.release}~2`), base);
+  assert.deepEqual(w.git('show', '--name-only', '--format=', `${w.release}~1`).split('\n').sort(), ['.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json']);
+  assert.equal(w.git('rev-parse', 'main'), main);
+  closedEnd(w);
+});
+
+test('a sprint sent back and landed closes the same way, and step no longer answers retrospective', (t) => {
+  const w = world(t, { back: true });
+  assert.equal(w.git('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  const base = w.git('rev-parse', w.release);
+  const got = pass(w, { through: 'close' });
+  assert.equal(got.step.step, 'retrospective');
+  assert.deepEqual([got.committed, got.closed.ok, got.closedCommitted], [true, true, true]);
+  assert.deepEqual(w.git('log', '--format=%s', `${base}..${w.release}`).split('\n'), ['docs: close sprint 1', 'docs: retrospective for sprint 1']);
+  const stored = JSON.parse(readFileSync(sprintRetroFile(agileDir(w.dir), 1), 'utf8'));
+  assert.deepEqual(stored.evidence.sent_back.went_back, ['ST-1']);
+  closedEnd(w);
+});
+
+test('with planning.commit_docs false a pass closes the sprint and makes no commit', (t) => {
+  const w = world(t, { commitDocs: false });
+  const before = w.git('rev-parse', w.release);
+  const got = pass(w, { through: 'close' });
+  assert.deepEqual([got.committed, got.closed.ok, got.closedCommitted], [false, true, false]);
+  assert.equal(w.git('rev-parse', w.release), before);
+  assert.equal(ok(agileCli(w.dir, 'sprint', 'show', '--id', '1')).record.status, 'closed');
+  assert.notEqual(agileCli(w.dir, 'step').step, 'retrospective');
+});
+
+test('a run stopped between the close and its commit leaves only the closed record uncommitted, and a fresh pass has nothing left to do', (t) => {
+  const w = world(t);
+  pass(w, { through: 'records' });
+  ok(agileCli(w.dir, 'sprint', 'move', '--id', '1', '--to', 'closed'));
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), 'M .planning/agile/sprints/1/sprint.json');
+  assert.equal(closedCommit(w), true);
+  assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: close sprint 1');
+  closedEnd(w);
 });
