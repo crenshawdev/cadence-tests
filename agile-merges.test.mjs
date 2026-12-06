@@ -156,6 +156,54 @@ test('an ignored file inside a folder where the incoming side adds a file refuse
   assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
 });
 
+/** `repo`, with the project one folder below the repository's top: the root answered is `proj/`, holding f1.txt. */
+function subRepo(t, { topic = () => {}, release = () => {} } = {}) {
+  const top = scratch('cad-merges-sub-', t);
+  const root = join(top, 'proj');
+  git(top, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'base');
+  git(top, 'switch', '-q', '-c', 'topic');
+  topic(top);
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'topic');
+  git(top, 'switch', '-q', '-c', 'release', 'main');
+  release(top);
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'release');
+  return root;
+}
+
+test('in a project below the repository\'s top, an ignored file at a path the incoming side tracks refuses the merge, and its bytes stay', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/secret.env', 'tracked by topic\n'),
+    release: (top) => put(top, 'proj/.gitignore', 'secret.env\n'),
+  });
+  put(root, 'secret.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bsecret\.env\b.*from the project's folder/);
+  assert.equal(readFileSync(join(root, 'secret.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '..', '.git', 'MERGE_HEAD')), false);
+});
+
+test('in a project below the repository\'s top, an ignored file outside it that the incoming side tracks refuses the merge, and its bytes stay', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'outside.env', 'tracked by topic\n'),
+    release: (top) => put(top, '.gitignore', 'outside.env\n'),
+  });
+  put(join(root, '..'), 'outside.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\.\.\/outside\.env/);
+  assert.equal(readFileSync(join(root, '..', 'outside.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
 test('an ignored file at a path the incoming side never touched does not refuse a merge that cannot reach it', (t) => {
   const root = repo(t, {
     topic: (r) => { put(r, 'f1.txt', lines('topic')); save(r, 'topic'); },

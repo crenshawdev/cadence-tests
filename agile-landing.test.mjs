@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -38,6 +38,13 @@ const storyRec = (id, status, range) => ({ id, delivers: 'd', acceptance: ['a'],
 const sprintRec = (over) => ({ number: 1, epic: '', stories: ['ST-4', 'ST-3', 'ST-2', 'ST-1'], status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1', ...over });
 const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJson(file), ...over }, null, 2)}\n`);
 
+/** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
+function startedBelow(prefix, t) {
+  const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
+  assert.equal(agileCli(dir, 'start').ok, true);
+  return dir;
+}
+
 /**
  * A started agile project on main with sprint 1 sent back in review: four done stories, ST-2 building on ST-1 and ST-4 on ST-3, the sprint listing them
  * ST-4, ST-3, ST-2, ST-1, and their ranges seeded (D-25), each a list of one, ending on the sprint's branch in the order ST-3, ST-2, ST-1, ST-4. Everything under .planning/
@@ -47,10 +54,10 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
  * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `atBase` is what the base commit's sprint record reads. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
-  const dir = startedAgile('cad-landing-', t);
+function project(t, { sub = false, merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
+  const dir = sub ? startedBelow('cad-landing-', t) : startedAgile('cad-landing-', t);
   const root = dirname(dir);
-  git(root, 'init', '-q', '-b', 'main');
+  git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
   put(root, 'shared.txt', lines('base'));
   put(root, 'base.txt', 'base\n');
   save(root, 'base');
@@ -394,6 +401,18 @@ test('an ignored file at a path a pick adds refuses the pick, and its bytes stay
   const base = sha(root, LAND);
   const r = pick(dir);
   assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.equal(readFileSync(join(root, 'st3-b.txt'), 'utf8'), 'mine\n');
+  assert.equal(sha(root, LAND), base);
+});
+
+test('in a project below the repository\'s top, an ignored file at a path a pick adds refuses the pick, and its bytes stay', (t) => {
+  const { dir, root } = started(t, { sub: true });
+  writeFileSync(excludeFile(root), `${exclude(root)}st3-b.txt\n`);
+  put(root, 'st3-b.txt', 'mine\n');
+  const base = sha(root, LAND);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bst3-b\.txt\b/);
   assert.equal(readFileSync(join(root, 'st3-b.txt'), 'utf8'), 'mine\n');
   assert.equal(sha(root, LAND), base);
 });
