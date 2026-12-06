@@ -113,6 +113,25 @@ test('a new release branch is refused while HEAD tracks the agile records and ma
   assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true]);
 });
 
+test('an existing release branch that lacks the agile records HEAD tracks is refused and left where it is, and reused once the setup is merged into it', (t) => {
+  const dir = repoProject(t);
+  git(dir, 'branch', 'release/5.0');
+  const old = tip(dir, 'release/5.0');
+  git(dir, 'add', '-f', '--', basename(dir));
+  git(dir, 'commit', '-q', '-m', 'agile setup');
+  const before = heads(dir);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'setup-not-on-branch'], JSON.stringify(r));
+  assert.match(r.hint, /merge the agile setup into release\/5\.0/);
+  assert.equal(tip(dir, 'release/5.0'), old);
+  assert.equal(heads(dir), before);
+  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'merge', '-q', '--no-edit', 'main');
+  git(dir, 'switch', '-q', 'main');
+  const again = agileCli(dir, 'release-branch');
+  assert.deepEqual([again.ok, again.created], [true, false], JSON.stringify(again));
+});
+
 test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
   const dir = repoProject(t, { protected_branches: [] });
   git(dir, 'branch', 'release/5.0');
