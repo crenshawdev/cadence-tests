@@ -295,6 +295,25 @@ test('the verifier contract blocks on a tracked change outside .planning/ before
   assert.ok(CONTRACT.indexOf('--untracked-files=no') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
 });
 
+test('the verifier contract blocks on an untracked file outside .planning/ ahead of ruling a line, and the command it names lists an unignored one and not an ignored one', (t) => {
+  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain` lists an untracked path \(a `\?\?` entry\) outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
+  assert.equal([...CONTRACT.matchAll(/blocked: untracked files outside \.planning\/: <paths>/g)].length, 1);
+  assert.doesNotMatch(CONTRACT, /git status --porcelain --ignored/);
+  assert.ok(CONTRACT.indexOf('git status --porcelain` lists an untracked') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
+  assert.ok(CONTRACT.includes('--untracked-files=no'));
+  const dir = scratch('cad-untracked-', t);
+  git(join(dir, 'x'), 'init', '-q', '-b', 'main');
+  writeFileSync(join(dir, '.gitignore'), 'ignored.mjs\n');
+  git(join(dir, 'x'), 'add', '.gitignore');
+  git(join(dir, 'x'), 'commit', '-q', '-m', 'root');
+  writeFileSync(join(dir, 'loose.mjs'), 'x\n');
+  writeFileSync(join(dir, 'ignored.mjs'), 'x\n');
+  const listed = git(join(dir, 'x'), 'status', '--porcelain');
+  assert.match(listed, /^\?\? loose\.mjs$/m);
+  assert.doesNotMatch(listed, /ignored\.mjs/);
+  assert.equal(git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=no'), '');
+});
+
 test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
   assert.match(CONTRACT, /When your dispatch gave no `built` \(the story has no range\), there is no commit to confirm: rule against `HEAD` as it stands and write `built` as an empty string/);
   assert.ok(CONTRACT.indexOf('Before you rule any line') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));

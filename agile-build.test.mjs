@@ -769,7 +769,9 @@ test('the check is made at HEAD: built is read with git rev-parse HEAD, and the 
 test('a failed line goes to the fix round, and an empty, blocked or refused check leaves the story in review and goes to the run\'s end', () => {
   const s = step('check');
   assert.match(s, /`in-progress`: a line failed, and the answer's `failed` holds the numbers of the\s+lines\. The story goes to step 11 for its one fix round, with the verifier's file\s+as the failing lines/);
-  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, or a tracked file outside `\.planning\/` is modified\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
+  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, a tracked file outside `\.planning\/` is modified, or an untracked\s+file outside `\.planning\/` is not ignored\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
+  assert.match(s, /an untracked\s+file outside `\.planning\/` is not ignored/);
+  assert.match(step('check'), /no untracked, unignored file sits outside it/);
   assert.match(s, /the story stays in `review`, the run names it and goes to step 12/);
   assert.match(s, /the next\s+run's wave call answers it first/);
   assert.match(s, /A result call that refuses a commit past the\s+story's build that no story's range holds is one: the run names the commit the\s+answer's `detail` names/);
