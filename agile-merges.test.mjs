@@ -157,9 +157,9 @@ test('an ignored file inside a folder where the incoming side adds a file refuse
 });
 
 /** `repo`, with the project one folder below the repository's top: the root answered is `proj/`, holding f1.txt. */
-function subRepo(t, { topic = () => {}, release = () => {} } = {}) {
+function subRepo(t, { topic = () => {}, release = () => {}, folder = 'proj' } = {}) {
   const top = scratch('cad-merges-sub-', t);
-  const root = join(top, 'proj');
+  const root = join(top, folder);
   git(top, 'init', '-q', '-b', 'main');
   put(root, 'f1.txt', lines('base'));
   git(top, 'add', '-A');
@@ -202,6 +202,134 @@ test('in a project below the repository\'s top, an ignored file outside it that 
   assert.match(r.detail, /\.\.\/outside\.env/);
   assert.equal(readFileSync(join(root, '..', 'outside.env'), 'utf8'), 'secret of mine\n');
   assert.equal(sha(root, 'HEAD'), before);
+});
+
+// --- the guard's holes the diff review of plan 4 found (9.1-4) ---
+
+test('a file/directory conflict that moves a file to <path>~HEAD refuses the merge when an ignored file holds that name, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot/child', 'dir on topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, 'slot', 'a file on release\n'); put(r, '.gitignore', 'slot~*\n'); save(r, 'release'); },
+  });
+  put(root, 'slot~HEAD', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /slot~HEAD/);
+  assert.equal(readFileSync(join(root, 'slot~HEAD'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('a file/directory conflict that moves the incoming file to <path>~<commit> refuses the merge when an ignored file holds that name, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot', 'a file on topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, 'slot/child', 'dir on release\n'); put(r, '.gitignore', 'slot~*\n'); save(r, 'release'); },
+  });
+  const named = `slot~${sha(root, 'topic')}`;
+  put(root, named, 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, named), 'utf8'), 'secret of mine\n');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('where the filesystem folds case, an ignored file that differs from an incoming path only in case refuses the merge', (t) => {
+  // core.ignorecase stands in for the volume here: a folding volume finds Build.cache for build.cache, and this volume doesn't, so the guard has to look by name
+  const root = repo(t, {
+    topic: (r) => { put(r, 'build.cache', 'tracked by topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, '.gitignore', 'Build.cache\n'); save(r, 'release'); },
+  });
+  git(root, 'config', 'core.ignorecase', 'true');
+  put(root, 'Build.cache', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /Build\.cache/);
+  assert.equal(readFileSync(join(root, 'Build.cache'), 'utf8'), 'secret of mine\n');
+});
+
+test('where two branches merged each other\'s side commits, an ignored file at a path the merge adds relative to either best base refuses the merge', (t) => {
+  const root = scratch('cad-crisscross-', t);
+  git(root, 'init', '-q', '-b', 'release');
+  put(root, 'f1.txt', 'one\n');
+  put(root, 'f2.txt', 'two\n');
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'x');
+  git(root, 'rm', '-q', 'f1.txt');
+  save(root, 'x drops f1');
+  git(root, 'switch', '-q', '-c', 'y', 'release');
+  git(root, 'rm', '-q', 'f2.txt');
+  save(root, 'y drops f2');
+  const [x, y] = [sha(root, 'x'), sha(root, 'y')];
+  git(root, 'switch', '-q', 'release');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'release takes x and y', x, y);
+  put(root, '.gitignore', 'f1.txt\nf2.txt\n');
+  save(root, 'release ignores both');
+  git(root, 'switch', '-q', '-c', 'sprint', y);
+  git(root, 'merge', '-q', '--no-ff', '--no-commit', x);
+  git(root, 'checkout', '-q', x, '--', 'f2.txt');
+  git(root, 'checkout', '-q', 'release~1^1', '--', 'f1.txt');
+  git(root, 'commit', '-q', '-m', 'sprint takes both back');
+  git(root, 'switch', '-q', 'release');
+  assert.equal(git(root, 'merge-base', '--all', 'release', 'sprint').split('\n').length, 2);
+  put(root, 'f1.txt', 'secret one\n');
+  put(root, 'f2.txt', 'secret two\n');
+  const before = sha(root, 'HEAD');
+  const r = mergeInto(root, { into: 'release', sha: sha(root, 'sprint'), name: 'sprint' });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /f1\.txt/);
+  assert.match(r.detail, /f2\.txt/);
+  assert.equal(readFileSync(join(root, 'f1.txt'), 'utf8'), 'secret one\n');
+  assert.equal(readFileSync(join(root, 'f2.txt'), 'utf8'), 'secret two\n');
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
+test('a repository whose path holds a line feed is read whole, so an ignored file there refuses the merge', (t) => {
+  const outer = scratch('cad-merges-lf-', t);
+  const root = join(outer, 'one\ntwo');
+  mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'topic');
+  put(root, 'local.env', 'tracked by topic\n');
+  save(root, 'topic');
+  git(root, 'switch', '-q', '-c', 'release', 'main');
+  put(root, '.gitignore', 'local.env\n');
+  save(root, 'release');
+  put(root, 'local.env', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'local.env'), 'utf8'), 'secret of mine\n');
+});
+
+test('a project folder whose name starts with a space is read from where it is, so the branch\'s change under it is seen', (t) => {
+  const root = subRepo(t, { folder: ' proj', topic: (top) => put(top, ' proj/sub/new.txt', 'from topic\n'), release: (top) => put(top, 'elsewhere.txt', 'on release\n') });
+  const r = changedSince(root, { tip: sha(root, 'topic'), dir: 'sub' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.files.map((f) => f.path), ['new.txt']);
+});
+
+test('under diff.relative, a project below the repository\'s top still has its guard looked up from the top', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/secret.env', 'tracked by topic\n'),
+    release: (top) => put(top, 'proj/.gitignore', 'secret.env\n'),
+  });
+  git(root, 'config', 'diff.relative', 'true');
+  put(root, 'secret.env', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'secret.env'), 'utf8'), 'secret of mine\n');
+});
+
+test('under diff.relative, a collision in a project below the repository\'s top names its file from the project\'s folder', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/f1.txt', lines('topic')),
+    release: (top) => put(top, 'proj/f1.txt', lines('release')),
+  });
+  git(root, 'config', 'diff.relative', 'true');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']], JSON.stringify(r));
 });
 
 test('an ignored file at a path the incoming side never touched does not refuse a merge that cannot reach it', (t) => {
