@@ -51,17 +51,18 @@ function accepted(dir, n, id) {
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', String(n), '--to', 'accepted').ok, true);
 }
 
-/** Sprints 1 and 2 accepted, each written through the real write with two Change next lines, and a sprint 3 planned with none. */
-function earlier(t) {
+/** Sprints 1 and 2 accepted, each written through the real write with two Change next lines (sprint 2's left unwritten with `last: false`), and a sprint 3 planned with none. */
+function earlier(t, { last = true } = {}) {
   const w = project(t);
   for (const [n, id] of [[1, 'ST-1'], [2, 'ST-2']]) {
     assert.equal(planned(w.dir, id), n);
     accepted(w.dir, n, id);
+    if (n === 2 && !last) continue;
     const done = retroWrite(w.dir, n, words(`lesson ${n}a`, `lesson ${n}b`));
     assert.equal(done.ok, true, JSON.stringify(done));
     move(w.dir, 'sprint', n, 'closed');
   }
-  assert.equal(planned(w.dir, 'ST-3'), 3);
+  if (last) assert.equal(planned(w.dir, 'ST-3'), 3);
   return w;
 }
 
@@ -106,4 +107,32 @@ test('lessons with no --id, an --id that is no sprint number, a sprint with no r
   const got = lessons(off, 1);
   assert.deepEqual([got.ok, got.reason], [false, 'not-agile']);
   assert.equal(existsSync(agileDir(off)), false);
+});
+
+// --- the link a Change next line records (D-14) ---
+
+const shown = (dir, id) => agileCli(dir, 'sprint', 'retro', '--id', String(id));
+
+test('a write whose first entry links sprint 1\'s lesson 2 and whose second links nothing stores the link on the first alone, and the read shows it', (t) => {
+  const { dir } = earlier(t, { last: false });
+  const got = retroWrite(dir, 2, words({ line: 'lesson 2a', repeats: { sprint: 1, lesson: 2 } }, 'lesson 2b'));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const stored = JSON.parse(bytes(sprintRetroFile(agileDir(dir), 2))).change_next;
+  assert.deepEqual(stored.map((c) => c.repeats), [{ sprint: 1, lesson: 2 }, undefined]);
+  assert.equal('repeats' in stored[1], false);
+  const read = shown(dir, 2);
+  assert.deepEqual(read.record.change_next, stored);
+  assert.match(read.text, /lesson 2a \(BL-\d+\), repeats sprint 1 lesson 2\n/);
+  assert.match(read.text, /lesson 2b \(BL-\d+\)\n/);
+});
+
+test('a repeats that is no object, one with a sprint that is no sprint number, one with a lesson of 0 and one with a third key each answer ok:false and write no retro.json', (t) => {
+  const { dir } = earlier(t, { last: false });
+  const before = fileTree(agileDir(dir));
+  for (const repeats of ['sprint 1', { sprint: 'one', lesson: 1 }, { sprint: 1, lesson: 0 }, { sprint: 1, lesson: 1, why: 'same' }]) {
+    const got = retroWrite(dir, 2, words({ line: 'lesson 2a', repeats }));
+    assert.equal(got.ok, false, JSON.stringify(repeats));
+  }
+  assert.equal(existsSync(sprintRetroFile(agileDir(dir), 2)), false);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
 });
