@@ -697,3 +697,21 @@ test('a set with one story refused is refused whole, naming its place, and no st
   assert.deepEqual(fileTree(agileDir(dir)), before);
   assert.equal(sprintStatus(dir, 1), 'in-review');
 });
+
+test('a fix story whose builds-on names an ID the same call allocates, a later place or its own, is refused and writes nothing', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const before = fileTree(agileDir(dir));
+  // ST-6 and ST-7 are the IDs the set takes; only an earlier place may link inside it
+  const cases = [
+    ['a later member by ID', { stories: [{ ...FIX_STORY, builds_on: ['ST-7'] }, FIX_STORY] }],
+    ['itself by ID, in a set', { stories: [{ ...FIX_STORY, builds_on: ['ST-6'] }] }],
+    ['itself by ID, as one story', { ...FIX_STORY, builds_on: ['ST-6'] }],
+  ];
+  for (const [why, body] of cases) {
+    const got = fixStory(dir, body);
+    assert.equal(got.ok, false, `${why}: ${JSON.stringify(got)}`);
+    assert.deepEqual(fileTree(agileDir(dir)), before, `${why} wrote something`);
+    assert.equal(sprintStatus(dir, 1), 'in-review', why);
+  }
+});
