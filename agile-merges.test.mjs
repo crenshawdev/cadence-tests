@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, agileCli, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -369,6 +369,12 @@ test('merge-back answers a collision with exactly the conflicted path, and the r
 
 // --- with the planning records committed (D-10): the outcome is written and committed on the sprint's branch, and merge-back judges that copy ---
 
+/** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
+function startedBelow(prefix, t) {
+  const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
+  assert.equal(agileCli(dir, 'start').ok, true);
+  return dir;
+}
 const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'commit', '-q', '-m', msg); };
 /**
  * A project whose `.planning/` is tracked: sprint 1 is planned and committed on the release branch, its branch is made and named in its record there,
@@ -376,10 +382,10 @@ const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'c
  * first committed on the sprint's branch, so the release branch's worktree has no copy of it. HEAD ends on the release branch,
  * where the working copy of the sprint's record still reads planned and names no branch.
  */
-function trackedProject(t, { outcome = true, planned = true, onSprint = () => {}, onRelease = () => {} } = {}) {
-  const dir = startedAgile('cad-mergeback-tracked-', t);
+function trackedProject(t, { sub = false, outcome = true, planned = true, onSprint = () => {}, onRelease = () => {} } = {}) {
+  const dir = sub ? startedBelow('cad-mergeback-tracked-', t) : startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
-  gd(dir, 'init', '-q', '-b', 'main');
+  git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
   put(root, 'f1.txt', lines('base'));
   gd(dir, 'add', 'f1.txt');
   gd(dir, 'commit', '-q', '-m', 'root');
@@ -596,6 +602,22 @@ const bothCaptured = {
   onSprint: (dir) => capture(dir, 'captured on the sprint'),
   onRelease: (dir) => { capture(dir, 'captured on the release'); keep(dir, 'release captures'); },
 };
+
+test('in a project below the repository\'s top, merge-back judges the sprint branch\'s committed record and makes the merge', (t) => {
+  const dir = trackedProject(t, { sub: true });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.branch, r.release_branch], [true, true, 'cadence/sprint-1', 'release/5.0'], JSON.stringify(r));
+  const now = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([now.status, now.review], ['in-review', 'accepted']);
+});
+
+test('in a project below the repository\'s top, merge-back settles a backlog both branches captured an item in, and reports no collision', (t) => {
+  const dir = trackedProject(t, { sub: true, ...bothCaptured });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(r));
+  assert.deepEqual(itemNames(dir), [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+});
 
 test('merge-back combines a backlog both branches captured an item in: both stay, the sprint\'s under the next number, and the merge commit holds them', (t) => {
   const dir = trackedProject(t, bothCaptured);

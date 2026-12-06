@@ -907,6 +907,17 @@ const captured = (root, dir) => {
 const shown = (root, tip, path) => git(root, 'show', `${tip}:${path}`);
 const ST9 = '.planning/agile/stories/ST-9.json';
 
+test('in a project below the repository\'s top, the finish brings the sprint branch\'s committed records to the release branch', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { sub: true, tracked: true });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved], [true, ['ST-2', 'ST-1']]);
+  for (const file of [SPRINT_FILE, '.planning/agile/stories/ST-3.json']) assert.equal(readFileSync(join(root, file), 'utf8'), `${git(root, 'show', `${c.tip}:./${file}`)}\n`, file);
+  assert.deepEqual([readJson(sprintRecord(dir)).status, readJson(sprintRecord(dir)).review], ['in-review', 'sent-back']);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
+});
+
 test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
   const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
   const st9 = readFileSync(join(root, ST9));
