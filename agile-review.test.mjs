@@ -1218,7 +1218,7 @@ test('the records-commit arm switches to the release branch, commits the agile f
 
 test('the start arm commits only when the status line prints something, and then goes to the both-choices ask, since a dropped landing and one never started read the same (D-35)', () => {
   const b = bullet('landing-start');
-  assert.match(b, /no landing is started, whether none ever was or one was dropped \(D-35\), which read the same\. Switch to the answer's `branch` when HEAD isn't on it\. Unless `planning\.commit_docs` is false, run the `git status --porcelain` line of the accepted arm, and make step 7's call 2 commit only when it prints anything\. Then go to step 7d's both-choices ask, since the user's choice after a drop is still owed, and go on from there/);
+  assert.match(b, /no landing is started, whether none ever was or one was dropped \(D-35\), which read the same\. Switch to the answer's `branch` when HEAD isn't on it\. Unless `planning\.commit_docs` is false, run the `git status --porcelain` line of the accepted arm, and make step 7's call 2 commit only when it prints anything\. Then make step 3's `sprint review --id <N>` call[^]*Then go to step 7d's both-choices ask, since the user's choice after a drop is still owed, and go on from there/);
   assert.ok(b.indexOf('git switch') < 0 && b.indexOf('Switch to') < b.indexOf('git status --porcelain') && b.indexOf('git status --porcelain') < b.indexOf('step 7d'));
   assert.doesNotMatch(b, /ask which stories/);
 });
@@ -1594,6 +1594,26 @@ test("step 7's report prints a line for each held member the finish left behind,
   assert.match(report, /When the answer's `left_behind` names members, print one line for each: those findings were about the sprint's branch, which is gone, and didn't come onto the release branch/);
   assert.ok(report.indexOf('`left_behind`') < report.indexOf("That the sprint's branch is deleted"));
   assert.match(flat(step('sprint-diff')), /until a later fire rules it \(below\) or the sprint is sent back, and `\/cad-land` stops on it until then/);
+});
+
+test("the start arm makes step 3's review call after its switch and commit and before step 7d, prints nothing from it, and keeps stories, not_done and held for step 7d and step 7", () => {
+  const b = bullet('landing-start');
+  assert.match(b, /Then make step 3's `sprint review --id <N>` call, which this run never made, and print nothing from it, since the user has seen the sprint\. Keep its answer's `stories`, `not_done` and each story's `held`: step 7d's ask and step 7's question for the stories read them\. On `ok:false`, print `detail` and `hint`, one line each, and end\. Then go to step 7d/);
+  assert.ok(b.indexOf('git status --porcelain') < b.indexOf('`sprint review --id <N>`') && b.indexOf('`sprint review --id <N>`') < b.indexOf('step 7d'));
+  assert.match(flat(SENT_BACK_ARM()), /the run shows nothing again/);
+});
+
+test('a sent-back sprint with no landing is answered landing-start with a null landing by sprint standing, and sprint review on it answers the stories and the not-done ones', (t) => {
+  const w = sprintInReview(t, { tracked: true });
+  const run = landingRun(w);
+  run.ok('outcome', run.call('sprint', 'outcome', '--id', '1', '--to', 'sent-back'));
+  run.commit('docs: review sprint 1', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  const at = run.ok('standing', run.call('sprint', 'standing', '--id', '1'));
+  assert.deepEqual([at.standing, at.next, at.landing], ['sent-back-not-landed', 'landing-start', null]);
+  const read = run.ok('review', run.call('sprint', 'review', '--id', '1'));
+  assert.deepEqual(read.stories.map((s) => s.id).sort(), ['ST-1', 'ST-2', 'ST-3', 'ST-4']);
+  assert.ok(Array.isArray(read.not_done));
+  assert.equal(read.stories.find((s) => s.id === 'ST-4').held !== undefined, true);
 });
 
 // --- an item the accept or the send-back renumbered is named in the report (D-32) ---
