@@ -1755,7 +1755,7 @@ test('a sprint with one story failing and one never dispatched answers both as u
 
 test('a story in-progress with an empty result is continued and not planned again, and its executor is told its scope\'s commits are its own earlier work', () => {
   const s = UNFINISHED();
-  assert.match(s, /\*\*A story `in-progress` whose `result` holds no failed line\*\* is a build that stopped\s+\(D-30\): an empty `result`, or the passing lines a story kept when a sprint review sent it\s+back to `ready`\. It is not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
+  assert.match(s, /\*\*A story `in-progress` whose `result` holds no failed line\*\* is a build that stopped\s+\(D-30\): an empty `result`\. It is not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
   assert.match(s, /Its executor is dispatched again in\s+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt\s+step 9 item 4 gives and one sentence added: any commit already in the story's commit\s+scope is its own earlier work, to continue from and never redo/);
   assert.match(s, /Then it goes on as a built story does: the move to `review`, step 10's\s+check, and step 11's fix round on a failing line/);
 });

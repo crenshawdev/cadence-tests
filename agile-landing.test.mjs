@@ -205,6 +205,31 @@ test('a range that is not a first-parent line, or that the sprint does not hold,
   for (const p of [off, absent]) { assert.equal(branches(p.root), ''); assert.equal(existsSync(landingRecord(p.dir)), false); }
 });
 
+test('a story a landing sent back, rebuilt in a later sprint and accepted in its partial send-back, lands with its new range', (t) => {
+  const { dir, root } = project(t);
+  const sent = cli(dir, {}, 'story', 'move', '--id', 'ST-1', '--to', 'ready', '--sprint', '1');
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  assert.deepEqual(readJson(storyFile(dir, 1)).range, []);
+  git(root, 'switch', '-q', '-c', 'cadence/sprint-2', REL);
+  const first = sha(root, 'HEAD');
+  put(root, 'st1-again.txt', 'again\n');
+  save(root, 'st1 again');
+  const again = sha(root, 'HEAD');
+  put(root, 'st5.txt', '5\n');
+  save(root, 'st5');
+  git(root, 'switch', '-q', REL);
+  rewrite(storyFile(dir, 1), { status: 'done', range: [{ first, last: again }] });
+  writeFileSync(storyFile(dir, 5), json(storyRec('ST-5', 'done', [{ first: again, last: sha(root, 'cadence/sprint-2') }])));
+  mkdirSync(join(dir, 'agile', 'sprints', '2'), { recursive: true });
+  writeFileSync(join(dir, 'agile', 'sprints', '2', 'sprint.json'), json(sprintRec({ number: 2, stories: ['ST-1', 'ST-5'], branch: 'cadence/sprint-2' })));
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'sprint 2 records');
+  const r = cli(dir, {}, 'sprint', 'landing-start', '--id', '2', '--back', 'ST-5');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.accepted.map((a) => a.story), ['ST-1']);
+  assert.deepEqual(picked(r), { 'ST-1': [again] });
+});
+
 /** The project with ST-3 given a fix after the others: a `docs:` commit and then the fix, on the sprint's branch after ST-4. */
 const withFix = (ranges = () => ({})) => ({
   grow: (c, make) => { c.docs = make({ 'docs.txt': 'notes\n' }, 'docs: notes'); c.fix = make({ 'st3-fix.txt': 'f\n' }, 'st3 fix'); },
@@ -994,7 +1019,9 @@ test('with the records committed, the finish brings the sprint branch\'s agile f
   for (const n of [3, 4]) assert.equal(at(`.planning/agile/stories/ST-${n}.json`), `${shown(root, c.tip, `.planning/agile/stories/ST-${n}.json`)}\n`, `ST-${n}`);
   for (const n of [1, 2]) {
     const file = `.planning/agile/stories/ST-${n}.json`;
-    assert.equal(at(file), json({ ...JSON.parse(shown(root, c.tip, file)), status: 'ready' }), `ST-${n}`);
+    const built = JSON.parse(shown(root, c.tip, file));
+    const went = { sprint: 1, range: built.range, no_commit: built.no_commit, result: built.result };
+    assert.equal(at(file), json({ ...built, status: 'ready', range: [], no_commit: false, result: '', went_back: [went] }), `ST-${n}`);
   }
   assert.equal(at(REVIEW), `${shown(root, c.tip, REVIEW)}\n`);
   assert.equal(existsSync(join(root, OLD_NOTE)), false);
