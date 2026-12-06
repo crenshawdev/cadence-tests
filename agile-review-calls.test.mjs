@@ -434,6 +434,24 @@ test('an advisory review\'s findings file is listed as a fire of raised findings
   assert.deepEqual(both.unreadable, []);
 });
 
+test('an earlier sprint\'s record of the same name does not hide a later sprint\'s advisory findings, and its own Markdown review is not read as findings', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-12', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-13', ruledPayload([raised(4, 'medium')], [{ ruling: 'survived' }]));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-13.md', '# Review rs-13\n\nthe adjudicated review of sprint 1\n');
+  // sprint 2 holds the story again, and its advisory review wrote a findings file of the stem sprint 1's record has
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-12.md', JSON.stringify({ findings: [raised(5, 'high')] }));
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+  const got = seen(w.dir, 2);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator, f.phase, f.raised]), [
+    ['record', 'rs-12', 'agile/sprints/1/sprint.json', 1], ['record', 'rs-13', 'agile/sprints/1/sprint.json', 1], ['advisory', 'rs-12', '', 1]]);
+  assert.deepEqual(got.unreadable, []);
+  // in sprint 1 the same file is the record's, listed once
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record', 'record']);
+});
+
 test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
   const w = fireWorld(t);
   inRecords(w, 'ST-1', 'REVIEW-plan-1.md', '# prose, not the JSON a reviewer returns\n');
