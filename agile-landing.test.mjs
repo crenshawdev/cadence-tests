@@ -1354,6 +1354,20 @@ test('run again over an uncommitted tree, a finish deletes the branch put back a
   assert.deepEqual([1, 2, 3, 4].map((n) => readFileSync(storyFile(dir, n))), bytes);
 });
 
+test('a finish run again after its carry keeps a backlog change made since and not committed, and puts no story back twice', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
+  assert.equal(finish(dir, env).ok, true);
+  git(root, 'branch', 'cadence/sprint-1', readJson(landingRecord(dir)).sprint_tip);
+  capture(dir, 'added after the first run');
+  const again = finish(dir, env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const entries = cli(dir, {}, 'backlog', 'show').record;
+  assert.equal(entries.some((e) => e.record?.name === 'added after the first run'), true);
+  assert.deepEqual(entries.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+  assert.equal(entries.filter((e) => e.id === 'ST-1' || e.id === 'ST-2').length, 2);
+  assert.deepEqual([1, 2].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready']);
+});
+
 test('a landing file that names another branch than the sprint\'s own is refused before the merge, and that branch stays where it was', (t) => {
   for (const name of ['cadence/other', 'main']) {
     const { dir, root, env } = landedProject(t, 'exit 0');
