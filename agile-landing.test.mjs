@@ -321,6 +321,19 @@ test('the same stories again answer as the first start did and write nothing, un
   assert.equal(sha(root, LAND), landAt);
 });
 
+test('a sprint record whose branch is another one, or a protected one, is refused by the start, and no landing is made', (t) => {
+  for (const name of ['cadence/other', 'main']) {
+    const { dir, root } = project(t);
+    git(root, 'branch', '-f', name, 'cadence/sprint-1');
+    rewrite(sprintRecord(dir), { branch: name });
+    const r = start(dir, 'ST-1,ST-2,ST-3,ST-4');
+    assert.deepEqual([r.ok, r.reason], [false, 'not-sprint-branch'], name + ': ' + JSON.stringify(r));
+    assert.ok(r.detail.includes(name), name);
+    assert.match(r.hint, /nothing was written/, name);
+    assert.equal(existsSync(landingRecord(dir)), false, name);
+  }
+});
+
 // --- the records the sprint's branch committed (D-10) ---
 
 test('with the records committed, a start on the release branch judges the sprint branch\'s copy and answers as a start on the sprint\'s branch', (t) => {
@@ -1278,6 +1291,22 @@ test('run again over an uncommitted tree, a finish deletes the branch put back a
   assert.deepEqual([again.ok, again.merged, again.sprint_branch_deleted], [true, false, true]);
   assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
   assert.deepEqual([1, 2, 3, 4].map((n) => readFileSync(storyFile(dir, n))), bytes);
+});
+
+test('a landing file that names another branch than the sprint\'s own is refused before the merge, and that branch stays where it was', (t) => {
+  for (const name of ['cadence/other', 'main']) {
+    const { dir, root, env } = landedProject(t, 'exit 0');
+    const tip = readJson(landingRecord(dir)).sprint_tip;
+    git(root, 'branch', '-f', name, tip);
+    rewrite(landingRecord(dir), { sprint_branch: name });
+    const heads = [REL, name, 'cadence/sprint-1'].map((b) => sha(root, b));
+    const r = finish(dir, env);
+    assert.deepEqual([r.ok, r.reason], [false, 'not-sprint-branch'], name + ': ' + JSON.stringify(r));
+    assert.ok(r.detail.includes(name), name);
+    assert.match(r.hint, /nothing was merged/, name);
+    assert.deepEqual([REL, name, 'cadence/sprint-1'].map((b) => sha(root, b)), heads, name);
+    assert.equal(sha(root, name), tip, name);
+  }
 });
 
 test('a branch of the sprint\'s name that points anywhere else is kept, and the finish says so', (t) => {
