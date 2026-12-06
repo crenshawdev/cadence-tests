@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
+import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
 import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -679,6 +679,11 @@ test('a suite that ignores the first signal is stopped, and writes nothing once 
   const size = statSync(join(root, 'ticks')).size;
   await sleep(3000);
   assert.equal(statSync(join(root, 'ticks')).size, size);
+});
+
+test('what ends a suite at its bound is taskkill over the whole tree on Windows and the group signal elsewhere', () => {
+  assert.deepEqual(treeEnd('win32', 4242, 'SIGTERM'), { command: 'taskkill', args: ['/pid', '4242', '/T', '/F'] });
+  for (const platform of ['linux', 'darwin']) assert.deepEqual(treeEnd(platform, 4242, 'SIGKILL'), { pid: -4242, signal: 'SIGKILL' });
 });
 
 test('a suite that ran while the landing was picked again records no pass', (t) => {
