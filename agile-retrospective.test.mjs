@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileDir, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,13 +52,13 @@ test('the payload holds went_well, do_better and change_next, Evidence is the sc
   assert.deepEqual(Object.keys(JSON.parse(payload.replace(/<[^>]*>/g, 'x'))), ['went_well', 'do_better', 'change_next']);
   assert.match(flat(step('draft')), /The model opens no record and no run-record file itself, and prints no figure the\s+answer doesn't hold/);
   assert.match(flat(RETRO), /the model opens no record itself/);
-  assert.doesNotMatch(RETRO, /\.planning\/agile\/(?!sprints\/<N>|backlog)/);
+  assert.doesNotMatch(RETRO, /\.planning\/agile\/(?!sprints\/<N>|backlog|rules\.json)/);
 });
 
-test('every agile.mjs call the file names is release-branch, step, sprint retro, sprint lessons, sprint retro-write or the one move to closed, and the file names no phases path and no size as a time', () => {
+test('every agile.mjs call the file names is release-branch, step, sprint retro, sprint lessons, sprint retro-write, story show, sprint promote or the one move to closed, and the file names no phases path and no size as a time', () => {
   const named = callsNamed();
   assert.ok(named.length >= 5, 'retrospective.md names too few calls to be read');
-  for (const c of named) assert.ok(['release-branch', 'step', 'sprint retro', 'sprint lessons', 'sprint retro-write', 'sprint move'].includes(c), `not a call the retrospective may make: ${c}`);
+  for (const c of named) assert.ok(['release-branch', 'step', 'sprint retro', 'sprint lessons', 'sprint retro-write', 'story show', 'sprint promote', 'sprint move'].includes(c), `not a call the retrospective may make: ${c}`);
   assert.deepEqual(RETRO.split('\n').filter((l) => l.includes('agile.mjs" sprint move')).map((l) => /--to (\S+)/.exec(l)[1]), ['closed']);
   assert.doesNotMatch(RETRO, /phases\//);
   assert.doesNotMatch(RETRO, /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i);
@@ -156,10 +157,11 @@ function commitDocsOn(root) {
   return got.values['planning.commit_docs'] !== false;
 }
 
-/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the old capture file's removal staged when git status shows it deleted, staged or not, and the commit made only when something is staged. */
+/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the rules file's path added when it exists, the old capture file's removal staged when git status shows it deleted, staged or not, and the commit made only when something is staged. */
 function recordsCommit(w, n = 1) {
   if (!commitDocsOn(w.root)) return false;
   const paths = ['.planning/agile/backlog.json', `.planning/agile/sprints/${n}/retro.json`];
+  if (existsSync(rulesFile(agileDir(w.dir)))) paths.push('.planning/agile/rules.json');
   const removed = /^(D | D)/.test(spawnSync('git', ['-C', w.root, 'status', '--porcelain', '--', '.planning/agile/backlog.md'], { encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
   w.git('add', '--', ...paths);
   if (removed) {
@@ -185,9 +187,9 @@ function closedCommit(w, n = 1) {
 
 /**
  * One pass of retrospective.md's calls for sprint `n`, in the file's order, through the step named by `through` (`write`, `records` or `close`). `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
- * The model's part is the test's: `payload` is the draft, or a function of the `sprint lessons` answer for a draft that holds confirmed matches.
+ * The model's part is the test's: `payload` is the draft, or a function of the `sprint lessons` answer for a draft that holds confirmed matches, and `cite` picks the commit of the sprint's stories that shows a lesson, or none.
  */
-function pass(w, { n = 1, through = 'write', payload = { went_well: ['The stories were small'], do_better: ['Reviews found late problems'], change_next: CHANGES } } = {}) {
+function pass(w, { n = 1, through = 'write', cite = (ranges) => ranges[0].commits[0], payload = { went_well: ['The stories were small'], do_better: ['Reviews found late problems'], change_next: CHANGES } } = {}) {
   const calls = [];
   const cli = (...args) => { calls.push(args.slice(0, 2).join(' ')); return agileCli(w.dir, ...args); };
   const out = { calls };
@@ -201,9 +203,24 @@ function pass(w, { n = 1, through = 'write', payload = { went_well: ['The storie
   out.written = read.written;
   if (!read.written) {
     out.lessons = ok(cli('sprint', 'lessons', '--id', String(n)));
-    out.made = ok(cli('sprint', 'retro-write', '--id', String(n), '--payload', payloadFile(w.dir, typeof payload === 'function' ? payload(out.lessons) : payload))).items;
+    out.draft = typeof payload === 'function' ? payload(out.lessons) : payload;
+    out.made = ok(cli('sprint', 'retro-write', '--id', String(n), '--payload', payloadFile(w.dir, out.draft))).items;
   }
   if (through === 'write') return out;
+  // step 4a: each lesson with a link, from the payload this pass wrote or the stored record, gets one call, and a refusal never stops the pass
+  const kept = read.written ? read.record : { ...out.draft, evidence: read.evidence };
+  out.promoted = [];
+  for (const [i, entry] of kept.change_next.entries()) {
+    if (!('repeats' in entry)) continue;
+    const ranges = [];
+    for (const story of kept.evidence.stories) {
+      const { range } = ok(cli('story', 'show', '--id', story.id)).record;
+      for (const r of range) ranges.push({ story: story.id, commits: w.git('rev-list', '--reverse', `${r.first}..${r.last}`).split('\n').filter(Boolean) });
+    }
+    const sha = cite(ranges);
+    if (sha === null) { out.promoted.push({ position: i + 1, said: 'no commit of the sprint shows the lesson' }); continue; }
+    out.promoted.push({ position: i + 1, answer: cli('sprint', 'promote', '--id', String(n), '--lesson', String(i + 1), '--commit', sha) });
+  }
   out.committed = recordsCommit(w, n);
   if (through === 'records') return out;
   const closed = cli('sprint', 'move', '--id', String(n), '--to', 'closed');
@@ -455,4 +472,114 @@ test('a pass with one line\'s match confirmed stores that line\'s repeats naming
   const stored = JSON.parse(readFileSync(sprintRetroFile(agileDir(w.dir), 2), 'utf8'));
   assert.deepEqual(stored.change_next[0].repeats, { sprint: 1, lesson: 1 });
   assert.equal('repeats' in stored.change_next[1], false);
+});
+
+// ---- the promotion: a linked lesson that cites a commit of the sprint's stories becomes a standing rule ----
+
+test('sprint promote comes after sprint retro-write and before the records commit, a lesson with no link gets no call, and a refused promotion leaves the lesson a backlog item and goes on to the close', () => {
+  const promote = RETRO.indexOf('agile.mjs" sprint promote --id');
+  assert.ok(promote > RETRO.indexOf('agile.mjs" sprint retro-write --id'), 'sprint promote does not come after the write');
+  assert.ok(promote < RETRO.indexOf('git commit -m "docs: retrospective for sprint <N>"'), 'sprint promote does not come before the records commit');
+  assert.ok(RETRO.indexOf('<step name="promote">') > RETRO.indexOf('<step name="write">') && RETRO.indexOf('<step name="promote">') < RETRO.indexOf('<step name="records">'));
+  assert.equal(RETRO.split('sprint promote --id').length - 1, 1);
+  const text = flat(step('promote'));
+  assert.match(text, /A lesson with no link gets no call/);
+  assert.match(text, /When no commit of the sprint shows the lesson, say so and make no call for it/);
+  assert.match(text, /The script's test decides, and the user is not asked to confirm the diff/);
+  assert.match(text, /On `ok:false`, print `detail`, say the lesson stays a backlog item, and go on: a refused promotion never stops the close/);
+  assert.match(text, /The model never edits the rules file/);
+  assert.match(text, /the stored `record`'s `change_next` when step 2 found it written/);
+  assert.match(flat(step('read')), /Step 4a takes its links from that answer's stored `record`/);
+});
+
+test('the records commit names the rules file when it exists, and the closed-record commit does not', () => {
+  const records = flat(step('records'));
+  assert.match(records, /When `\.planning\/agile\/rules\.json` exists, add its path to the end of each path list below/);
+  assert.doesNotMatch(flat(step('closed-commit')), /rules\.json/);
+  assert.equal(RETRO.split('rules.json').length - 1, 1);
+});
+
+const draftWith = (lessonLine) => (lessons) => {
+  const first = lessons.lessons.find((l) => l.line === CHANGES[0].line);
+  return { went_well: ['Cut small'], do_better: [], change_next: [{ line: lessonLine, repeats: { sprint: first.sprint, lesson: first.lesson } }, { line: 'Name the files first' }] };
+};
+const RULE_LINE = 'Cut stories smaller, and check each one';
+
+/** Sprint 1 closed with a retrospective, then sprint 2 of two stories, the first of two commits, accepted and merged. */
+function twoSprints(t) {
+  const w = world(t);
+  pass(w, { through: 'close' });
+  w.stories = buildSprint(w, 2, ['three', 'four'], { commits: 2 });
+  return w;
+}
+const rulesOf = (w) => JSON.parse(readFileSync(rulesFile(agileDir(w.dir)), 'utf8')).rules;
+
+test('a promoted lesson ends the pass as a rule in rules.json, committed with retro.json before the close, and the line with no match makes no rule', (t) => {
+  const w = twoSprints(t);
+  const got = pass(w, { n: 2, through: 'close', payload: draftWith(RULE_LINE) });
+  assert.deepEqual(got.promoted.map((p) => [p.position, p.answer.ok, p.answer.added]), [[1, true, true]]);
+  const rules = rulesOf(w);
+  assert.equal(rules.length, 1);
+  assert.deepEqual([rules[0].text, rules[0].sprint, rules[0].lesson, rules[0].repeats], [RULE_LINE, 2, 1, { sprint: 1, lesson: 1 }]);
+  const own = w.git('rev-list', '--reverse', `${ok(agileCli(w.dir, 'story', 'show', '--id', w.stories[0])).record.range[0].first}..${ok(agileCli(w.dir, 'story', 'show', '--id', w.stories[0])).record.range[0].last}`).split('\n');
+  assert.equal(rules[0].commit, own[0]);
+  const order = got.calls.filter((c) => ['sprint retro-write', 'story show', 'sprint promote', 'sprint move'].includes(c));
+  assert.deepEqual(order, ['sprint retro-write', 'story show', 'story show', 'sprint promote', 'sprint move']);
+  assert.equal(ok(agileCli(w.dir, 'sprint', 'show', '--id', '2')).record.status, 'closed');
+  assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: close sprint 2');
+  assert.equal(w.git('log', '-1', '--format=%s', `${w.release}~1`), 'docs: retrospective for sprint 2');
+  assert.deepEqual(w.git('show', '--name-only', '--format=', `${w.release}~1`).split('\n').sort(), ['.planning/agile/backlog.json', '.planning/agile/rules.json', '.planning/agile/sprints/2/retro.json']);
+  assert.equal(w.git('show', '--name-only', '--format=', w.release), '.planning/agile/sprints/2/sprint.json');
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('the next story reads the promoted rule in its input', (t) => {
+  const w = twoSprints(t);
+  pass(w, { n: 2, through: 'close', payload: draftWith(RULE_LINE) });
+  const next = ok(agileCli(w.dir, 'story', 'add', '--payload', payloadFile(w.dir, { delivers: 'five', acceptance: ['five.mjs runs'], files: ['five.mjs'], builds_on: [], size: 'S' }))).record.id;
+  ok(agileCli(w.dir, 'story', 'move', '--id', next, '--to', 'ready'));
+  ok(agileCli(w.dir, 'sprint', 'add', '--payload', payloadFile(w.dir, { stories: [next] })));
+  const out = mkdtempSync(join(tmpdir(), 'cad-retro-out-'));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const got = ok(agileCli(w.dir, 'story', 'brief', '--id', next, '--sprint', '3', '--role', 'story', '--out-dir', out));
+  const text = readFileSync(got.path, 'utf8');
+  assert.ok(text.includes('## Standing rules') && text.includes(`- ${RULE_LINE}`), text);
+});
+
+test('a cited commit outside every range is refused, no rule is written, and the pass still closes the sprint', (t) => {
+  const w = twoSprints(t);
+  const got = pass(w, { n: 2, through: 'close', payload: draftWith(RULE_LINE), cite: () => w.git('rev-parse', 'main') });
+  assert.equal(got.promoted[0].answer.ok, false);
+  assert.ok(got.promoted[0].answer.detail.length > 0);
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+  assert.equal(got.closed.ok, true);
+  assert.equal(ok(agileCli(w.dir, 'sprint', 'show', '--id', '2')).record.status, 'closed');
+  assert.deepEqual(w.git('show', '--name-only', '--format=', `${w.release}~1`).split('\n').sort(), ['.planning/agile/backlog.json', '.planning/agile/sprints/2/retro.json']);
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('a lesson no commit of the sprint shows gets no promote call, and the pass closes the sprint', (t) => {
+  const w = twoSprints(t);
+  const got = pass(w, { n: 2, through: 'close', payload: draftWith(RULE_LINE), cite: () => null });
+  assert.deepEqual(got.promoted, [{ position: 1, said: 'no commit of the sprint shows the lesson' }]);
+  assert.ok(!got.calls.includes('sprint promote'));
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+  assert.equal(got.closed.ok, true);
+});
+
+test('a pass taken up after the write promotes from the stored link and ends with the one rule', (t) => {
+  const w = twoSprints(t);
+  const first = pass(w, { n: 2, through: 'write', payload: draftWith(RULE_LINE) });
+  assert.ok(!first.calls.includes('sprint promote'));
+  assert.equal(existsSync(rulesFile(agileDir(w.dir))), false);
+  const next = pass(w, { n: 2, through: 'close' });
+  assert.equal(next.written, true);
+  assert.ok(!next.calls.includes('sprint retro-write'), next.calls.join());
+  assert.deepEqual(next.promoted.map((p) => [p.position, p.answer.ok, p.answer.added]), [[1, true, true]]);
+  assert.deepEqual(rulesOf(w).map((r) => [r.text, r.sprint, r.lesson]), [[RULE_LINE, 2, 1]]);
+  assert.deepEqual(w.git('show', '--name-only', '--format=', `${w.release}~1`).split('\n').sort(), ['.planning/agile/backlog.json', '.planning/agile/rules.json', '.planning/agile/sprints/2/retro.json']);
+  // a promotion made again for a lesson that is already a rule adds nothing
+  const again = ok(agileCli(w.dir, 'sprint', 'promote', '--id', '2', '--lesson', '1', '--commit', rulesOf(w)[0].commit));
+  assert.equal(again.added, false);
+  assert.equal(rulesOf(w).length, 1);
 });
