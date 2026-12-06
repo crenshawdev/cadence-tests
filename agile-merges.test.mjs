@@ -141,6 +141,21 @@ test('an ignored file where the merge needs a folder refuses the merge, and its 
   assert.equal(sha(root, 'HEAD'), before);
 });
 
+test('an ignored file inside a folder where the incoming side adds a file refuses the merge, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'p', 'a file where release has a folder\n'); save(r, 'topic'); },
+    release: (r) => { put(r, '.gitignore', 'p/mine.env\n'); save(r, 'release'); },
+  });
+  put(root, 'p/mine.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bp\b/);
+  assert.equal(readFileSync(join(root, 'p', 'mine.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
 test('an ignored file at a path the incoming side never touched does not refuse a merge that cannot reach it', (t) => {
   const root = repo(t, {
     topic: (r) => { put(r, 'f1.txt', lines('topic')); save(r, 'topic'); },
