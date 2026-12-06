@@ -119,7 +119,8 @@ test('next.md makes the read-only step call and, inside the refinement arm and b
 test('the refinement arm prints detail and hint and ends on ok:false, and switches only when the answer says HEAD is not on the branch', () => {
   const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
   assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
-  assert.match(arm, /switch only when the answer's `on_branch` is false: run `git switch '<branch>'`/);
+  assert.match(arm, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'`/);
+  assert.match(arm, /ignored local file the branch tracks/);
   assert.match(arm, /if git refuses, print what git said and end/);
 });
 
@@ -185,6 +186,7 @@ test('the sprint-planning arm makes the release-branch step ahead of the line th
   assert.ok(arm.indexOf('release-branch') > -1 && arm.indexOf('release-branch') < arm.indexOf('sprint-planning.md'));
   assert.match(arm, /switch only when the answer's `on_branch` is false/);
   assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(arm, /switch only when the answer's `on_branch` is false, with `--no-overwrite-ignore` as it does/);
   assert.match(arm, /If git refuses the switch, print what git said and end/);
   assert.match(arm, /After a switch, run the `step` call again, and when its `step` isn't `sprint-planning`, act on that step's arm and stop there, with no second release-branch call\. Then Read/);
   assert.equal([...NEXT.matchAll(/sprint-planning\.md/g)].length, 1);

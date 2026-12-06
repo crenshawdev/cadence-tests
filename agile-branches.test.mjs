@@ -348,3 +348,25 @@ test('the call git-guard.md names, then its switch, puts HEAD on a release branc
   assert.equal(tip(dir, 'release/5.0'), tip(dir, 'main'));
   assert.notEqual(tip(dir, 'release/5.0'), tip(dir, 'staging'));
 });
+
+test('git-guard.md\'s agile switch carries --no-overwrite-ignore and says why', () => {
+  assert.match(guardSection1(), /git switch --no-overwrite-ignore '<branch>'.*ignored local file the release branch tracks/);
+});
+
+test('git switch --no-overwrite-ignore is refused over an ignored local file the target branch tracks and the file keeps its bytes, where a plain switch replaces them', (t) => {
+  const dir = repoProject(t);
+  const top = dirname(dir);
+  writeFileSync(join(top, '.gitignore'), 'local.cfg\n');
+  git(dir, 'add', '--', '.gitignore');
+  git(dir, 'commit', '-q', '-m', 'ignore local.cfg');
+  git(dir, 'switch', '-q', '-c', 'release/5.0');
+  writeFileSync(join(top, 'local.cfg'), 'tracked there\n');
+  git(dir, 'add', '-f', '--', 'local.cfg');
+  git(dir, 'commit', '-q', '-m', 'track local.cfg');
+  git(dir, 'switch', '-q', 'main');
+  writeFileSync(join(top, 'local.cfg'), 'mine\n');
+  assert.throws(() => git(dir, 'switch', '-q', '--no-overwrite-ignore', 'release/5.0'));
+  assert.equal([head(dir), readFileSync(join(top, 'local.cfg'), 'utf8')].join('|'), 'main|mine\n');
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(readFileSync(join(top, 'local.cfg'), 'utf8'), 'tracked there\n');
+});
