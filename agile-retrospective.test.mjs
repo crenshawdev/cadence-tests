@@ -451,6 +451,7 @@ test('sprint lessons is called before the ask and before sprint retro-write, and
   assert.match(draft, /propose which earlier lesson it repeats, naming that lesson's `sprint` and `lesson` from the answer above, or propose none/);
   assert.match(draft, /The same ask takes the user's yes or no on each proposed match/);
   assert.match(draft, /Only a match the user confirms rides the payload/);
+  assert.match(draft, /with more than three proposed matches the matches go in further calls of up to four questions each, the write question riding the last call that has room and a call of its own when none has\. Every proposed match is asked before anything is written/);
   const write = flat(step('write'));
   assert.match(write, /An entry whose match the user confirmed also holds `repeats`, the `sprint` and `lesson` of the lesson it repeats as step 3's answer gave them, and an entry with no confirmed match holds none/);
 });
