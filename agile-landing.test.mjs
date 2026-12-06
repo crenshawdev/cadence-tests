@@ -804,6 +804,21 @@ test('a passing suite lets the finish merge the commit it passed on, and a secon
   assert.equal(sha(root, REL), head);
 });
 
+test('a finish where the config names another release branch than the landing\'s is refused before the merge, naming both', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  const other = 'release/6.0';
+  git(root, 'branch', other, REL);
+  git(root, 'switch', '-q', other);
+  const cfg = join(dir, 'config.json');
+  rewrite(cfg, { git: { ...readJson(cfg).git, release_branch_name: other } });
+  const heads = [REL, other, 'cadence/sprint-1', LAND].map((b) => sha(root, b));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'wrong-release-branch'], JSON.stringify(r));
+  assert.ok(r.detail.includes(REL) && r.detail.includes(other), r.detail);
+  assert.match(r.hint, /nothing was merged/);
+  assert.deepEqual([REL, other, 'cadence/sprint-1', LAND].map((b) => sha(root, b)), heads);
+});
+
 test('a failing suite holds the finish back, and so does no suite call at all', (t) => {
   const bad = landedProject(t, 'exit 1');
   assert.equal(bad.s.ok, false);
