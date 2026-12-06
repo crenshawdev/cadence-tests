@@ -906,15 +906,23 @@ test('the fix story is proposed and approved before the first write, and a size 
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test("each approved fix story is one sprint fix-story call, with its story file written before it, no epic in the file, and a later story naming the ID the earlier call answered (D-39)", () => {
+test("the approved fix stories are one sprint fix-story call holding `stories`, with the file written before it, no epic in it, and a later story naming an earlier one by its place (D-39)", () => {
   const raw = FIX();
   const s = flat(raw);
-  assert.match(s, /\*\*Then the writes,\*\* one call for each approved fix story, in the order the user approved them/);
-  assert.match(s, /write the story to a file in it with the Write tool as one JSON object: `delivers`, `acceptance`, `files`, `builds_on` and `size`, with no `epic`/);
-  assert.match(s, /puts it last in the sprint and moves a sprint in review back to building, which clears its outcome, in one write \(D-39\)/);
-  assert.match(s, /A fix story that builds on an earlier one names the ID the earlier call answered in `record\.id`/);
+  assert.doesNotMatch(s, /one call for each approved fix story/);
+  assert.match(s, /\*\*Then the writes,\*\* one call for the whole approved set/);
+  assert.match(s, /write the stories to one file in it with the Write tool as one JSON object, `\{"stories": \[\.\.\.\]\}`, the stories in the order the user approved them, each with `delivers`, `acceptance`, `files`, `builds_on` and `size`, and no `epic`/);
+  assert.match(s, /A fix story that builds on an earlier one of the set names that story's place in the list, a whole number from 1/);
+  assert.match(s, /puts them last in the sprint in that order and moves a sprint in review back to building, which clears its outcome, all in one write \(D-39\)/);
   assert.ok(at(raw, 'Write tool') < at(raw, 'sprint fix-story --id <N>'));
   assert.doesNotMatch(raw, /sprint move|story add|story move|add-story/);
+});
+
+test("a refused fix-story call wrote nothing: the sprint is in review with no fix story, and the records commit is skipped", () => {
+  const s = flat(FIX());
+  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. The refused call wrote nothing: the sprint is in review still, with no fix story in it, and the records commit has nothing to commit and is skipped/);
+  assert.doesNotMatch(s, /earlier fix stories/);
+  assert.match(s, /Each story of the answer's `record` with its ID and size/);
 });
 
 test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is the one fix-story call", () => {
@@ -925,8 +933,7 @@ test("no done story is reopened and the sprint's done-when lines stay as planned
   assert.equal(calls.length, 1);
   for (const line of calls) assert.match(line, FIX_CALL, line);
   assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
-  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, go to the records commit above so the fix stories already taken are committed, and end\. The refused call wrote nothing, so the sprint is in review still when the first call was the one refused, and building with the earlier fix stories in it otherwise\. Either way the next `\/cad-next` finds no fix story outside the sprint/);
-  assert.match(s, /Each fix story with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
+  assert.match(s, /Each story of the answer's `record` with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
   assert.doesNotMatch(raw, /isn't written yet/);
 });
 
