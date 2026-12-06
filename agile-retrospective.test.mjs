@@ -143,12 +143,16 @@ function commitDocsOn(root) {
   return got.values['planning.commit_docs'] !== false;
 }
 
-/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the old capture file's removal added when git lists it deleted, and made only when something is staged. */
+/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the old capture file's removal staged when git status shows it deleted, staged or not, and the commit made only when something is staged. */
 function recordsCommit(w) {
   if (!commitDocsOn(w.root)) return false;
   const paths = ['.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json'];
-  if (w.git('ls-files', '--deleted', '--', '.planning/agile/backlog.md') === '.planning/agile/backlog.md') paths.push('.planning/agile/backlog.md');
+  const removed = /^(D | D)/.test(spawnSync('git', ['-C', w.root, 'status', '--porcelain', '--', '.planning/agile/backlog.md'], { encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
   w.git('add', '--', ...paths);
+  if (removed) {
+    w.git('rm', '--cached', '--quiet', '--ignore-unmatch', '--', '.planning/agile/backlog.md');
+    paths.push('.planning/agile/backlog.md');
+  }
   const staged = spawnSync('git', ['-C', w.root, 'diff', '--cached', '--quiet', '--', ...paths], { env: agileEnv(w.dir) }).status;
   assert.ok(staged === 0 || staged === 1, `git diff --cached --quiet exited ${staged}`);
   if (staged === 1) w.git('commit', '-q', '-m', 'docs: retrospective for sprint 1', '--', ...paths);
@@ -234,7 +238,9 @@ test('the records commit follows the write, names backlog.json and the sprint\'s
 
 test('the commit step holds the line that takes the old capture file\'s removal in, runs the commit only when the quiet diff exits 1, and ends on a git refusal', () => {
   const records = flat(step('records'));
-  assert.match(records, /When `git ls-files --deleted -- \.planning\/agile\/backlog\.md` prints that path, the write moved the old capture file: add it to all three commands, so its removal lands with the backlog/);
+  assert.match(records, /When `git status --porcelain -- \.planning\/agile\/backlog\.md` prints a line that starts `D ` \(an earlier run staged the removal\) or ` D` \(not staged yet\), the write moved the old capture file: add the path to the commands below, so its removal lands with the backlog/);
+  assert.match(records, /```\s*git rm --cached --quiet --ignore-unmatch -- \.planning\/agile\/backlog\.md\s*```/);
+  assert.doesNotMatch(records, /ls-files --deleted/);
   assert.match(records, /git diff --cached --quiet -- /);
   assert.match(records, /Run the commit only when the `git diff --cached --quiet` line exits 1/);
   assert.match(records, /Any other exit is git refusing, and so is a refused `git add` or `git commit`: print what git said and end/);
@@ -263,6 +269,26 @@ test('a tracked old capture file the write moved has its removal in the records 
   assert.equal(w.git('log', '-1', '--format=%s', w.release), 'docs: retrospective for sprint 1');
   assert.deepEqual(w.git('show', '--name-status', '--format=', w.release).split('\n').sort(), ['D\t.planning/agile/backlog.md', 'M\t.planning/agile/backlog.json', 'A\t.planning/agile/sprints/1/retro.json'].sort());
   assert.equal(ok(agileCli(w.dir, 'backlog', 'show')).record.filter((e) => e.record.name === 'an old capture').length, 1);
+  assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
+});
+
+test('a records commit stopped after staging the old capture file\'s removal is taken up by the next pass, which commits the removal beside backlog.json', (t) => {
+  const w = world(t);
+  w.git('switch', w.release);
+  writeFileSync(join(agileDir(w.dir), 'backlog.md'), '## Todos\n\n- [ ] an old capture\n');
+  w.git('add', '--', '.planning/agile/backlog.md');
+  w.git('commit', '-q', '-m', 'docs: an old capture', '--', '.planning/agile/backlog.md');
+  w.git('switch', 'main');
+  pass(w);
+  // the first run staged all three paths and stopped before the commit
+  w.git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json', '.planning/agile/backlog.md');
+  assert.match(w.git('status', '--porcelain', '--', '.planning/agile/backlog.md'), /^D /);
+  assert.equal(w.git('ls-files', '--deleted', '--', '.planning/agile/backlog.md'), '');
+  const resumed = pass(w, { through: 'records' });
+  assert.equal(resumed.written, true);
+  assert.equal(resumed.committed, true);
+  assert.deepEqual(w.git('show', '--name-status', '--format=', w.release).split('\n').sort(), ['D\t.planning/agile/backlog.md', 'M\t.planning/agile/backlog.json', 'A\t.planning/agile/sprints/1/retro.json'].sort());
+  assert.equal(w.git('ls-tree', '--name-only', w.release, '--', '.planning/agile/backlog.md'), '');
   assert.equal(w.git('status', '--porcelain', '--', '.planning/agile'), '');
 });
 

@@ -89,7 +89,7 @@ test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /ca
   const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
   for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
-    assert.match(text, /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
+    assert.match(text, name === 'retrospective.md records step' ? /git status --porcelain -- \.planning\/agile\/backlog\.md`? prints a line that starts/ : /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
   }
   for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move]]) {
     assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
