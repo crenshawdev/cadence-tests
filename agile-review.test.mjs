@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -373,8 +373,14 @@ test("a key changed after the build fires the sprint's review for a story with n
   const s = DIFF();
   assert.match(s, /\*\*A key changed after the build\.\*\* At a value other than `phase_end`, with the gate read above at `deferred`, `blocking` or `adjudicated`/);
   assert.match(s, /makes step 3's call below, which writes nothing, and looks at each story in `stories` that isn't in `not_done` and whose `no_commit` is false/);
-  assert.match(s, /When any of them has no `diff` fire in its `fires`[^]*the run fires the sprint's review as at `phase_end`, over the same range/);
-  assert.match(s, /When every one has a `diff` fire, it skips as above/);
+  assert.match(s, /When any of them has no `diff` fire of this sprint in its `fires`[^]*the run fires the sprint's review as at `phase_end`, over the same range/);
+  assert.match(s, /When every one has a `diff` fire of this sprint, it skips as above/);
+});
+
+test("a diff fire covers a story only when its phase is this sprint's file, agile/sprints/<N>/sprint.json, so a story rebuilt here whose fires name another sprint has the sprint's review fired", () => {
+  const s = flat(DIFF());
+  assert.match(s, /a `diff` fire counts only when its `phase` is `agile\/sprints\/<N>\/sprint\.json`, and a story rebuilt here whose `diff` fires name another sprint or none has none/);
+  assert.match(s, /says in one line which stories had none/);
 });
 
 test("at deferred a member found for the range means the fire settled and the ask goes ahead (finding 2)", () => {
@@ -1644,4 +1650,20 @@ test('the accept report and the send-back report each print the items the call r
     assert.match(prose, /one line for each: `BL-<old> is now BL-<new>`, its number on the sprint's branch and its new one/, name);
     assert.match(prose, /lists none, (print )?nothing about it/i, name);
   }
+});
+
+test("a story's diff fire filed under sprint 1 is listed by the review of sprint 2 with the phase naming sprint 1's file, so the check as written finds none of sprint 2's", (t) => {
+  const w = twoCommits(t);
+  const r = rangeOf(w);
+  const body = { voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings: [{ file: 's0.mjs', line: 1, severity: 'medium', claim: 'a claim', failure_scenario: 'a scenario' }] },
+    rulings: [{ finding: 0, claim: 'a claim', failure_scenario: 'a scenario', ruling: 'survived' }] }] };
+  const got = planningCall(w, 'adjudication', '--sprint', SPRINT_FILE, '--story', '.planning/agile/stories/ST-1.json', '--trigger', 'diff', '--discriminator', r.name, '--base', r.base, '--head', r.head, '--payload', payloadFile(w.dir, body));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  // sprint 2 holds the same story, as a story sent back and rebuilt would be
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+  const shown = agileCli(w.dir, 'sprint', 'review', '--id', '2');
+  assert.equal(shown.ok, true, JSON.stringify(shown));
+  assert.deepEqual(shown.stories[0].fires.map((f) => [f.trigger, f.phase]), [['diff', 'agile/sprints/1/sprint.json']]);
 });
