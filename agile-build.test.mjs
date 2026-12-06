@@ -730,7 +730,7 @@ test('the check step comes after the move to review and before the next story is
   assert.match(s, /checked before the next story of the wave is\s+planned/);
   assert.ok(s.indexOf('--role verifier') < s.indexOf('--role cad-verifier'), 'the input is composed after the resolve');
   assert.match(s, /--bracket-read "<the verifier input path>"/);
-  assert.match(s, /`built` is the `last` of the final entry of its `range`, or an empty string/);
+  assert.match(s, /When its `range` holds an entry, `built` is HEAD,\s+read with `git rev-parse HEAD` just before the verifier is dispatched, and an\s+empty string when `range` holds none/);
   assert.match(s, /the one file it writes, `<the scratch directory>\/<story>-result\.json`, which is never under `\.planning\/`/);
   assert.match(s, /"A testing policy is active\." and the suite command: `config\.mjs get workflow\.test_command`/);
   assert.match(s, /trace close --sprint <the sprint file> --story <the story's file> --role cad-verifier .*--detail-file <path>/);
@@ -756,10 +756,13 @@ test('a story that enters the run in review is the unfinished step\'s, and a blo
   assert.match(step('check'), /A story in `review` is checked before the next story of the wave is\s+planned/);
 });
 
-test('the check states the real reason the built commit may sit behind HEAD: only an earlier run\'s records commit, touching only .planning/agile/', () => {
+test('the check is made at HEAD: built is read with git rev-parse HEAD, and the commits between a story\'s last and built are the result call\'s to judge', () => {
   const s = step('check');
   assert.match(s, /Before it rules\s+a line the verifier confirms `built` is an ancestor of HEAD with only\s+`\.planning\/agile\/` changed since, and that no tracked file outside `\.planning\/` is\s+modified/);
-  assert.match(s, /only an earlier run's records commit can sit past\s+`built`, and it touches only `\.planning\/agile\/`/);
+  assert.match(s, /A wave's merges and a wave-mate's fix sit past a merged story's own last\s+commit, so the check is made at HEAD/);
+  assert.match(s, /the result call's to judge: it refuses a commit past the story's build that no story's\s+range holds/);
+  assert.doesNotMatch(BUILD, /only an earlier run's records commit can sit past/);
+  assert.doesNotMatch(BUILD, /of the final entry of its/);
   assert.doesNotMatch(BUILD, /no later\s+story's commit has landed yet/);
 });
 
@@ -769,6 +772,7 @@ test('a failed line goes to the fix round, and an empty, blocked or refused chec
   assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, or a tracked file outside `\.planning\/` is modified\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
   assert.match(s, /the story stays in `review`, the run names it and goes to step 12/);
   assert.match(s, /the next\s+run's wave call answers it first/);
+  assert.match(s, /A result call that refuses a commit past the\s+story's build that no story's range holds is one: the run names the commit the\s+answer's `detail` names/);
 });
 
 /** The building project with three stories that share no file, the first two moved to review each with one closed range, and the file a verifier writes. */
@@ -1216,6 +1220,12 @@ test('a wave of two builds in worktrees, merges one at a time with each range re
   assert.deepEqual([git(dir, 'show', 'HEAD:a.mjs') !== '', git(dir, 'show', 'HEAD:b.mjs') !== ''], [true, true]);
   assert.equal(git(dir, 'branch', '--list', 'cadence/sprint-1-*'), '');
 
+  // the check is made at HEAD, as step 10 reads it: nothing sits past it, while the first story's own last commit is behind the second's file
+  const built = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'merge-base', '--is-ancestor', built, 'HEAD');
+  assert.equal(git(dir, 'diff', '--name-only', built, 'HEAD'), '');
+  assert.equal(git(dir, 'diff', '--name-only', commits['ST-1'], 'HEAD'), 'b.mjs');
+
   // a fix after the merges, made in the main tree
   const before = git(dir, 'rev-parse', 'HEAD');
   writeFileSync(join(root, 'a.mjs'), 'export const ST1 = "fixed";\n');
@@ -1236,6 +1246,15 @@ test('a wave of two builds in worktrees, merges one at a time with each range re
   // the call the file leaves out is one an agile project refuses
   const cursor = JSON.parse(spawnSync('node', [PLANNING_BIN, 'cursor', 'set', '--phase', '1', '--status', 'executing', '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
   assert.deepEqual([cursor.ok, cursor.reason], [false, 'agile-path'], JSON.stringify(cursor));
+
+  // each story's check at HEAD, with the second's last commit and the first's fix behind it, takes the result and leaves both done
+  const checkedAt = git(dir, 'rev-parse', 'HEAD');
+  for (const id of ['ST-1', 'ST-2']) {
+    const lines = [{ line: 'it works', ruling: 'pass', showed: 'ran it' }];
+    const got = agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: checkedAt, lines }));
+    assert.equal(got.ok, true, JSON.stringify(got));
+    assert.equal(agileCli(dir, 'story', 'show', '--id', id).record.status, 'done');
+  }
 });
 
 // ---- after the merges: the suite, the reviews and the check, in the main tree (Phase 7, plan 7) ----
