@@ -309,6 +309,20 @@ test('a branch of the sprint\'s name whose own copy of the record names no branc
   }
 });
 
+test('the sprint\'s own branch is recognised from its own checkout when only the release branch committed the record that names it', (t) => {
+  const dir = trackedProject(t);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').created, true);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 branch recorded');
+  commit(dir, 'release moves on');
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, '');
+  assert.notEqual(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created, r.on_branch], [true, 'cadence/sprint-1', false, true], JSON.stringify(r));
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+});
+
 const guardSection1 = () => {
   const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
   return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
