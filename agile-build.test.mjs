@@ -1636,7 +1636,7 @@ test('a story whose own branch is merged and whose record holds no range gets th
 test('a story holding an open range draws the ask before anything is done for it, the answer that another session builds it ends the run unchanged, and a review story\'s open range is closed at HEAD before the gate', () => {
   const s = UNFINISHED();
   assert.match(s, /\*\*An open range, or a build that may still be running\*\* \(D-34\)\. For every story whose\s+`range` ends in an entry with an empty `last`, and every `in-progress` story whose\s+`range` is empty and whose `result` holds no failed line \(a worktree story records no\s+range until its merge, so a wave still running leaves exactly this\), before anything\s+is done for any story, the run says an earlier build of that story never came back\s+and asks, through the ask-user seam \(`references\/seam-ask-user\.md`\), whether another\s+session is still building it/);
-  assert.match(s, /On\s+the answer that one is, the run ends with nothing changed/);
+  assert.match(s, /On\s+the answer that one is, or any answer that doesn't\s+say plainly that none is, the run ends with nothing changed/);
   assert.match(s, /a story in\s+`review` gets its open range closed at HEAD with step 9's close form, so the commits\s+a stopped review fix made join its ranges and meet the gate, and a story\s+`in-progress` keeps its open range/);
   assert.ok(s.indexOf('**An open range, or') < s.indexOf('**A merged branch with no range**'));
   assert.ok(s.indexOf('**An open range, or') < s.indexOf('**The gate comes first'));
@@ -1801,7 +1801,7 @@ test("a start refused for another story's open range asks whether another sessio
   const s = step('build');
   const refusal = s.indexOf('names in `detail` the story that holds the open range');
   const ask = s.indexOf('through the ask-user seam (`references/seam-ask-user.md`), whether another session is still building it');
-  const stop = s.indexOf("On the answer that one is, nothing is closed, this story isn't built, and the run goes to step 12 naming both stories");
+  const stop = s.indexOf("On the answer that one is, or any answer that doesn't say plainly that none is, nothing is closed, this story isn't built, and the run goes to step 12 naming both stories");
   const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above and makes this start again');
   assert.ok(refusal >= 0 && ask > refusal && stop > ask && close > stop, [refusal, ask, stop, close].join(' '));
   assert.doesNotMatch(BUILD, /close that story at HEAD with the close above/);
