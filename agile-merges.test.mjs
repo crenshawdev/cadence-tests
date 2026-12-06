@@ -1008,3 +1008,23 @@ test('catch-up is refused from the release branch, for a sprint that is not acce
     assert.deepEqual([got.ok, got.reason], [false, reason], JSON.stringify(got));
   }
 });
+
+test('a commit added to an accepted sprint\'s branch after its merge does not reopen the review, with the records committed or not', (t) => {
+  for (const tracked of [true, false]) {
+    const dir = tracked ? trackedProject(t) : sprintProject(t, { sprint: workOn });
+    if (!tracked) {
+      setSprint(dir, 'in-review', 'accepted');
+      const file = join(dir, 'config.json');
+      writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    }
+    const root = dirname(dir);
+    assert.equal(back(dir).merged, true, `tracked ${tracked}`);
+    gd(dir, 'switch', '-q', 'cadence/sprint-1');
+    put(root, 'later.txt', 'added after the merge\n');
+    save(root, 'later work');
+    gd(dir, 'switch', '-q', 'release/5.0');
+    assert.throws(() => gd(dir, 'merge-base', '--is-ancestor', 'cadence/sprint-1', 'release/5.0'));
+    const at = standingOf(dir);
+    assert.deepEqual([stepOf(dir).step, at.standing], ['retrospective', 'finished'], `tracked ${tracked}: ${JSON.stringify(at)}`);
+  }
+});
