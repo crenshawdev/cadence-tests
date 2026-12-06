@@ -1513,12 +1513,12 @@ test('a finish that collides because the release branch moved is dropped and sta
   git(root, 'commit', '-q', '-m', 'release changes story 3');
   const moved = git(root, 'rev-parse', 'HEAD');
   const first = run.call('sprint', 'landing-finish', '--id', '1');
-  assert.deepEqual([first.ok, first.reason, first.files], [false, 'collision', ['s3.mjs']], JSON.stringify(first));
+  assert.deepEqual([first.ok, first.reason, first.files], [false, 'release-moved', undefined], JSON.stringify(first));
   assert.equal(git(root, 'rev-parse', 'HEAD'), moved);
   assert.equal(run.status(), 'review');
   const standing = run.ok('standing', run.call('sprint', 'standing', '--id', '1'));
   assert.equal(standing.next, 'landing-finish');
-  assert.equal(run.call('sprint', 'landing-finish', '--id', '1').reason, 'collision');
+  assert.equal(run.call('sprint', 'landing-finish', '--id', '1').reason, 'release-moved');
   // the arm: the drop, then the start with the stories the drop answered
   const dropped = run.ok('drop', run.call('sprint', 'landing-drop', '--id', '1'));
   const again = run.ok('start', run.call('sprint', 'landing-start', '--id', '1', '--back', dropped.going_back.join(',')));

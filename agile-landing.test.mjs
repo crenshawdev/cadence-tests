@@ -915,10 +915,44 @@ test('a collision at the merge answers the files and leaves the release branch a
   save(root, 'release changes the line');
   const before = sha(root, REL);
   const r = finish(dir, env);
-  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['shared.txt']]);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'release-moved', undefined]);
   assert.equal(sha(root, REL), before);
   assert.equal(mergeOpen(root), false);
   quiet(root);
+});
+
+test('a release branch that moved since the landing started refuses the finish with nothing merged, however little the commit touches', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  put(root, 'unrelated.txt', 'a file no pick touches\n');
+  save(root, 'release moves on');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(before.slice(0, 10)));
+  assert.match(r.hint, /landing-drop/);
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a sprint branch that moved since the landing started refuses the finish before the merge, and no story moves', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.match(r.detail, new RegExp(c.c4.slice(0, 10)));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
 });
 
 test('the finish refuses from the landing branch and with no start made', (t) => {
@@ -1295,7 +1329,7 @@ test('a finish that stops before its merge leaves the sprint\'s branch and every
   const clash = landedProject(t, 'exit 0');
   put(clash.root, 'shared.txt', lines('release'));
   save(clash.root, 'release changes the line');
-  assert.equal(finish(clash.dir, clash.env).reason, 'collision');
+  assert.equal(finish(clash.dir, clash.env).reason, 'release-moved');
   keptBack(clash.dir, clash.root, clash.c.c4);
 
   const unsigned = landedProject(t, 'exit 0');
