@@ -44,7 +44,7 @@ function planned(dir, ...ids) {
 /** The sprint's one story done through the result call, the sprint in review and accepted; `building` is false for a sprint already moved there. */
 function accepted(dir, n, id, { building = true } = {}) {
   if (building) move(dir, 'sprint', n, 'building');
-  move(dir, 'story', id, 'in-progress');
+  if (agileCli(dir, 'story', 'show', '--id', id).record.status === 'ready') move(dir, 'story', id, 'in-progress');
   move(dir, 'story', id, 'review');
   const { range } = agileCli(dir, 'story', 'show', '--id', id).record;
   const got = agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: range.at(-1)?.last ?? '', lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
@@ -168,6 +168,7 @@ function ruled(t) {
     made.push(git(root, 'rev-parse', 'HEAD'));
   }
   git(root, 'switch', '-q', 'release/5.0');
+  move(dir, 'story', 'ST-2', 'in-progress');
   const ranged = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', made[1]);
   assert.equal(ranged.ok, true, JSON.stringify(ranged));
   accepted(dir, 2, 'ST-2', { building: false });
@@ -282,8 +283,8 @@ function sentBack(t, { settled = false } = {}) {
   writeFileSync(join(root, 'moved.txt'), 'moved\n');
   git(root, 'add', 'moved.txt');
   git(root, 'commit', '-q', '-m', 'the release branch moves on');
-  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', original).ok, true);
   move(dir, 'story', 'ST-2', 'in-progress');
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', original).ok, true);
   move(dir, 'story', 'ST-2', 'review');
   const result = agileCli(dir, 'story', 'result', '--id', 'ST-2', '--payload', payloadFile(dir, { built: original, lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
   assert.equal(result.ok, true, JSON.stringify(result));
