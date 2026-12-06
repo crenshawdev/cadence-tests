@@ -652,3 +652,48 @@ test('with the agile lock held the fix story call answers agile-locked and write
   assert.deepEqual([got.ok, got.reason], [false, 'agile-locked'], JSON.stringify(got));
   assert.deepEqual(fileTree(agileDir(dir)), before);
 });
+
+// ---- a fix story builds only on a story that is done or in its sprint ----
+
+test('a fix story that builds on a ready story outside the sprint is refused as waiting and writes nothing; one that builds on a story of the sprint, done or not, is taken', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const before = fileTree(agileDir(dir));
+  const got = fixStory(dir, { ...FIX_STORY, builds_on: ['ST-3'] });
+  assert.deepEqual([got.ok, got.reason], [false, 'waiting'], JSON.stringify(got));
+  assert.match(got.detail, /ST-3 \(ready\)/);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+  assert.equal(sprintStatus(dir, 1), 'in-review');
+  const onDone = fixStory(dir, { ...FIX_STORY, builds_on: ['ST-1'] });
+  assert.equal(onDone.ok, true, JSON.stringify(onDone));
+  // sprint 1 is building now, and the fix story ST-6 is ready, not done, but in the sprint
+  const onListed = fixStory(dir, { ...FIX_STORY, builds_on: ['ST-6'] });
+  assert.equal(onListed.ok, true, JSON.stringify(onListed));
+});
+
+// ---- a set of fix stories in one write ----
+
+test('a set of fix stories is one call: consecutive IDs, a place becomes the ID it took, the sprint is building with all of them last, and the answer lists them', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const got = fixStory(dir, { stories: [FIX_STORY, { ...FIX_STORY, delivers: 'more', builds_on: [1] }] });
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.id), ['ST-6', 'ST-7']);
+  assert.deepEqual(got.record[1].builds_on, ['ST-6']);
+  const shown = cli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([shown.status, shown.review, shown.stories], ['building', '', ['ST-1', 'ST-2', 'ST-6', 'ST-7']]);
+  assert.deepEqual(got.sprint, shown);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-7').record, got.record[1]);
+  assert.equal(JSON.stringify(cli(dir, 'backlog', 'show')).includes('ST-6'), false);
+});
+
+test('a set with one story refused is refused whole, naming its place, and no story file is made', (t) => {
+  const dir = world(t);
+  inReview(dir);
+  const before = fileTree(agileDir(dir));
+  const got = fixStory(dir, { stories: [FIX_STORY, { ...FIX_STORY, builds_on: ['ST-3'] }] });
+  assert.deepEqual([got.ok, got.reason], [false, 'waiting'], JSON.stringify(got));
+  assert.match(got.detail, /story 2/);
+  assert.deepEqual(fileTree(agileDir(dir)), before);
+  assert.equal(sprintStatus(dir, 1), 'in-review');
+});
