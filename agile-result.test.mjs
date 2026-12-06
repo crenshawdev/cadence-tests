@@ -165,11 +165,16 @@ const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYS
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
 const PASSES = ['pass', 'pass', 'pass'];
 
-/** Two stories of one sprint built in worktrees from the pre-wave commit, merged with --no-ff, each range recorded and each in review. `hand` makes the second merge by hand with one more product file. */
-function merged(t, { hand = false } = {}) {
+/** Two stories of one sprint built in worktrees from the pre-wave commit, merged with --no-ff, each range recorded and each in review. `hand` makes the second merge by hand with one more product file. `sub` commits a .gitmodules whose submodule has `ignore = all` before the sprint branches off. */
+function merged(t, { hand = false, sub = false } = {}) {
   const dir = startedAgile('cad-result-wave-', t);
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
+  if (sub) {
+    writeFileSync(join(dirname(dir), '.gitmodules'), '[submodule "sdk"]\n\tpath = sdk\n\turl = ./sdk\n\tignore = all\n');
+    git(dir, 'add', '.gitmodules');
+    git(dir, 'commit', '-q', '-m', 'sdk submodule');
+  }
   assert.equal(agileCli(dir, 'release-branch').ok, true);
   git(dir, 'switch', '-q', 'release/5.0');
   for (const file of ['a.mjs', 'b.mjs']) {
@@ -255,6 +260,42 @@ test('a merge made by hand with one more product file in it is refused with the 
   assert.ok(got.detail.includes(merge.slice(0, 10)), got.detail);
 });
 
+test('a commit past the merges that changes only a gitlink of a submodule set to ignore = all is refused with the commit named', (t) => {
+  const { dir } = merged(t, { sub: true });
+  const before = bytes(dir);
+  git(dir, 'update-index', '--add', '--cacheinfo', `160000,${'2'.repeat(40)},sdk`);
+  git(dir, 'commit', '-q', '-m', 'bump sdk');
+  const bump = git(dir, 'rev-parse', 'HEAD');
+  const got = result(dir, entries(PASSES, LINES, bump));
+  refused(dir, got, before, 'bad-result');
+  assert.ok(got.detail.includes(bump.slice(0, 10)), got.detail);
+});
+
+test('a merge past the merges that git cannot merge-tree is a git failure, not a commit no story holds', (t) => {
+  const { dir } = merged(t);
+  const before = bytes(dir);
+  const orphan = git(dir, 'commit-tree', '-m', 'orphan', '4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+  const joined = git(dir, 'commit-tree', '-p', 'HEAD', '-p', orphan, '-m', 'join unrelated histories', 'HEAD^{tree}');
+  git(dir, 'merge', '-q', '--ff-only', joined);
+  refused(dir, result(dir, entries(PASSES, LINES, joined)), before, 'git-failed');
+});
+
+test('a merge past the merges whose parents conflict is still a commit no story holds', (t) => {
+  const { dir } = merged(t);
+  const before = bytes(dir);
+  const tip = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'switch', '-q', '-c', 'side', tip);
+  commitFile(dir, join(dirname(dir), 'f.mjs'));
+  git(dir, 'switch', '-q', '-');
+  writeFileSync(join(dirname(dir), 'f.mjs'), 'export const other = true;\n');
+  git(dir, 'add', 'f.mjs');
+  git(dir, 'commit', '-q', '-m', 'f the other way');
+  git(dir, 'merge', '-q', '--no-ff', '-s', 'ours', '-m', 'merge side, keeping ours', 'side');
+  const got = result(dir, entries(PASSES, LINES, git(dir, 'rev-parse', 'HEAD')));
+  refused(dir, got, before, 'bad-result');
+  assert.match(got.detail, /no story's range holds it/);
+});
+
 test('a built the story\'s last commit is not an ancestor of, or that names no commit, is refused', (t) => {
   const { dir, pre } = merged(t);
   const before = bytes(dir);
@@ -296,10 +337,10 @@ test('the verifier contract blocks on a tracked change outside .planning/ before
 });
 
 test('the verifier contract blocks on an untracked file outside .planning/ ahead of ruling a line, and the command it names lists an unignored one and not an ignored one', (t) => {
-  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain` lists an untracked path \(a `\?\?` entry\) outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
+  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain --untracked-files=all` lists an untracked path \(a `\?\?` entry\) outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
   assert.equal([...CONTRACT.matchAll(/blocked: untracked files outside \.planning\/: <paths>/g)].length, 1);
   assert.doesNotMatch(CONTRACT, /git status --porcelain --ignored/);
-  assert.ok(CONTRACT.indexOf('git status --porcelain` lists an untracked') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
+  assert.ok(CONTRACT.indexOf('git status --porcelain --untracked-files=all` lists an untracked') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
   assert.ok(CONTRACT.includes('--untracked-files=no'));
   const dir = scratch('cad-untracked-', t);
   git(join(dir, 'x'), 'init', '-q', '-b', 'main');
@@ -308,9 +349,12 @@ test('the verifier contract blocks on an untracked file outside .planning/ ahead
   git(join(dir, 'x'), 'commit', '-q', '-m', 'root');
   writeFileSync(join(dir, 'loose.mjs'), 'x\n');
   writeFileSync(join(dir, 'ignored.mjs'), 'x\n');
-  const listed = git(join(dir, 'x'), 'status', '--porcelain');
+  const listed = git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=all');
   assert.match(listed, /^\?\? loose\.mjs$/m);
   assert.doesNotMatch(listed, /ignored\.mjs/);
+  // a repository that sets status.showUntrackedFiles=no hides it from a plain porcelain status, and the flag overrides that
+  assert.equal(git(join(dir, 'x'), '-c', 'status.showUntrackedFiles=no', 'status', '--porcelain'), '');
+  assert.match(git(join(dir, 'x'), '-c', 'status.showUntrackedFiles=no', 'status', '--porcelain', '--untracked-files=all'), /^\?\? loose\.mjs$/m);
   assert.equal(git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=no'), '');
 });
 
