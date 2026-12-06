@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -450,6 +450,45 @@ test('an earlier sprint\'s record of the same name does not hide a later sprint\
   assert.deepEqual(got.unreadable, []);
   // in sprint 1 the same file is the record's, listed once
   assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record', 'record']);
+});
+
+/** Sprint 2 holding the story again, as sprint 1's file has it. */
+const secondSprint = (w) => {
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+};
+
+test('a superseded deferred member still tells whose it was, so a later sprint\'s advisory findings of its name are listed', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high')];
+  defer(w, 'ST-1', 'rs-20', findings);
+  adjudicate(w, 'ST-1', 'rs-20', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-20.md', JSON.stringify({ findings: [raised(6, 'medium')] }));
+  secondSprint(w);
+  const got = seen(w.dir, 2);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator]), [['record', 'rs-20'], ['advisory', 'rs-20']]);
+  assert.deepEqual(got.unreadable, []);
+  // sprint 1's own review of the stem is the record's, listed once
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record']);
+});
+
+test('beside another sprint\'s record, a REVIEW- entry that is not a plain file is unreadable and is never opened, and so is one whose read fails', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-21', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-22', ruledPayload([raised(2, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-23', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  const home = inRecords(w, 'ST-1', 'target.md', '# prose, not findings\n');
+  symlinkSync(join(home, 'target.md'), join(home, 'REVIEW-risk_surface-rs-21.md'));
+  mkdirSync(join(home, 'REVIEW-risk_surface-rs-22.md'));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-23.md', JSON.stringify({ findings: [] }));
+  chmodSync(join(home, 'REVIEW-risk_surface-rs-23.md'), 0);
+  secondSprint(w);
+  const got = review(w.dir, 2); // `seen` snapshots the tree, and a file nothing may read can't be
+  const named = got.unreadable.map((u) => u.path.split('/').pop()).filter((n) => n.startsWith('REVIEW-'));
+  // a file mode of 0 stops a read only when the run isn't privileged
+  assert.deepEqual(named, process.getuid() === 0 ? ['REVIEW-risk_surface-rs-21.md', 'REVIEW-risk_surface-rs-22.md'] : ['REVIEW-risk_surface-rs-21.md', 'REVIEW-risk_surface-rs-22.md', 'REVIEW-risk_surface-rs-23.md']);
+  assert.deepEqual(got.stories[0].fires.map((f) => f.source), ['record', 'record', 'record']);
 });
 
 test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
