@@ -644,7 +644,7 @@ test('the range rule covers every executor dispatch for a story, its start befor
   assert.match(s, /and this close once the executor is back, whatever it returned/);
   assert.match(s, /A continuation is a fresh dispatch in the main tree, under the story's\s+key, and the range rule holds for it/);
   assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range\./);
-  assert.match(s, /Otherwise it closes that story at\s+HEAD with the close form above and makes this start again/);
+  assert.match(s, /Otherwise it closes that story at\s+HEAD with the close form above, adding `--expect-first` with the `first` that\s+`detail` names, and makes this start again/);
   assert.match(s, /Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made/);
   assert.match(s, /the run never notes a commit\s+itself/);
 });
@@ -1802,7 +1802,7 @@ test("a start refused for another story's open range asks whether another sessio
   const refusal = s.indexOf('names in `detail` the story that holds the open range');
   const ask = s.indexOf('through the ask-user seam (`references/seam-ask-user.md`), whether another session is still building it');
   const stop = s.indexOf("On the answer that one is, or any answer that doesn't say plainly that none is, nothing is closed, this story isn't built, and the run goes to step 12 naming both stories");
-  const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above and makes this start again');
+  const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above, adding `--expect-first` with the `first` that `detail` names, and makes this start again');
   assert.ok(refusal >= 0 && ask > refusal && stop > ask && close > stop, [refusal, ask, stop, close].join(' '));
   assert.doesNotMatch(BUILD, /close that story at HEAD with the close above/);
 });

@@ -346,3 +346,27 @@ test('a range whose every commit carries the scope answers an empty list, as doe
   const again = pair(dir, 'ST-2', t0, b);
   assert.deepEqual([again.ok, again.unmarked], [true, []]);
 });
+
+test('a close that names the open range it was asked about leaves a newer one alone, and the refusal names the range it found', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c1 = make(root);
+  const blocked = open(dir, 'ST-2');
+  assert.deepEqual([blocked.ok, blocked.reason], [false, 'range-open']);
+  assert.ok(blocked.detail.includes(t1) && blocked.hint.includes(`--expect-first ${t1}`), JSON.stringify(blocked));
+  // another session closes that range and opens a new one before this run's close lands
+  assert.equal(close(dir, 'ST-1', c1).ok, true);
+  const c2 = make(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c3 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  const moved = range(dir, 'ST-1', '--last', c3, '--expect-first', t1);
+  assert.deepEqual([moved.ok, moved.reason], [false, 'range-moved'], JSON.stringify(moved));
+  assert.ok(moved.detail && moved.hint);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  const ok = range(dir, 'ST-1', '--last', c3, '--expect-first', c2);
+  assert.deepEqual([ok.ok, ok.record.range], [true, [{ first: t1, last: c1 }, { first: c2, last: c3 }]], JSON.stringify(ok));
+  const pairForm = range(dir, 'ST-1', '--first', t1, '--last', c3, '--expect-first', t1);
+  assert.deepEqual([pairForm.ok, pairForm.reason], [false, 'range-form']);
+});
