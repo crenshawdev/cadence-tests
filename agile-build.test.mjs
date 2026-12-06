@@ -643,7 +643,8 @@ test('the range rule covers every executor dispatch for a story, its start befor
   assert.match(s, /Every `cad-executor` dispatch made for a story, the build's\s+first and each one after it, has this start before it/);
   assert.match(s, /and this close once the executor is back, whatever it returned/);
   assert.match(s, /A continuation is a fresh dispatch in the main tree, under the story's\s+key, and the range rule holds for it/);
-  assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range: close that story at HEAD with the close above, then make this start again/);
+  assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range\./);
+  assert.match(s, /Otherwise it closes that story at\s+HEAD with the close form above and makes this start again/);
   assert.match(s, /Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made/);
   assert.match(s, /the run never notes a commit\s+itself/);
 });
@@ -1794,4 +1795,14 @@ test("the range rule has the run print the commits a range call took in that are
   assert.match(s, /the run prints each one's short id and subject, says the story's range took in a commit that isn't marked as its own and that a sent-back sprint's landing would pick it with the story, and goes on/);
   assert.match(s, /That holds for the close after a dispatch, step 5d's pair, step 5f's close and step 12's close, and step 13's report names the commits under the story/);
   assert.match(step('report'), /Under a story whose range call listed `unmarked` commits, each one's short id and subject/);
+});
+
+test("a start refused for another story's open range asks whether another session is building it before it closes that range, and a yes closes nothing", () => {
+  const s = step('build');
+  const refusal = s.indexOf('names in `detail` the story that holds the open range');
+  const ask = s.indexOf('through the ask-user seam (`references/seam-ask-user.md`), whether another session is still building it');
+  const stop = s.indexOf("On the answer that one is, nothing is closed, this story isn't built, and the run goes to step 12 naming both stories");
+  const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above and makes this start again');
+  assert.ok(refusal >= 0 && ask > refusal && stop > ask && close > stop, [refusal, ask, stop, close].join(' '));
+  assert.doesNotMatch(BUILD, /close that story at HEAD with the close above/);
 });
