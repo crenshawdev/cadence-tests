@@ -302,6 +302,25 @@ test('different stories after the landing branch moved are refused, and before i
   assert.deepEqual([r.ok, r.reason], [false, 'landing-moved']);
 });
 
+test('the same stories again answer as the first start did and write nothing, until the sprint\'s branch moves: then the start is refused landing-moved', (t) => {
+  const { dir, root } = project(t);
+  const first = start(dir, 'ST-1');
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const bytes = readFileSync(landingRecord(dir));
+  assert.deepEqual(start(dir, 'ST-1'), first);
+  assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+  const landAt = sha(root, LAND);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'fix.txt', 'a correction made after the start\n');
+  save(root, 'a correction');
+  git(root, 'switch', '-q', REL);
+  const r = start(dir, 'ST-1');
+  assert.deepEqual([r.ok, r.reason], [false, 'landing-moved'], JSON.stringify(r));
+  assert.match(r.hint, /landing-drop/);
+  assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+  assert.equal(sha(root, LAND), landAt);
+});
+
 // --- the records the sprint's branch committed (D-10) ---
 
 test('with the records committed, a start on the release branch judges the sprint branch\'s copy and answers as a start on the sprint\'s branch', (t) => {
