@@ -125,7 +125,7 @@ test('a range naming a commit the repository does not hold reads as unread and n
 });
 
 /** A project in a repository with a sprint of one story, ST-1, held, sent back in review and landed: the landing's finish run on the release branch. */
-function sentBackLanded(t) {
+function sentBackLanded(t, { built = false } = {}) {
   const root = scratch('cad-retro-sb-', t);
   const dir = answerSetup(join(root, '.planning'));
   git(root, 'init', '-q', '-b', 'main');
@@ -138,10 +138,18 @@ function sentBackLanded(t) {
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1'] })).ok, true);
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'base');
+  const first = git(root, 'rev-parse', 'HEAD');
+  if (built) {
+    writeFileSync(join(root, 'built.js'), 'built\n');
+    git(root, 'add', 'built.js');
+    git(root, 'commit', '-q', '-m', 'built');
+  }
   assert.equal(agileCli(dir, 'release-branch').ok, true);
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   move(dir, 'sprint', 1, 'building');
-  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why', 'too big').ok, true);
+  // a build the review checked and failed: a closed range of one commit and a result that pairs with the one acceptance line
+  if (built) edit(storyRecord(agileDir(dir), 'ST-1'), { status: 'done', held: 'too big', range: [{ first, last: git(root, 'rev-parse', 'HEAD') }], result: '1. fail: a - it broke' });
+  else assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-1', '--why', 'too big').ok, true);
   move(dir, 'sprint', 1, 'in-review');
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back').ok, true);
   assert.equal(agileCli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').ok, true);
@@ -161,6 +169,14 @@ test('a sent-back sprint whose landing finished names the story that went back a
   assert.equal(got.evidence.outcome, 'sent-back');
   assert.deepEqual(got.evidence.sent_back, { went_back: ['ST-1'], held: ['ST-1'] });
   assert.equal(seen(world(t).dir, 1).evidence.sent_back, null);
+});
+
+test('a story a landing sent back shows in its sprint\'s retrospective the checks and the commits of the build that went back', (t) => {
+  const dir = sentBackLanded(t, { built: true });
+  const [one] = seen(dir, 1).evidence.stories;
+  assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-1').record.result, '');
+  assert.deepEqual(one.acceptance.lines, [{ line: 'a', ruling: 'fail', showed: 'it broke' }]);
+  assert.equal(one.commits, 1);
 });
 
 test('no --id, an --id that is no sprint number, a sprint with no record and a project off the agile path each answer ok:false', (t) => {
