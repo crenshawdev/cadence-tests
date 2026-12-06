@@ -347,7 +347,7 @@ test('an accepted sprint closes after the pass: closed, two docs commits in orde
 
 test('a sprint sent back and landed closes the same way, and step no longer answers retrospective', (t) => {
   const w = world(t, { back: true });
-  assert.equal(w.git('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.equal(w.git('symbolic-ref', '--short', 'HEAD'), 'main');
   const base = w.git('rev-parse', w.release);
   const got = pass(w, { through: 'close' });
   assert.equal(got.step.step, 'retrospective');
