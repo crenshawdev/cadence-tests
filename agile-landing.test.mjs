@@ -1807,3 +1807,30 @@ test('with the merge lock held the drop answers merge-locked, and the branch and
   assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
   assert.equal(sha(root, LAND), at);
 });
+
+// --- a landing can't be dropped while its finish is writing ---
+
+test('a drop made while the finish of a landing with nothing to land is deleting the sprint\'s branch is refused, and the finish goes on', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const answer = join(dirname(dir), 'drop-answer.json');
+  const hook = join(root, '.git', 'hooks', 'reference-transaction');
+  mkdirSync(dirname(hook), { recursive: true });
+  // acts only at prepared while the sprint's branch is still there; at committed it is gone and the drop would be refused for that reason alone
+  writeFileSync(hook, `#!/bin/sh
+[ "$1" = prepared ] || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git show-ref --verify --quiet refs/heads/cadence/sprint-1 || exit 0
+[ -e '${answer}' ] && exit 0
+'${process.execPath}' '${AGILE_BIN}' sprint landing-drop --id 1 --dir '${dir}' > '${answer}'
+exit 0
+`, { mode: 0o755 });
+  const r = finish(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const dropped = JSON.parse(readFileSync(answer, 'utf8'));
+  assert.equal(dropped.ok, false, JSON.stringify(dropped));
+  assert.deepEqual([r.moved, r.sprint_branch_deleted], [['ST-4', 'ST-3', 'ST-2', 'ST-1'], true]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready', 'ready', 'ready']);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.equal(existsSync(landingRecord(dir)), true);
+});
