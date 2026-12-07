@@ -58,6 +58,20 @@ test('a merge keeps its own subject only where the caller names one, and every o
   assert.equal(git(named, 'log', '-1', '--format=%s'), 'Release 1.0.0: merge topic into release');
 });
 
+test('a merge judged against a commit of the branch HEAD is on refuses when HEAD is no longer there, and merges when it is', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const judged = sha(root, 'HEAD');
+  put(root, 'f4.txt', 'y');
+  save(root, 'moved after it was judged');
+  const moved = sha(root, 'HEAD');
+  const stale = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged });
+  assert.deepEqual([stale.ok, stale.reason], [false, 'main-moved'], JSON.stringify(stale));
+  assert.match(stale.hint, /nothing was merged/);
+  assert.deepEqual([sha(root, 'HEAD'), status(root)], [moved, '']);
+  const fresh = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: moved });
+  assert.deepEqual([fresh.ok, fresh.merged], [true, true], JSON.stringify(fresh));
+});
+
 test('told HEAD must be elsewhere, the merge refuses and names the branch to switch to', (t) => {
   const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
   git(root, 'switch', '-q', 'main');

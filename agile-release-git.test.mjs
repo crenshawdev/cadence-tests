@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, startedAgile } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
+import { mergeRelease, tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
 const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
@@ -156,6 +156,71 @@ test('a change main took after the cut and the release branch then undid is refu
   assert.match(got.detail, /late\.txt/);
   assert.match(got.hint, /release write --version 1\.0\.0/);
   assert.equal(rev(dir, 'main'), before);
+});
+
+test('a main commit the release branch took in after the cut is no change the record misses: the merge is made, though the pin is no later than the cut by the merge base', (t) => {
+  const dir = project(t);
+  commitFile(dir, 'sprint.txt');
+  assert.equal(release(dir, 'write').ok, true);
+  // a fix lands on main, and the release branch takes it back in before the record is committed
+  git(dir, 'switch', '-q', 'main');
+  commitFile(dir, 'hotfix.txt');
+  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'take main in', 'main');
+  const pin = commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  const got = release(dir, 'merge');
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(parents(dir, 'main')[1], pin);
+});
+
+test('a change both sides took after the cut and the release branch then undid is refused, though git has two merge bases and neither alone shows the undo', (t) => {
+  const dir = project(t);
+  commitFile(dir, 'sprint.txt');
+  commitFile(dir, 'f.txt', '0\n');
+  assert.equal(release(dir, 'write').ok, true);
+  // A (nothing) and B (f.txt becomes 1) are two commits off the cut
+  git(dir, 'branch', 'a');
+  git(dir, 'branch', 'b');
+  git(dir, 'switch', '-q', 'a');
+  // A is the newer of the two, so the one merge base `git merge-base` names is A, whose f.txt is still 0
+  execFileSync('git', ['-C', dirname(dir), 'commit', '-q', '--allow-empty', '-m', 'A'], { env: { ...agileEnv(dir), GIT_AUTHOR_DATE: '2099-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2099-01-01T00:00:00Z' } });
+  git(dir, 'switch', '-q', 'b');
+  commitFile(dir, 'f.txt', '1\n');
+  // main and the release branch each take both, in their own merges: main holds the cut and f.txt is 1 there
+  git(dir, 'switch', '-q', 'main');
+  for (const side of ['release/5.0', 'a', 'b']) git(dir, 'merge', '-q', '--no-ff', '-m', `main takes ${side}`, side);
+  git(dir, 'switch', '-q', 'release/5.0');
+  for (const side of ['a', 'b']) git(dir, 'merge', '-q', '--no-ff', '-m', `release takes ${side}`, side);
+  commitFile(dir, 'f.txt', '0\n');
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  const before = rev(dir, 'main');
+  const got = release(dir, 'merge');
+  assert.deepEqual([got.ok, got.reason], [false, 'release-changed'], JSON.stringify(got));
+  assert.match(got.detail, /f\.txt/);
+  assert.match(got.hint, /release write --version 1\.0\.0/);
+  assert.equal(rev(dir, 'main'), before);
+});
+
+test('a collision the release branch settled after the cut is refused as a change the record misses, and the re-cut finishes it', (t) => {
+  const dir = project(t, { collide: true });
+  assert.equal(release(dir, 'write').ok, true);
+  // the release branch takes main in after the cut, settling f1.txt in a way of its own
+  assert.throws(() => git(dir, 'merge', '-q', '--no-ff', '-m', 'take main in', 'main'));
+  commitFile(dir, 'f1.txt', 'settled\n');
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  const before = rev(dir, 'main');
+  const got = release(dir, 'merge');
+  assert.deepEqual([got.ok, got.reason], [false, 'release-changed'], JSON.stringify(got));
+  assert.match(got.detail, /f1\.txt/);
+  assert.equal(rev(dir, 'main'), before);
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(release(dir, 'write').ok, true);
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  assert.deepEqual([release(dir, 'merge').ok, merges(dir, before)], [true, 1]);
 });
 
 test('with the records committed, a record that is not committed is refused naming the commit step', (t) => {
@@ -449,6 +514,20 @@ function stubGit(over = {}) {
   };
   return { g, asked, tip };
 }
+
+/** A project's agile folder holding the record for 1.0.0, cut at 'a' * 40. */
+function cutAt(t) {
+  const dir = startedAgile('cad-relgit-', t);
+  record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
+  return agileDir(dir);
+}
+
+test('the merge reads main once: where the release stands, what the merge would apply and the merge itself are all asked of that one commit', (t) => {
+  const { g, asked, tip } = stubGit();
+  const got = mergeRelease(cutAt(t), '1.0.0', g);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(asked, ['mainTip', ['standing', tip], ['outside', tip], ['merge', tip]]);
+});
 
 test('the commit a lookup found is the one judged, never a second lookup: a pin the release branch does not hold is refused by tag whatever a later lookup would answer', (t) => {
   const copy = JSON.stringify({ version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
