@@ -535,7 +535,7 @@ test('a checkpoint\'s commit is inside the range a continuation\'s risk step rea
   assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD').ok, true);
   // its continuation: the start opens at HEAD, past c1; a second commit and the close
   const second = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
-  assert.deepEqual([second.ok, second.record.range.at(-1)], [true, { first: c1, last: '' }], JSON.stringify(second));
+  assert.deepEqual([second.ok, { ...second.record.range.at(-1), token: undefined }], [true, { first: c1, last: '', token: undefined }], JSON.stringify(second));
   const c2 = commit('a.mjs', 'export const one = 2;\n');
   assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD').ok, true);
 
@@ -728,7 +728,7 @@ test('the range rule covers every executor dispatch for a story, its start befor
   assert.match(s, /and this close once the executor is back, whatever it returned/);
   assert.match(s, /A continuation is a fresh dispatch in the main tree, under the story's\s+key, and the range rule holds for it/);
   assert.match(s, /refused\s+with the reason `range-open` names in `detail` the story that holds the open\s+range\./);
-  assert.match(s, /Otherwise it closes that story at\s+HEAD with the close form above, adding `--expect-first` with the `first` that\s+`detail` names, and makes this start again/);
+  assert.match(s, /Otherwise it closes that story at\s+HEAD with the close form above, adding the `--expect-first` and `--expect-token` its\s+`hint` names, and makes this start again/);
   assert.match(s, /Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made/);
   assert.match(s, /the run never notes a commit\s+itself/);
 });
@@ -1792,7 +1792,7 @@ test('a story holding an open range draws the ask before anything is done for it
   const s = UNFINISHED();
   assert.match(s, /\*\*An open range, or a build that may still be running\*\* \(D-34\)\. For every story whose\s+`range` ends in an entry with an empty `last`, and every `in-progress` story whose\s+`range` is empty and whose `result` holds no failed line \(a worktree story records no\s+range until its merge, so a wave still running leaves exactly this\), before anything\s+is done for any story, the run says an earlier build of that story never came back\s+and asks, through the ask-user seam \(`references\/seam-ask-user\.md`\), whether another\s+session is still building it/);
   assert.match(s, /On\s+the answer that one is, or any answer that doesn't\s+say plainly that none is, the run ends with nothing changed/);
-  assert.match(s, /a story in\s+`review` gets its open range closed at HEAD with step 9's close form, so the commits\s+a stopped review fix made join its ranges and meet the gate, and a story\s+`in-progress` keeps its open range/);
+  assert.match(s, /a story in\s+`review` gets its open range closed at HEAD with step 9's close form, naming the open entry's\s+`first` and its `token`, when it has one, as `story show` printed them with\s+`--expect-first` and `--expect-token`, so the commits a stopped review fix made join\s+its ranges and meet the gate, and a story\s+`in-progress` keeps its open range/);
   assert.ok(s.indexOf('**An open range, or') < s.indexOf('**A merged branch with no range**'));
   assert.ok(s.indexOf('**An open range, or') < s.indexOf('**The gate comes first'));
 });
@@ -1816,14 +1816,14 @@ test('a build that stopped ends in its own story\'s range and no other\'s, a mer
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
   const t1 = tipNow();
   const started = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
-  assert.deepEqual([started.ok, started.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
+  assert.deepEqual([started.ok, started.record.range.map(({ token, ...r }) => r)], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
   const c1 = commit('ST-1', 'a.mjs', 'export const one = 1;\n');
   const wave = agileCli(dir, 'sprint', 'wave', '--id', '1');
   assert.deepEqual([wave.kind, wave.stories.map((s) => s.id)], ['unfinished', ['ST-1']], JSON.stringify(wave));
 
   // the next run's start writes nothing and answers the open range with T1; the close leaves one range from T1
   const again = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--start');
-  assert.deepEqual([again.ok, again.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(again));
+  assert.deepEqual([again.ok, again.record.range.map(({ token, ...r }) => r)], [true, [{ first: t1, last: '' }]], JSON.stringify(again));
   const c2 = commit('ST-1', 'a.mjs', 'export const one = 2;\n');
   const closed = agileCli(dir, 'story', 'range', '--id', 'ST-1', '--last', 'HEAD');
   assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c2 }]], JSON.stringify(closed));
@@ -1957,7 +1957,7 @@ test("a start refused for another story's open range asks whether another sessio
   const refusal = s.indexOf('names in `detail` the story that holds the open range');
   const ask = s.indexOf('through the ask-user seam (`references/seam-ask-user.md`), whether another session is still building it');
   const stop = s.indexOf("On the answer that one is, or any answer that doesn't say plainly that none is, nothing is closed, this story isn't built, and the run goes to step 12 naming both stories");
-  const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above, adding `--expect-first` with the `first` that `detail` names, and makes this start again');
+  const close = s.indexOf('Otherwise it closes that story at HEAD with the close form above, adding the `--expect-first` and `--expect-token` its `hint` names, and makes this start again');
   assert.ok(refusal >= 0 && ask > refusal && stop > ask && close > stop, [refusal, ask, stop, close].join(' '));
   assert.doesNotMatch(BUILD, /close that story at HEAD with the close above/);
 });
