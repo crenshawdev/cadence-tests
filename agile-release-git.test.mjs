@@ -155,6 +155,18 @@ test('a record changed in the working tree after its commit is as uncommitted as
   assert.deepEqual([got.ok, got.reason], [false, 'record-uncommitted'], JSON.stringify(got));
 });
 
+test('main fast-forwarded to the release\'s commit outside Cadence is merged already, the gather says tag next, and the tag names the release\'s commit', (t) => {
+  const dir = written(t);
+  const pin = rev(dir, 'release/5.0');
+  git(dir, 'merge', '-q', '--ff-only', 'release/5.0');
+  const got = release(dir, 'merge');
+  assert.deepEqual([got.ok, got.merged], [true, false], JSON.stringify(got));
+  assert.equal(gather(dir).unfinished.next, 'tag');
+  const tag = release(dir, 'tag');
+  assert.deepEqual([tag.ok, tag.made, tag.commit], [true, true, pin], JSON.stringify(tag));
+  assert.equal(git(dir, 'rev-parse', '1.0.0^{commit}'), pin);
+});
+
 test('HEAD on the release branch, a version with no record and a collision are each refused, with main and the working tree as they were', (t) => {
   const dir = written(t);
   const before = rev(dir, 'main');
@@ -224,6 +236,24 @@ test('before any merge release tag is refused naming release merge, and no tag i
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
+test('a tag that is the version\'s name and not the release\'s is refused by tag and forward naming both commits and git tag -d, and the gather names it', (t) => {
+  const { dir, before, commit } = merged(t);
+  git(dir, 'tag', '1.0.0', before);
+  const got = release(dir, 'tag');
+  assert.deepEqual([got.ok, got.reason], [false, 'stray-tag'], JSON.stringify(got));
+  assert.ok(got.detail.includes(before) && got.detail.includes(commit), got.detail);
+  assert.match(got.hint, /git tag -d '1\.0\.0'/);
+  const next = gather(dir).unfinished;
+  assert.deepEqual([next.version, next.next, next.stray], ['1.0.0', 'tag', { kind: 'lightweight', commit: before }]);
+  const fwd = release(dir, 'forward');
+  assert.deepEqual([fwd.ok, fwd.reason], [false, 'stray-tag'], JSON.stringify(fwd));
+  assert.equal(rev(dir, '1.0.0'), before);
+  git(dir, 'tag', '-d', '1.0.0');
+  const made = release(dir, 'tag');
+  assert.deepEqual([made.ok, made.made, made.commit], [true, true, commit], JSON.stringify(made));
+  assert.equal(git(dir, 'cat-file', '-t', '1.0.0'), 'tag');
+});
+
 test('release forward moves the release branch to the tagged commit, keeps its name, checks nothing out and a second run moves nothing', (t) => {
   const { dir, commit } = merged(t);
   assert.equal(release(dir, 'tag').ok, true);
@@ -255,4 +285,100 @@ test('release forward is refused when the tag is not made, when HEAD is on the r
   assert.deepEqual([diverged.ok, diverged.reason], [false, 'release-diverged'], JSON.stringify(diverged));
   assert.match(diverged.hint, /pull-in/);
   assert.equal(rev(dir, 'release/5.0'), moved);
+});
+
+test('the gather names the release at each state the three calls leave, and the calls left run to the end with one merge and one tag', (t) => {
+  const dir = project(t);
+  const base = rev(dir, 'main');
+  assert.equal(gather(dir).unfinished, null);
+  assert.equal(release(dir, 'write').ok, true);
+  commitRecord(dir);
+  assert.deepEqual(gather(dir).unfinished, { version: '1.0.0', next: 'merge', main: 'main', stories: 2 });
+  // a second release is refused while this one is unfinished, and makes no folder
+  addStory(dir, 'ST-3');
+  addSprint(dir, 3, ['ST-3']);
+  const second = release(dir, 'write', '1.1.0');
+  assert.deepEqual([second.ok, second.reason], [false, 'release-unfinished'], JSON.stringify(second));
+  assert.ok(second.detail.includes('1.0.0'), second.detail);
+  assert.match(second.hint, /release merge --version 1\.0\.0/);
+  assert.equal(existsSync(join(releasesDir(agileDir(dir)), '1.1.0')), false);
+
+  git(dir, 'switch', '-q', 'main');
+  assert.equal(release(dir, 'merge').ok, true);
+  // the release stopped after the merge and before the tag
+  assert.equal(gather(dir).unfinished.next, 'tag');
+  // main holds the release's commit, so a re-cut is refused like any other write
+  const late = release(dir, 'write');
+  assert.deepEqual([late.ok, late.reason], [false, 'version-taken'], JSON.stringify(late));
+  assert.equal(release(dir, 'merge').merged, false);
+  assert.equal(release(dir, 'tag').ok, true);
+  assert.equal(gather(dir).unfinished.next, 'forward');
+  assert.equal(release(dir, 'forward').ok, true);
+  assert.equal(gather(dir).unfinished, null);
+  assert.equal(merges(dir, base), 1);
+  assert.equal(git(dir, 'tag', '-l'), '1.0.0');
+});
+
+test('a release branch that moved after the merge changes nothing: the gather says tag, no second merge is made, and forward is refused until pull-in', (t) => {
+  const { dir, before } = merged(t);
+  git(dir, 'switch', '-q', 'release/5.0');
+  commitFile(dir, 'later.txt');
+  git(dir, 'switch', '-q', 'main');
+  assert.equal(gather(dir).unfinished.next, 'tag');
+  assert.equal(release(dir, 'merge').merged, false);
+  assert.equal(release(dir, 'tag').ok, true);
+  const fwd = release(dir, 'forward');
+  assert.deepEqual([fwd.ok, fwd.reason], [false, 'release-diverged'], JSON.stringify(fwd));
+  assert.match(fwd.hint, /pull-in/);
+  assert.equal(merges(dir, before), 1);
+  assert.equal(git(dir, 'tag', '-l'), '1.0.0');
+  assert.equal(gather(dir).unfinished.next, 'forward');
+  git(dir, 'switch', '-q', 'release/5.0');
+  const pulled = agileCli(dir, 'pull-in');
+  assert.equal(pulled.ok, true, JSON.stringify(pulled));
+  assert.equal(gather(dir).unfinished, null);
+});
+
+test('a record trapped by a branch that moved before its commit is re-cut in place, lists the later sprint too, and finishes with one merge', (t) => {
+  const dir = project(t);
+  const base = rev(dir, 'main');
+  assert.equal(release(dir, 'write').ok, true);
+  // a sprint merged into the release branch between the write and the record's commit
+  commitFile(dir, 'sprint3.txt');
+  addStory(dir, 'ST-3');
+  addSprint(dir, 3, ['ST-3']);
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  assert.equal(release(dir, 'merge').reason, 'release-changed');
+  git(dir, 'switch', '-q', 'release/5.0');
+  const cut = rev(dir, 'HEAD');
+  const recut = release(dir, 'write');
+  assert.equal(recut.ok, true, JSON.stringify(recut));
+  assert.equal(recut.record.cut_at, cut);
+  assert.deepEqual(recut.record.epics.flatMap((e) => e.stories.map((s) => s.id)), ['ST-1', 'ST-2', 'ST-3']);
+  assert.deepEqual(gather(dir).unfinished, { version: '1.0.0', next: 'merge', main: 'main', stories: 3 });
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  for (const call of ['merge', 'tag', 'forward']) assert.equal(release(dir, call).ok, true, call);
+  assert.equal(merges(dir, base), 1);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const after = release(dir, 'write');
+  assert.deepEqual([after.ok, after.reason], [false, 'version-taken'], JSON.stringify(after));
+});
+
+test('a clone that never fetched the tag still reads the release as merged: the gather says tag and the merge makes none', (t) => {
+  const { dir, before } = merged(t);
+  assert.equal(release(dir, 'tag').ok, true);
+  git(dir, 'tag', '-d', '1.0.0');
+  assert.equal(gather(dir).unfinished.next, 'tag');
+  const again = release(dir, 'merge');
+  assert.deepEqual([again.ok, again.merged], [true, false], JSON.stringify(again));
+  assert.equal(merges(dir, before), 1);
+});
+
+test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
+  const dir = startedAgile('cad-relgit-', t);
+  record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
+  const got = gather(dir);
+  assert.deepEqual([got.ok, got.unfinished], [true, null], JSON.stringify(got));
 });
