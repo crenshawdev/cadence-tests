@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, startedAgile } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
 const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
@@ -412,6 +413,56 @@ test('a record committed on main by mistake is no release commit: merge, tag and
   }
   assert.equal(rev(dir, 'main'), before);
   assert.equal(git(dir, 'tag', '-l'), '');
+});
+
+test('a record committed on main after main took the cut through a merge outside Cadence is no release commit either: merge, tag and forward refuse it by name', (t) => {
+  const dir = project(t);
+  commitFile(dir, 'sprint.txt');
+  assert.equal(release(dir, 'write').ok, true);
+  // main holds the cut before the record is committed, so the commit on main holds it too
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'by hand', 'release/5.0');
+  commitRecord(dir);
+  const before = rev(dir, 'main');
+  for (const call of ['merge', 'tag', 'forward']) {
+    const got = release(dir, call);
+    assert.deepEqual([got.ok, got.reason], [false, 'record-misplaced'], `${call} ${JSON.stringify(got)}`);
+    assert.match(got.hint, /release\/5\.0/);
+  }
+  assert.equal(rev(dir, 'main'), before);
+  assert.equal(git(dir, 'tag', '-l'), '');
+});
+
+/** A release call's git with every answer fixed, recording what each asks about. */
+function stubGit(over = {}) {
+  const asked = [];
+  const tip = 'b'.repeat(40);
+  const g = {
+    branch: 'release/5.0', main: 'main', commitDocs: false, current: () => 'main', tip: () => ({ ok: true, sha: 'c'.repeat(40) }),
+    pin: (_v, cutAt) => ({ ok: true, sha: cutAt }), accept: (_v, _c, sha) => ({ ok: true, sha }), recordText: () => ({ ok: true, text: null }),
+    mainTip: () => { asked.push('mainTip'); return { ok: true, sha: tip }; },
+    standing: (_v, _p, at) => { asked.push(['standing', at]); return { ok: true, merged: false, merge: null, tag: { kind: 'none', commit: null }, own: false }; },
+    contains: () => ({ ok: true, held: true }),
+    outside: (at) => { asked.push(['outside', at]); return { ok: true, paths: [] }; },
+    merge: (_sha, _v, at) => { asked.push(['merge', at]); return { ok: true, merged: true, commit: 'd'.repeat(40) }; },
+    makeTag: () => ({ ok: true }), move: () => ({ ok: true }), ...over,
+  };
+  return { g, asked, tip };
+}
+
+test('the commit a lookup found is the one judged, never a second lookup: a pin the release branch does not hold is refused by tag whatever a later lookup would answer', (t) => {
+  const copy = JSON.stringify({ version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
+  const looked = [];
+  const { g } = stubGit({
+    commitDocs: true,
+    // the first lookup finds X, a later one would find Y: only the judging of X can refuse
+    pin: () => { looked.push('pin'); return { ok: true, sha: (looked.length === 1 ? 'x' : 'y').repeat(40) }; },
+    recordText: () => ({ ok: true, text: copy }),
+    accept: (_v, _c, sha) => (sha === 'x'.repeat(40) ? { ok: false, reason: 'record-misplaced', detail: 'not on the release branch', hint: 'h' } : { ok: true, sha }),
+  });
+  // no working record, so the copy the found commit holds is the only one
+  const got = tagRelease(agileDir(startedAgile('cad-relgit-', t)), '1.0.0', g);
+  assert.deepEqual([got.ok, got.reason, looked.length], [false, 'record-misplaced', 1], JSON.stringify(got));
 });
 
 test('main holding the release through a merge made outside Cadence is refused the same way by merge, tag, forward and the gather, and a tag made by hand finishes it', (t) => {
