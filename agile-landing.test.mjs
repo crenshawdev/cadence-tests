@@ -904,6 +904,54 @@ test('a failing suite holds the finish back, and so does no suite call at all', 
   assert.equal(sha(none.root, REL), noneBefore);
 });
 
+test('a pick refuses an ignored file at the name a file/directory conflict would move a file to, and the file keeps its bytes', (t) => {
+  const root = scratch('cad-pick-conflict-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'node', 'a file\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'side');
+  git(root, 'rm', '-q', 'node');
+  put(root, 'node/leaf', 'a folder now\n');
+  save(root, 'the file becomes a folder');
+  const a = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'node', 'a file, changed here\n');
+  put(root, '.gitignore', 'node~*\n');
+  save(root, 'the landing changes the file and ignores the names');
+  const at = sha(root, 'HEAD');
+  put(root, 'node~HEAD', 'secret of mine\n');
+  const r = pickOnto(root, { branch: 'landing', base: at, done: '', picks: [a] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /node~HEAD/);
+  assert.equal(readFileSync(join(root, 'node~HEAD'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), at);
+});
+
+test('a pick refuses an ignored file at the name git gives an incoming file that meets a folder, the start of its ID and its subject, and the file keeps its bytes', (t) => {
+  const root = scratch('cad-pick-conflict-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'node/leaf', 'a folder\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'side');
+  git(root, 'rm', '-q', '-r', 'node');
+  put(root, 'node', 'a file now\n');
+  save(root, 'the folder becomes a file');
+  const a = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'node/leaf2', 'a second leaf\n');
+  put(root, '.gitignore', 'node~*\n');
+  save(root, 'the landing adds a leaf and ignores the names');
+  const at = sha(root, 'HEAD');
+  const named = `node~${a.slice(0, 7)} (the folder becomes a file)`;
+  put(root, named, 'secret of mine\n');
+  const r = pickOnto(root, { branch: 'landing', base: at, done: '', picks: [a] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, named), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), at);
+});
+
 test('a skipped pick leaves nothing to merge: the suite call refuses and the finish does too', (t) => {
   const { dir, root, c } = started(t);
   const s = suite(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });

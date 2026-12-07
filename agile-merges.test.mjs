@@ -234,6 +234,28 @@ test('a file/directory conflict that moves the incoming file to <path>~<commit> 
   assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
 });
 
+test('a file/directory conflict whose conflict name is past the tenth taken one refuses the merge when an ignored file holds it, and its bytes stay', (t) => {
+  const taken = ['slot~HEAD', ...Array.from({ length: 10 }, (_, n) => `slot~HEAD_${n}`)];
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot/child', 'dir on topic\n'); save(r, 'topic'); },
+    release: (r) => {
+      put(r, 'slot', 'a file on release\n');
+      for (const name of taken) put(r, name, 'tracked on release\n');
+      save(r, 'release');
+      put(r, '.gitignore', 'slot~*\n');
+      save(r, 'release ignores the names');
+    },
+  });
+  put(root, 'slot~HEAD_10', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /slot~HEAD_10/);
+  assert.equal(readFileSync(join(root, 'slot~HEAD_10'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
 test('where the filesystem folds case, an ignored file that differs from an incoming path only in case refuses the merge', (t) => {
   // core.ignorecase stands in for the volume here: a folding volume finds Build.cache for build.cache, and this volume doesn't, so the guard has to look by name
   const root = repo(t, {
