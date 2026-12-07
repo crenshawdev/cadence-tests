@@ -1029,6 +1029,26 @@ test('a commit added to an accepted sprint\'s branch after its merge does not re
   }
 });
 
+test('a fix story is refused for a sprint whose branch was merged back, so the old merge never stands for the fix work, and goes in while the sprint is only accepted', (t) => {
+  const fix = (d) => agileCli(d, 'sprint', 'fix-story', '--id', '1', '--payload', payloadFile(d, { delivers: 'the fix', acceptance: ['it holds'], files: ['fix.mjs'], builds_on: [], size: 'S' }));
+  const open = sprintProject(t, { sprint: workOn });
+  setSprint(open, 'in-review', 'accepted');
+  const ok = fix(open);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual([ok.sprint.status, ok.sprint.review], ['building', '']);
+
+  const dir = sprintProject(t, { sprint: workOn });
+  setSprint(dir, 'in-review', 'accepted');
+  assert.equal(back(dir).merged, true);
+  const before = digest(dir);
+  const r = fix(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'already-merged'], JSON.stringify(r));
+  assert.match(r.detail, /merged back/);
+  assert.match(r.hint, /nothing was written/);
+  assert.equal(digest(dir), before);
+  assert.equal(standingOf(dir).standing, 'finished');
+});
+
 /** An accepted sprint, in review, with its record written straight in, in a project that tracks no records. */
 function acceptedUntracked(t, o) {
   const dir = sprintProject(t, o);
