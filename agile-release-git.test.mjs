@@ -602,6 +602,15 @@ test('a record the release branch edited and then restored after the merge leave
   assert.equal(release(dir, 'tag').commit, tip);
 });
 
+test('release tag renders the notes from the committed record: a working copy edited since is refused and no tag is made, whatever the copy says', (t) => {
+  const { dir } = merged(t);
+  const file = releaseRecord(agileDir(dir), '1.0.0');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Release 1.0.0', 'Release 1.0.0 edited'));
+  const got = release(dir, 'tag');
+  assert.deepEqual([got.ok, got.reason], [false, 'record-uncommitted'], JSON.stringify(got));
+  assert.equal(git(dir, 'tag', '-l'), '');
+});
+
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
   const dir = startedAgile('cad-relgit-', t);
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
