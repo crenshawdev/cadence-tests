@@ -223,3 +223,36 @@ test('before any merge release tag is refused naming release merge, and no tag i
   assert.match(got.hint, /release merge --version 1\.0\.0/);
   assert.equal(git(dir, 'tag', '-l'), '');
 });
+
+test('release forward moves the release branch to the tagged commit, keeps its name, checks nothing out and a second run moves nothing', (t) => {
+  const { dir, commit } = merged(t);
+  assert.equal(release(dir, 'tag').ok, true);
+  const got = release(dir, 'forward');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([got.moved, got.commit], [true, commit]);
+  assert.equal(rev(dir, 'release/5.0'), rev(dir, '1.0.0^{commit}'));
+  assert.equal(head(dir), 'main');
+  const again = release(dir, 'forward');
+  assert.deepEqual([again.ok, again.moved], [true, false], JSON.stringify(again));
+  assert.equal(agileCli(dir, 'release-branch').created, false);
+  assert.equal(git(dir, 'for-each-ref', 'refs/remotes'), '');
+});
+
+test('release forward is refused when the tag is not made, when HEAD is on the release branch, and for a release branch with a commit main lacks, which pull-in settles', (t) => {
+  const { dir } = merged(t);
+  const early = release(dir, 'forward');
+  assert.deepEqual([early.ok, early.reason], [false, 'not-tagged'], JSON.stringify(early));
+  assert.match(early.hint, /release tag/);
+  assert.equal(release(dir, 'tag').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const on = release(dir, 'forward');
+  assert.deepEqual([on.ok, on.reason], [false, 'wrong-branch'], JSON.stringify(on));
+  assert.match(on.hint, /git switch --no-overwrite-ignore main/);
+  commitFile(dir, 'later.txt');
+  const moved = rev(dir, 'release/5.0');
+  git(dir, 'switch', '-q', 'main');
+  const diverged = release(dir, 'forward');
+  assert.deepEqual([diverged.ok, diverged.reason], [false, 'release-diverged'], JSON.stringify(diverged));
+  assert.match(diverged.hint, /pull-in/);
+  assert.equal(rev(dir, 'release/5.0'), moved);
+});
