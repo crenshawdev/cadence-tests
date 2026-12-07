@@ -445,6 +445,25 @@ test('a split whose first part leaves a story file written without requirements 
   assert.deepEqual(state(), before);
 });
 
+test('a split whose first part leaves a phase-5 or phase-2 story file as it is is refused as no-change, adding no story', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  const current = JSON.parse(readFileSync(file, 'utf8'));
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  const shapes = {
+    'phase 5: an empty range pair, no requirements': ({ requirements: _r, ...rest }) => ({ ...rest, range: { first: '', last: '' } }),
+    'phase 2: no size, item, range or requirements': ({ requirements: _r, size: _s, item: _i, range: _g, ...rest }) => rest,
+  };
+  for (const [name, old] of Object.entries(shapes)) {
+    writeFileSync(file, `${JSON.stringify(old(current), null, 2)}\n`);
+    const before = state();
+    const same = split(dir, 'ST-1', [part('whole'), part('rest')]);
+    assert.deepEqual([same.ok, same.reason], [false, 'no-change'], `${name}: ${JSON.stringify(same)}`);
+    assert.deepEqual(state(), before, name);
+  }
+});
+
 test('a split whose first part leaves the story as it is is refused, and a split replayed with the same payload and rev is refused as stale, each adding nothing', (t) => {
   const dir = started(t);
   assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
