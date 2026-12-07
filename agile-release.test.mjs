@@ -246,6 +246,16 @@ test('a version that is already a tag, and one that is already a releases folder
   assert.deepEqual(readdirSync(folder), ['keep']);
 });
 
+test('a version with a tag under it as a child ref is refused as taken, and nothing is written', (t) => {
+  const dir = finished(t);
+  git(dir, 'tag', '1.0.0/rc1');
+  const got = write(dir, '1.0.0');
+  assert.deepEqual([got.ok, got.reason], [false, 'version-taken']);
+  assert.ok(got.detail.includes('1.0.0'), got.detail);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+  assert.equal(git(dir, 'tag', '--list'), '1.0.0/rc1');
+});
+
 test('with HEAD on main the write is refused naming the release branch, and with nothing accepted it is refused and makes no folder', (t) => {
   const dir = finished(t);
   git(dir, 'switch', '-q', 'main');
