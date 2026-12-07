@@ -185,3 +185,41 @@ test('with commit_docs off the record stays in the working tree and the merge is
   assert.equal(parents(dir, 'main')[1], cut);
   assert.equal(git(dir, 'for-each-ref', 'refs/remotes'), '');
 });
+
+test('release tag makes an annotated tag on the release\'s merge commit with the notes as its message, and a second run makes none', (t) => {
+  const { dir, commit } = merged(t);
+  const got = release(dir, 'tag');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([got.made, got.commit], [true, commit]);
+  assert.equal(git(dir, 'cat-file', '-t', '1.0.0'), 'tag');
+  assert.equal(git(dir, 'rev-parse', '1.0.0^{commit}'), rev(dir, 'main'));
+  const notes = agileCli(dir, 'release', 'notes', '--version', '1.0.0').text;
+  assert.ok(notes.startsWith('Release 1.0.0'));
+  assert.equal(git(dir, 'tag', '-l', '--format=%(contents)', '1.0.0').trimEnd(), notes.trimEnd());
+  const object = rev(dir, '1.0.0');
+  const again = release(dir, 'tag');
+  assert.deepEqual([again.ok, again.made, again.commit], [true, false, commit], JSON.stringify(again));
+  assert.equal(rev(dir, '1.0.0'), object);
+  assert.equal(head(dir), 'main');
+  assert.equal(git(dir, 'for-each-ref', 'refs/remotes'), '');
+});
+
+test('the tag names the release\'s merge commit whatever lands on main or on the release branch between the merge and the tag', (t) => {
+  const { dir, commit } = merged(t);
+  commitFile(dir, 'on-main.txt');
+  git(dir, 'switch', '-q', 'release/5.0');
+  commitFile(dir, 'on-release.txt');
+  git(dir, 'switch', '-q', 'main');
+  const got = release(dir, 'tag');
+  assert.deepEqual([got.ok, got.made, got.commit], [true, true, commit], JSON.stringify(got));
+  assert.equal(git(dir, 'rev-parse', '1.0.0^{commit}'), commit);
+  assert.notEqual(commit, rev(dir, 'main'));
+});
+
+test('before any merge release tag is refused naming release merge, and no tag is made', (t) => {
+  const dir = written(t);
+  const got = release(dir, 'tag');
+  assert.deepEqual([got.ok, got.reason], [false, 'not-merged'], JSON.stringify(got));
+  assert.match(got.hint, /release merge --version 1\.0\.0/);
+  assert.equal(git(dir, 'tag', '-l'), '');
+});
