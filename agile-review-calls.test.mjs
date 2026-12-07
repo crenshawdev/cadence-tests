@@ -499,3 +499,16 @@ test('a REVIEW- file with nothing beside it that is not the reviewer\'s object i
   assert.deepEqual(got.stories[0].fires, []);
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-diff-2.md'], ['ST-1', 'REVIEW-plan-1.md']]);
 });
+
+const fifo = (file) => spawnSync('mkfifo', [file]).status === 0;
+
+test('a FIFO at a REVIEW- or a record path is listed unreadable with its story and the review does not hang on it', { timeout: 30000 }, (t) => {
+  const w = fireWorld(t);
+  const home = inRecords(w, 'ST-1', 'keep.md', '# a folder that exists\n');
+  const made = [fifo(join(home, 'REVIEW-plan-4.md')), fifo(join(home, 'ADJUDICATION-risk_surface-rs-30.json'))];
+  if (!made.every(Boolean)) return t.skip('mkfifo is not available');
+  const got = review(w.dir, 1); // `seen` snapshots the tree, and a FIFO can't be copied
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1), /regular file/.test(u.detail)]), [
+    ['ST-1', 'ADJUDICATION-risk_surface-rs-30.json', true], ['ST-1', 'REVIEW-plan-4.md', true]]);
+});
