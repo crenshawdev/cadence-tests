@@ -3,11 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, sprintFile, storyRecord, storyRecordsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { readSprintReview } from '../cadence-core/bin/lib/agile-review.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const review = (dir, id) => agileCli(dir, 'sprint', 'review', '--id', String(id));
@@ -406,4 +408,146 @@ test('with the agile lock held the call answers agile-locked and writes nothing'
   rmSync(join(agileDir(dir), 'agile.lock'));
   assert.deepEqual([got.ok, got.reason], [false, 'agile-locked'], JSON.stringify(got));
   assert.deepEqual(fileTree(agileDir(dir)), before);
+});
+
+/** A story's records folder, made, with the file the name and body give written in it. */
+const inRecords = (w, story, name, body) => {
+  const home = storyRecordsDir(storyRecord(agileDir(w.dir), story));
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, name), body);
+  return home;
+};
+
+test('an advisory review\'s findings file is listed as a fire of raised findings with no ruling, and a record or member of its name beside it is that fire\'s alone', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high'), raised(2, 'low')];
+  inRecords(w, 'ST-1', 'REVIEW-plan.md', JSON.stringify({ findings }));
+  const got = seen(w.dir, 1);
+  assert.equal(got.stories[0].fires.length, 1);
+  const [fire] = got.stories[0].fires;
+  assert.deepEqual([fire.source, fire.trigger, fire.discriminator, fire.round, fire.raised, fire.phase], ['advisory', 'plan', '', 1, 2, '']);
+  assert.deepEqual(fire.findings.map((f) => [f.file, f.line, f.severity, f.claim, f.mark]), findings.map((f) => [f.file, f.line, f.severity, f.claim, 'raised']));
+  assert.deepEqual([got.stories[1].fires, got.sprint_fires, got.unreadable], [[], [], []]);
+  // the same file beside an adjudication record of its trigger and discriminator is the record's fire, listed once
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-12.md', '# a review the adjudication below rules on\n');
+  adjudicate(w, 'ST-1', 'rs-12', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  const both = seen(w.dir, 1);
+  assert.deepEqual(both.stories[0].fires.map((f) => [f.source, f.trigger, f.discriminator]), [['record', 'risk_surface', 'rs-12'], ['advisory', 'plan', '']]);
+  assert.deepEqual(both.unreadable, []);
+});
+
+test('an earlier sprint\'s record of the same name does not hide a later sprint\'s advisory findings, and its own Markdown review is not read as findings', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-12', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-13', ruledPayload([raised(4, 'medium')], [{ ruling: 'survived' }]));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-13.md', '# Review rs-13\n\nthe adjudicated review of sprint 1\n');
+  // sprint 2 holds the story again, and its advisory review wrote a findings file of the stem sprint 1's record has
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-12.md', JSON.stringify({ findings: [raised(5, 'high')] }));
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+  const got = seen(w.dir, 2);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator, f.phase, f.raised]), [
+    ['record', 'rs-12', 'agile/sprints/1/sprint.json', 1], ['record', 'rs-13', 'agile/sprints/1/sprint.json', 1], ['advisory', 'rs-12', '', 1]]);
+  assert.deepEqual(got.unreadable, []);
+  // in sprint 1 the same file is the record's, listed once
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record', 'record']);
+});
+
+/** Sprint 2 holding the story again, as sprint 1's file has it. */
+const secondSprint = (w) => {
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+};
+
+test('a superseded deferred member still tells whose it was, so a later sprint\'s advisory findings of its name are listed', (t) => {
+  const w = fireWorld(t);
+  const findings = [raised(1, 'high')];
+  defer(w, 'ST-1', 'rs-20', findings);
+  adjudicate(w, 'ST-1', 'rs-20', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-20.md', JSON.stringify({ findings: [raised(6, 'medium')] }));
+  secondSprint(w);
+  const got = seen(w.dir, 2);
+  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator]), [['record', 'rs-20'], ['advisory', 'rs-20']]);
+  assert.deepEqual(got.unreadable, []);
+  // sprint 1's own review of the stem is the record's, listed once
+  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record']);
+});
+
+test('beside another sprint\'s record, a REVIEW- entry that is not a plain file is unreadable and is never opened, and so is one whose read fails', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-21', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-22', ruledPayload([raised(2, 'medium')], [{ ruling: 'survived' }]));
+  adjudicate(w, 'ST-1', 'rs-23', ruledPayload([raised(3, 'medium')], [{ ruling: 'survived' }]));
+  const home = inRecords(w, 'ST-1', 'target.md', '# prose, not findings\n');
+  symlinkSync(join(home, 'target.md'), join(home, 'REVIEW-risk_surface-rs-21.md'));
+  mkdirSync(join(home, 'REVIEW-risk_surface-rs-22.md'));
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-23.md', JSON.stringify({ findings: [] }));
+  chmodSync(join(home, 'REVIEW-risk_surface-rs-23.md'), 0);
+  secondSprint(w);
+  const got = review(w.dir, 2); // `seen` snapshots the tree, and a file nothing may read can't be
+  const named = got.unreadable.map((u) => u.path.split('/').pop()).filter((n) => n.startsWith('REVIEW-'));
+  // a file mode of 0 stops a read only when the run isn't privileged
+  assert.deepEqual(named, process.getuid() === 0 ? ['REVIEW-risk_surface-rs-21.md', 'REVIEW-risk_surface-rs-22.md'] : ['REVIEW-risk_surface-rs-21.md', 'REVIEW-risk_surface-rs-22.md', 'REVIEW-risk_surface-rs-23.md']);
+  assert.deepEqual(got.stories[0].fires.map((f) => f.source), ['record', 'record', 'record']);
+});
+
+test('a REVIEW- link to a well-formed review is refused by name and its findings are never read', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-24', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  const home = inRecords(w, 'ST-1', 'target.md', JSON.stringify({ findings: [{ id: 1, severity: 'high', title: 'from the link' }] }));
+  symlinkSync(join(home, 'target.md'), join(home, 'REVIEW-risk_surface-rs-24.md'));
+  secondSprint(w);
+  const got = review(w.dir, 2);
+  const link = got.unreadable.filter((u) => u.path.endsWith('REVIEW-risk_surface-rs-24.md'));
+  assert.equal(link.length, 1);
+  assert.match(link[0].detail, /^not a regular file/);
+  assert.doesNotMatch(JSON.stringify(got), /from the link/);
+});
+
+test('a REVIEW- file swapped for another regular file between the name check and the open is refused, its findings never read', (t) => {
+  const w = fireWorld(t);
+  const home = inRecords(w, 'ST-1', 'REVIEW-plan-7.md', JSON.stringify({ findings: [raised(1, 'low')] }));
+  const target = join(home, 'REVIEW-plan-7.md');
+  const other = join(w.root, 'swapped.json');
+  writeFileSync(other, JSON.stringify({ findings: [{ ...raised(2, 'high'), claim: 'from the swap' }] }));
+  // O_NOFOLLOW (absent on Windows) says nothing of a plain file replaced in that gap, so only the dev and ino comparison catches it
+  const lstat = fs.lstatSync;
+  let swapped = false;
+  fs.lstatSync = (path, ...rest) => {
+    const got = lstat(path, ...rest);
+    if (path === target && !swapped) { swapped = true; renameSync(other, target); }
+    return got;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.lstatSync = lstat; syncBuiltinESMExports(); });
+  const got = readSprintReview(agileDir(w.dir), '1');
+  assert.equal(swapped, true);
+  const hit = got.unreadable.filter((u) => u.path.endsWith('REVIEW-plan-7.md'));
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].detail, /^not a regular file/);
+  assert.doesNotMatch(JSON.stringify(got), /from the swap/);
+});
+
+test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
+  const w = fireWorld(t);
+  inRecords(w, 'ST-1', 'REVIEW-plan-1.md', '# prose, not the JSON a reviewer returns\n');
+  inRecords(w, 'ST-1', 'REVIEW-diff-2.md', JSON.stringify({ findings: 'none' }));
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-diff-2.md'], ['ST-1', 'REVIEW-plan-1.md']]);
+});
+
+const fifo = (file) => spawnSync('mkfifo', [file]).status === 0;
+
+test('a FIFO at a REVIEW- or a record path is listed unreadable with its story and the review does not hang on it', { timeout: 30000 }, (t) => {
+  const w = fireWorld(t);
+  const home = inRecords(w, 'ST-1', 'keep.md', '# a folder that exists\n');
+  const made = [fifo(join(home, 'REVIEW-plan-4.md')), fifo(join(home, 'ADJUDICATION-risk_surface-rs-30.json'))];
+  if (!made.every(Boolean)) return t.skip('mkfifo is not available');
+  const got = review(w.dir, 1); // `seen` snapshots the tree, and a FIFO can't be copied
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1), /regular file/.test(u.detail)]), [
+    ['ST-1', 'ADJUDICATION-risk_surface-rs-30.json', true], ['ST-1', 'REVIEW-plan-4.md', true]]);
 });

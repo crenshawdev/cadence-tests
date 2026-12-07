@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
-  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -21,6 +21,10 @@ test('each record sits where D-06 puts it', () => {
 test('a sprint\'s landing working file sits beside its record, and one glob names every sprint\'s', () => {
   assert.equal(landingFile(AGILE, 4), join(AGILE, 'sprints', '4', 'landing.json'));
   assert.equal(landingGlob(AGILE), join(AGILE, 'sprints', '*', 'landing.json'));
+});
+
+test('the standing rules sit in a JSON file of the agile folder, never in PROJECT.md', () => {
+  assert.equal(rulesFile(AGILE), join(AGILE, 'rules.json'));
 });
 
 test('a story record\'s fire records stay beside it', () => {

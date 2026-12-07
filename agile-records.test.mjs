@@ -35,7 +35,7 @@ function walk(root, rel = '') {
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
 const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
-const NO_BUILD = { range: [], no_commit: false, held: '' };
+const NO_BUILD = { range: [], no_commit: false, held: '', went_back: [] };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
@@ -499,6 +499,7 @@ test('a story file whose range is no list of pairs, or holds a short, non-hex or
   const open = { first: FULL.first, last: '' };
   for (const range of [[open, SECOND], [{ first: '', last: FULL.last }], [{ first: '', last: '' }], [{ first: 'g'.repeat(40), last: FULL.last }],
     [{ first: 'abc123', last: 'def456' }], [{ first: 'a'.repeat(41), last: FULL.last }], [{ first: FULL.first }], [{ ...FULL, extra: '' }],
+    [{ ...FULL, token: 'a'.repeat(16) }], [{ ...open, token: 'xyz' }], [{ ...open, token: 7 }],
     [[FULL.first, FULL.last]], [FULL.first], [null], [{ first: 7, last: 7 }], [FULL, 'x'], { first: FULL.first, last: '' }, { first: '', last: FULL.last },
     { first: FULL.first }, { ...FULL, extra: '' }, FULL.first, null, 7]) {
     put(file, (r) => ({ ...r, range }));
@@ -521,7 +522,7 @@ test('a story edit whose payload names the range is refused and writes nothing',
 test('a list of two ranges and an open last one read back in order, and survive an edit of another field and a move', (t) => {
   const dir = started(t);
   const third = { first: SECOND.last, last: '' };
-  for (const range of [[FULL, SECOND], [FULL, SECOND, third], [{ first: 'd'.repeat(64), last: 'e'.repeat(64) }]]) {
+  for (const range of [[FULL, SECOND], [FULL, SECOND, third], [FULL, SECOND, { ...third, token: '0123456789abcdef' }], [{ first: 'd'.repeat(64), last: 'e'.repeat(64) }]]) {
     const { file } = seedStory(dir, (r) => ({ ...r, range }));
     const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
     assert.deepEqual([shown.ok, shown.record.range], [true, range], JSON.stringify(shown));

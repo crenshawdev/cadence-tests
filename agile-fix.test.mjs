@@ -64,6 +64,32 @@ test('a second call with the same slug refuses, and the branch stays where it wa
   assert.equal(tip(dir, 'cadence/fix-login-timeout'), at);
 });
 
+test('a fix branch main already holds is refused with agile.mjs pull-in as what is left, and one main does not hold, or that has no commit yet, keeps the old hint', (t) => {
+  const dir = project(t);
+  const refused = (slug) => {
+    const before = heads(dir);
+    const r = agileCli(dir, 'fix-branch', '--slug', slug);
+    assert.deepEqual([r.ok, r.reason], [false, 'branch-taken'], JSON.stringify(r));
+    assert.equal(heads(dir), before);
+    return r.hint;
+  };
+  for (const slug of ['merged', 'unmerged', 'empty']) assert.equal(agileCli(dir, 'fix-branch', '--slug', slug).ok, true);
+  for (const slug of ['merged', 'unmerged']) {
+    git(dir, 'switch', '-q', `cadence/fix-${slug}`);
+    save(dir, { [`${slug}.txt`]: slug }, `fix: ${slug}`);
+  }
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '--no-ff', '-q', '-m', 'fix: merge the merged one', 'cadence/fix-merged');
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.match(refused('merged'), /agile\.mjs pull-in/);
+  assert.match(refused('merged'), /delete the branch cadence\/fix-merged/);
+  for (const slug of ['unmerged', 'empty']) {
+    const hint = refused(slug);
+    assert.match(hint, /finish that fix, or give the task another name/);
+    assert.doesNotMatch(hint, /pull-in/);
+  }
+});
+
 test('a slug that is not lowercase letters and digits with single dashes is refused and nothing is made', (t) => {
   const dir = project(t);
   const before = heads(dir);

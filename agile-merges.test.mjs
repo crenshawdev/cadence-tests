@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, agileCli, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -139,6 +139,219 @@ test('an ignored file where the merge needs a folder refuses the merge, and its 
   assert.match(r.detail, /cache/);
   assert.equal(readFileSync(join(root, 'cache'), 'utf8'), 'secret of mine\n');
   assert.equal(sha(root, 'HEAD'), before);
+});
+
+test('an ignored file inside a folder where the incoming side adds a file refuses the merge, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'p', 'a file where release has a folder\n'); save(r, 'topic'); },
+    release: (r) => { put(r, '.gitignore', 'p/mine.env\n'); save(r, 'release'); },
+  });
+  put(root, 'p/mine.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bp\b/);
+  assert.equal(readFileSync(join(root, 'p', 'mine.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+/** `repo`, with the project one folder below the repository's top: the root answered is `proj/`, holding f1.txt. */
+function subRepo(t, { topic = () => {}, release = () => {}, folder = 'proj' } = {}) {
+  const top = scratch('cad-merges-sub-', t);
+  const root = join(top, folder);
+  git(top, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'base');
+  git(top, 'switch', '-q', '-c', 'topic');
+  topic(top);
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'topic');
+  git(top, 'switch', '-q', '-c', 'release', 'main');
+  release(top);
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'release');
+  return root;
+}
+
+test('in a project below the repository\'s top, an ignored file at a path the incoming side tracks refuses the merge, and its bytes stay', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/secret.env', 'tracked by topic\n'),
+    release: (top) => put(top, 'proj/.gitignore', 'secret.env\n'),
+  });
+  put(root, 'secret.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bsecret\.env\b.*from the project's folder/);
+  assert.equal(readFileSync(join(root, 'secret.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '..', '.git', 'MERGE_HEAD')), false);
+});
+
+test('in a project below the repository\'s top, an ignored file outside it that the incoming side tracks refuses the merge, and its bytes stay', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'outside.env', 'tracked by topic\n'),
+    release: (top) => put(top, '.gitignore', 'outside.env\n'),
+  });
+  put(join(root, '..'), 'outside.env', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\.\.\/outside\.env/);
+  assert.equal(readFileSync(join(root, '..', 'outside.env'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
+// --- the guard's holes the diff review of plan 4 found (9.1-4) ---
+
+test('a file/directory conflict that moves a file to <path>~HEAD refuses the merge when an ignored file holds that name, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot/child', 'dir on topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, 'slot', 'a file on release\n'); put(r, '.gitignore', 'slot~*\n'); save(r, 'release'); },
+  });
+  put(root, 'slot~HEAD', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /slot~HEAD/);
+  assert.equal(readFileSync(join(root, 'slot~HEAD'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('a file/directory conflict that moves the incoming file to <path>~<commit> refuses the merge when an ignored file holds that name, and its bytes stay', (t) => {
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot', 'a file on topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, 'slot/child', 'dir on release\n'); put(r, '.gitignore', 'slot~*\n'); save(r, 'release'); },
+  });
+  const named = `slot~${sha(root, 'topic')}`;
+  put(root, named, 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, named), 'utf8'), 'secret of mine\n');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('a file/directory conflict whose conflict name is past the tenth taken one refuses the merge when an ignored file holds it, and its bytes stay', (t) => {
+  const taken = ['slot~HEAD', ...Array.from({ length: 10 }, (_, n) => `slot~HEAD_${n}`)];
+  const root = repo(t, {
+    topic: (r) => { put(r, 'slot/child', 'dir on topic\n'); save(r, 'topic'); },
+    release: (r) => {
+      put(r, 'slot', 'a file on release\n');
+      for (const name of taken) put(r, name, 'tracked on release\n');
+      save(r, 'release');
+      put(r, '.gitignore', 'slot~*\n');
+      save(r, 'release ignores the names');
+    },
+  });
+  put(root, 'slot~HEAD_10', 'secret of mine\n');
+  const before = sha(root, 'HEAD');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /slot~HEAD_10/);
+  assert.equal(readFileSync(join(root, 'slot~HEAD_10'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), before);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('where the filesystem folds case, an ignored file that differs from an incoming path only in case refuses the merge', (t) => {
+  // core.ignorecase stands in for the volume here: a folding volume finds Build.cache for build.cache, and this volume doesn't, so the guard has to look by name
+  const root = repo(t, {
+    topic: (r) => { put(r, 'build.cache', 'tracked by topic\n'); save(r, 'topic'); },
+    release: (r) => { put(r, '.gitignore', 'Build.cache\n'); save(r, 'release'); },
+  });
+  git(root, 'config', 'core.ignorecase', 'true');
+  put(root, 'Build.cache', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /Build\.cache/);
+  assert.equal(readFileSync(join(root, 'Build.cache'), 'utf8'), 'secret of mine\n');
+});
+
+test('where two branches merged each other\'s side commits, an ignored file at a path the merge adds relative to either best base refuses the merge', (t) => {
+  const root = scratch('cad-crisscross-', t);
+  git(root, 'init', '-q', '-b', 'release');
+  put(root, 'f1.txt', 'one\n');
+  put(root, 'f2.txt', 'two\n');
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'x');
+  git(root, 'rm', '-q', 'f1.txt');
+  save(root, 'x drops f1');
+  git(root, 'switch', '-q', '-c', 'y', 'release');
+  git(root, 'rm', '-q', 'f2.txt');
+  save(root, 'y drops f2');
+  const [x, y] = [sha(root, 'x'), sha(root, 'y')];
+  git(root, 'switch', '-q', 'release');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'release takes x and y', x, y);
+  put(root, '.gitignore', 'f1.txt\nf2.txt\n');
+  save(root, 'release ignores both');
+  git(root, 'switch', '-q', '-c', 'sprint', y);
+  git(root, 'merge', '-q', '--no-ff', '--no-commit', x);
+  git(root, 'checkout', '-q', x, '--', 'f2.txt');
+  git(root, 'checkout', '-q', 'release~1^1', '--', 'f1.txt');
+  git(root, 'commit', '-q', '-m', 'sprint takes both back');
+  git(root, 'switch', '-q', 'release');
+  assert.equal(git(root, 'merge-base', '--all', 'release', 'sprint').split('\n').length, 2);
+  put(root, 'f1.txt', 'secret one\n');
+  put(root, 'f2.txt', 'secret two\n');
+  const before = sha(root, 'HEAD');
+  const r = mergeInto(root, { into: 'release', sha: sha(root, 'sprint'), name: 'sprint' });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /f1\.txt/);
+  assert.match(r.detail, /f2\.txt/);
+  assert.equal(readFileSync(join(root, 'f1.txt'), 'utf8'), 'secret one\n');
+  assert.equal(readFileSync(join(root, 'f2.txt'), 'utf8'), 'secret two\n');
+  assert.equal(sha(root, 'HEAD'), before);
+});
+
+test('a repository whose path holds a line feed is read whole, so an ignored file there refuses the merge', (t) => {
+  const outer = scratch('cad-merges-lf-', t);
+  const root = join(outer, 'one\ntwo');
+  mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'f1.txt', lines('base'));
+  save(root, 'base');
+  git(root, 'switch', '-q', '-c', 'topic');
+  put(root, 'local.env', 'tracked by topic\n');
+  save(root, 'topic');
+  git(root, 'switch', '-q', '-c', 'release', 'main');
+  put(root, '.gitignore', 'local.env\n');
+  save(root, 'release');
+  put(root, 'local.env', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'local.env'), 'utf8'), 'secret of mine\n');
+});
+
+test('a project folder whose name starts with a space is read from where it is, so the branch\'s change under it is seen', (t) => {
+  const root = subRepo(t, { folder: ' proj', topic: (top) => put(top, ' proj/sub/new.txt', 'from topic\n'), release: (top) => put(top, 'elsewhere.txt', 'on release\n') });
+  const r = changedSince(root, { tip: sha(root, 'topic'), dir: 'sub' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.files.map((f) => f.path), ['new.txt']);
+});
+
+test('under diff.relative, a project below the repository\'s top still has its guard looked up from the top', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/secret.env', 'tracked by topic\n'),
+    release: (top) => put(top, 'proj/.gitignore', 'secret.env\n'),
+  });
+  git(root, 'config', 'diff.relative', 'true');
+  put(root, 'secret.env', 'secret of mine\n');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, 'secret.env'), 'utf8'), 'secret of mine\n');
+});
+
+test('under diff.relative, a collision in a project below the repository\'s top names its file from the project\'s folder', (t) => {
+  const root = subRepo(t, {
+    topic: (top) => put(top, 'proj/f1.txt', lines('topic')),
+    release: (top) => put(top, 'proj/f1.txt', lines('release')),
+  });
+  git(root, 'config', 'diff.relative', 'true');
+  const r = merge(root);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']], JSON.stringify(r));
 });
 
 test('an ignored file at a path the incoming side never touched does not refuse a merge that cannot reach it', (t) => {
@@ -306,6 +519,12 @@ test('merge-back answers a collision with exactly the conflicted path, and the r
 
 // --- with the planning records committed (D-10): the outcome is written and committed on the sprint's branch, and merge-back judges that copy ---
 
+/** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
+function startedBelow(prefix, t) {
+  const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
+  assert.equal(agileCli(dir, 'start').ok, true);
+  return dir;
+}
 const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'commit', '-q', '-m', msg); };
 /**
  * A project whose `.planning/` is tracked: sprint 1 is planned and committed on the release branch, its branch is made and named in its record there,
@@ -313,10 +532,10 @@ const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'c
  * first committed on the sprint's branch, so the release branch's worktree has no copy of it. HEAD ends on the release branch,
  * where the working copy of the sprint's record still reads planned and names no branch.
  */
-function trackedProject(t, { outcome = true, planned = true, onSprint = () => {}, onRelease = () => {} } = {}) {
-  const dir = startedAgile('cad-mergeback-tracked-', t);
+function trackedProject(t, { sub = false, outcome = true, planned = true, onSprint = () => {}, onRelease = () => {}, onBase = () => {} } = {}) {
+  const dir = sub ? startedBelow('cad-mergeback-tracked-', t) : startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
-  gd(dir, 'init', '-q', '-b', 'main');
+  git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
   put(root, 'f1.txt', lines('base'));
   gd(dir, 'add', 'f1.txt');
   gd(dir, 'commit', '-q', '-m', 'root');
@@ -324,6 +543,7 @@ function trackedProject(t, { outcome = true, planned = true, onSprint = () => {}
   gd(dir, 'switch', '-q', 'release/5.0');
   assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  onBase(dir);
   if (planned) keep(dir, 'plan sprint 1');
   else { gd(dir, 'add', '-A', '--', '.planning', ':(exclude).planning/agile/sprints'); gd(dir, 'commit', '-q', '-m', 'plan, but not the sprint'); }
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
@@ -534,6 +754,22 @@ const bothCaptured = {
   onRelease: (dir) => { capture(dir, 'captured on the release'); keep(dir, 'release captures'); },
 };
 
+test('in a project below the repository\'s top, merge-back judges the sprint branch\'s committed record and makes the merge', (t) => {
+  const dir = trackedProject(t, { sub: true });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.branch, r.release_branch], [true, true, 'cadence/sprint-1', 'release/5.0'], JSON.stringify(r));
+  const now = agileCli(dir, 'sprint', 'show', '--id', '1').record;
+  assert.deepEqual([now.status, now.review], ['in-review', 'accepted']);
+});
+
+test('in a project below the repository\'s top, merge-back settles a backlog both branches captured an item in, and reports no collision', (t) => {
+  const dir = trackedProject(t, { sub: true, ...bothCaptured });
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(r));
+  assert.deepEqual(itemNames(dir), [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
+  assert.equal(gd(dir, 'status', '--porcelain'), '');
+});
+
 test('merge-back combines a backlog both branches captured an item in: both stay, the sprint\'s under the next number, and the merge commit holds them', (t) => {
   const dir = trackedProject(t, bothCaptured);
   const [relTip, sprintTip] = [gd(dir, 'rev-parse', 'release/5.0'), gd(dir, 'rev-parse', 'cadence/sprint-1')];
@@ -569,6 +805,32 @@ test('merge-back with a story cut from the renumbered item names the new number 
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(JSON.parse(gd(dir, 'show', `release/5.0:${file}`)), { ...theirs, item: 'BL-2' });
   assert.equal(gd(dir, 'status', '--porcelain'), '');
+});
+
+test('merge-back keeps both items when each branch captured the same sentence under the same number, and answers the renumbering', (t) => {
+  const dir = trackedProject(t, {
+    onSprint: (d) => capture(d, 'the same sentence'),
+    onRelease: (d) => { capture(d, 'the same sentence'); keep(d, 'release captures'); },
+  });
+  assert.equal(gd(dir, 'show', `release/5.0:${BACKLOG}`), gd(dir, 'show', `cadence/sprint-1:${BACKLOG}`));
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, [{ from: 'BL-1', to: 'BL-2' }]], JSON.stringify(r));
+  assert.deepEqual(itemNames(dir), [['BL-1', 'the same sentence'], ['BL-2', 'the same sentence']]);
+});
+
+test('merge-back with the same reorder made on both branches and no item added answers no renumbering and one copy of each entry', (t) => {
+  const reorder = (d) => {
+    const ids = agileCli(d, 'backlog', 'show').record.map((e) => e.id);
+    assert.equal(ids.length >= 2, true, ids.join(','));
+    assert.equal(agileCli(d, 'backlog', 'move', '--id', ids.at(-1), '--to', 'top').ok, true);
+  };
+  const dir = trackedProject(t, { onBase: (d) => { capture(d, 'first'); capture(d, 'second'); }, onSprint: reorder, onRelease: (d) => { reorder(d); keep(d, 'release reorders'); } });
+  const want = gd(dir, 'show', `release/5.0:${BACKLOG}`);
+  const r = back(dir);
+  assert.deepEqual([r.ok, r.merged, r.renumbered], [true, true, []], JSON.stringify(r));
+  assert.equal(gd(dir, 'show', `release/5.0:${BACKLOG}`), want);
+  const ids = agileCli(dir, 'backlog', 'show').record.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('merge-back with a code file both branches changed on one line answers that collision alone, and nothing moves', (t) => {
@@ -767,4 +1029,89 @@ test('catch-up is refused from the release branch, for a sprint that is not acce
     const got = agileCli(dir, 'sprint', 'catch-up', ...args);
     assert.deepEqual([got.ok, got.reason], [false, reason], JSON.stringify(got));
   }
+});
+
+test('a commit added to an accepted sprint\'s branch after its merge does not reopen the review, with the records committed or not', (t) => {
+  for (const tracked of [true, false]) {
+    const dir = tracked ? trackedProject(t) : sprintProject(t, { sprint: workOn });
+    if (!tracked) {
+      setSprint(dir, 'in-review', 'accepted');
+      const file = join(dir, 'config.json');
+      writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    }
+    const root = dirname(dir);
+    assert.equal(back(dir).merged, true, `tracked ${tracked}`);
+    gd(dir, 'switch', '-q', 'cadence/sprint-1');
+    put(root, 'later.txt', 'added after the merge\n');
+    save(root, 'later work');
+    gd(dir, 'switch', '-q', 'release/5.0');
+    assert.throws(() => gd(dir, 'merge-base', '--is-ancestor', 'cadence/sprint-1', 'release/5.0'));
+    const at = standingOf(dir);
+    assert.deepEqual([stepOf(dir).step, at.standing], ['retrospective', 'finished'], `tracked ${tracked}: ${JSON.stringify(at)}`);
+  }
+});
+
+test('a fix story is refused for a sprint whose branch was merged back, so the old merge never stands for the fix work, and goes in while the sprint is only accepted', (t) => {
+  const fix = (d) => agileCli(d, 'sprint', 'fix-story', '--id', '1', '--payload', payloadFile(d, { delivers: 'the fix', acceptance: ['it holds'], files: ['fix.mjs'], builds_on: [], size: 'S' }));
+  const open = sprintProject(t, { sprint: workOn });
+  setSprint(open, 'in-review', 'accepted');
+  const ok = fix(open);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual([ok.sprint.status, ok.sprint.review], ['building', '']);
+
+  const dir = sprintProject(t, { sprint: workOn });
+  setSprint(dir, 'in-review', 'accepted');
+  assert.equal(back(dir).merged, true);
+  const before = digest(dir);
+  const r = fix(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'already-merged'], JSON.stringify(r));
+  assert.match(r.detail, /merged back/);
+  assert.match(r.hint, /nothing was written/);
+  assert.equal(digest(dir), before);
+  assert.equal(standingOf(dir).standing, 'finished');
+});
+
+/** An accepted sprint, in review, with its record written straight in, in a project that tracks no records. */
+function acceptedUntracked(t, o) {
+  const dir = sprintProject(t, o);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'in-review').ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
+  return dir;
+}
+
+test('a sprint and the release branch that each merged a third branch\'s commit, the sprint never merged back, read accepted-not-merged until the merge-back is made', (t) => {
+  const dir = acceptedUntracked(t, {
+    sprint: (r) => {
+      workOn(r);
+      git(r, 'switch', '-q', '-c', 'third', 'release/5.0');
+      put(r, 'third.txt', 'third\n');
+      save(r, 'third');
+      git(r, 'switch', '-q', 'cadence/sprint-1');
+      git(r, 'merge', '--no-ff', '-q', '-m', 'the sprint takes third', 'third');
+    },
+    release: (r) => git(r, 'merge', '--no-ff', '-q', '-m', 'the release takes third', 'third'),
+  });
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['review', 'accepted-not-merged']);
+  assert.equal(back(dir).merged, true);
+  assert.deepEqual([stepOf(dir).step, standingOf(dir).standing], ['retrospective', 'finished']);
+});
+
+test('the merge read for an accepted sprint is made against the release tip commit it read, never the branch name again', (t) => {
+  const dir = acceptedUntracked(t, { sprint: workOn });
+  const bin = scratch('cad-gitshim-', t);
+  const log = join(bin, 'calls.log');
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    assert.equal(standingOf(dir).standing, 'accepted-not-merged');
+  } finally {
+    process.env.PATH = path;
+  }
+  const reads = readFileSync(log, 'utf8').split('\n').filter((c) => c.includes('--merges'));
+  assert.equal(reads.length, 1, reads.join('\n'));
+  assert.ok(reads[0].includes(gd(dir, 'rev-parse', 'release/5.0')), reads[0]);
+  assert.equal(reads[0].includes('refs/heads/release/5.0'), false, reads[0]);
 });

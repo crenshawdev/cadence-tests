@@ -22,6 +22,8 @@ const pair = (dir, id, first, last) => range(dir, id, '--first', first, '--last'
 const open = (dir, id) => range(dir, id, '--start');
 const close = (dir, id, last) => range(dir, id, '--last', last);
 
+/** A range list without the tokens its open entries carry. */
+const bare = (list) => list.map(({ token, ...r }) => r);
 const storyBytes = (dir, id) => readFileSync(storyRecord(agileDir(dir), id), 'utf8');
 const stored = (dir, id) => JSON.parse(storyBytes(dir, id));
 const write = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
@@ -120,7 +122,7 @@ test('a call made twice, or an earlier call sent again after a later range, writ
   const once = pair(dir, 'ST-1', t0, c1);
   assert.equal(once.ok, true);
   const bytes = storyBytes(dir, 'ST-1');
-  assert.deepEqual(pair(dir, 'ST-1', t0, c1), once);
+  assert.deepEqual(pair(dir, 'ST-1', t0, c1), { ...once, unmarked: [] });
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
 
   make(root, 'docs: a note');
@@ -199,11 +201,23 @@ test('a build with no commit sets the no-commit mark, and a later range clears i
   assert.deepEqual(picks(root, dir, 'ST-1'), [c1]);
 });
 
+test('a ready story an older send-back left with its old build starts its next build with no range, mark or result', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  const stale = { range: [{ first: t0, last: c1 }], no_commit: true, result: '1. pass: a - checked' };
+  write(storyRecord(agileDir(dir), 'ST-1'), { ...stored(dir, 'ST-1'), status: 'ready', ...stale });
+  const moved = cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress');
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  const got = open(dir, 'ST-1');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([bare(stored(dir, 'ST-1').range), stored(dir, 'ST-1').no_commit, stored(dir, 'ST-1').result], [[{ first: c1, last: '' }], false, '']);
+});
+
 test('a build that stopped keeps its start, one story holds an open range at a time, and the close holds every commit', (t) => {
   const { dir, root } = world(t);
   const t1 = sha(root);
   const started = open(dir, 'ST-1');
-  assert.deepEqual([started.ok, started.record.range], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
+  assert.deepEqual([started.ok, bare(started.record.range)], [true, [{ first: t1, last: '' }]], JSON.stringify(started));
   const [c1, c2] = [make(root), make(root)];
   const [b1, b2] = [storyBytes(dir, 'ST-1'), storyBytes(dir, 'ST-2')];
   const blocked = open(dir, 'ST-2');
@@ -217,7 +231,7 @@ test('a build that stopped keeps its start, one story holds an open range at a t
   assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c3 }]], JSON.stringify(closed));
   assert.deepEqual(picks(root, dir, 'ST-1'), [c1, c2, c3]);
   const next = open(dir, 'ST-2');
-  assert.deepEqual([next.ok, next.record.range], [true, [{ first: c3, last: '' }]], JSON.stringify(next));
+  assert.deepEqual([next.ok, bare(next.record.range)], [true, [{ first: c3, last: '' }]], JSON.stringify(next));
 });
 
 test('a start and a close at one tip leave the list as it was, and a start at the last range\'s end extends it', (t) => {
@@ -302,4 +316,126 @@ test('a project not on the agile path answers ok:false', (t) => {
   const got = range(dir, 'ST-1', '--start');
   assert.equal(got.ok, false);
   assert.ok(got.reason && got.detail && got.hint);
+});
+
+test('a story taken to done takes no range in any form, and its file keeps its bytes', (t) => {
+  const { dir, root, t0 } = world(t);
+  const c1 = make(root);
+  assert.equal(pair(dir, 'ST-1', t0, c1).ok, true);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'review').ok, true);
+  const payload = join(scratch('cad-range-result-', t), 'result.json');
+  writeFileSync(payload, JSON.stringify({ built: c1, lines: [{ line: 'a', ruling: 'pass', showed: 'it held' }] }));
+  const done = cli(dir, 'story', 'result', '--id', 'ST-1', '--payload', payload);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.equal(stored(dir, 'ST-1').status, 'done');
+
+  const c2 = make(root, 'after the verdict');
+  const bytes = storyBytes(dir, 'ST-1');
+  for (const [form, got] of [['pair', pair(dir, 'ST-1', c1, c2)], ['start', open(dir, 'ST-1')], ['close', close(dir, 'ST-1', c2)]]) {
+    assert.deepEqual([got.ok, got.reason], [false, 'story-done'], `${form}: ${JSON.stringify(got)}`);
+    assert.ok(got.detail && got.hint, form);
+  }
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: t0, last: c1 }]);
+});
+
+test('each start gives its open range a token of its own, so a close that was asked about an earlier start at the same tip leaves the new one alone', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  const first = open(dir, 'ST-1');
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const seen = first.record.range.at(-1);
+  assert.match(seen.token, /^[0-9a-f]{16}$/);
+  assert.equal(open(dir, 'ST-1').record.range.at(-1).token, seen.token);
+  // no commit was made: another session closes that range, which drops it, and opens the story again at the same tip
+  assert.equal(close(dir, 'ST-1', t1).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, []);
+  const again = open(dir, 'ST-1').record.range.at(-1);
+  assert.equal(again.first, t1);
+  assert.notEqual(again.token, seen.token);
+  const bytes = storyBytes(dir, 'ST-1');
+  const stale = range(dir, 'ST-1', '--last', t1, '--expect-first', t1, '--expect-token', seen.token);
+  assert.deepEqual([stale.ok, stale.reason], [false, 'range-moved'], JSON.stringify(stale));
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  // the blocked start names both, and a close that carries them lands
+  const blocked = open(dir, 'ST-2');
+  assert.deepEqual([blocked.ok, blocked.reason], [false, 'range-open']);
+  assert.ok(blocked.hint.includes(`--expect-first ${t1} --expect-token ${again.token}`), blocked.hint);
+  const c1 = make(root);
+  const closed = range(dir, 'ST-1', '--last', c1, '--expect-first', t1, '--expect-token', again.token);
+  assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c1 }]], JSON.stringify(closed));
+  // an entry an older run left has no token, so a close that names one is refused and a close that names none lands
+  write(storyRecord(agileDir(dir), 'ST-2'), { ...stored(dir, 'ST-2'), range: [{ first: c1, last: '' }] });
+  const c2 = make(root);
+  const untokened = range(dir, 'ST-2', '--last', c2, '--expect-token', 'a'.repeat(16));
+  assert.deepEqual([untokened.ok, untokened.reason], [false, 'range-moved'], JSON.stringify(untokened));
+  assert.equal(close(dir, 'ST-2', c2).ok, true);
+  const formed = range(dir, 'ST-1', '--first', t1, '--last', c1, '--expect-token', again.token);
+  assert.deepEqual([formed.ok, formed.reason], [false, 'range-form']);
+});
+
+test('a close that names the first commit and no token is refused against an open range that has one, and lands against one that has none', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c1 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  // a caller that read the range before it carried a token can't close the one a newer start wrote at the same commit
+  const bare = range(dir, 'ST-1', '--last', c1, '--expect-first', t1);
+  assert.deepEqual([bare.ok, bare.reason], [false, 'range-moved'], JSON.stringify(bare));
+  assert.ok(bare.detail && bare.hint);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  // a range an older run left has no token, and the first commit alone is what that caller can name
+  const { token, ...legacy } = stored(dir, 'ST-1').range.at(-1);
+  assert.equal(typeof token, 'string');
+  write(storyRecord(agileDir(dir), 'ST-1'), { ...stored(dir, 'ST-1'), range: [legacy] });
+  const closed = range(dir, 'ST-1', '--last', c1, '--expect-first', t1);
+  assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c1 }]], JSON.stringify(closed));
+});
+
+test('a range call names the commits it took in whose subject is not the story\'s scope, and writes the range all the same', (t) => {
+  const { dir, root, t0 } = world(t);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const mine = make(root, 'feat(1-ST-1): a');
+  const hand = make(root, 'chore: by hand');
+  const got = close(dir, 'ST-1', hand);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.range, [{ first: t0, last: hand }]);
+  assert.deepEqual(picks(root, dir, 'ST-1'), [mine, hand]);
+  assert.deepEqual(got.unmarked, [{ id: hand, subject: 'chore: by hand' }]);
+});
+
+test('a range whose every commit carries the scope answers an empty list, as does a call that writes no range', (t) => {
+  const { dir, root, t0 } = world(t);
+  const [a, b] = [make(root, 'feat(1-ST-2): a'), make(root, 'fix(1-ST-2): b')];
+  const got = pair(dir, 'ST-2', t0, b);
+  assert.deepEqual([got.ok, got.unmarked], [true, []], JSON.stringify(got));
+  assert.deepEqual(picks(root, dir, 'ST-2'), [a, b]);
+  const again = pair(dir, 'ST-2', t0, b);
+  assert.deepEqual([again.ok, again.unmarked], [true, []]);
+});
+
+test('a close that names the open range it was asked about leaves a newer one alone, and the refusal names the range it found', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c1 = make(root);
+  const blocked = open(dir, 'ST-2');
+  assert.deepEqual([blocked.ok, blocked.reason], [false, 'range-open']);
+  assert.ok(blocked.detail.includes(t1) && blocked.hint.includes(`--expect-first ${t1}`), JSON.stringify(blocked));
+  // another session closes that range and opens a new one before this run's close lands
+  assert.equal(close(dir, 'ST-1', c1).ok, true);
+  const c2 = make(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c3 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  const moved = range(dir, 'ST-1', '--last', c3, '--expect-first', t1);
+  assert.deepEqual([moved.ok, moved.reason], [false, 'range-moved'], JSON.stringify(moved));
+  assert.ok(moved.detail && moved.hint);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  const token = stored(dir, 'ST-1').range.at(-1).token;
+  const ok = range(dir, 'ST-1', '--last', c3, '--expect-first', c2, '--expect-token', token);
+  assert.deepEqual([ok.ok, ok.record.range], [true, [{ first: t1, last: c1 }, { first: c2, last: c3 }]], JSON.stringify(ok));
+  const pairForm = range(dir, 'ST-1', '--first', t1, '--last', c3, '--expect-first', t1);
+  assert.deepEqual([pairForm.ok, pairForm.reason], [false, 'range-form']);
 });

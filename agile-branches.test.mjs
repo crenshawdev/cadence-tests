@@ -113,6 +113,25 @@ test('a new release branch is refused while HEAD tracks the agile records and ma
   assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true]);
 });
 
+test('an existing release branch that lacks the agile records HEAD tracks is refused and left where it is, and reused once the setup is merged into it', (t) => {
+  const dir = repoProject(t);
+  git(dir, 'branch', 'release/5.0');
+  const old = tip(dir, 'release/5.0');
+  git(dir, 'add', '-f', '--', basename(dir));
+  git(dir, 'commit', '-q', '-m', 'agile setup');
+  const before = heads(dir);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'setup-not-on-branch'], JSON.stringify(r));
+  assert.match(r.hint, /merge the agile setup into release\/5\.0/);
+  assert.equal(tip(dir, 'release/5.0'), old);
+  assert.equal(heads(dir), before);
+  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'merge', '-q', '--no-edit', 'main');
+  git(dir, 'switch', '-q', 'main');
+  const again = agileCli(dir, 'release-branch');
+  assert.deepEqual([again.ok, again.created], [true, false], JSON.stringify(again));
+});
+
 test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
   const dir = repoProject(t, { protected_branches: [] });
   git(dir, 'branch', 'release/5.0');
@@ -290,6 +309,20 @@ test('a branch of the sprint\'s name whose own copy of the record names no branc
   }
 });
 
+test('the sprint\'s own branch is recognised from its own checkout when only the release branch committed the record that names it', (t) => {
+  const dir = trackedProject(t);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').created, true);
+  git(dir, 'add', '--', join(dir, 'agile'));
+  git(dir, 'commit', '-q', '-m', 'sprint 1 branch recorded');
+  commit(dir, 'release moves on');
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, '');
+  assert.notEqual(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
+  assert.deepEqual([r.ok, r.branch, r.created, r.on_branch], [true, 'cadence/sprint-1', false, true], JSON.stringify(r));
+  assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
+});
+
 const guardSection1 = () => {
   const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
   return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
@@ -314,4 +347,26 @@ test('the call git-guard.md names, then its switch, puts HEAD on a release branc
   assert.equal(head(dir), 'release/5.0');
   assert.equal(tip(dir, 'release/5.0'), tip(dir, 'main'));
   assert.notEqual(tip(dir, 'release/5.0'), tip(dir, 'staging'));
+});
+
+test('git-guard.md\'s agile switch carries --no-overwrite-ignore and says why', () => {
+  assert.match(guardSection1(), /git switch --no-overwrite-ignore '<branch>'.*ignored local file the release branch tracks/);
+});
+
+test('git switch --no-overwrite-ignore is refused over an ignored local file the target branch tracks and the file keeps its bytes, where a plain switch replaces them', (t) => {
+  const dir = repoProject(t);
+  const top = dirname(dir);
+  writeFileSync(join(top, '.gitignore'), 'local.cfg\n');
+  git(dir, 'add', '--', '.gitignore');
+  git(dir, 'commit', '-q', '-m', 'ignore local.cfg');
+  git(dir, 'switch', '-q', '-c', 'release/5.0');
+  writeFileSync(join(top, 'local.cfg'), 'tracked there\n');
+  git(dir, 'add', '-f', '--', 'local.cfg');
+  git(dir, 'commit', '-q', '-m', 'track local.cfg');
+  git(dir, 'switch', '-q', 'main');
+  writeFileSync(join(top, 'local.cfg'), 'mine\n');
+  assert.throws(() => git(dir, 'switch', '-q', '--no-overwrite-ignore', 'release/5.0'));
+  assert.equal([head(dir), readFileSync(join(top, 'local.cfg'), 'utf8')].join('|'), 'main|mine\n');
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(readFileSync(join(top, 'local.cfg'), 'utf8'), 'tracked there\n');
 });

@@ -3,11 +3,12 @@
 // Run: node --test tests/agile-landing.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { branchHolds, deleteBranchAt, pickOnto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { leftBehindDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, run, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -38,6 +39,13 @@ const storyRec = (id, status, range) => ({ id, delivers: 'd', acceptance: ['a'],
 const sprintRec = (over) => ({ number: 1, epic: '', stories: ['ST-4', 'ST-3', 'ST-2', 'ST-1'], status: 'in-review', review: 'sent-back', branch: 'cadence/sprint-1', ...over });
 const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJson(file), ...over }, null, 2)}\n`);
 
+/** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
+function startedBelow(prefix, t) {
+  const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
+  assert.equal(agileCli(dir, 'start').ok, true);
+  return dir;
+}
+
 /**
  * A started agile project on main with sprint 1 sent back in review: four done stories, ST-2 building on ST-1 and ST-4 on ST-3, the sprint listing them
  * ST-4, ST-3, ST-2, ST-1, and their ranges seeded (D-25), each a list of one, ending on the sprint's branch in the order ST-3, ST-2, ST-1, ST-4. Everything under .planning/
@@ -47,10 +55,10 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
  * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `atBase` is what the base commit's sprint record reads. `c.tip` is the sprint branch's tip.
  */
-function project(t, { merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
-  const dir = startedAgile('cad-landing-', t);
+function project(t, { sub = false, merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
+  const dir = sub ? startedBelow('cad-landing-', t) : startedAgile('cad-landing-', t);
   const root = dirname(dir);
-  git(root, 'init', '-q', '-b', 'main');
+  git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
   put(root, 'shared.txt', lines('base'));
   put(root, 'base.txt', 'base\n');
   save(root, 'base');
@@ -198,6 +206,31 @@ test('a range that is not a first-parent line, or that the sprint does not hold,
   for (const p of [off, absent]) { assert.equal(branches(p.root), ''); assert.equal(existsSync(landingRecord(p.dir)), false); }
 });
 
+test('a story a landing sent back, rebuilt in a later sprint and accepted in its partial send-back, lands with its new range', (t) => {
+  const { dir, root } = project(t);
+  const sent = cli(dir, {}, 'story', 'move', '--id', 'ST-1', '--to', 'ready', '--sprint', '1');
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  assert.deepEqual(readJson(storyFile(dir, 1)).range, []);
+  git(root, 'switch', '-q', '-c', 'cadence/sprint-2', REL);
+  const first = sha(root, 'HEAD');
+  put(root, 'st1-again.txt', 'again\n');
+  save(root, 'st1 again');
+  const again = sha(root, 'HEAD');
+  put(root, 'st5.txt', '5\n');
+  save(root, 'st5');
+  git(root, 'switch', '-q', REL);
+  rewrite(storyFile(dir, 1), { status: 'done', range: [{ first, last: again }] });
+  writeFileSync(storyFile(dir, 5), json(storyRec('ST-5', 'done', [{ first: again, last: sha(root, 'cadence/sprint-2') }])));
+  mkdirSync(join(dir, 'agile', 'sprints', '2'), { recursive: true });
+  writeFileSync(join(dir, 'agile', 'sprints', '2', 'sprint.json'), json(sprintRec({ number: 2, stories: ['ST-1', 'ST-5'], branch: 'cadence/sprint-2' })));
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'sprint 2 records');
+  const r = cli(dir, {}, 'sprint', 'landing-start', '--id', '2', '--back', 'ST-5');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.accepted.map((a) => a.story), ['ST-1']);
+  assert.deepEqual(picked(r), { 'ST-1': [again] });
+});
+
 /** The project with ST-3 given a fix after the others: a `docs:` commit and then the fix, on the sprint's branch after ST-4. */
 const withFix = (ranges = () => ({})) => ({
   grow: (c, make) => { c.docs = make({ 'docs.txt': 'notes\n' }, 'docs: notes'); c.fix = make({ 'st3-fix.txt': 'f\n' }, 'st3 fix'); },
@@ -293,6 +326,38 @@ test('different stories after the landing branch moved are refused, and before i
   git(root, 'switch', '-q', REL);
   const r = start(dir, 'ST-1');
   assert.deepEqual([r.ok, r.reason], [false, 'landing-moved']);
+});
+
+test('the same stories again answer as the first start did and write nothing, until the sprint\'s branch moves: then the start is refused landing-moved', (t) => {
+  const { dir, root } = project(t);
+  const first = start(dir, 'ST-1');
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const bytes = readFileSync(landingRecord(dir));
+  assert.deepEqual(start(dir, 'ST-1'), first);
+  assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+  const landAt = sha(root, LAND);
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'fix.txt', 'a correction made after the start\n');
+  save(root, 'a correction');
+  git(root, 'switch', '-q', REL);
+  const r = start(dir, 'ST-1');
+  assert.deepEqual([r.ok, r.reason], [false, 'landing-moved'], JSON.stringify(r));
+  assert.match(r.hint, /landing-drop/);
+  assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
+  assert.equal(sha(root, LAND), landAt);
+});
+
+test('a sprint record whose branch is another one, or a protected one, is refused by the start, and no landing is made', (t) => {
+  for (const name of ['cadence/other', 'main']) {
+    const { dir, root } = project(t);
+    git(root, 'branch', '-f', name, 'cadence/sprint-1');
+    rewrite(sprintRecord(dir), { branch: name });
+    const r = start(dir, 'ST-1,ST-2,ST-3,ST-4');
+    assert.deepEqual([r.ok, r.reason], [false, 'not-sprint-branch'], name + ': ' + JSON.stringify(r));
+    assert.ok(r.detail.includes(name), name);
+    assert.match(r.hint, /nothing was written/, name);
+    assert.equal(existsSync(landingRecord(dir)), false, name);
+  }
 });
 
 // --- the records the sprint's branch committed (D-10) ---
@@ -394,6 +459,18 @@ test('an ignored file at a path a pick adds refuses the pick, and its bytes stay
   const base = sha(root, LAND);
   const r = pick(dir);
   assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way']);
+  assert.equal(readFileSync(join(root, 'st3-b.txt'), 'utf8'), 'mine\n');
+  assert.equal(sha(root, LAND), base);
+});
+
+test('in a project below the repository\'s top, an ignored file at a path a pick adds refuses the pick, and its bytes stay', (t) => {
+  const { dir, root } = started(t, { sub: true });
+  writeFileSync(excludeFile(root), `${exclude(root)}st3-b.txt\n`);
+  put(root, 'st3-b.txt', 'mine\n');
+  const base = sha(root, LAND);
+  const r = pick(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /\bst3-b\.txt\b/);
   assert.equal(readFileSync(join(root, 'st3-b.txt'), 'utf8'), 'mine\n');
   assert.equal(sha(root, LAND), base);
 });
@@ -631,6 +708,17 @@ test('a failing suite records no pass, and the last run is the one that counts',
   assert.deepEqual([REL, LAND, 'cadence/sprint-1'].map((b) => sha(root, b)), heads);
 });
 
+test('a suite that changes a tracked file, or switches the branch, while it runs records no pass', (t) => {
+  for (const [what, command] of [['a tracked file', 'echo more >> base.txt'], ['the branch', `git switch -q ${REL}`]]) {
+    const { dir, root, env } = pickedProject(t, command);
+    const r = suite(dir, env);
+    assert.deepEqual([r.ok, r.reason], [false, 'stale-run'], what + ': ' + JSON.stringify(r));
+    assert.match(r.hint, /again/, what);
+    assert.equal(readJson(landingRecord(dir)).passed, '', what);
+    git(root, 'checkout', '-q', '--', '.');
+  }
+});
+
 test('a suite whose pick was skipped holds no pass, and its command does not run', (t) => {
   const p = started(t);
   const global = join(scratch('cad-landing-global-', t), 'config.json');
@@ -660,6 +748,11 @@ test('a suite that ignores the first signal is stopped, and writes nothing once 
   const size = statSync(join(root, 'ticks')).size;
   await sleep(3000);
   assert.equal(statSync(join(root, 'ticks')).size, size);
+});
+
+test('what ends a suite at its bound is taskkill over the whole tree on Windows and the group signal elsewhere', () => {
+  assert.deepEqual(treeEnd('win32', 4242, 'SIGTERM'), { command: 'taskkill', args: ['/pid', '4242', '/T', '/F'] });
+  for (const platform of ['linux', 'darwin']) assert.deepEqual(treeEnd(platform, 4242, 'SIGKILL'), { pid: -4242, signal: 'SIGKILL' });
 });
 
 test('a suite that ran while the landing was picked again records no pass', (t) => {
@@ -727,6 +820,40 @@ test('the suite call refuses from the release branch and with a tracked file cha
   assert.equal(existsSync(marker(root)), false);
 });
 
+test('the suite call refuses an untracked file git does not ignore outside the planning folder, runs nothing, and takes one that is ignored or under .planning/', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt');
+  put(root, 'needed.txt', 'a file no commit holds\n');
+  put(root, 'src/also.txt', 'another\n');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'untracked-files'], JSON.stringify(a));
+  assert.match(a.detail, /needed\.txt/);
+  assert.match(a.detail, /src\/also\.txt/);
+  assert.match(a.hint, /no pass was recorded|nothing was run/);
+  assert.equal(existsSync(marker(root)), false);
+  assert.equal(readJson(landingRecord(dir)).passed, '');
+  writeFileSync(excludeFile(root), `${exclude(root)}/needed.txt\n/src/\n`);
+  put(root, '.planning/notes.md', 'a note\n');
+  const b = suite(dir, env);
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(existsSync(marker(root)), true);
+});
+
+test('the suite call from a project below the repository top refuses an untracked file elsewhere in the repository, and takes one under the planning folder', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt', { sub: true });
+  const top = dirname(root);
+  put(top, 'fixtures/x.txt', 'a file the project reads from a sibling folder\n');
+  put(root, '.planning/notes.md', 'a note\n');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'untracked-files'], JSON.stringify(a));
+  assert.match(a.detail, /fixtures\/x\.txt/);
+  assert.doesNotMatch(a.detail, /notes\.md/);
+  assert.equal(existsSync(marker(root)), false);
+  unlinkSync(join(top, 'fixtures', 'x.txt'));
+  const b = suite(dir, env);
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(existsSync(marker(root)), true);
+});
+
 test('a landing with nothing to land passes the suite call with HEAD on the release branch and no command', (t) => {
   const { dir } = project(t);
   assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
@@ -761,6 +888,21 @@ test('a passing suite lets the finish merge the commit it passed on, and a secon
   assert.equal(sha(root, REL), head);
 });
 
+test('a finish where the config names another release branch than the landing\'s is refused before the merge, naming both', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  const other = 'release/6.0';
+  git(root, 'branch', other, REL);
+  git(root, 'switch', '-q', other);
+  const cfg = join(dir, 'config.json');
+  rewrite(cfg, { git: { ...readJson(cfg).git, release_branch_name: other } });
+  const heads = [REL, other, 'cadence/sprint-1', LAND].map((b) => sha(root, b));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'wrong-release-branch'], JSON.stringify(r));
+  assert.ok(r.detail.includes(REL) && r.detail.includes(other), r.detail);
+  assert.match(r.hint, /nothing was merged/);
+  assert.deepEqual([REL, other, 'cadence/sprint-1', LAND].map((b) => sha(root, b)), heads);
+});
+
 test('a failing suite holds the finish back, and so does no suite call at all', (t) => {
   const bad = landedProject(t, 'exit 1');
   assert.equal(bad.s.ok, false);
@@ -776,6 +918,54 @@ test('a failing suite holds the finish back, and so does no suite call at all', 
   const b = finish(none.dir, none.env);
   assert.deepEqual([b.ok, b.reason], [false, 'no-pass']);
   assert.equal(sha(none.root, REL), noneBefore);
+});
+
+test('a pick refuses an ignored file at the name a file/directory conflict would move a file to, and the file keeps its bytes', (t) => {
+  const root = scratch('cad-pick-conflict-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'node', 'a file\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'side');
+  git(root, 'rm', '-q', 'node');
+  put(root, 'node/leaf', 'a folder now\n');
+  save(root, 'the file becomes a folder');
+  const a = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'node', 'a file, changed here\n');
+  put(root, '.gitignore', 'node~*\n');
+  save(root, 'the landing changes the file and ignores the names');
+  const at = sha(root, 'HEAD');
+  put(root, 'node~HEAD', 'secret of mine\n');
+  const r = pickOnto(root, { branch: 'landing', base: at, done: '', picks: [a] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.match(r.detail, /node~HEAD/);
+  assert.equal(readFileSync(join(root, 'node~HEAD'), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), at);
+});
+
+test('a pick refuses an ignored file at the name git gives an incoming file that meets a folder, the start of its ID and its subject, and the file keeps its bytes', (t) => {
+  const root = scratch('cad-pick-conflict-', t);
+  git(root, 'init', '-q', '-b', 'main');
+  put(root, 'node/leaf', 'a folder\n');
+  save(root, 'base');
+  const base = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'side');
+  git(root, 'rm', '-q', '-r', 'node');
+  put(root, 'node', 'a file now\n');
+  save(root, 'the folder becomes a file');
+  const a = sha(root, 'HEAD');
+  git(root, 'switch', '-q', '-c', 'landing', base);
+  put(root, 'node/leaf2', 'a second leaf\n');
+  put(root, '.gitignore', 'node~*\n');
+  save(root, 'the landing adds a leaf and ignores the names');
+  const at = sha(root, 'HEAD');
+  const named = `node~${a.slice(0, 7)} (the folder becomes a file)`;
+  put(root, named, 'secret of mine\n');
+  const r = pickOnto(root, { branch: 'landing', base: at, done: '', picks: [a] });
+  assert.deepEqual([r.ok, r.reason], [false, 'ignored-in-the-way'], JSON.stringify(r));
+  assert.equal(readFileSync(join(root, named), 'utf8'), 'secret of mine\n');
+  assert.equal(sha(root, 'HEAD'), at);
 });
 
 test('a skipped pick leaves nothing to merge: the suite call refuses and the finish does too', (t) => {
@@ -808,10 +998,136 @@ test('a collision at the merge answers the files and leaves the release branch a
   save(root, 'release changes the line');
   const before = sha(root, REL);
   const r = finish(dir, env);
-  assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['shared.txt']]);
+  assert.deepEqual([r.ok, r.reason, r.files], [false, 'release-moved', undefined]);
   assert.equal(sha(root, REL), before);
   assert.equal(mergeOpen(root), false);
   quiet(root);
+});
+
+test('a release branch that moved since the landing started refuses the finish with nothing merged, however little the commit touches', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  put(root, 'unrelated.txt', 'a file no pick touches\n');
+  save(root, 'release moves on');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(before.slice(0, 10)));
+  assert.match(r.hint, /landing-drop/);
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a sprint branch that moved since the landing started refuses the finish before the merge, and no story moves', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.match(r.detail, new RegExp(c.c4.slice(0, 10)));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), before);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a release branch and a sprint branch that both moved since the start answer sprint-branch-moved, the one the review asks about, and nothing is merged', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  put(root, 'unrelated.txt', 'a file no pick touches\n');
+  save(root, 'release moves on');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.equal(sha(root, REL), before);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.equal(mergeOpen(root), false);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+  assert.notEqual(c.c4, moved);
+});
+
+test('with every story going back, a sprint branch that moved since the start refuses the finish before any record is written', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const env = { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') };
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const records = readFileSync(storyFile(dir, 1), 'utf8');
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.equal(readFileSync(storyFile(dir, 1), 'utf8'), records);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a commit that lands on the release branch after the finish\'s checks and before its merge is refused release-moved, and nothing is merged', async (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  const lock = join(root, '.git', 'cadence-merge.lock');
+  // the merge lock held, the finish's checks pass and its merge waits on the lock: the commit goes in there. No seam sits between the two inside one call, so the wait is timed
+  writeFileSync(lock, '');
+  const child = spawn('node', [AGILE_BIN, 'sprint', 'landing-finish', '--id', '1', '--dir', dir], { env: { ...process.env, ...agileEnv(dir), ...env } });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const exited = new Promise((res) => child.on('close', res));
+  await sleep(1000);
+  put(root, 'late.txt', 'a commit between the checks and the merge\n');
+  save(root, 'release moves under the finish');
+  const moved = sha(root, REL);
+  unlinkSync(lock);
+  await exited;
+  const r = JSON.parse(out);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], out);
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, REL), moved);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
+test('a release branch that took a commit of the landing and undid it is release-moved, though its tip differs from the start in no file', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  const base = sha(root, REL);
+  const [first] = git(root, 'rev-list', '--reverse', `${base}..${LAND}`).split('\n');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'take a pick by hand', first);
+  git(root, 'revert', '-m', '1', '--no-edit', 'HEAD');
+  assert.equal(git(root, 'diff', '--name-only', base, REL), '');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(sha(root, REL), before);
+  assert.equal(mergeOpen(root), false);
+  keptBack(dir, root, c.c4);
+});
+
+test('a submodule bump on the release branch outside the records folder is release-moved, with diff.ignoreSubmodules set to all', (t) => {
+  const link = (root, at) => git(root, 'update-index', '--add', '--cacheinfo', `160000,${at},vendor/dep`);
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { release: (root) => { mkdirSync(join(root, 'vendor', 'dep'), { recursive: true }); link(root, '1'.repeat(40)); git(root, 'commit', '-q', '-m', 'a submodule'); } });
+  git(root, 'config', 'diff.ignoreSubmodules', 'all');
+  link(root, '2'.repeat(40));
+  git(root, 'commit', '-q', '-m', 'bump the submodule');
+  assert.equal(git(root, 'diff', '--name-only', 'HEAD~1', 'HEAD'), '');
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(sha(root, REL), before);
+  keptBack(dir, root, c.c4);
 });
 
 test('the finish refuses from the landing branch and with no start made', (t) => {
@@ -820,6 +1136,7 @@ test('the finish refuses from the landing branch and with no start made', (t) =>
   const a = finish(dir, env);
   assert.deepEqual([a.ok, a.reason], [false, 'wrong-branch']);
   assert.equal(sha(root, REL) === sha(root, LAND), false);
+  assert.equal(a.hint, `run git switch --no-overwrite-ignore ${REL}, then re-run; nothing was merged`);
 
   const none = project(t);
   const b = finish(none.dir);
@@ -888,6 +1205,108 @@ const captured = (root, dir) => {
 const shown = (root, tip, path) => git(root, 'show', `${tip}:${path}`);
 const ST9 = '.planning/agile/stories/ST-9.json';
 
+test('in a project below the repository\'s top, the finish brings the sprint branch\'s committed records to the release branch', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0', { sub: true, tracked: true });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.merged, r.moved], [true, ['ST-2', 'ST-1']]);
+  for (const file of [SPRINT_FILE, '.planning/agile/stories/ST-3.json']) assert.equal(readFileSync(join(root, file), 'utf8'), `${git(root, 'show', `${c.tip}:./${file}`)}\n`, file);
+  assert.deepEqual([readJson(sprintRecord(dir)).status, readJson(sprintRecord(dir)).review], ['in-review', 'sent-back']);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
+});
+
+// --- the sprint's own held findings stay off the release branch (phase 8 review finding 7) ---
+
+const OWN_DIR = '.planning/agile/sprints/1/sprint.json.records';
+const OWN_HELD = `${OWN_DIR}/DEFERRED-diff-sprint-1.json`;
+const OWN_REVIEW = `${OWN_DIR}/REVIEW-diff-sprint-1.md`;
+const CLEAN_REVIEW = `${OWN_DIR}/REVIEW-diff-sprint-2.md`;
+const STORY_HELD = '.planning/agile/stories/ST-3.json.records/DEFERRED-diff-story-3.json';
+const member = (discriminator) => json({ phase: 'agile/sprints/1/sprint.json', trigger: 'diff', discriminator, round: 1, findings: [] });
+/** The sprint's own held fire, and the review file of its fire; a fire that held nothing has a review file and no member. */
+const heldFire = (root) => {
+  put(root, OWN_HELD, member('sprint-1'));
+  put(root, OWN_REVIEW, '# review\n\na finding\n');
+  put(root, CLEAN_REVIEW, '# review\n\nnothing held\n');
+};
+const listed = (dir) => run(['deferred', 'list'], dir).members.map((m) => `.planning/${m.path}`);
+
+test('a send-back with the records committed leaves the sprint\'s own held finding and its review file off the release branch, names both, and the queue lists none of it', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (r) => { heldFire(r); put(r, STORY_HELD, json({ ...JSON.parse(member('story-3')), phase: 'agile/sprints/1/sprint.json' })); } });
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.left_behind, { members: [OWN_HELD], review_files: [OWN_REVIEW] });
+  for (const f of [OWN_HELD, OWN_REVIEW]) assert.equal(existsSync(join(root, f)), false, f);
+  assert.equal(existsSync(join(root, leftBehindDir(join(root, SPRINT_FILE)))), false);
+  // a story's member and a review file whose fire held nothing are carried as before
+  assert.equal(existsSync(join(root, STORY_HELD)), true);
+  assert.equal(existsSync(join(root, CLEAN_REVIEW)), true);
+  assert.deepEqual(listed(dir), ['.planning/agile/stories/ST-3.json.records/DEFERRED-diff-story-3.json']);
+  const again = finish(dir, env);
+  assert.deepEqual([again.ok, again.merged], [true, false], JSON.stringify(again));
+  git(root, 'add', '--', '.planning/agile/');
+  git(root, 'commit', '-q', '-m', 'docs: send sprint 1 back');
+  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', REL).split('\n').filter((f) => f.startsWith(OWN_DIR)), [CLEAN_REVIEW]);
+});
+
+test('with planning.commit_docs false the finish moves the sprint\'s own held finding and its review file into the folder beside the records, bytes as they were, and moves nothing on a run again', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  assert.deepEqual(listed(dir), [OWN_HELD]);
+  const bytes = [OWN_HELD, OWN_REVIEW].map((f) => readFileSync(join(root, f)));
+  const r = finish(dir, env);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.left_behind, { members: [OWN_HELD], review_files: [OWN_REVIEW] });
+  assert.deepEqual(listed(dir), []);
+  const beside = leftBehindDir(join(root, SPRINT_FILE));
+  assert.deepEqual([OWN_HELD, OWN_REVIEW].map((f) => readFileSync(join(beside, f.slice(OWN_DIR.length + 1)))), bytes);
+  for (const f of [OWN_HELD, OWN_REVIEW]) assert.equal(existsSync(join(root, f)), false, f);
+  assert.equal(existsSync(join(root, CLEAN_REVIEW)), true);
+  const again = finish(dir, env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual(listed(dir), []);
+  assert.equal(existsSync(join(beside, 'DEFERRED-diff-sprint-1.json')), true);
+});
+
+test('a link where the sprint\'s records folder should be is refused, and the members it points at stay where they are', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  const other = '.planning/agile/stories/ST-3.json.records';
+  put(root, `${other}/DEFERRED-diff-story-3.json`, json({ ...JSON.parse(member('story-3')), phase: 'agile/stories/ST-3.json' }));
+  symlinkSync(join(root, other), join(root, OWN_DIR));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.equal(existsSync(join(root, other, 'DEFERRED-diff-story-3.json')), true);
+  assert.equal(existsSync(join(root, leftBehindDir(join(root, SPRINT_FILE)))), false);
+});
+
+test('a link where the folder beside the sprint\'s records should be is refused, and nothing is written through it', (t) => {
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  const elsewhere = join(scratch('cad-landing-beside-', t), 'elsewhere');
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, leftBehindDir(join(root, SPRINT_FILE)));
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.equal(existsSync(join(root, OWN_HELD)), true);
+  assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+test('a records folder the finish can\'t read is refused, not passed over as empty', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads any folder');
+  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, release: off });
+  heldFire(root);
+  chmodSync(join(root, OWN_DIR), 0o000);
+  let r;
+  try { r = finish(dir, env); } finally { chmodSync(join(root, OWN_DIR), 0o755); }
+  assert.deepEqual([r.ok, r.reason], [false, 'held-not-moved'], JSON.stringify(r));
+  assert.match(r.detail, /EACCES/);
+});
+
 test('with the records committed, the finish brings the sprint branch\'s agile files to the release branch, and the next step is the retrospective', (t) => {
   const { dir, root, env, c } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
   const st9 = readFileSync(join(root, ST9));
@@ -901,7 +1320,9 @@ test('with the records committed, the finish brings the sprint branch\'s agile f
   for (const n of [3, 4]) assert.equal(at(`.planning/agile/stories/ST-${n}.json`), `${shown(root, c.tip, `.planning/agile/stories/ST-${n}.json`)}\n`, `ST-${n}`);
   for (const n of [1, 2]) {
     const file = `.planning/agile/stories/ST-${n}.json`;
-    assert.equal(at(file), json({ ...JSON.parse(shown(root, c.tip, file)), status: 'ready' }), `ST-${n}`);
+    const built = JSON.parse(shown(root, c.tip, file));
+    const went = { sprint: 1, range: built.range, no_commit: built.no_commit, result: built.result };
+    assert.equal(at(file), json({ ...built, status: 'ready', range: [], no_commit: false, result: '', went_back: [went] }), `ST-${n}`);
   }
   assert.equal(at(REVIEW), `${shown(root, c.tip, REVIEW)}\n`);
   assert.equal(existsSync(join(root, OLD_NOTE)), false);
@@ -1175,7 +1596,7 @@ test('a finish that stops before its merge leaves the sprint\'s branch and every
   const clash = landedProject(t, 'exit 0');
   put(clash.root, 'shared.txt', lines('release'));
   save(clash.root, 'release changes the line');
-  assert.equal(finish(clash.dir, clash.env).reason, 'collision');
+  assert.equal(finish(clash.dir, clash.env).reason, 'release-moved');
   keptBack(clash.dir, clash.root, clash.c.c4);
 
   const unsigned = landedProject(t, 'exit 0');
@@ -1200,6 +1621,36 @@ test('run again over an uncommitted tree, a finish deletes the branch put back a
   assert.deepEqual([1, 2, 3, 4].map((n) => readFileSync(storyFile(dir, n))), bytes);
 });
 
+test('a finish run again after its carry keeps a backlog change made since and not committed, and puts no story back twice', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: captured });
+  assert.equal(finish(dir, env).ok, true);
+  git(root, 'branch', 'cadence/sprint-1', readJson(landingRecord(dir)).sprint_tip);
+  capture(dir, 'added after the first run');
+  const again = finish(dir, env);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const entries = cli(dir, {}, 'backlog', 'show').record;
+  assert.equal(entries.some((e) => e.record?.name === 'added after the first run'), true);
+  assert.deepEqual(entries.map((e) => e.id).slice(0, 2), ['ST-1', 'ST-2']);
+  assert.equal(entries.filter((e) => e.id === 'ST-1' || e.id === 'ST-2').length, 2);
+  assert.deepEqual([1, 2].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready']);
+});
+
+test('a landing file that names another branch than the sprint\'s own is refused before the merge, and that branch stays where it was', (t) => {
+  for (const name of ['cadence/other', 'main']) {
+    const { dir, root, env } = landedProject(t, 'exit 0');
+    const tip = readJson(landingRecord(dir)).sprint_tip;
+    git(root, 'branch', '-f', name, tip);
+    rewrite(landingRecord(dir), { sprint_branch: name });
+    const heads = [REL, name, 'cadence/sprint-1'].map((b) => sha(root, b));
+    const r = finish(dir, env);
+    assert.deepEqual([r.ok, r.reason], [false, 'not-sprint-branch'], name + ': ' + JSON.stringify(r));
+    assert.ok(r.detail.includes(name), name);
+    assert.match(r.hint, /nothing was merged/, name);
+    assert.deepEqual([REL, name, 'cadence/sprint-1'].map((b) => sha(root, b)), heads, name);
+    assert.equal(sha(root, name), tip, name);
+  }
+});
+
 test('a branch of the sprint\'s name that points anywhere else is kept, and the finish says so', (t) => {
   const { dir, root, env } = landedProject(t, 'exit 0');
   assert.equal(finish(dir, env).ok, true);
@@ -1209,7 +1660,7 @@ test('a branch of the sprint\'s name that points anywhere else is kept, and the 
   const other = sha(root, 'HEAD');
   git(root, 'switch', '-q', REL);
   const r = finish(dir, env);
-  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved']);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-kept']);
   assert.equal(r.detail.includes(other.slice(0, 10)), true);
   assert.equal(sha(root, 'cadence/sprint-1'), other);
 });
@@ -1246,7 +1697,7 @@ test('a branch checked out in another worktree is kept, one at the commit the la
   assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
   git(root, 'worktree', 'remove', '--force', tree);
   const moved = deleteBranchAt(root, 'cadence/sprint-1', c.c1);
-  assert.deepEqual([moved.ok, moved.reason], [false, 'sprint-branch-moved']);
+  assert.deepEqual([moved.ok, moved.reason], [false, 'sprint-branch-kept']);
   assert.equal(sha(root, 'cadence/sprint-1'), c.c4);
   assert.deepEqual(deleteBranchAt(root, 'cadence/sprint-1', c.c4), { ok: true, deleted: true });
   assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
@@ -1419,6 +1870,34 @@ test('with every story going back the finish is next right after the start, and 
   reads(on.dir, on.root, 'records-commit', 'commit_docs on, after the finish');
 });
 
+test('with planning.commit_docs on and no commit holding the sprint\'s record, a finished landing names the records commit as next, until the records are committed', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  git(root, 'rm', '-q', '--cached', '.planning/agile/sprints/1/sprint.json');
+  git(root, 'commit', '-q', '-m', 'no commit holds the sprint\'s record');
+  assert.equal(finish(dir, env).ok, true);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  const at = reads(dir, root, 'records-commit', 'after the finish, no commit holds the record');
+  assert.deepEqual([at.standing, at.outcome], ['sent-back-not-landed', 'sent-back']);
+  git(root, 'add', '.planning');
+  git(root, 'commit', '-q', '-m', 'the landing\'s records');
+  assert.equal(reads(dir, root, null, 'after the records were committed').standing, 'finished');
+});
+
+test('with no commit holding the sprint\'s record, the owed commit is answered from the release branch only: from another branch that ignores the record it is refused', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0');
+  git(root, 'rm', '-q', '--cached', '.planning/agile/sprints/1/sprint.json');
+  git(root, 'commit', '-q', '-m', 'no commit holds the sprint\'s record');
+  assert.equal(finish(dir, env).ok, true);
+  git(root, 'switch', '-q', '-c', 'elsewhere');
+  put(root, '.gitignore', '.planning/agile/sprints/1/sprint.json\n');
+  git(root, 'add', '.gitignore');
+  git(root, 'commit', '-q', '-m', 'this branch ignores the record');
+  for (const got of [standingOf(dir), stepOf(dir)]) assert.deepEqual([got.ok, got.reason], [false, 'wrong-branch'], JSON.stringify(got));
+  for (const got of [standingOf(dir), stepOf(dir)]) assert.equal(got.hint, `run git switch --no-overwrite-ignore ${REL}, then re-run; nothing was written`, JSON.stringify(got));
+  git(root, 'switch', '-q', REL);
+  assert.equal(reads(dir, root, 'records-commit', 'back on the release branch').standing, 'sent-back-not-landed');
+});
+
 test('sprint standing is refused for a sprint with no landing file only when the sprint has no record, and a landing file that does not read is refused', (t) => {
   const { dir } = project(t, { tracked: true });
   assert.deepEqual([cli(dir, {}, 'sprint', 'standing', '--id', '9').ok, cli(dir, {}, 'sprint', 'standing', '--id', '9').reason], [false, 'no-record']);
@@ -1457,6 +1936,41 @@ test('a backlog both branches captured an item in is combined by the finish: bot
   commitRecords(root, 'the landing\'s records');
   assert.equal(git(root, 'status', '--porcelain'), '');
   assert.equal(cli(dir, {}, 'backlog', 'show').ok, true);
+});
+
+test('a records-only commit that lands on the release branch while the finish reads it is refused release-moved, so the carry is never combined against an older tip', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', twoCaptures);
+  const tools = scratch('cad-gitshim-', t);
+  const edit = join(tools, 'late.mjs');
+  writeFileSync(edit, `import { readFileSync, writeFileSync } from 'node:fs';
+const file = ${JSON.stringify(join(root, BACKLOG))};
+const b = JSON.parse(readFileSync(file, 'utf8'));
+b.items.push({ id: 'BL-2', name: 'late on the release', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] });
+b.order.push('BL-2');
+writeFileSync(file, JSON.stringify(b, null, 2) + '\\n');
+`);
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const mark = join(tools, 'done');
+  // the commit goes in right after the finish's carry checks end with their release-branch read, which is the gap a read of the tip made later would sit in
+  writeFileSync(join(tools, 'git'), `#!/bin/sh
+'${real}' "$@"
+code=$?
+case "$*" in
+  "rev-list --max-count=1 "*" ^refs/heads/${REL} --")
+    if [ ! -e '${mark}' ]; then
+      : > '${mark}'
+      '${process.execPath}' '${edit}' && '${real}' -C '${root}' add .planning/agile/backlog.json && '${real}' -C '${root}' commit -q -m 'a late item, records only'
+    fi;;
+esac
+exit $code
+`, { mode: 0o755 });
+  const r = finish(dir, { ...env, PATH: `${tools}:${process.env.PATH}` });
+  assert.equal(existsSync(mark), true);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(mergeOpen(root), false);
+  assert.equal(git(root, 'log', '-1', '--format=%s', REL), 'a late item, records only');
+  assert.equal(names(dir).some(([, n]) => n === 'late on the release'), true);
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
 });
 
 test('a finish that renumbers nothing says so', (t) => {
@@ -1622,4 +2136,31 @@ test('with the merge lock held the drop answers merge-locked, and the branch and
   assert.deepEqual([r.ok, r.reason], [false, 'merge-locked']);
   assert.deepEqual(readFileSync(landingRecord(dir)), bytes);
   assert.equal(sha(root, LAND), at);
+});
+
+// --- a landing can't be dropped while its finish is writing ---
+
+test('a drop made while the finish of a landing with nothing to land is deleting the sprint\'s branch is refused, and the finish goes on', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const answer = join(dirname(dir), 'drop-answer.json');
+  const hook = join(root, '.git', 'hooks', 'reference-transaction');
+  mkdirSync(dirname(hook), { recursive: true });
+  // acts only at prepared while the sprint's branch is still there; at committed it is gone and the drop would be refused for that reason alone
+  writeFileSync(hook, `#!/bin/sh
+[ "$1" = prepared ] || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git show-ref --verify --quiet refs/heads/cadence/sprint-1 || exit 0
+[ -e '${answer}' ] && exit 0
+'${process.execPath}' '${AGILE_BIN}' sprint landing-drop --id 1 --dir '${dir}' > '${answer}'
+exit 0
+`, { mode: 0o755 });
+  const r = finish(dir, { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const dropped = JSON.parse(readFileSync(answer, 'utf8'));
+  assert.equal(dropped.ok, false, JSON.stringify(dropped));
+  assert.deepEqual([r.moved, r.sprint_branch_deleted], [['ST-4', 'ST-3', 'ST-2', 'ST-1'], true]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['ready', 'ready', 'ready', 'ready']);
+  assert.equal(git(root, 'branch', '--list', 'cadence/sprint-1'), '');
+  assert.equal(existsSync(landingRecord(dir)), true);
 });

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -32,11 +32,21 @@ test('the sprint standing call is the file\'s first call and sprint show follows
   assert.equal(agileCalls()[0].includes(STANDING), true);
   assert.ok(REVIEW.indexOf(STANDING) > 0 && REVIEW.indexOf(STANDING) < REVIEW.indexOf(SHOW));
   assert.ok(REVIEW.indexOf('<step name="standing">') < REVIEW.indexOf('<step name="branch">'));
-  assert.ok(step('branch').indexOf(SHOW) > 0 && step('branch').indexOf(SHOW) < step('branch').indexOf("git switch '<branch>'"));
+  assert.ok(step('branch').indexOf(SHOW) > 0 && step('branch').indexOf(SHOW) < step('branch').indexOf("git switch --no-overwrite-ignore '<branch>'"));
   assert.ok(REVIEW.indexOf(SHOW) < REVIEW.indexOf(MOVE) && REVIEW.indexOf(SHOW) < REVIEW.indexOf(READ));
-  assert.match(branch, /When HEAD isn't on that branch, run `git switch '<branch>'` with the branch single-quoted, and if git refuses, print what git said and end/);
+  assert.match(branch, /When HEAD isn't on that branch, run `git switch --no-overwrite-ignore '<branch>'` with the branch single-quoted, and if git refuses, print what git said and end/);
   assert.match(branch, /When it is empty, say in one line that sprint N records no branch, and end/);
   assert.match(branch, /On `ok:false`, print `detail` and `hint`, one line each, and end/);
+});
+
+/** What every `git switch` in the file names after it: the flag always, so git never writes over an ignored local file the target branch tracks. */
+const switchesAfter = (text) => [...text.matchAll(/git\s+switch\s+(\S+)/g)].map((m) => m[1]);
+
+test('every git switch the file names carries --no-overwrite-ignore, and the first says why', () => {
+  const named = switchesAfter(REVIEW);
+  assert.ok(named.length >= 10, `only ${named.length} switches found`);
+  assert.deepEqual(named.filter((a) => a !== '--no-overwrite-ignore'), []);
+  assert.match(flat(REVIEW), /Every `git switch` in this file carries the flag, since git's default writes over an ignored local file the target branch tracks/);
 });
 
 test('the move to in-review is made for a building sprint and not for one already in-review', () => {
@@ -131,7 +141,7 @@ test('the accept arm\'s calls come in order: the outcome, the commit, the releas
   const acc = step('accepted');
   const at = (needle) => { const i = acc.indexOf(needle); assert.ok(i >= 0, `step 5 lacks ${needle}`); return i; };
   const order = [at('agile.mjs" sprint outcome --id <N> --to accepted'), at('config.mjs" get planning.commit_docs'), at('git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
-    at('git diff --cached --quiet -- .planning/agile/sprints/<N>/ .planning/agile/stories/'), at('git commit -m "docs: review sprint <N>"'), at('agile.mjs" release-branch'), at("git switch '<that branch>'"), at('agile.mjs" sprint merge-back --id <N>')];
+    at('git diff --cached --quiet -- .planning/agile/sprints/<N>/ .planning/agile/stories/'), at('git commit -m "docs: review sprint <N>"'), at('agile.mjs" release-branch'), at("git switch --no-overwrite-ignore '<that branch>'"), at('agile.mjs" sprint merge-back --id <N>')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(flat(acc), /protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
 });
@@ -139,8 +149,8 @@ test('the accept arm\'s calls come in order: the outcome, the commit, the releas
 test('the commit is skipped when planning.commit_docs is false and is made before the switch otherwise', () => {
   const acc = flat(step('accepted'));
   assert.match(acc, /Unless it is false, stage and commit the sprint's folder and the stories folder, by path, on the sprint's branch/);
-  assert.ok(acc.indexOf('git commit -m') < acc.indexOf("git switch '<that branch>'"));
-  assert.ok(acc.indexOf("git switch '<that branch>'") < acc.indexOf('sprint merge-back'));
+  assert.ok(acc.indexOf('git commit -m') < acc.indexOf("git switch --no-overwrite-ignore '<that branch>'"));
+  assert.ok(acc.indexOf("git switch --no-overwrite-ignore '<that branch>'") < acc.indexOf('sprint merge-back'));
 });
 
 test('the commit runs only when something is staged, and an outcome an earlier run committed goes on to the switch with no commit', () => {
@@ -373,8 +383,20 @@ test("a key changed after the build fires the sprint's review for a story with n
   const s = DIFF();
   assert.match(s, /\*\*A key changed after the build\.\*\* At a value other than `phase_end`, with the gate read above at `deferred`, `blocking` or `adjudicated`/);
   assert.match(s, /makes step 3's call below, which writes nothing, and looks at each story in `stories` that isn't in `not_done` and whose `no_commit` is false/);
-  assert.match(s, /When any of them has no `diff` fire in its `fires`[^]*the run fires the sprint's review as at `phase_end`, over the same range/);
-  assert.match(s, /When every one has a `diff` fire, it skips as above/);
+  assert.match(s, /When any of them has no `diff` fire of this sprint in its `fires`[^]*the run fires the sprint's review as at `phase_end`, over the same range/);
+  assert.match(s, /When every one has a `diff` fire of this sprint, it skips as above/);
+});
+
+test("a diff fire covers a story only when its phase is this sprint's file, agile/sprints/<N>/sprint.json, so a story rebuilt here whose fires name another sprint has the sprint's review fired", () => {
+  const s = flat(DIFF());
+  assert.match(s, /a `diff` fire counts only when its `phase` is `agile\/sprints\/<N>\/sprint\.json`, and a story rebuilt here whose `diff` fires name another sprint or none has none/);
+  assert.match(s, /says in one line which stories had none/);
+});
+
+test("step 4 makes no ask when, at blocking or adjudicated, the read names the settled record step 2a found as unreadable, and the run ends there rather than going to step 6", () => {
+  const ask = flat(step('ask'));
+  assert.match(ask, /When the gate is `blocking` or `adjudicated` and step 3's `unreadable` names the settled record step 2a's test found for this base and head, make no ask\. Name that file and its detail, say the review of that range has no ruling that reads, so sprint N can't be accepted yet, and say that repairing or removing the file lets the next run fire the review again\. End with nothing written\. This doesn't go to "something isn't right", since there is no finding to send back or fix\. At `deferred`, `advisory` and `off` the ask goes ahead/);
+  assert.ok(ask.indexOf('step 3\'s `unreadable` names') < ask.indexOf('- Otherwise ask:'));
 });
 
 test("at deferred a member found for the range means the fire settled and the ask goes ahead (finding 2)", () => {
@@ -383,7 +405,7 @@ test("at deferred a member found for the range means the fire settled and the as
 
 test("the next fire settles its own range only: the held member stays until a later fire rules it, and nothing claims the next fire's gate settles it (finding 3)", () => {
   const s = DIFF();
-  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until a later fire rules it \(below\), and `\/cad-land` stops on it until then/);
+  assert.match(s, /settles that range only\. The member this fire wrote stays in the queue, and step 3 keeps listing it as `deferred`, until a later fire rules it \(below\) or the sprint is sent back, and `\/cad-land` stops on it until then/);
   assert.doesNotMatch(s, /settles what this one held/);
 });
 
@@ -419,6 +441,10 @@ test("a closed finding is ruled survived with its fixing commit, a wrong one ref
 
 test("where the sprint is shown, a deferred finding of the sprint's own review is printed as open with the range of the fire that raised it", () => {
   assert.match(flat(step('show')), /A finding of `sprint_fires` marked `deferred` is printed as open, with the `range` of the fire that raised it/);
+});
+
+test("where the sprint is shown, an advisory fire's findings are printed as raised and not ruled on, never as open or fixed", () => {
+  assert.match(flat(step('show')), /A fire whose `source` is `advisory` is an advisory review's: it has no ruling and no range, so print its findings as raised and not ruled on, and never call them open or fixed/);
 });
 
 test('the ask names the move to in-review and the sprint\'s diff review records as written before it, and no sentence says the move is the only write', () => {
@@ -537,7 +563,7 @@ test('the send-back step records the outcome and commits it before the landing s
 
 test("the landing's four calls come in phase 5's order, with the switch to the landing branch before the pick and the switch to the release branch before the finish", () => {
   const s = BACK();
-  const order = [at(s, LANDING('start')), at(s, "git switch '<landing_branch>'"), at(s, LANDING('pick')), at(s, LANDING('suite')), at(s, "git switch '<release_branch>'"), at(s, LANDING('finish'))];
+  const order = [at(s, LANDING('start')), at(s, "git switch --no-overwrite-ignore '<landing_branch>'"), at(s, LANDING('pick')), at(s, LANDING('suite')), at(s, "git switch --no-overwrite-ignore '<release_branch>'"), at(s, LANDING('finish'))];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(flat(s), /Print the answer's `going_back`, which holds the stories the script added because they build on a named one, and its `accepted`/);
 });
@@ -565,10 +591,10 @@ test('the records commit on the release branch takes the agile folder by path an
   assert.deepEqual(o, [...o].sort((a, b) => a - b));
 });
 
-test("on ok:false the send-back step prints detail, hint and the answer's files, and its report says the sprint stays in review as sent back with the retrospective not built yet", () => {
+test("on ok:false the send-back step prints detail, hint and the answer's files, and its report says the sprint stays in review as sent back and the retrospective is its next step", () => {
   const s = flat(BACK());
-  assert.match(s, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, or when git refuses a switch or the commit, print `detail` and `hint`, one line each, and each path in `files` when the answer lists them, as the finish does for a file both branches changed \(D-30\), and end/);
-  assert.match(s, /That the sprint stays in review as sent back until its retrospective, which isn't built yet \(D-22\)/);
+  assert.match(s, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, `release-moved` or `sprint-branch-moved`, or when git refuses a switch or the commit, print `detail` and `hint`, one line each, and each path in `files` when the answer lists them, as the finish does for a file both branches changed \(D-30\), and end/);
+  assert.match(s, /That the sprint stays in review as sent back, and that the retrospective is its next step \(D-22\)/);
   assert.match(s, /A held story is named as held, with refinement as where it is split/);
   assert.match(s, /That the sprint's branch is deleted/);
   assert.match(s, /The run ends here and starts no other step \(D-06\)/);
@@ -761,13 +787,13 @@ test('an open cherry-pick after the agent returns is aborted and ends the run, a
   assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. On `ok:true`, go on as step 7 does from its suite call/);
 });
 
-const BACK_TO_BASE = "git switch -C '<landing_branch>' '<the landing's base>'";
+const BACK_TO_BASE = "git switch --no-overwrite-ignore -C '<landing_branch>' '<the landing's base>'";
 
 test('a fix the diff review holds puts the landing branch back at its base, with its tip printed to recover it, before the run ends (review 92e81093 finding 3)', () => {
   const raw = COLLISION();
   const s = flat(raw);
   assert.match(s, /print those findings, say the landing isn't going on, put the landing branch back at its base as below, and end\. A later `landing-pick --settled` then refuses `not-settled` rather than take the held tip/);
-  assert.match(s, /\*\*Back at the base\.\*\* Print the tip the agent left, `git rev-parse HEAD`, as the commit its work can be recovered from, then move the landing branch to the base noted above, with HEAD on it: ``` git switch -C '<landing_branch>' '<the landing's base>' ``` When git refuses, print what git said and end/);
+  assert.match(s, /\*\*Back at the base\.\*\* Print the tip the agent left, `git rev-parse HEAD`, as the commit its work can be recovered from, then move the landing branch to the base noted above, with HEAD on it: ``` git switch --no-overwrite-ignore -C '<landing_branch>' '<the landing's base>' ``` When git refuses, print what git said and end/);
   const order = [at(raw, 'fire the `diff` trigger'), at(raw, "say the landing isn't going on, put the landing branch back at its base"), at(raw, '`git rev-parse HEAD`, as the commit'), at(raw, BACK_TO_BASE), at(raw, 'sprint landing-pick --id <N> --settled')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
@@ -798,7 +824,7 @@ test("a held fix's landing branch, put back at its base by the step's line, leav
 test("the user's arm prints the git lines, names /cad-next as what takes the landing up, names no agile.mjs call and ends the run", () => {
   const raw = COLLISION();
   const arm = raw.slice(at(raw, '**The user.**'));
-  assert.match(arm, /git switch '<landing_branch>'\n\s*git cherry-pick -x <each pick, in the order the start's answer gives them>/);
+  assert.match(arm, /git switch --no-overwrite-ignore '<landing_branch>'\n\s*git cherry-pick -x <each pick, in the order the start's answer gives them>/);
   assert.match(flat(arm), /Then `\/cad-next` takes the landing up from the settled pick \(D-26\)/);
   assert.doesNotMatch(arm, /agile\.mjs/);
   assert.match(flat(arm), /prints no script call for the user to make/);
@@ -906,15 +932,23 @@ test('the fix story is proposed and approved before the first write, and a size 
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test("each approved fix story is one sprint fix-story call, with its story file written before it, no epic in the file, and a later story naming the ID the earlier call answered (D-39)", () => {
+test("the approved fix stories are one sprint fix-story call holding `stories`, with the file written before it, no epic in it, and a later story naming an earlier one by its place (D-39)", () => {
   const raw = FIX();
   const s = flat(raw);
-  assert.match(s, /\*\*Then the writes,\*\* one call for each approved fix story, in the order the user approved them/);
-  assert.match(s, /write the story to a file in it with the Write tool as one JSON object: `delivers`, `acceptance`, `files`, `builds_on` and `size`, with no `epic`/);
-  assert.match(s, /puts it last in the sprint and moves a sprint in review back to building, which clears its outcome, in one write \(D-39\)/);
-  assert.match(s, /A fix story that builds on an earlier one names the ID the earlier call answered in `record\.id`/);
+  assert.doesNotMatch(s, /one call for each approved fix story/);
+  assert.match(s, /\*\*Then the writes,\*\* one call for the whole approved set/);
+  assert.match(s, /write the stories to one file in it with the Write tool as one JSON object, `\{"stories": \[\.\.\.\]\}`, the stories in the order the user approved them, each with `delivers`, `acceptance`, `files`, `builds_on` and `size`, and no `epic`/);
+  assert.match(s, /A fix story that builds on an earlier one of the set names that story's place in the list, a whole number from 1/);
+  assert.match(s, /puts them last in the sprint in that order and moves a sprint in review back to building, which clears its outcome, all in one write \(D-39\)/);
   assert.ok(at(raw, 'Write tool') < at(raw, 'sprint fix-story --id <N>'));
   assert.doesNotMatch(raw, /sprint move|story add|story move|add-story/);
+});
+
+test("a refused fix-story call wrote nothing: the sprint is in review with no fix story, and the records commit is skipped", () => {
+  const s = flat(FIX());
+  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, and end\. The refused call wrote nothing: the sprint is in review still, with no fix story in it, and the records commit has nothing to commit and is skipped/);
+  assert.doesNotMatch(s, /earlier fix stories/);
+  assert.match(s, /Each story of the answer's `record` with its ID and size/);
 });
 
 test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is the one fix-story call", () => {
@@ -925,8 +959,7 @@ test("no done story is reopened and the sprint's done-when lines stay as planned
   assert.equal(calls.length, 1);
   for (const line of calls) assert.match(line, FIX_CALL, line);
   assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
-  assert.match(s, /On `ok:false`, print `detail` and `hint`, one line each, go to the records commit above so the fix stories already taken are committed, and end\. The refused call wrote nothing, so the sprint is in review still when the first call was the one refused, and building with the earlier fix stories in it otherwise\. Either way the next `\/cad-next` finds no fix story outside the sprint/);
-  assert.match(s, /Each fix story with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
+  assert.match(s, /Each story of the answer's `record` with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
   assert.doesNotMatch(raw, /isn't written yet/);
 });
 
@@ -1027,7 +1060,7 @@ test('for an accepted sprint that is not merged the step asks nothing, shows not
   assert.match(arm, /say that sprint N was accepted and that its merge didn't finish\. The user already accepted, so the run doesn't show the sprint again, fires no review, asks nothing and doesn't call `sprint outcome` again/);
   assert.doesNotMatch(arm, /sprint review|sprint outcome --id|sprint show|ask-user|header:|`diff`/);
   const at = (needle) => { const i = arm.indexOf(needle); assert.ok(i >= 0, `the arm lacks ${needle}`); return i; };
-  const order = [at('git rev-parse -q --verify MERGE_HEAD'), at('git branch --show-current'), at("git switch '<branch>'"), at('git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
+  const order = [at('git rev-parse -q --verify MERGE_HEAD'), at('git branch --show-current'), at("git switch --no-overwrite-ignore '<branch>'"), at('git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/'),
     at("step 5's call 2 commit, `docs: review sprint <N>`"), at("step 5's calls 3 and 4"), at('sprint merge-back --id <N>')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
@@ -1048,7 +1081,7 @@ const ROUTE = () => { const raw = step('accepted'); return raw.slice(raw.indexOf
 
 test('after a merge-back that answers collision the accept arm prints the answer, switches to the sprint\'s branch and makes the catch-up call, in that order, and asks nothing', () => {
   const raw = step('accepted');
-  const order = [raw.indexOf('which goes on to the route below after that print'), raw.indexOf('**A merge-back that answers `collision`**'), raw.indexOf("git switch '<the sprint's branch>'"), raw.indexOf('agile.mjs" sprint catch-up --id <N>')];
+  const order = [raw.indexOf('which goes on to the route below after that print'), raw.indexOf('**A merge-back that answers `collision`**'), raw.indexOf("git switch --no-overwrite-ignore '<the sprint's branch>'"), raw.indexOf('agile.mjs" sprint catch-up --id <N>')];
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.doesNotMatch(ROUTE(), /ask-user|ask once|header:|sprint outcome --id/);
@@ -1197,8 +1230,8 @@ test('the sent-back arm names what is next, goes into step 7 there, shows nothin
 });
 
 test("each of the five landing calls the arm can name switches to the branch that call runs on and makes that call, and none calls sprint outcome", () => {
-  const want = { 'landing-pick': ["git switch '<landing_branch>'", '`landing-pick`'], 'landing-pick-settled': ["git switch '<landing_branch>'", '`landing-pick --id <N> --settled`'],
-    'landing-suite': ["git switch '<landing_branch>'", '`landing-suite`'], 'landing-finish': ["git switch '<release_branch>'", '`landing-finish`'], 'landing-start': ['Switch to the answer\'s `branch`', 'step 7d'] };
+  const want = { 'landing-pick': ["git switch --no-overwrite-ignore '<landing_branch>'", '`landing-pick`'], 'landing-pick-settled': ["git switch --no-overwrite-ignore '<landing_branch>'", '`landing-pick --id <N> --settled`'],
+    'landing-suite': ["git switch --no-overwrite-ignore '<landing_branch>'", '`landing-suite`'], 'landing-finish': ["git switch --no-overwrite-ignore '<release_branch>'", '`landing-finish`'], 'landing-start': ['Switch to the answer\'s `branch`', 'step 7d'] };
   for (const [name, [switched, call]] of Object.entries(want)) {
     const b = bullet(name);
     assert.ok(b.includes(switched), `${name} lacks ${switched}`);
@@ -1210,7 +1243,7 @@ test("each of the five landing calls the arm can name switches to the branch tha
 
 test('the records-commit arm switches to the release branch, commits the agile folder by path and makes no agile call before its report', () => {
   const b = bullet('records-commit');
-  assert.match(b, /^`records-commit` \(D-33\): the finish ran and what it carried isn't committed\. `git switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the agile folder by path with the message `docs: send sprint <N> back` and under the same guard, then a report of what the answer holds: that the records are committed and the sprint's branch is deleted, with no story lists and no merge commit/);
+  assert.match(b, /^`records-commit` \(D-33\): the finish ran and what it carried isn't committed\. `git switch --no-overwrite-ignore '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the agile folder by path with the message `docs: send sprint <N> back` and under the same guard, then a report of what the answer holds: that the records are committed and the sprint's branch is deleted, with no story lists and no merge commit/);
   assert.match(b, /The run makes no landing call here and reads no landing file\. A commit git refuses prints what git said and ends/);
   assert.doesNotMatch(b, /agile\.mjs|landing-(start|pick|suite|finish)|sprint outcome/);
   assert.ok(step('send-back').includes('git commit -m "docs: send sprint <N> back" -- .planning/agile/'));
@@ -1218,7 +1251,7 @@ test('the records-commit arm switches to the release branch, commits the agile f
 
 test('the start arm commits only when the status line prints something, and then goes to the both-choices ask, since a dropped landing and one never started read the same (D-35)', () => {
   const b = bullet('landing-start');
-  assert.match(b, /no landing is started, whether none ever was or one was dropped \(D-35\), which read the same\. Switch to the answer's `branch` when HEAD isn't on it\. Unless `planning\.commit_docs` is false, run the `git status --porcelain` line of the accepted arm, and make step 7's call 2 commit only when it prints anything\. Then go to step 7d's both-choices ask, since the user's choice after a drop is still owed, and go on from there/);
+  assert.match(b, /no landing is started, whether none ever was or one was dropped \(D-35\), which read the same\. Switch to the answer's `branch` when HEAD isn't on it\. Unless `planning\.commit_docs` is false, run the `git status --porcelain` line of the accepted arm, and make step 7's call 2 commit only when it prints anything\. Then make step 3's `sprint review --id <N>` call[^]*Then go to step 7d's both-choices ask, since the user's choice after a drop is still owed, and go on from there/);
   assert.ok(b.indexOf('git switch') < 0 && b.indexOf('Switch to') < b.indexOf('git status --porcelain') && b.indexOf('git status --porcelain') < b.indexOf('step 7d'));
   assert.doesNotMatch(b, /ask which stories/);
 });
@@ -1234,7 +1267,7 @@ test('the settled-pick arm ends on an open cherry-pick without aborting it, and 
 
 test('a refusal, a failed suite and the collision step\'s endings each say /cad-next takes the landing up', () => {
   const back = flat(step('send-back'));
-  assert.match(back, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, or when git refuses a switch or the commit[^]*and end\. Every ending of this step that isn't its report says one more sentence: `\/cad-next` takes the landing up from there once what the answer names is settled/);
+  assert.match(back, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, `release-moved` or `sprint-branch-moved`, or when git refuses a switch or the commit[^]*and end\. Every ending of this step that isn't its report says one more sentence: `\/cad-next` takes the landing up from there once what the answer names is settled/);
   const col = flat(COLLISION());
   assert.match(col, /Where this arm ends the run, on an open pick, a gate that holds the landing, a refused switch or a refused settled pick, it says one more sentence: `\/cad-next` takes the landing up from there once what was said is settled/);
   assert.match(col, /Then `\/cad-next` takes the landing up from the settled pick \(D-26\)/);
@@ -1380,7 +1413,7 @@ test("a suite call that answers suite-failed or suite-killed prints the end of t
 
 test("the drop's arm switches to the sprint's branch before landing-drop and goes to the both-choices ask after it", () => {
   const raw = SUITE_FAILED();
-  const o = [raw.indexOf("git switch '<the sprint's branch>'"), raw.indexOf(DROP), raw.indexOf('go to\nstep 7d')];
+  const o = [raw.indexOf("git switch --no-overwrite-ignore '<the sprint's branch>'"), raw.indexOf(DROP), raw.indexOf('go to\nstep 7d')];
   assert.ok(o.every((n) => n > 0), JSON.stringify(o));
   assert.deepEqual(o, [...o].sort((a, b) => a - b));
   assert.match(flat(raw), /The landing branch can't go while HEAD is on it, so switch to the sprint's branch first/);
@@ -1406,9 +1439,27 @@ test('no sentence of the file has the run commit on the landing branch', () => {
 
 test("a finish that answers collision goes to the arm, and the stop for an agile file both branches changed still prints its files and ends", () => {
   const back = flat(BACK());
-  assert.match(back, /A finish that answers `collision` goes to step 7c \(D-35\)\. One that answers `records-collision`, an agile file both branches changed \(D-30\), prints its `files` and ends, as the refusals below say/);
+  assert.match(back, /A finish that answers `collision`, `release-moved` or `sprint-branch-moved` goes to step 7c \(D-35\)\. One that answers `records-collision`, an agile file both branches changed \(D-30\), prints its `files` and ends, as the refusals below say/);
   assert.match(flat(COLLIDED()), /The stop for an agile file both branches changed has a reason of its own, `records-collision`, and ends as step 7's refusals say/);
-  assert.match(flat(STANDING_STEP()), /a finish that answers `collision` goes to step 7c, as in any run \(D-35\)/);
+  assert.match(flat(STANDING_STEP()), /a finish that answers `collision`, `release-moved` or `sprint-branch-moved` goes to step 7c, as in any run \(D-35\)/);
+});
+
+test("a finish that answers release-moved or sprint-branch-moved goes to step 7c from step 7's call 5 and from step 0's resumed arm, stays out of the refusals that end the run, and 7c names it beside collision", () => {
+  const both = /`collision`, `release-moved` or `sprint-branch-moved`/;
+  assert.match(flat(BACK()), /A finish that answers `collision`, `release-moved` or `sprint-branch-moved` goes to step 7c \(D-35\)/);
+  assert.match(flat(BACK()), /a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, `release-moved` or `sprint-branch-moved`, or when git refuses a switch or the commit/);
+  assert.match(flat(STANDING_STEP()), both);
+  const s = flat(COLLIDED());
+  assert.match(s, /with the reason `collision`[^.]*or `release-moved` or `sprint-branch-moved`, the release branch or the sprint's branch moved since the start with or without a file in common/);
+  assert.match(s, /`release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's `detail` there/);
+  assert.match(s, /A `collision` or `release-moved` asks nothing/);
+});
+
+test("a sprint-branch-moved finish asks the user before the landing is dropped and started again, and a collision or release-moved does not", () => {
+  const raw = COLLIDED();
+  const s = flat(raw);
+  assert.match(s, /A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved"[^]*options "Start again" and "Stop"; on "Stop" end as the refusals do\. Then, with HEAD on the release branch/);
+  assert.ok(raw.indexOf('A `sprint-branch-moved` asks once first') < raw.indexOf(DROP));
 });
 
 test("the finish-collision arm drops, starts again with the stories the drop answered, then picks, runs the suite and finishes, and asks nothing", () => {
@@ -1417,9 +1468,9 @@ test("the finish-collision arm drops, starts again with the stories the drop ans
   const o = [raw.indexOf(DROP), raw.indexOf('agile.mjs" sprint landing-start --id <N> --back <the going_back the drop answered, comma separated>'), raw.indexOf("the switch to the new landing branch, the pick,\n   the suite call, the finish and the records commit")];
   assert.ok(o.every((n) => n > 0), JSON.stringify(o));
   assert.deepEqual(o, [...o].sort((a, b) => a - b));
-  assert.match(s, /Print the answer's `files` and say that the release branch changed under the landing\. Nothing is asked, since the stories are the ones the user already sent back\. Then, with HEAD on the release branch/);
+  assert.match(s, /Print the answer's `files` and say that the release branch, or the sprint's branch, changed under the landing\. `release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's `detail` there\. A `collision` or `release-moved` asks nothing, since the stories are the ones the user already sent back\. A `sprint-branch-moved` asks once first/);
   assert.match(s, /Go on as step 7 does from its call 4: the switch to the new landing branch, the pick, the suite call, the finish and the records commit/);
-  assert.doesNotMatch(raw, /header:|ask-user/);
+  assert.doesNotMatch(raw, /header:/);
   assert.match(s, /A finish that collides again takes this arm again/);
   assert.match(s, /The release branch is never merged into a landing branch: the picks are replayed on a new one/);
 });
@@ -1513,12 +1564,12 @@ test('a finish that collides because the release branch moved is dropped and sta
   git(root, 'commit', '-q', '-m', 'release changes story 3');
   const moved = git(root, 'rev-parse', 'HEAD');
   const first = run.call('sprint', 'landing-finish', '--id', '1');
-  assert.deepEqual([first.ok, first.reason, first.files], [false, 'collision', ['s3.mjs']], JSON.stringify(first));
+  assert.deepEqual([first.ok, first.reason, first.files], [false, 'release-moved', undefined], JSON.stringify(first));
   assert.equal(git(root, 'rev-parse', 'HEAD'), moved);
   assert.equal(run.status(), 'review');
   const standing = run.ok('standing', run.call('sprint', 'standing', '--id', '1'));
   assert.equal(standing.next, 'landing-finish');
-  assert.equal(run.call('sprint', 'landing-finish', '--id', '1').reason, 'collision');
+  assert.equal(run.call('sprint', 'landing-finish', '--id', '1').reason, 'release-moved');
   // the arm: the drop, then the start with the stories the drop answered
   const dropped = run.ok('drop', run.call('sprint', 'landing-drop', '--id', '1'));
   const again = run.ok('start', run.call('sprint', 'landing-start', '--id', '1', '--back', dropped.going_back.join(',')));
@@ -1547,6 +1598,64 @@ test('a finish that collides because the release branch moved is dropped and sta
   assert.equal(run.status(), 'retrospective');
 });
 
+test('a finish refused release-moved for a commit that touches nothing of the landing is dropped and started again on the release tip, and the new landing lands the accepted story', (t) => {
+  const w = sprintInReview(t, { tracked: true });
+  const { root } = w;
+  const run = landingRun(w);
+  const started = run.begin('ST-1,ST-4');
+  git(root, 'switch', started.landing_branch);
+  run.ok('pick', run.call('sprint', 'landing-pick', '--id', '1'));
+  run.ok('suite', run.call('sprint', 'landing-suite', '--id', '1'));
+  git(root, 'switch', started.release_branch);
+  writeFileSync(join(root, 'other.txt'), 'the release branch moved\n');
+  git(root, 'add', '--', 'other.txt');
+  git(root, 'commit', '-q', '-m', 'release adds a file');
+  const moved = git(root, 'rev-parse', 'HEAD');
+  const first = run.call('sprint', 'landing-finish', '--id', '1');
+  assert.deepEqual([first.ok, first.reason, first.files], [false, 'release-moved', undefined], JSON.stringify(first));
+  assert.equal(typeof first.detail, 'string');
+  const dropped = run.ok('drop', run.call('sprint', 'landing-drop', '--id', '1'));
+  const again = run.ok('start', run.call('sprint', 'landing-start', '--id', '1', '--back', dropped.going_back.join(',')));
+  assert.equal(git(root, 'rev-parse', again.landing_branch), moved);
+  assert.equal(run.ok('standing', run.call('sprint', 'standing', '--id', '1')).landing.landing_base, moved);
+  git(root, 'switch', again.landing_branch);
+  run.ok('pick', run.call('sprint', 'landing-pick', '--id', '1'));
+  run.ok('suite', run.call('sprint', 'landing-suite', '--id', '1'));
+  git(root, 'switch', again.release_branch);
+  run.ok('finish', run.call('sprint', 'landing-finish', '--id', '1'));
+  run.commit('docs: send sprint 1 back', '.planning/agile/');
+  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
+  assert.equal(git(root, 'show', 'release/5.0:other.txt'), 'the release branch moved');
+  assert.equal(run.status(), 'retrospective');
+});
+
+test("step 7's report prints a line for each held member the finish left behind, and step 2a says /cad-land stops on a held member until a later fire rules it or the sprint is sent back", () => {
+  const report = flat(BACK().slice(BACK().indexOf('**The report.**')));
+  assert.match(report, /When the answer's `left_behind` names members, print one line for each: those findings were about the sprint's branch, which is gone, and didn't come onto the release branch/);
+  assert.ok(report.indexOf('`left_behind`') < report.indexOf("That the sprint's branch is deleted"));
+  assert.match(flat(step('sprint-diff')), /until a later fire rules it \(below\) or the sprint is sent back, and `\/cad-land` stops on it until then/);
+});
+
+test("the start arm makes step 3's review call after its switch and commit and before step 7d, prints nothing from it, and keeps stories, not_done and held for step 7d and step 7", () => {
+  const b = bullet('landing-start');
+  assert.match(b, /Then make step 3's `sprint review --id <N>` call, which this run never made, and print nothing from it, since the user has seen the sprint\. Keep its answer's `stories`, `not_done` and each story's `held`: step 7d's ask and step 7's question for the stories read them\. On `ok:false`, print `detail` and `hint`, one line each, and end\. Then go to step 7d/);
+  assert.ok(b.indexOf('git status --porcelain') < b.indexOf('`sprint review --id <N>`') && b.indexOf('`sprint review --id <N>`') < b.indexOf('step 7d'));
+  assert.match(flat(SENT_BACK_ARM()), /the run shows nothing again/);
+});
+
+test('a sent-back sprint with no landing is answered landing-start with a null landing by sprint standing, and sprint review on it answers the stories and the not-done ones', (t) => {
+  const w = sprintInReview(t, { tracked: true });
+  const run = landingRun(w);
+  run.ok('outcome', run.call('sprint', 'outcome', '--id', '1', '--to', 'sent-back'));
+  run.commit('docs: review sprint 1', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  const at = run.ok('standing', run.call('sprint', 'standing', '--id', '1'));
+  assert.deepEqual([at.standing, at.next, at.landing], ['sent-back-not-landed', 'landing-start', null]);
+  const read = run.ok('review', run.call('sprint', 'review', '--id', '1'));
+  assert.deepEqual(read.stories.map((s) => s.id).sort(), ['ST-1', 'ST-2', 'ST-3', 'ST-4']);
+  assert.ok(Array.isArray(read.not_done));
+  assert.equal(read.stories.find((s) => s.id === 'ST-4').held !== undefined, true);
+});
+
 // --- an item the accept or the send-back renumbered is named in the report (D-32) ---
 
 test('the accept report and the send-back report each print the items the call renumbered, old number and new, and nothing when there are none', () => {
@@ -1557,4 +1666,20 @@ test('the accept report and the send-back report each print the items the call r
     assert.match(prose, /one line for each: `BL-<old> is now BL-<new>`, its number on the sprint's branch and its new one/, name);
     assert.match(prose, /lists none, (print )?nothing about it/i, name);
   }
+});
+
+test("a story's diff fire filed under sprint 1 is listed by the review of sprint 2 with the phase naming sprint 1's file, so the check as written finds none of sprint 2's", (t) => {
+  const w = twoCommits(t);
+  const r = rangeOf(w);
+  const body = { voices: [{ voice: 'openai', model: 'gpt-5', returned: { findings: [{ file: 's0.mjs', line: 1, severity: 'medium', claim: 'a claim', failure_scenario: 'a scenario' }] },
+    rulings: [{ finding: 0, claim: 'a claim', failure_scenario: 'a scenario', ruling: 'survived' }] }] };
+  const got = planningCall(w, 'adjudication', '--sprint', SPRINT_FILE, '--story', '.planning/agile/stories/ST-1.json', '--trigger', 'diff', '--discriminator', r.name, '--base', r.base, '--head', r.head, '--payload', payloadFile(w.dir, body));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  // sprint 2 holds the same story, as a story sent back and rebuilt would be
+  const one = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
+  mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
+  writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
+  const shown = agileCli(w.dir, 'sprint', 'review', '--id', '2');
+  assert.equal(shown.ok, true, JSON.stringify(shown));
+  assert.deepEqual(shown.stories[0].fires.map((f) => [f.trigger, f.phase]), [['diff', 'agile/sprints/1/sprint.json']]);
 });

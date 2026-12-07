@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, agileEnv, fileTree, payloadFile, startedAgile } from './planning.test.mjs';
-import { agileDir, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, rulesFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const DONE_WHEN = ['a book is listed', 'every section is done  when its lines hold '];
@@ -187,4 +187,56 @@ test('the old path\'s brief still refuses an agile project', (t) => {
   const r = spawnSync('node', [PLANNING, 'brief', '--phase', '1', '--plan', '1', '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) });
   const got = JSON.parse(r.stdout);
   assert.deepEqual([got.ok, got.reason], [false, 'agile-path']);
+});
+
+const STORY_ROLE_FILES = { story: (id) => `${id}-story-input.md`, executor: (id) => `${id}-brief.md` };
+const RULES = ['Name every write the call makes before the call makes it', 'Refuse a record that does not read valid, naming the file'];
+/** The rules file as `sprint promote` writes it: each rule its five fields. */
+const putRules = (dir, texts = RULES) => writeFileSync(rulesFile(agileDir(dir)), `${JSON.stringify({ rules: texts.map((text, i) => ({ text, sprint: 2, lesson: i + 1, repeats: { sprint: 1, lesson: i + 1 }, commit: 'a'.repeat(40) })) }, null, 2)}\n`);
+
+test("the story input and the executor's brief hold the standing rules in the file's order, the verifier's input holds none, and with no rule each reads as before", (t) => {
+  const dir = world(t);
+  edit(dir, 'ST-1', { plan: PLAN() });
+  const before = Object.fromEntries(['story', 'executor', 'verifier'].map((role) => [role, written(dir, 'ST-1', role)]));
+  for (const role of ['story', 'executor', 'verifier']) assert.doesNotMatch(before[role], /Standing rules/);
+  putRules(dir);
+  for (const [role, binds] of [['story', 'the plan'], ['executor', 'the build']]) {
+    const text = written(dir, 'ST-1', role);
+    assert.ok(text.includes(`## Standing rules\n\nThese standing rules bind ${binds}: follow each one.\n\n- ${RULES[0]}\n- ${RULES[1]}\n`), text);
+  }
+  const verifier = written(dir, 'ST-1', 'verifier');
+  assert.equal(verifier, before.verifier);
+  for (const r of RULES) assert.ok(!verifier.includes(r));
+  rmSync(rulesFile(agileDir(dir)));
+  for (const role of ['story', 'executor', 'verifier']) assert.equal(written(dir, 'ST-1', role), before[role], role);
+  putRules(dir, []);
+  for (const role of ['story', 'executor', 'verifier']) assert.equal(written(dir, 'ST-1', role), before[role], role);
+});
+
+test("a rules file that doesn't read valid refuses the story input and the executor's brief naming it, and the verifier's input still composes", (t) => {
+  const dir = world(t);
+  edit(dir, 'ST-1', { plan: PLAN() });
+  writeFileSync(rulesFile(agileDir(dir)), '{}\n');
+  for (const role of ['story', 'executor']) {
+    const got = brief(dir, 'ST-1', role, '--out-dir', outDir(dir));
+    assert.equal(got.ok, false, role);
+    assert.ok(got.detail.includes(rulesFile(agileDir(dir))), got.detail);
+    assert.equal(existsSync(join(outDir(dir), STORY_ROLE_FILES[role]('ST-1'))), false, role);
+  }
+  assert.equal(brief(dir, 'ST-1', 'verifier').ok, true);
+});
+
+test("a plan whose brief fits under the ceiling only without the standing rules is refused for the executor", (t) => {
+  const dir = world(t);
+  const withFiller = (n) => edit(dir, 'ST-1', { plan: PLAN().replace('Follow the catalog', 'x'.repeat(n)) });
+  withFiller(30 * 1024);
+  const probe = brief(dir, 'ST-1', 'executor');
+  withFiller(30 * 1024 + 32 * 1024 - 8 - probe.bytes);
+  const fits = brief(dir, 'ST-1', 'executor');
+  assert.equal(fits.ok, true, JSON.stringify(fits));
+  assert.ok(fits.bytes <= 32 * 1024 && fits.bytes > 32 * 1024 - 64, String(fits.bytes));
+  putRules(dir);
+  const got = brief(dir, 'ST-1', 'executor');
+  assert.equal(got.ok, false);
+  assert.match(got.detail, /over the 32768-byte ceiling/);
 });
