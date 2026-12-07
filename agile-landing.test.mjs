@@ -1854,6 +1854,41 @@ test('a backlog both branches captured an item in is combined by the finish: bot
   assert.equal(cli(dir, {}, 'backlog', 'show').ok, true);
 });
 
+test('a records-only commit that lands on the release branch while the finish reads it is refused release-moved, so the carry is never combined against an older tip', (t) => {
+  const { dir, root, env } = landedProject(t, 'exit 0', twoCaptures);
+  const tools = scratch('cad-gitshim-', t);
+  const edit = join(tools, 'late.mjs');
+  writeFileSync(edit, `import { readFileSync, writeFileSync } from 'node:fs';
+const file = ${JSON.stringify(join(root, BACKLOG))};
+const b = JSON.parse(readFileSync(file, 'utf8'));
+b.items.push({ id: 'BL-2', name: 'late on the release', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] });
+b.order.push('BL-2');
+writeFileSync(file, JSON.stringify(b, null, 2) + '\\n');
+`);
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const mark = join(tools, 'done');
+  // the commit goes in right after the finish's carry checks end with their release-branch read, which is the gap a read of the tip made later would sit in
+  writeFileSync(join(tools, 'git'), `#!/bin/sh
+'${real}' "$@"
+code=$?
+case "$*" in
+  "rev-list --max-count=1 "*" ^refs/heads/${REL} --")
+    if [ ! -e '${mark}' ]; then
+      : > '${mark}'
+      '${process.execPath}' '${edit}' && '${real}' -C '${root}' add .planning/agile/backlog.json && '${real}' -C '${root}' commit -q -m 'a late item, records only'
+    fi;;
+esac
+exit $code
+`, { mode: 0o755 });
+  const r = finish(dir, { ...env, PATH: `${tools}:${process.env.PATH}` });
+  assert.equal(existsSync(mark), true);
+  assert.deepEqual([r.ok, r.reason], [false, 'release-moved'], JSON.stringify(r));
+  assert.equal(mergeOpen(root), false);
+  assert.equal(git(root, 'log', '-1', '--format=%s', REL), 'a late item, records only');
+  assert.equal(names(dir).some(([, n]) => n === 'late on the release'), true);
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
+});
+
 test('a finish that renumbers nothing says so', (t) => {
   const { dir, env } = landedProject(t, 'exit 0', { tracked: true, onSprint: (_, d) => capture(d, 'captured on the sprint') });
   const r = finish(dir, env);
