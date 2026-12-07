@@ -2,8 +2,8 @@
 // Run: node --test tests/agile-release.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGILE_BIN, agileCli, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { writeRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
@@ -301,6 +301,37 @@ test('a release branch that moves on, or a HEAD switched away, between the gathe
   const switched = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: git(dir, 'rev-parse', 'release/5.0') }), reads({ current: () => (++looks === 1 ? 'release/5.0' : 'main') }));
   assert.deepEqual([switched.ok, switched.reason], [false, 'wrong-branch'], JSON.stringify(switched));
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+});
+
+test('the gather asks the release branch\'s captured commit whether it holds a sprint, so a ref that moves back and forward mid-gather changes nothing', (t) => {
+  const dir = repoProject(t);
+  addStory(dir, 'ST-1');
+  edit(sprintFile(agileDir(dir), 1), { stories: ['ST-1'], status: 'in-review', review: 'accepted' });
+  const root = dirname(dir);
+  const base = git(dir, 'rev-parse', 'release/5.0');
+  git(dir, 'merge', '-q', '--ff-only', 'cadence/sprint-1');
+  const tip = git(dir, 'rev-parse', 'release/5.0');
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]], 'the release branch holds the sprint, so it ships');
+  // a git in front of the real one: the first rev-list runs with the release branch back at its base, and the ref is put forward again after it
+  const shim = join(root, 'shim');
+  mkdirSync(shim);
+  writeFileSync(join(shim, 'git'), `#!/bin/sh
+real=$(PATH="$REAL_PATH" command -v git)
+if [ "$1" = rev-list ] && [ ! -e "$SHIM_MARK" ]; then
+  : > "$SHIM_MARK"
+  "$real" update-ref refs/heads/release/5.0 "$BASE_SHA"
+  "$real" "$@"; rc=$?
+  "$real" update-ref refs/heads/release/5.0 "$TIP_SHA"
+  exit $rc
+fi
+exec "$real" "$@"
+`);
+  chmodSync(join(shim, 'git'), 0o755);
+  const env = { ...agileEnv(dir), REAL_PATH: process.env.PATH, PATH: `${shim}:${process.env.PATH}`, SHIM_MARK: join(root, 'shim-mark'), BASE_SHA: base, TIP_SHA: tip };
+  const got = JSON.parse(spawnSync('node', [AGILE_BIN, 'release', 'gather', '--dir', dir], { encoding: 'utf8', env }).stdout);
+  assert.equal(existsSync(env.SHIM_MARK), true, 'the shim never saw a rev-list');
+  assert.equal(git(dir, 'rev-parse', 'release/5.0'), tip);
+  assert.deepEqual(ids(got), [['', ['ST-1']]], JSON.stringify(got));
 });
 
 // --- release notes (D-11, D-15): rendered from the stored record alone ---
