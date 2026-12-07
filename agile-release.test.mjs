@@ -1,0 +1,151 @@
+// Zero-dep tests for agile.mjs release gather, release write and release notes: which stories a release ships, which requirements it ships and leaves open, the record it stores and the notes rendered from it.
+// Run: node --test tests/agile-release.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { agileCli, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+
+const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
+const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
+const edit = (file, change) => record(file, { ...JSON.parse(readFileSync(file, 'utf8')), ...change });
+
+const addStory = (dir, id, o = {}) => record(storyRecord(agileDir(dir), id), { id, delivers: `delivers ${id}`, acceptance: ['it works'], files: [], builds_on: [], epic: '', size: 'S', item: '', plan: '', result: '',
+  status: 'done', range: [], no_commit: false, held: '', went_back: [], requirements: [], ...o });
+const addSprint = (dir, number, stories, status = 'closed', review = 'accepted') => record(sprintFile(agileDir(dir), number), { number, epic: '', stories, status, review, branch: '', done_when: [] });
+const addEpic = (dir, id, name, requirements = []) => record(epicFile(agileDir(dir), id), { id, name, outcome: 'o', status: 'open', requirements, spine_decisions: [], source: '' });
+const addRelease = (dir, version, epics) => record(releaseRecord(agileDir(dir), version), { version, title: `Release ${version}`, cut_at: 'a'.repeat(40), epics });
+
+const gather = (dir) => agileCli(dir, 'release', 'gather');
+/** The call, after checking it changed nothing under the planning folder. */
+function seen(dir) {
+  const before = fileTree(dir);
+  const got = gather(dir);
+  assert.deepEqual(fileTree(dir), before, 'the call wrote under the planning folder');
+  return got;
+}
+const ids = (answer) => answer.epics.map((e) => [e.id, e.stories.map((s) => s.id)]);
+
+/** A started project with epic E-02 named Lending. */
+function project(t) {
+  const dir = startedAgile('cad-release-', t);
+  addEpic(dir, 'E-02', 'Lending');
+  return dir;
+}
+
+/** A project in a repository on main with the release branch made and HEAD on it, and sprint 1's branch made at the release branch's commit. */
+function repoProject(t) {
+  const dir = project(t);
+  git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(join(dirname(dir), 'f1.txt'), 'base\n');
+  git(dir, 'add', 'f1.txt');
+  git(dir, 'commit', '-q', '-m', 'root');
+  assert.equal(agileCli(dir, 'release-branch').ok, true);
+  git(dir, 'switch', '-q', 'release/5.0');
+  assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
+  assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  writeFileSync(join(dirname(dir), 'sprint.txt'), 'sprint work\n');
+  git(dir, 'add', 'sprint.txt');
+  git(dir, 'commit', '-q', '-m', 'sprint work');
+  git(dir, 'switch', '-q', 'release/5.0');
+  return dir;
+}
+
+test('the done stories of the closed sprints are grouped under their epic with what each delivers and covers, and a sprint still building ships none', (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1', { epic: 'E-02', requirements: ['LEND-01'] });
+  addStory(dir, 'ST-2', { epic: 'E-02', status: 'ready' });
+  addStory(dir, 'ST-3', { epic: 'E-02' });
+  addStory(dir, 'ST-4');
+  addStory(dir, 'ST-5', { epic: 'E-02' });
+  addSprint(dir, 1, ['ST-1', 'ST-2']);
+  addSprint(dir, 2, ['ST-3', 'ST-4']);
+  addSprint(dir, 3, ['ST-5'], 'building', '');
+  const got = seen(dir);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(ids(got), [['E-02', ['ST-1', 'ST-3']], ['', ['ST-4']]]);
+  assert.equal(got.epics[0].name, 'Lending');
+  assert.deepEqual(got.epics[0].stories[0], { id: 'ST-1', delivers: 'delivers ST-1', requirements: ['LEND-01'] });
+  assert.equal(got.epics[1].name, '');
+});
+
+test('an accepted sprint ships its done stories once it is merged into the release branch, and not before', (t) => {
+  const dir = repoProject(t);
+  addStory(dir, 'ST-1');
+  edit(sprintFile(agileDir(dir), 1), { stories: ['ST-1'], status: 'in-review', review: 'accepted' });
+  assert.deepEqual(ids(seen(dir)), []);
+  const merged = agileCli(dir, 'sprint', 'merge-back', '--id', '1');
+  assert.equal(merged.merged, true, JSON.stringify(merged));
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]]);
+});
+
+test('a sent-back sprint ships its done stories once it has landed, and not the ones that went back', (t) => {
+  const dir = repoProject(t);
+  addStory(dir, 'ST-1');
+  addStory(dir, 'ST-2', { status: 'ready' });
+  edit(sprintFile(agileDir(dir), 1), { stories: ['ST-1', 'ST-2'], status: 'in-review', review: 'sent-back' });
+  edit(join(dir, 'config.json'), { planning: { commit_docs: false } });
+  assert.deepEqual(ids(seen(dir)), [], 'the sprint branch is still there, so the landing is owed');
+  git(dir, 'branch', '-q', '-D', 'cadence/sprint-1');
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]]);
+});
+
+test('a story sent back and done in a later sprint ships once that sprint\'s review has finished, and only once', (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addSprint(dir, 1, ['ST-1']);
+  addSprint(dir, 2, ['ST-1'], 'in-review', '');
+  assert.deepEqual(ids(seen(dir)), []);
+  edit(sprintFile(agileDir(dir), 2), { status: 'closed', review: 'accepted' });
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]]);
+});
+
+test('the stories an earlier release lists are left out, and with no record everything accepted ships', (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addStory(dir, 'ST-2');
+  addSprint(dir, 1, ['ST-1']);
+  addSprint(dir, 2, ['ST-2']);
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-1', 'ST-2']]]);
+  addRelease(dir, '1.0.0', [{ id: '', name: '', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: [] }] }]);
+  assert.deepEqual(ids(seen(dir)), [['', ['ST-2']]]);
+});
+
+test('a release folder that is no version or holds no release.json is named and ships nothing, and one whose release.json is not JSON refuses the gather', (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addSprint(dir, 1, ['ST-1']);
+  mkdirSync(join(releasesDir(agileDir(dir)), '1.0.0'), { recursive: true });
+  mkdirSync(join(releasesDir(agileDir(dir)), '.closing-0.9'), { recursive: true });
+  const got = seen(dir);
+  assert.deepEqual(ids(got), [['', ['ST-1']]]);
+  assert.deepEqual(got.skipped.map((s) => s.name), ['.closing-0.9', '1.0.0']);
+  const file = releaseRecord(agileDir(dir), '1.0.0');
+  writeFileSync(file, 'not json');
+  const before = fileTree(dir);
+  const refused = gather(dir);
+  assert.deepEqual([refused.ok, refused.reason], [false, 'invalid-record']);
+  assert.ok(refused.detail.includes(file), refused.detail);
+  assert.deepEqual(fileTree(dir), before);
+});
+
+test('a project off the agile path and a story record that is not JSON are each refused with nothing written', (t) => {
+  const off = join(scratch('cad-release-off-', t), '.planning');
+  mkdirSync(off, { recursive: true });
+  const none = gather(off);
+  assert.deepEqual([none.ok, none.reason], [false, 'not-agile']);
+  assert.deepEqual(readdirSync(off), []);
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addSprint(dir, 1, ['ST-1']);
+  writeFileSync(storyRecord(agileDir(dir), 'ST-1'), 'not json');
+  const before = fileTree(dir);
+  const refused = gather(dir);
+  assert.deepEqual([refused.ok, refused.reason], [false, 'invalid-record']);
+  assert.ok(refused.detail.includes('ST-1.json'), refused.detail);
+  assert.deepEqual(fileTree(dir), before);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+});
