@@ -661,3 +661,94 @@ test('the calls next.md and review.md name, run from epic intake through the rev
   assert.equal(git('rev-parse', 'main'), before.main);
   endState(ctx);
 });
+
+/**
+ * retrospective.md's calls for a sprint with no retrospective, on the release branch: the branch call, the step call, the read, the lessons read, the write, the records commit, the close and the closed commit.
+ * A test can't answer an ask or draft a section, so the three sections and the answer are given in the payload's shape. Returns what the read answered and the Change next lines written.
+ */
+function runRetrospective({ dir, root, git, ok, release }) {
+  const rel = ok(cli(dir, 'release-branch'));
+  assert.deepEqual([rel.branch, rel.on_branch], [release.branch, true]);
+  assert.deepEqual([ok(cli(dir, 'step')).step, cli(dir, 'step').sprint], ['retrospective', 1]);
+  const read = ok(cli(dir, 'sprint', 'retro', '--id', '1'));
+  assert.equal(read.written, false);
+  assert.deepEqual(ok(cli(dir, 'sprint', 'lessons', '--id', '1')).lessons, []);
+  const change = ['Cut a story before the build when two files change together', 'Name the acceptance line a reviewer will check first'];
+  ok(cli(dir, 'sprint', 'retro-write', '--id', '1', '--payload', payload(dir, { went_well: ['The waves ran in order'], do_better: ['A story went back late'], change_next: change.map((line) => ({ line })) })));
+  // the records commit, with its staged check as retrospective.md orders it: exit 1 means something is staged
+  const staged = (...paths) => spawnSync('git', ['-C', root, 'diff', '--cached', '--quiet', '--', ...paths], { env: ENV(dir) }).status;
+  const records = ['.planning/agile/backlog.json', '.planning/agile/sprints/1/retro.json'];
+  git('add', '--', ...records);
+  assert.equal(staged(...records), 1);
+  git('commit', '-q', '-m', 'docs: retrospective for sprint 1', '--', ...records);
+  ok(cli(dir, 'sprint', 'move', '--id', '1', '--to', 'closed'));
+  const closed = ['.planning/agile/sprints/1/sprint.json'];
+  git('add', '--', ...closed);
+  assert.equal(staged(...closed), 1);
+  git('commit', '-q', '-m', 'docs: close sprint 1', '--', ...closed);
+  return { read, change };
+}
+
+/** What both runs hold at their end: the sprint closed, no retrospective next, the release branch's two docs commits over its tip, and main where it was. */
+function closedEnd(ctx, { read, change }) {
+  const { dir, git, ok, release, before } = ctx;
+  assert.equal(ok(cli(dir, 'sprint', 'show', '--id', '1')).record.status, 'closed');
+  const after = ok(cli(dir, 'step'));
+  assert.notEqual(after.step, 'retrospective');
+  assert.equal(after.sprint, undefined);
+  const tail = (n) => git('log', '-1', '--format=%s', `${release.branch}~${n}`);
+  assert.deepEqual([git('symbolic-ref', '--short', 'HEAD'), tail(0), tail(1)], [release.branch, 'docs: close sprint 1', 'docs: retrospective for sprint 1']);
+  assert.deepEqual(JSON.parse(git('show', `${release.branch}:.planning/agile/sprints/1/sprint.json`)).status, 'closed');
+  assert.equal(JSON.parse(git('show', `${release.branch}~1:.planning/agile/sprints/1/retro.json`)).change_next.length, change.length);
+  assert.equal(git('rev-parse', 'main'), before.main);
+  endState(ctx);
+}
+
+test('the calls next.md, review.md and retrospective.md name, run from epic intake through the retrospective, close an accepted sprint on the release branch with two docs commits and put its two Change next items at the bottom of the backlog', (t) => {
+  const ctx = runToReview(t);
+  const { dir, ok } = ctx;
+  showReview(ctx);
+  acceptSprint(ctx);
+  const run = runRetrospective(ctx);
+  // the Evidence the read showed: each story's acceptance lines passed, and a commit count for each
+  assert.deepEqual(run.read.evidence.stories.map((s) => s.id), ['ST-1', 'ST-2', 'ST-3']);
+  for (const s of run.read.evidence.stories) {
+    assert.deepEqual(s.acceptance.lines.map((l) => l.ruling), ['pass', 'pass'], s.id);
+    assert.equal(s.commits, 1, s.id);
+  }
+  assert.equal(run.read.evidence.sent_back, null);
+  closedEnd(ctx, run);
+  const backlog = ok(cli(dir, 'backlog', 'show')).record;
+  assert.deepEqual(backlog.map((e) => e.record.name ?? e.record.line), run.change);
+  for (const e of backlog) assert.deepEqual([e.kind, e.record.epic ?? '', e.record.stories ?? []], ['item', '', []], e.id);
+});
+
+test('the calls next.md, review.md and retrospective.md name, run from epic intake through the retrospective, close a sent-back sprint and leave the stories that went back ready above the two Change next items', (t) => {
+  const ctx = runToReview(t);
+  const { dir, git, ok, release, before } = ctx;
+  showReview(ctx);
+  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  ignoreScratch(dir);
+  ok(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back'));
+  git('add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  git('commit', '-q', '-m', 'docs: review sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
+  const start = ok(cli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1'));
+  git('switch', start.landing_branch);
+  ok(cli(dir, 'sprint', 'landing-pick', '--id', '1'));
+  ok(cli(dir, 'sprint', 'landing-suite', '--id', '1'));
+  git('switch', start.release_branch);
+  ok(cli(dir, 'sprint', 'landing-finish', '--id', '1'));
+  git('add', '--', '.planning/agile/');
+  git('commit', '-q', '-m', 'docs: send sprint 1 back', '--', '.planning/agile/');
+  const run = runRetrospective(ctx);
+  assert.deepEqual(run.read.evidence.sent_back.went_back, ['ST-1', 'ST-2']);
+  closedEnd(ctx, run);
+  const sprint = ok(cli(dir, 'sprint', 'show', '--id', '1')).record;
+  assert.deepEqual([sprint.status, sprint.review], ['closed', 'sent-back']);
+  const backlog = ok(cli(dir, 'backlog', 'show')).record;
+  assert.deepEqual(backlog.slice(0, 2).map((e) => e.id).sort(), ['ST-1', 'ST-2']);
+  for (const e of backlog.slice(0, 2)) assert.equal(e.record.status, 'ready', e.id);
+  assert.deepEqual(backlog.slice(2).map((e) => e.record.name ?? e.record.line), run.change);
+  assert.equal(before.main, git('rev-parse', 'main'));
+  assert.equal(release.branch, git('symbolic-ref', '--short', 'HEAD'));
+});
