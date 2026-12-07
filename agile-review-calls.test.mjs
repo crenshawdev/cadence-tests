@@ -3,11 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, sprintFile, storyRecord, storyRecordsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { readSprintReview } from '../cadence-core/bin/lib/agile-review.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const review = (dir, id) => agileCli(dir, 'sprint', 'review', '--id', String(id));
@@ -502,6 +504,30 @@ test('a REVIEW- link to a well-formed review is refused by name and its findings
   assert.equal(link.length, 1);
   assert.match(link[0].detail, /^not a regular file/);
   assert.doesNotMatch(JSON.stringify(got), /from the link/);
+});
+
+test('a REVIEW- file swapped for another regular file between the name check and the open is refused, its findings never read', (t) => {
+  const w = fireWorld(t);
+  const home = inRecords(w, 'ST-1', 'REVIEW-plan-7.md', JSON.stringify({ findings: [raised(1, 'low')] }));
+  const target = join(home, 'REVIEW-plan-7.md');
+  const other = join(w.root, 'swapped.json');
+  writeFileSync(other, JSON.stringify({ findings: [{ ...raised(2, 'high'), claim: 'from the swap' }] }));
+  // O_NOFOLLOW (absent on Windows) says nothing of a plain file replaced in that gap, so only the dev and ino comparison catches it
+  const lstat = fs.lstatSync;
+  let swapped = false;
+  fs.lstatSync = (path, ...rest) => {
+    const got = lstat(path, ...rest);
+    if (path === target && !swapped) { swapped = true; renameSync(other, target); }
+    return got;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.lstatSync = lstat; syncBuiltinESMExports(); });
+  const got = readSprintReview(agileDir(w.dir), '1');
+  assert.equal(swapped, true);
+  const hit = got.unreadable.filter((u) => u.path.endsWith('REVIEW-plan-7.md'));
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].detail, /^not a regular file/);
+  assert.doesNotMatch(JSON.stringify(got), /from the swap/);
 });
 
 test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
