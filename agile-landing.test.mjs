@@ -820,6 +820,24 @@ test('the suite call refuses from the release branch and with a tracked file cha
   assert.equal(existsSync(marker(root)), false);
 });
 
+test('the suite call refuses an untracked file git does not ignore outside the planning folder, runs nothing, and takes one that is ignored or under .planning/', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt');
+  put(root, 'needed.txt', 'a file no commit holds\n');
+  put(root, 'src/also.txt', 'another\n');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'untracked-files'], JSON.stringify(a));
+  assert.match(a.detail, /needed\.txt/);
+  assert.match(a.detail, /src\/also\.txt/);
+  assert.match(a.hint, /no pass was recorded|nothing was run/);
+  assert.equal(existsSync(marker(root)), false);
+  assert.equal(readJson(landingRecord(dir)).passed, '');
+  writeFileSync(excludeFile(root), `${exclude(root)}/needed.txt\n/src/\n`);
+  put(root, '.planning/notes.md', 'a note\n');
+  const b = suite(dir, env);
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(existsSync(marker(root)), true);
+});
+
 test('a landing with nothing to land passes the suite call with HEAD on the release branch and no command', (t) => {
   const { dir } = project(t);
   assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
