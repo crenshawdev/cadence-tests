@@ -956,6 +956,45 @@ test('a sprint branch that moved since the landing started refuses the finish be
   assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
 });
 
+test('a release branch and a sprint branch that both moved since the start answer sprint-branch-moved, the one the review asks about, and nothing is merged', (t) => {
+  const { dir, root, env, c } = landedProject(t, 'exit 0');
+  put(root, 'unrelated.txt', 'a file no pick touches\n');
+  save(root, 'release moves on');
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const before = sha(root, REL);
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.equal(sha(root, REL), before);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.equal(mergeOpen(root), false);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+  assert.notEqual(c.c4, moved);
+});
+
+test('with every story going back, a sprint branch that moved since the start refuses the finish before any record is written', (t) => {
+  const { dir, root } = project(t);
+  assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
+  const env = { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') };
+  git(root, 'switch', '-q', 'cadence/sprint-1');
+  put(root, 'late-fix.txt', 'a fix made after the start\n');
+  save(root, 'sprint branch moves on');
+  const moved = sha(root, 'HEAD');
+  git(root, 'switch', '-q', REL);
+  const records = readFileSync(storyFile(dir, 1), 'utf8');
+  const r = finish(dir, env);
+  assert.deepEqual([r.ok, r.reason], [false, 'sprint-branch-moved'], JSON.stringify(r));
+  assert.match(r.detail, new RegExp(moved.slice(0, 10)));
+  assert.match(r.hint, /nothing was merged/);
+  assert.equal(sha(root, 'cadence/sprint-1'), moved);
+  assert.equal(readFileSync(storyFile(dir, 1), 'utf8'), records);
+  assert.deepEqual([1, 2, 3, 4].map((n) => readJson(storyFile(dir, n)).status), ['done', 'done', 'done', 'done']);
+});
+
 test('a commit that lands on the release branch after the finish\'s checks and before its merge is refused release-moved, and nothing is merged', async (t) => {
   const { dir, root, env, c } = landedProject(t, 'exit 0');
   const lock = join(root, '.git', 'cadence-merge.lock');
