@@ -838,6 +838,22 @@ test('the suite call refuses an untracked file git does not ignore outside the p
   assert.equal(existsSync(marker(root)), true);
 });
 
+test('the suite call from a project below the repository top refuses an untracked file elsewhere in the repository, and takes one under the planning folder', (t) => {
+  const { dir, root, env } = pickedProject(t, 'echo ok > marker.txt', { sub: true });
+  const top = dirname(root);
+  put(top, 'fixtures/x.txt', 'a file the project reads from a sibling folder\n');
+  put(root, '.planning/notes.md', 'a note\n');
+  const a = suite(dir, env);
+  assert.deepEqual([a.ok, a.reason], [false, 'untracked-files'], JSON.stringify(a));
+  assert.match(a.detail, /fixtures\/x\.txt/);
+  assert.doesNotMatch(a.detail, /notes\.md/);
+  assert.equal(existsSync(marker(root)), false);
+  unlinkSync(join(top, 'fixtures', 'x.txt'));
+  const b = suite(dir, env);
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(existsSync(marker(root)), true);
+});
+
 test('a landing with nothing to land passes the suite call with HEAD on the release branch and no command', (t) => {
   const { dir } = project(t);
   assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
