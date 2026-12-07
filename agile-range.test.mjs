@@ -374,6 +374,25 @@ test('each start gives its open range a token of its own, so a close that was as
   assert.deepEqual([formed.ok, formed.reason], [false, 'range-form']);
 });
 
+test('a close that names the first commit and no token is refused against an open range that has one, and lands against one that has none', (t) => {
+  const { dir, root } = world(t);
+  const t1 = sha(root);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  const c1 = make(root);
+  const bytes = storyBytes(dir, 'ST-1');
+  // a caller that read the range before it carried a token can't close the one a newer start wrote at the same commit
+  const bare = range(dir, 'ST-1', '--last', c1, '--expect-first', t1);
+  assert.deepEqual([bare.ok, bare.reason], [false, 'range-moved'], JSON.stringify(bare));
+  assert.ok(bare.detail && bare.hint);
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  // a range an older run left has no token, and the first commit alone is what that caller can name
+  const { token, ...legacy } = stored(dir, 'ST-1').range.at(-1);
+  assert.equal(typeof token, 'string');
+  write(storyRecord(agileDir(dir), 'ST-1'), { ...stored(dir, 'ST-1'), range: [legacy] });
+  const closed = range(dir, 'ST-1', '--last', c1, '--expect-first', t1);
+  assert.deepEqual([closed.ok, closed.record.range], [true, [{ first: t1, last: c1 }]], JSON.stringify(closed));
+});
+
 test('a range call names the commits it took in whose subject is not the story\'s scope, and writes the range all the same', (t) => {
   const { dir, root, t0 } = world(t);
   assert.equal(open(dir, 'ST-1').ok, true);
@@ -414,7 +433,8 @@ test('a close that names the open range it was asked about leaves a newer one al
   assert.deepEqual([moved.ok, moved.reason], [false, 'range-moved'], JSON.stringify(moved));
   assert.ok(moved.detail && moved.hint);
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
-  const ok = range(dir, 'ST-1', '--last', c3, '--expect-first', c2);
+  const token = stored(dir, 'ST-1').range.at(-1).token;
+  const ok = range(dir, 'ST-1', '--last', c3, '--expect-first', c2, '--expect-token', token);
   assert.deepEqual([ok.ok, ok.record.range], [true, [{ first: t1, last: c1 }, { first: c2, last: c3 }]], JSON.stringify(ok));
   const pairForm = range(dir, 'ST-1', '--first', t1, '--last', c3, '--expect-first', t1);
   assert.deepEqual([pairForm.ok, pairForm.reason], [false, 'range-form']);
