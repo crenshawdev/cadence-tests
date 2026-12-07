@@ -74,10 +74,41 @@ test('the release branch comes first and a switch is made only when on_branch is
   assert.match(flat(step('commit')), /Unless it is false, stage and commit the release's folder, by path\. The message is `docs: release <version>`/);
 });
 
-test('an unfinished release ends the run with its version and next call, asking and writing nothing, and an empty gather ends it without a question', () => {
+test('an empty gather ends the run without a question', () => {
+  assert.match(flat(step('gather')), /When `epics` lists no story, say nothing has been accepted since the last release and end, having asked nothing/);
+});
+
+test('the gather step sends an unfinished release to the resume, names merge, tag and forward as its next call and asks for no version', () => {
   const gather = flat(step('gather'));
-  assert.match(gather, /unfinished` isn't null/);
-  assert.match(gather, /When `epics` lists no story, say nothing has been accepted since the last release and end, having asked nothing/);
+  assert.match(gather, /When the answer's `unfinished` isn't null, an earlier run wrote a release and stopped/);
+  for (const next of ['merge', 'tag', 'forward']) assert.match(gather, new RegExp(`\`${next}\``));
+  assert.match(gather, /ask for no version, go to the `resume` step/);
+  assert.match(flat(step('resume')), /ask for no version: it is the unfinished one's/);
+  assert.match(flat(step('resume')), /Gather and write nothing new/);
+  assert.ok(REL.indexOf('<step name="resume">') > REL.indexOf('<step name="forward">'));
+});
+
+test('on the resume path the commit comes before the switch to main and the switch before the first call, the switch names unfinished.main and the count is unfinished.stories', () => {
+  const resume = flat(step('resume'));
+  const at = (re) => { const m = re.exec(resume); assert.ok(m, `resume has no ${re}`); return m.index; };
+  const commit = at(/Make step 6 again with that version/);
+  const toMain = at(/Switch to the branch `unfinished\.main` names, single-quoted, as step 7 does, never a name of your own/);
+  const first = at(/Go on from the call `next` names: for `merge`, step 8, step 9 and step 10; for `tag`, step 9 and step 10; for `forward`, step 10/);
+  assert.ok(commit < toMain && toMain < first);
+  assert.match(resume, /A commit with nothing to commit is no failure/);
+  assert.match(resume, /its story count from `unfinished\.stories`, or from the record the re-cut wrote/);
+  assert.match(resume, /takes the version as `unfinished\.version`, single-quoted/);
+});
+
+test('release write is named on the resume path only after a release merge refusal that names the re-cut, and only once', () => {
+  const resume = flat(step('resume'));
+  const merge = resume.indexOf('When `release merge` is refused `release-changed`');
+  assert.ok(merge > 0, 'the re-cut arm is missing');
+  const writes = [...resume.matchAll(/release write|step 5's call/g)].map((m) => m.index);
+  assert.ok(writes.length >= 1 && writes.every((i) => i > merge), 'a write is named before the refusal');
+  assert.match(resume, /switch back to the release branch held from step 1 with `git switch --no-overwrite-ignore '<branch>'`, make step 5's call with the unfinished version, make step 6 again, and go on from step 7/);
+  assert.match(resume, /a second `release-changed` prints `detail` and `hint` and ends/);
+  assert.doesNotMatch(flat(step('merge') + step('tag') + step('forward')), /release write|re-cut/);
 });
 
 test('the file names no git push, no epic close, no release-bump and no CHANGELOG, and no size as a time', () => {
