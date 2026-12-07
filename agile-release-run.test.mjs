@@ -128,3 +128,27 @@ test('every agile.mjs call the file names is a row of CONTRACTS, with the flags 
   }
   assert.equal(callLines().filter((c) => c.call !== 'release-branch' && c.call !== 'release gather').every((c) => c.flags.includes('--version')), true);
 });
+
+// ---- the docs that list the command ----
+
+const ROW = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8').split('\n').find((l) => l.startsWith('| `/cad-release'));
+const PARAGRAPH = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').find((l) => l.startsWith('`/cadence:cad-release`'));
+
+test('the /cad-release row of COMMANDS.md and the README paragraph each say it asks for the version, name main, the tag and the release branch, say nothing is pushed and name /cad-land', () => {
+  assert.ok(ROW, 'COMMANDS.md has no /cad-release row');
+  assert.ok(PARAGRAPH, 'the README has no /cadence:cad-release paragraph');
+  for (const [where, text] of [['COMMANDS.md', ROW], ['README.md', PARAGRAPH]]) {
+    assert.match(text, /asks you for the version/, where);
+    assert.match(text, /merges the release branch into main/, where);
+    assert.match(text, /tags that commit/, where);
+    assert.match(text, /leaves the release branch starting from main/, where);
+    assert.match(text, /It pushes nothing, and `\/(cadence:)?cad-land` pushes/, where);
+    assert.match(text, /Unfinished epics stay open/, where);
+    assert.doesNotMatch(text, /merge-back|merges back|cherry-pick/i, where);
+    assert.doesNotMatch(text, /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i, where);
+  }
+  // what the docs promise is what the workflow does: the version is asked, the tag is made and nothing is pushed
+  assert.match(flat(step('version')), /Ask for the version once/);
+  assert.match(REL, /agile\.mjs" release tag/);
+  assert.match(flat(step('report')), /nothing was pushed and `\/cad-land` pushes/);
+});
