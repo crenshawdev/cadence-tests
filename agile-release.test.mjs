@@ -12,7 +12,7 @@ const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args],
 const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
 const edit = (file, change) => record(file, { ...JSON.parse(readFileSync(file, 'utf8')), ...change });
 
-const addStory = (dir, id, o = {}) => record(storyRecord(agileDir(dir), id), { id, delivers: `delivers ${id}`, acceptance: ['it works'], files: [], builds_on: [], epic: '', size: 'S', item: '', plan: '', result: '',
+const addStory = (dir, id, o = {}) => record(storyRecord(agileDir(dir), id), { id, delivers: `delivers ${id}`, acceptance: ['it works'], files: ['src/a.mjs'], builds_on: [], epic: '', size: 'S', item: '', plan: '', result: '',
   status: 'done', range: [], no_commit: false, held: '', went_back: [], requirements: [], ...o });
 const addSprint = (dir, number, stories, status = 'closed', review = 'accepted') => record(sprintFile(agileDir(dir), number), { number, epic: '', stories, status, review, branch: '', done_when: [] });
 const addEpic = (dir, id, name, requirements = []) => record(epicFile(agileDir(dir), id), { id, name, outcome: 'o', status: 'open', requirements, spine_decisions: [], source: '' });
@@ -273,4 +273,50 @@ test('two writes started at the same moment: one answers ok and the other is ref
   assert.deepEqual([a.ok, b.ok].sort(), [false, true], JSON.stringify([a, b]));
   const winner = a.ok ? a : b;
   assert.deepEqual(JSON.parse(readFileSync(releaseRecord(agileDir(dir), '1.0.0'), 'utf8')), winner.record);
+});
+
+// --- release notes (D-11, D-15): rendered from the stored record alone ---
+
+const notes = (dir, version) => agileCli(dir, 'release', 'notes', '--version', version);
+const mdFiles = (dir) => Object.keys(fileTree(releasesDir(agileDir(dir)))).filter((p) => p.endsWith('.md'));
+
+test('the notes open with the title and a blank line, list each epic once with its stories and their requirement IDs, and hold nothing unshipped or only open', (t) => {
+  const dir = finished(t);
+  addEpic(dir, 'E-02', 'Lending', ['LEND-01', 'LEND-99']);
+  addStory(dir, 'ST-9', { epic: 'E-02', status: 'ready', requirements: ['LEND-98'] });
+  addSprint(dir, 3, ['ST-9'], 'building', '');
+  assert.equal(write(dir, '1.0.0').ok, true);
+  const before = fileTree(dir);
+  const got = notes(dir, '1.0.0');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(fileTree(dir), before);
+  assert.deepEqual(mdFiles(dir), []);
+  const lines = got.text.split('\n');
+  assert.deepEqual([lines[0], lines[1]], ['Release 1.0.0', '']);
+  assert.equal(lines.filter((l) => l.startsWith('E-02')).length, 1);
+  assert.ok(got.text.includes('E-02: Lending'), got.text);
+  assert.ok(got.text.includes('- ST-1: delivers ST-1 (LEND-01)'), got.text);
+  assert.ok(got.text.includes('Stories on their own\n- ST-2: delivers ST-2'), got.text);
+  for (const left of ['ST-9', 'LEND-98', 'LEND-99']) assert.equal(got.text.includes(left), false, `${left} is in the notes`);
+  assert.equal(got.text.endsWith('\n') && !got.text.endsWith('\n\n'), true);
+});
+
+test('the notes come from the record alone: a story edited afterwards leaves them as they were', (t) => {
+  const dir = finished(t);
+  assert.equal(write(dir, '1.0.0').ok, true);
+  const first = notes(dir, '1.0.0').text;
+  const edited = agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { delivers: 'something else entirely' }));
+  assert.equal(JSON.parse(readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8')).delivers, 'something else entirely', JSON.stringify(edited));
+  assert.equal(notes(dir, '1.0.0').text, first);
+});
+
+test('notes for a version with no record, and for one that is no tag name, are refused naming it', (t) => {
+  const dir = finished(t);
+  const none = notes(dir, '9.9.9');
+  assert.deepEqual([none.ok, none.reason], [false, 'no-release']);
+  assert.ok(none.detail.includes('9.9.9'), none.detail);
+  const bad = notes(dir, '1..0');
+  assert.deepEqual([bad.ok, bad.reason], [false, 'bad-version']);
+  assert.ok(bad.detail.includes('1..0'), bad.detail);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
