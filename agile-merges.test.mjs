@@ -72,6 +72,42 @@ test('a merge judged against a commit of the branch HEAD is on refuses when HEAD
   assert.deepEqual([fresh.ok, fresh.merged], [true, true], JSON.stringify(fresh));
 });
 
+test('a branch that moves after the merge was judged, while the trial runs, is never merged into: main-moved, nothing landed and the ref where the other writer put it', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const judged = sha(root, 'HEAD');
+  const moved = git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'another writer');
+  // a git that moves the branch right after the trial merge ran, as a writer outside Cadence would between the call's reads and its commit
+  const bin = scratch('cad-merges-bin-', t);
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const wrapper = join(bin, 'git');
+  writeFileSync(wrapper, `#!/bin/sh\n'${real}' "$@"\nrc=$?\ncase " $* " in *" --no-commit "*) '${real}' update-ref refs/heads/release "$MOVE_TO" ;; esac\nexit $rc\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  Object.assign(process.env, { PATH: `${bin}:${path}`, MOVE_TO: moved });
+  let got;
+  try { got = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged }); } finally { Object.assign(process.env, { PATH: path }); delete process.env.MOVE_TO; }
+  assert.deepEqual([got.ok, got.reason], [false, 'main-moved'], JSON.stringify(got));
+  assert.match(got.hint, /nothing was merged/);
+  assert.equal(sha(root, 'release'), moved);
+  assert.equal(git(root, 'rev-list', '--merges', '--count', 'release'), '0');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('a merge judged against the commit HEAD is at lands on it with the same tree, index and working tree git commit would leave, and no merge left open', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); }, release: (r) => { put(r, 'f4.txt', 'y'); save(r, 'release work'); } });
+  const judged = sha(root, 'HEAD');
+  const got = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged, subject: 'Release 1.0.0: merge topic into release' });
+  assert.deepEqual([got.ok, got.merged, got.commit], [true, true, sha(root, 'HEAD')], JSON.stringify(got));
+  assert.deepEqual(git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [judged, sha(root, 'topic')]);
+  assert.equal(git(root, 'log', '-1', '--format=%s'), 'Release 1.0.0: merge topic into release');
+  assert.equal(status(root), '');
+  assert.equal(git(root, 'show', 'HEAD:f3.txt'), 'x');
+  assert.equal(git(root, 'show', 'HEAD:f4.txt'), 'y');
+  assert.equal(git(root, 'diff', 'HEAD'), '');
+  assert.equal(readFileSync(join(root, 'f3.txt'), 'utf8'), 'x');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+  assert.equal(git(root, 'reflog', '-1', '--format=%gs'), 'commit (merge): Release 1.0.0: merge topic into release');
+});
+
 test('told HEAD must be elsewhere, the merge refuses and names the branch to switch to', (t) => {
   const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
   git(root, 'switch', '-q', 'main');
