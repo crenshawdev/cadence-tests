@@ -423,6 +423,28 @@ test('a split from a stale read is refused, after an edit and after a first spli
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
+test('a split leaves the requirement IDs on the story and gives them to each new part, unless an entry names its own list', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { ...part('whole'), requirements: ['LEND-01'] })).ok, true);
+  const got = split(dir, 'ST-1', [part('smaller'), part('second'), { ...part('third'), requirements: ['LEND-02'] }]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.requirements), [['LEND-01'], ['LEND-01'], ['LEND-02']]);
+  assert.deepEqual(['ST-1', 'ST-2', 'ST-3'].map((id) => cli(dir, 'story', 'show', '--id', id).record.requirements), [['LEND-01'], ['LEND-01'], ['LEND-02']]);
+});
+
+test('a split whose first part leaves a story file written without requirements as it is is refused as no-change, adding no story', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  const { requirements: _gone, ...old } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, `${JSON.stringify(old, null, 2)}\n`);
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  const before = state();
+  const same = split(dir, 'ST-1', [part('whole'), part('rest')]);
+  assert.deepEqual([same.ok, same.reason], [false, 'no-change'], JSON.stringify(same));
+  assert.deepEqual(state(), before);
+});
+
 test('a split whose first part leaves the story as it is is refused, and a split replayed with the same payload and rev is refused as stale, each adding nothing', (t) => {
   const dir = started(t);
   assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
