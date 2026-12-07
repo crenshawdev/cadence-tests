@@ -584,6 +584,24 @@ test('main holding the release through a merge made outside Cadence is refused t
   assert.equal(gather(dir).unfinished, null);
 });
 
+test('a record the release branch edited and then restored after the merge leaves the pin where it was: no second merge is made for the version', (t) => {
+  const { dir, before } = merged(t);
+  const file = join(dirname(dir), RECORD('1.0.0'));
+  const text = readFileSync(file, 'utf8');
+  git(dir, 'switch', '-q', 'release/5.0');
+  writeFileSync(file, text.replace('Release 1.0.0', 'Release 1.0.0 edited'));
+  git(dir, 'commit', '-q', '-am', 'edit the record');
+  writeFileSync(file, text);
+  git(dir, 'commit', '-q', '-am', 'restore the record');
+  git(dir, 'switch', '-q', 'main');
+  const tip = rev(dir, 'main');
+  const again = release(dir, 'merge');
+  assert.deepEqual([again.ok, again.merged], [true, false], JSON.stringify(again));
+  assert.equal(rev(dir, 'main'), tip);
+  assert.equal(merges(dir, before), 1);
+  assert.equal(release(dir, 'tag').commit, tip);
+});
+
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
   const dir = startedAgile('cad-relgit-', t);
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
