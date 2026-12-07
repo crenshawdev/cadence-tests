@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RETRO = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'retrospective.md'), 'utf8');
@@ -117,6 +117,7 @@ function buildSprint(w, n, names, { back = false, commits = 1 } = {}) {
   git('add', '--', '.planning/agile');
   git('commit', '-q', '-m', `docs: review sprint ${n}`, '--', '.planning/agile');
   if (back) {
+    ignoreScratch(dir);
     const start = ok(agileCli(dir, 'sprint', 'landing-start', '--id', String(n), '--back', ids[0]));
     git('switch', start.landing_branch);
     ok(agileCli(dir, 'sprint', 'landing-pick', '--id', String(n)));

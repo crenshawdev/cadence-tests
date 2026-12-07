@@ -16,7 +16,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync, lstatSync, readlinkSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync, lstatSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -143,6 +143,14 @@ export const agileEnv = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/nul
 /** One agile.mjs call, answered as the JSON object it prints. */
 export function agileCli(dir, ...args) {
   return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
+}
+
+/** Keeps the files a test writes beside its planning folder (payloads, the user-global config) out of git's untracked list, as a real run's scratch folder is: the landing's suite refuses any other. */
+export function ignoreScratch(dir) {
+  const root = dirname(dir);
+  const file = execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], { encoding: 'utf8' }).trim();
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, '/payload-*.json\n/no-global.json\n');
 }
 
 let payloadSeq = 0;
