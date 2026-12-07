@@ -376,6 +376,23 @@ test('a clone that never fetched the tag still reads the release as merged: the 
   assert.equal(merges(dir, before), 1);
 });
 
+test('a record committed on main by mistake is no release commit: merge, tag and forward refuse it by name and change nothing', (t) => {
+  const dir = project(t);
+  // a sprint's work is on the release branch, so the cut is a commit main doesn't hold
+  commitFile(dir, 'sprint.txt');
+  assert.equal(release(dir, 'write').ok, true);
+  git(dir, 'switch', '-q', 'main');
+  commitRecord(dir);
+  const before = rev(dir, 'main');
+  for (const call of ['merge', 'tag', 'forward']) {
+    const got = release(dir, call);
+    assert.deepEqual([got.ok, got.reason], [false, 'record-misplaced'], `${call} ${JSON.stringify(got)}`);
+    assert.match(got.hint, /release\/5\.0/);
+  }
+  assert.equal(rev(dir, 'main'), before);
+  assert.equal(git(dir, 'tag', '-l'), '');
+});
+
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
   const dir = startedAgile('cad-relgit-', t);
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
