@@ -1120,6 +1120,7 @@ test('the finish refuses from the landing branch and with no start made', (t) =>
   const a = finish(dir, env);
   assert.deepEqual([a.ok, a.reason], [false, 'wrong-branch']);
   assert.equal(sha(root, REL) === sha(root, LAND), false);
+  assert.equal(a.hint, `run git switch --no-overwrite-ignore ${REL}, then re-run; nothing was merged`);
 
   const none = project(t);
   const b = finish(none.dir);
@@ -1876,6 +1877,7 @@ test('with no commit holding the sprint\'s record, the owed commit is answered f
   git(root, 'add', '.gitignore');
   git(root, 'commit', '-q', '-m', 'this branch ignores the record');
   for (const got of [standingOf(dir), stepOf(dir)]) assert.deepEqual([got.ok, got.reason], [false, 'wrong-branch'], JSON.stringify(got));
+  for (const got of [standingOf(dir), stepOf(dir)]) assert.equal(got.hint, `run git switch --no-overwrite-ignore ${REL}, then re-run; nothing was written`, JSON.stringify(got));
   git(root, 'switch', '-q', REL);
   assert.equal(reads(dir, root, 'records-commit', 'back on the release branch').standing, 'sent-back-not-landed');
 });

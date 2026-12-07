@@ -491,6 +491,19 @@ test('beside another sprint\'s record, a REVIEW- entry that is not a plain file 
   assert.deepEqual(got.stories[0].fires.map((f) => f.source), ['record', 'record', 'record']);
 });
 
+test('a REVIEW- link to a well-formed review is refused by name and its findings are never read', (t) => {
+  const w = fireWorld(t);
+  adjudicate(w, 'ST-1', 'rs-24', ruledPayload([raised(1, 'medium')], [{ ruling: 'survived' }]));
+  const home = inRecords(w, 'ST-1', 'target.md', JSON.stringify({ findings: [{ id: 1, severity: 'high', title: 'from the link' }] }));
+  symlinkSync(join(home, 'target.md'), join(home, 'REVIEW-risk_surface-rs-24.md'));
+  secondSprint(w);
+  const got = review(w.dir, 2);
+  const link = got.unreadable.filter((u) => u.path.endsWith('REVIEW-risk_surface-rs-24.md'));
+  assert.equal(link.length, 1);
+  assert.match(link[0].detail, /^not a regular file/);
+  assert.doesNotMatch(JSON.stringify(got), /from the link/);
+});
+
 test('a REVIEW- file with nothing beside it that is not the reviewer\'s object is named unreadable with its story, never listed as no findings', (t) => {
   const w = fireWorld(t);
   inRecords(w, 'ST-1', 'REVIEW-plan-1.md', '# prose, not the JSON a reviewer returns\n');
