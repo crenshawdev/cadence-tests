@@ -260,6 +260,20 @@ test('a merge made by hand with one more product file in it is refused with the 
   assert.ok(got.detail.includes(merge.slice(0, 10)), got.detail);
 });
 
+test('a merge with its own product file that another story\'s range holds on its first-parent line is still refused: the landing never picks a merge', (t) => {
+  const { dir } = merged(t, { hand: true });
+  const merge = git(dir, 'rev-parse', 'HEAD');
+  const brought = git(dir, 'rev-parse', 'HEAD~1');
+  // ST-2 records a second range whose line holds the hand-made merge, which a range accepts and a sent-back landing leaves out
+  const added = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', brought, '--last', merge);
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const before = bytes(dir);
+  const got = result(dir, entries(PASSES, LINES, merge));
+  refused(dir, got, before, 'bad-result');
+  assert.ok(got.detail.includes(merge.slice(0, 10)), got.detail);
+  assert.match(got.detail, /no story's range holds it/);
+});
+
 test('a commit past the merges that changes only a gitlink of a submodule set to ignore = all is refused with the commit named', (t) => {
   const { dir } = merged(t, { sub: true });
   const before = bytes(dir);
