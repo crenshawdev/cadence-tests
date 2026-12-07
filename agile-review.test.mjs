@@ -591,10 +591,10 @@ test('the records commit on the release branch takes the agile folder by path an
   assert.deepEqual(o, [...o].sort((a, b) => a - b));
 });
 
-test("on ok:false the send-back step prints detail, hint and the answer's files, and its report says the sprint stays in review as sent back with the retrospective not built yet", () => {
+test("on ok:false the send-back step prints detail, hint and the answer's files, and its report says the sprint stays in review as sent back and the retrospective is its next step", () => {
   const s = flat(BACK());
   assert.match(s, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, `release-moved` or `sprint-branch-moved`, or when git refuses a switch or the commit, print `detail` and `hint`, one line each, and each path in `files` when the answer lists them, as the finish does for a file both branches changed \(D-30\), and end/);
-  assert.match(s, /That the sprint stays in review as sent back until its retrospective, which isn't built yet \(D-22\)/);
+  assert.match(s, /That the sprint stays in review as sent back, and that the retrospective is its next step \(D-22\)/);
   assert.match(s, /A held story is named as held, with refinement as where it is split/);
   assert.match(s, /That the sprint's branch is deleted/);
   assert.match(s, /The run ends here and starts no other step \(D-06\)/);
