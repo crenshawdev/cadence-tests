@@ -475,10 +475,10 @@ test('the command docs say /cad-next refines on the release branch the way next.
   }
 });
 
-/** The sentences of the cad-next lines or of a skill that say something isn't built yet. The guide's row keeps saying it of the retrospective until Plan 6 rewrites it. */
+/** The sentences of the cad-next lines or of a skill that say something isn't built yet. */
 const unbuiltSentences = (text) => text.split(/(?<=\.)\s+|, and /).filter((x) => /built yet/.test(x));
 
-test('the skill, the COMMANDS row and the README say /cad-next runs the retrospective, and the guide still names it as the one step not built', () => {
+test('the skill, the COMMANDS row, the README and the guide say /cad-next runs the retrospective, and none names a step as not built', () => {
   const row = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8').split('\n').filter((l) => l.includes('/cad-next')).join('\n');
   const description = /^description: (.*)$/m.exec(SKILL)[1];
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').filter((l) => l.includes('/cadence:cad-next')).join('\n');
@@ -488,18 +488,13 @@ test('the skill, the COMMANDS row and the README say /cad-next runs the retrospe
   for (const [name, text] of [['skill description', description], ['skill objective', flat(/<objective>[^]*<\/objective>/.exec(SKILL)[0])], ['COMMANDS row', row], ['README', readme], ['guide row', guide]]) {
     assert.match(text, /sprint planning/i, name);
     assert.match(text, /review/i, name);
-    const unbuilt = unbuiltSentences(text);
-    if (name === 'guide row') {
-      assert.equal(unbuilt.length, 1, name);
-      assert.match(unbuilt[0], /retrospective/i, name);
-      assert.doesNotMatch(unbuilt[0], /\breview\b|sprint planning|\bbuild(s|ing)?\b/i, name);
-    } else {
-      assert.match(text, /retrospective/i, name);
-      assert.deepEqual(unbuilt, [], name);
-    }
+    assert.match(text, /retrospective/i, name);
+    assert.deepEqual(unbuiltSentences(text), [], name);
   }
   assert.match(row, /The retrospective runs once the review has finished, on the release branch\. It shows the sprint's evidence, takes what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
-  assert.match(readme, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, asks what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+  for (const text of [readme, guide]) {
+    assert.match(text, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, asks what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+  }
   assert.match(row, /The review runs once every story is built and checked and shows what the sprint delivered/);
   assert.match(row, /an accepted sprint lands on the release branch/);
   assert.match(row, /you choose between sending it back and fixing it inside the sprint/);
@@ -515,7 +510,7 @@ test('the skill, the COMMANDS row and the README say /cad-next runs the retrospe
   assert.match(row, /release branch/);
 });
 
-test('README, the COMMANDS row and the guide say sprint planning and the build work, and only the guide still names the retrospective as not built yet', () => {
+test('README, the COMMANDS row and the guide say sprint planning and the build work, and none names the retrospective as not built yet', () => {
   const lines = {
     COMMANDS: readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'),
     README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
@@ -527,13 +522,7 @@ test('README, the COMMANDS row and the guide say sprint planning and the build w
   for (const [name, text] of Object.entries(lines)) {
     const sentences = text.split('\n').filter((l) => /cad-next/.test(l)).join(' ').split(/(?<=\.)\s+/);
     const unbuilt = sentences.filter((x) => /built yet/.test(x));
-    if (name === 'guide') {
-      assert.equal(unbuilt.length, 1, name);
-      assert.match(unbuilt[0], /retrospective[^.]*(not|isn't|aren't) built yet/i, name);
-      assert.doesNotMatch(unbuilt[0], /\breview\b|sprint planning|\bbuild(s|ing)?\b/i, name);
-    } else {
-      assert.deepEqual(unbuilt.filter((x) => /retrospective/i.test(x)), [], name);
-    }
+    assert.deepEqual(unbuilt.filter((x) => /retrospective/i.test(x)), [], name);
     assert.ok(sentences.some((x) => /sprint planning/i.test(x) && !/built yet/.test(x)), `${name} doesn't say sprint planning works`);
     assert.ok(sentences.some((x) => /\bbuild\b/i.test(x) && /acceptance lines pass/.test(x) && !/built yet/.test(x)), `${name} doesn't say a build works`);
   }
