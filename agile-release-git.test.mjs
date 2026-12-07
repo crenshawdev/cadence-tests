@@ -393,6 +393,31 @@ test('a record committed on main by mistake is no release commit: merge, tag and
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
+test('main holding the release through a merge made outside Cadence is refused the same way by merge, tag, forward and the gather, and a tag made by hand finishes it', (t) => {
+  const dir = written(t);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const pin = rev(dir, 'HEAD');
+  // the branch gained a commit past the record's, and main took all of it with a merge of its own
+  commitFile(dir, 'later.txt');
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'by hand', 'release/5.0');
+  const outside = rev(dir, 'main');
+  assert.notEqual(parents(dir, 'main')[1], pin);
+  for (const call of ['merge', 'tag', 'forward', 'gather']) {
+    const got = call === 'gather' ? gather(dir) : release(dir, call);
+    assert.deepEqual([got.ok, got.reason], [false, 'merged-outside'], `${call} ${JSON.stringify(got)}`);
+    assert.match(got.hint, /outside Cadence|by hand/);
+  }
+  assert.equal(git(dir, 'tag', '-l'), '');
+  git(dir, 'tag', '-a', '-m', 'by hand', '1.0.0', outside);
+  assert.deepEqual(gather(dir).unfinished.next, 'forward');
+  const tagged = release(dir, 'tag');
+  assert.deepEqual([tagged.ok, tagged.made, tagged.commit], [true, false, outside], JSON.stringify(tagged));
+  assert.equal(release(dir, 'merge').merged, false);
+  assert.equal(release(dir, 'forward').moved, true);
+  assert.equal(gather(dir).unfinished, null);
+});
+
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
   const dir = startedAgile('cad-relgit-', t);
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
