@@ -295,6 +295,28 @@ test('a cut puts its stories in the item\'s place in order, each naming the item
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
+/** An item holding `requirements`, written through the library as the epic intake would leave it. */
+function itemWith(dir, requirements) {
+  const file = backlogFile(agileDir(dir));
+  const made = addItem(readBacklog(file).backlog, { ...NEW, requirements });
+  writeBacklog(file, made.backlog);
+  return made.item.id;
+}
+
+test('a cut gives each story the item\'s requirement IDs, unless its entry names its own list, and an item with none cuts into stories with none', (t) => {
+  const dir = started(t);
+  const both = itemWith(dir, ['LEND-01', 'LEND-02']);
+  const got = cut(dir, both, { stories: [part('a'), part('b')] });
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.requirements), [['LEND-01', 'LEND-02'], ['LEND-01', 'LEND-02']]);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').record.requirements, ['LEND-01', 'LEND-02']);
+  const own = itemWith(dir, ['LEND-01', 'LEND-02']);
+  const named = cut(dir, own, { stories: [{ ...part('c'), requirements: ['LEND-01'] }, part('d')] });
+  assert.deepEqual(named.record.map((r) => r.requirements), [['LEND-01'], ['LEND-01', 'LEND-02']], JSON.stringify(named));
+  const none = itemWith(dir, []);
+  assert.deepEqual(cut(dir, none, { stories: [part('e'), part('f')] }).record.map((r) => r.requirements), [[], []]);
+});
+
 test('a cut that names a story, a cut item, no story, a later place or an unknown story is refused with nothing written', (t) => {
   const dir = started(t);
   add(dir, { name: 'one' });
