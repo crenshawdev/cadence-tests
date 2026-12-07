@@ -149,3 +149,41 @@ test('a project off the agile path and a story record that is not JSON are each 
   assert.deepEqual(fileTree(dir), before);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
+
+// --- the requirements report (D-10, D-15): shipped by the stories any release ships, open by everything else that names an ID ---
+
+const backlogOf = (dir, items) => record(join(agileDir(dir), 'backlog.json'), { order: items.map((i) => i.id), items: items.map((i) => ({ outcome: '', requirements: [], spine_decisions: [], epic: '', done_when: [], ...i })) });
+const requirementsFile = (dir, text) => writeFileSync(join(agileDir(dir), 'REQUIREMENTS.md'), text);
+
+test('an ID on a shipped story is shipped, and an ID only an epic, a backlog item, an unshipped story or the requirements file names is open', (t) => {
+  const dir = project(t);
+  addEpic(dir, 'E-02', 'Lending', ['LEND-01', 'LEND-02', 'LEND-03']);
+  addStory(dir, 'ST-1', { epic: 'E-02', requirements: ['LEND-01'] });
+  addStory(dir, 'ST-2', { status: 'ready', requirements: ['LEND-05'] });
+  addSprint(dir, 1, ['ST-1']);
+  addSprint(dir, 2, ['ST-2'], 'building', '');
+  assert.deepEqual(seen(dir).requirements, { shipped: ['LEND-01'], open: ['LEND-02', 'LEND-03', 'LEND-05'] });
+  backlogOf(dir, [{ id: 'BL-1', name: 'later', requirements: ['LEND-04'] }]);
+  requirementsFile(dir, '# Requirements\n\n## Active\n\n- [ ] **LEND-06**: a file-only ID\n');
+  assert.deepEqual(seen(dir).requirements, { shipped: ['LEND-01'], open: ['LEND-02', 'LEND-03', 'LEND-04', 'LEND-05', 'LEND-06'] });
+});
+
+test('an ID an earlier release\'s record lists on a story is shipped, though this gather ships no story covering it', (t) => {
+  const dir = project(t);
+  addEpic(dir, 'E-02', 'Lending', ['LEND-07', 'LEND-08']);
+  addStory(dir, 'ST-1', { epic: 'E-02', requirements: ['LEND-07'] });
+  addSprint(dir, 1, ['ST-1']);
+  addRelease(dir, '1.0.0', [{ id: 'E-02', name: 'Lending', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: ['LEND-07'] }] }]);
+  const got = seen(dir);
+  assert.deepEqual(got.epics, []);
+  assert.deepEqual(got.requirements, { shipped: ['LEND-07'], open: ['LEND-08'] });
+});
+
+test('an ID in a code fence of the requirements file and a bold span that is no requirement ID are in neither list, and a report with every ID open still answers ok', (t) => {
+  const dir = project(t);
+  const none = seen(dir);
+  assert.deepEqual([none.ok, none.requirements], [true, { shipped: [], open: [] }]);
+  requirementsFile(dir, '- **Note**: not an ID\n- **LEND-09**: real\n\n```\n- **LEND-10**: an example\n```\n');
+  const got = seen(dir);
+  assert.deepEqual([got.ok, got.epics, got.requirements], [true, [], { shipped: [], open: ['LEND-09'] }]);
+});
