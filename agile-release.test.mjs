@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGILE_BIN, agileCli, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { writeRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
@@ -283,6 +284,23 @@ test('two writes started at the same moment: one answers ok and the other is ref
   assert.deepEqual([a.ok, b.ok].sort(), [false, true], JSON.stringify([a, b]));
   const winner = a.ok ? a : b;
   assert.deepEqual(JSON.parse(readFileSync(releaseRecord(agileDir(dir), '1.0.0'), 'utf8')), winner.record);
+});
+
+test('a release branch that moves on, or a HEAD switched away, between the gather and the record is refused with nothing written', (t) => {
+  const dir = finished(t);
+  const cut = git(dir, 'rev-parse', 'release/5.0');
+  const gitFor = () => ({ release: 'release/5.0', releaseTip: cut });
+  const reads = (over) => ({ branch: 'release/5.0', current: () => git(dir, 'branch', '--show-current'), tagged: () => ({ ok: true, exists: false }),
+    tip: () => ({ ok: true, sha: git(dir, 'rev-parse', 'release/5.0') }), ...over });
+
+  const moved = writeRelease(agileDir(dir), '1.0.0', gitFor, reads({ tip: () => { git(dir, 'commit', '-q', '--allow-empty', '-m', 'a merge-back'); return { ok: true, sha: git(dir, 'rev-parse', 'release/5.0') }; } }));
+  assert.deepEqual([moved.ok, moved.reason], [false, 'release-moved'], JSON.stringify(moved));
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+
+  let looks = 0;
+  const switched = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: git(dir, 'rev-parse', 'release/5.0') }), reads({ current: () => (++looks === 1 ? 'release/5.0' : 'main') }));
+  assert.deepEqual([switched.ok, switched.reason], [false, 'wrong-branch'], JSON.stringify(switched));
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
 
 // --- release notes (D-11, D-15): rendered from the stored record alone ---
