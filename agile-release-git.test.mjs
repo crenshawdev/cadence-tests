@@ -136,6 +136,27 @@ test('a commit the release branch gained between the write and the record\'s com
   assert.equal(rev(dir, 'main'), before);
 });
 
+test('a change main took after the cut and the release branch then undid is refused naming its file and the re-cut, though the cut and the pin look alike', (t) => {
+  const dir = project(t);
+  commitFile(dir, 'sprint.txt');
+  assert.equal(release(dir, 'write').ok, true);
+  commitFile(dir, 'late.txt');
+  // main takes the commit outside Cadence, then the release branch undoes it and the record is committed
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'by hand', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'rm', '-q', 'late.txt');
+  git(dir, 'commit', '-q', '-m', 'undo late.txt');
+  commitRecord(dir);
+  git(dir, 'switch', '-q', 'main');
+  const before = rev(dir, 'main');
+  const got = release(dir, 'merge');
+  assert.deepEqual([got.ok, got.reason], [false, 'release-changed'], JSON.stringify(got));
+  assert.match(got.detail, /late\.txt/);
+  assert.match(got.hint, /release write --version 1\.0\.0/);
+  assert.equal(rev(dir, 'main'), before);
+});
+
 test('with the records committed, a record that is not committed is refused naming the commit step', (t) => {
   const dir = project(t);
   assert.equal(release(dir, 'write').ok, true);
