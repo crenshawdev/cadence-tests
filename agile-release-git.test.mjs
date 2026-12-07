@@ -611,6 +611,23 @@ test('release tag renders the notes from the committed record: a working copy ed
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
+test('an annotated tag by hand on the release\'s own commit is no release tag when main took a later commit of the branch: it is not on main\'s first-parent line', (t) => {
+  const dir = written(t);
+  git(dir, 'switch', '-q', 'release/5.0');
+  const pin = rev(dir, 'HEAD');
+  commitFile(dir, 'later.txt');
+  git(dir, 'switch', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'by hand', 'release/5.0');
+  git(dir, 'tag', '-a', '-m', 'by hand', '1.0.0', pin);
+  for (const call of ['tag', 'forward', 'gather']) {
+    const got = call === 'gather' ? gather(dir) : release(dir, call);
+    assert.deepEqual([got.ok, got.reason], [false, 'merged-outside'], `${call} ${JSON.stringify(got)}`);
+    assert.match(got.hint, /first-parent/);
+  }
+  assert.equal(git(dir, 'tag', '-l'), '1.0.0');
+  assert.equal(rev(dir, '1.0.0^{commit}'), pin);
+});
+
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {
   const dir = startedAgile('cad-relgit-', t);
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
