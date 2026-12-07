@@ -301,9 +301,9 @@ test('a build\'s or a continuation\'s diff fire reads the final entry of the sto
   assert.match(s, /with the sprint and the story where it names the phase and the plan, and the refs\s+`\{base_ref, head_ref\}`\. After a build's or a continuation's dispatch:/);
   assert.match(s, /A dispatch that landed no commit, told the way step 9a tells it, fires no diff\s+review\. The run says so in one line and goes on/);
   assert.match(s, /the refs are the `first` and the `last` of the final entry of the story's\s+`range`, read with `story show --id <story>` after the close\. That is the entry this\s+dispatch's close wrote or extended/);
-  assert.match(s, /A continuation of a dispatch that got no risk step takes its base as step 9a does, so a\s+checkpoint's commits in an earlier entry, which the close leaves when HEAD moved since,\s+are reviewed too/);
+  assert.match(s, /A continuation of a dispatch that got no risk step also fires one for each earlier entry from the one\s+step 9a takes its base at, each over its own `first` and `last`: a pair across two entries would\s+hold what another story committed between them/);
   assert.doesNotMatch(s, /so a build a checkpoint split is still reviewed\s+whole/);
-  assert.match(s, /An earlier entry is not this fire's\. Step 5f's gate already owes each closed range\s+its own review before any dispatch/);
+  assert.match(s, /An earlier entry is not this fire's, except as that continuation takes it\. Step 5f's gate already owes each closed range\s+its own review before any dispatch/);
   assert.doesNotMatch(BUILD, /earliest entry of the story's/);
   assert.doesNotMatch(s, /the start form answered before the build's last dispatch/);
   assert.doesNotMatch(s, /pre-plan HEAD|note[sd]? (the|a) commit|HEAD read before/);
@@ -330,13 +330,16 @@ test('a checkpoint split by a moved HEAD leaves two entries: the final entry\'s 
   for (const id of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
   const t0 = git(dir, 'rev-parse', 'HEAD');
   const c1 = build('ST-1', 'a.mjs', 1);
-  build('ST-2', 'b.mjs', 2);
+  const c2 = build('ST-2', 'b.mjs', 2);
   const c3 = build('ST-1', 'a.mjs', 3);
   const { range } = agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
   assert.deepEqual(range, [{ first: t0, last: c1 }, { first: range[1].first, last: c3 }]);
   const read = (base, head) => git(dir, 'rev-list', `${base}..${head}`).split('\n');
   assert.ok(!read(range.at(-1).first, range.at(-1).last).includes(c1), 'the final entry alone leaves the checkpoint\'s commit unreviewed');
   assert.ok(read(range[0].first, range.at(-1).last).includes(c1), 'the earliest entry\'s first to the final last reads it');
+  // why each entry is reviewed over its own pair: the one wide pair holds the other story's commit, which each pair of its own leaves out
+  assert.ok(read(range[0].first, range.at(-1).last).includes(c2), 'the wide pair reads another story\'s commit');
+  for (const e of range) assert.ok(!read(e.first, e.last).includes(c2), 'a pair of its own does not');
 });
 
 test('a fix round fires the diff review over the fix\'s own range, after its risk step and before the move to review', () => {
