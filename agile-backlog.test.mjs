@@ -335,7 +335,7 @@ test('BACKLOG-05: a story split in place keeps its ID as the first part, the res
   assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
   assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
   const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
-  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [] });
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [], requirements: [] });
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
   assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
   assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));
