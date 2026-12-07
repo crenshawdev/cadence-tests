@@ -498,6 +498,21 @@ test('a record committed on main after main took the cut through a merge outside
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
+test('with no release branch a record committed on main alone is no release commit for tag, whose refusal names the branch and makes no tag; the gather still answers', (t) => {
+  const dir = project(t);
+  assert.equal(release(dir, 'write').ok, true);
+  // main holds the cut, so a record committed there holds it too, and with the branch gone nothing can say it was made elsewhere
+  git(dir, 'switch', '-q', 'main');
+  commitRecord(dir);
+  git(dir, 'branch', '-D', 'release/5.0');
+  const before = rev(dir, 'main');
+  const got = release(dir, 'tag');
+  assert.deepEqual([got.ok, got.reason], [false, 'no-release-branch'], JSON.stringify(got));
+  assert.equal(git(dir, 'tag', '-l'), '');
+  assert.equal(rev(dir, 'main'), before);
+  assert.equal(gather(dir).ok, true);
+});
+
 /** A release call's git with every answer fixed, recording what each asks about. */
 function stubGit(over = {}) {
   const asked = [];
