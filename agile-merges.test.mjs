@@ -47,6 +47,17 @@ test('a merge is a merge commit even where a fast-forward was possible, and a se
   assert.equal(git(root, 'rev-list', '--count', `${before}..HEAD`), '2');
 });
 
+test('a merge keeps its own subject only where the caller names one, and every other caller\'s stays Merge <name> into <into>', (t) => {
+  const topic = (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); };
+  const plain = repo(t, { topic });
+  assert.equal(merge(plain).ok, true);
+  assert.equal(git(plain, 'log', '-1', '--format=%s'), 'Merge topic into release');
+  const named = repo(t, { topic });
+  const got = mergeInto(named, { into: 'release', sha: sha(named, 'topic'), name: 'topic', subject: 'Release 1.0.0: merge topic into release' });
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(git(named, 'log', '-1', '--format=%s'), 'Release 1.0.0: merge topic into release');
+});
+
 test('told HEAD must be elsewhere, the merge refuses and names the branch to switch to', (t) => {
   const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
   git(root, 'switch', '-q', 'main');
