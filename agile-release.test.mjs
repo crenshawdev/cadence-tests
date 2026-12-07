@@ -303,6 +303,18 @@ test('a release branch that moves on, or a HEAD switched away, between the gathe
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
 
+test('a tag that appears for the version while the gather runs is refused as taken, with nothing written', (t) => {
+  const dir = finished(t);
+  const cut = git(dir, 'rev-parse', 'release/5.0');
+  let asked = 0;
+  const reads = { branch: 'release/5.0', current: () => 'release/5.0', tip: () => ({ ok: true, sha: cut }), tagged: () => ({ ok: true, exists: ++asked > 1 }) };
+  const got = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: cut }), reads);
+  assert.deepEqual([got.ok, got.reason], [false, 'version-taken'], JSON.stringify(got));
+  assert.ok(got.detail.includes('1.0.0'), got.detail);
+  assert.equal(asked, 2);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+});
+
 test('the gather asks the release branch\'s captured commit whether it holds a sprint, so a ref that moves back and forward mid-gather changes nothing', (t) => {
   const dir = repoProject(t);
   addStory(dir, 'ST-1');
