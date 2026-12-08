@@ -195,6 +195,10 @@ test('the land\'s release-tag block leaves the agile path\'s tag to /cad-release
   const ancestor = block.indexOf('git merge-base --is-ancestor');
   assert.ok(ancestor > 0 && ancestor < ask, 'the ancestry read comes before the question');
   assert.ok(block.indexOf('git ls-remote') < ancestor);
+  // the commit is read against the main /cad-release merged into (the first protected branch), never land's base
+  const guard = block.slice(ancestor, ask);
+  assert.ok(guard.includes("'origin/<main>'") && guard.includes('first `git.protected_branches` entry'), guard);
+  assert.ok(!guard.includes('origin/<base>'), guard);
   // never a push before the question, and the arm is outside the git.create_tag condition
   assert.ok(!block.slice(0, ask).includes('git push'));
   assert.ok(block.indexOf('`git.create_tag`') < block.indexOf('On an agile project `/cad-release`'));
