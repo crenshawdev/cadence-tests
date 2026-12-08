@@ -287,3 +287,19 @@ test('stage-switch takes the archived copies of a close that was under way, whic
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
   assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] });
 });
+
+test('stage-switch leaves a closed release\'s untracked file out of the commit, though a tracked top-level file has its name', (t) => {
+  const dir = project45(t, (agile) => writeBetween(agile, true));
+  const git = committed(dir);
+  // releases/1.0.0 is a tracked close, E-03 is the stopped close's epic: this file is the user's, never tracked
+  const mine = join(agileDir(dir), 'releases', '1.0.0', 'epics', 'E-03', 'epic.md');
+  mkdirSync(dirname(mine), { recursive: true });
+  writeFileSync(mine, 'mine\n');
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  const index = git('diff', '--cached', '--name-only').stdout.split('\n');
+  assert.ok(index.includes('.planning/agile/_archive-4.5/releases/1.1.0/epics/E-03/epic.md'), 'the close that was under way is staged');
+  assert.ok(!index.includes('.planning/agile/_archive-4.5/releases/1.0.0/epics/E-03/epic.md'), 'the closed release\'s untracked file is not');
+  assert.match(git('status', '--porcelain', '--', '.planning/agile/_archive-4.5/releases/1.0.0/epics/E-03').stdout, /^\?\? /);
+});

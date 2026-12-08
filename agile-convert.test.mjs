@@ -259,6 +259,20 @@ test('a conversion refuses what would lose a line or move a file out of the proj
     writeBetween(agile, true);
     mkdirSync(join(agile, 'releases', '1.1.0'));
   }, (agile) => join(agile, 'releases', '.closing-1.1.0'));
+  // the close under way a link or a file: the closing moves write into it
+  const closingAt = (agile) => join(agile, 'releases', '.closing-1.1.0');
+  refuses('a linked close under way', (agile, root) => {
+    writeBetween(agile, true);
+    const target = join(dirname(root), 'elsewhere');
+    mkdirSync(target);
+    rmSync(closingAt(agile), { recursive: true });
+    symlinkSync(target, closingAt(agile));
+  }, closingAt);
+  refuses('a close under way that is a file', (agile) => {
+    writeBetween(agile, true);
+    rmSync(closingAt(agile), { recursive: true });
+    writeFileSync(closingAt(agile), 'x\n');
+  }, closingAt);
   // releases/ or epics/ a link: the closing moves would land in its target
   for (const name of ['releases', 'epics']) {
     refuses(`a linked ${name}`, (agile, root) => {
