@@ -80,23 +80,62 @@ test('an old-path project with a cycle open is refused before anything is writte
   assert.equal(existsSync(oldPathArchive(dir)), false);
 });
 
-test('the old wait is gone: an unruled deferred member, and an old-path project with no state file, are switched', (t) => {
-  const member = landedProject(t);
-  put(member, 'records/deferred/2/DEFERRED-diff-plan-1.json', `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
-    base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
-  mkdirSync(join(member, 'records', 'risk-carry'), { recursive: true });
-  assert.equal(start(member).ok, true);
-  assert.equal(readState(member).reason, 'agile-path');
-  assert.ok(existsSync(join(oldPathArchive(member), 'records', 'deferred', '2', 'DEFERRED-diff-plan-1.json')));
+const MEMBER = 'records/deferred/2/DEFERRED-diff-plan-1.json';
+const putMember = (dir, rel = MEMBER) => put(dir, rel, `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
+  base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
 
-  const bare = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
-  put(bare, 'PROJECT.md', '# Toolshed\n');
-  assert.equal(existsSync(join(bare, 'records', 'state.json')), false);
+/** An old-path project with no state file, as a first switch from a hand-made planning folder finds it. */
+function bareProject(t) {
+  const dir = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
+  put(dir, 'PROJECT.md', '# Toolshed\n');
+  assert.equal(existsSync(join(dir, 'records', 'state.json')), false);
+  return dir;
+}
+
+test('an old-path project whose release has not landed is refused naming the files in the way and /cad-land, by check and start alike, with nothing written', (t) => {
+  /** @type {[string, (dir: string) => void, string][]} */
+  const cases = [
+    ['an unruled deferred member', (d) => putMember(d), MEMBER],
+    ['a risk-carry folder', (d) => mkdirSync(join(d, 'records', 'risk-carry'), { recursive: true }), 'records/risk-carry'],
+    ['a deferred member that is not JSON', (d) => put(d, MEMBER, 'not json\n'), MEMBER],
+  ];
+  for (const [name, make, path] of cases) {
+    for (const dir of [landedProject(t), bareProject(t)]) {
+      make(dir);
+      const before = tree(dirname(dir));
+      for (const r of [check(dir), start(dir)]) {
+        assert.deepEqual([r.ok, r._exit, r.reason], [false, 1, 'old-path'], `${name}: ${JSON.stringify(r)}`);
+        assert.ok(r.detail.includes(join(dir, path)), `${name}: ${r.detail}`);
+        assert.match(r.hint, /\/cad-land/, name);
+        assert.match(r.hint, /nothing was written$/, name);
+      }
+      assert.deepEqual(tree(dirname(dir)), before, `${name}: every file, bytes included`);
+      assert.equal(existsSync(switchListFile(dir)), false, name);
+      assert.equal(existsSync(oldPathArchive(dir)), false, name);
+    }
+  }
+});
+
+test('an old-path project with no state file and nothing unlanded still switches', (t) => {
+  const bare = bareProject(t);
   assert.equal(check(bare).ok, true);
   assert.equal(start(bare).ok, true);
   assert.equal(readState(bare).reason, 'agile-path');
   assert.equal(readFileSync(join(oldPathArchive(bare), 'PROJECT.md'), 'utf8'), '# Toolshed\n');
   assert.equal(existsSync(join(oldPathArchive(bare), 'records', 'state.json')), false, 'no state to copy, no copy');
+});
+
+test('a switch past its marker is finished without being held to the wait again', (t) => {
+  const dir = landedProject(t);
+  const listed = check(dir).switch.archive;
+  writeFileSync(switchListFile(dir), `${listed.join('\n')}\n`);
+  mkdirSync(join(oldPathArchive(dir), 'records'), { recursive: true });
+  cpSync(join(dir, 'records', 'state.json'), join(oldPathArchive(dir), 'records', 'state.json'));
+  assert.equal(markAgile(dir, join(oldPathArchive(dir), 'records', 'state.json')).ok, true);
+  putMember(dir);
+  const r = start(dir);
+  assert.deepEqual([r.ok, r.finished], [true, true], JSON.stringify(r));
+  assert.equal(existsSync(switchListFile(dir)), false);
 });
 
 test('check names what a switch archives and what it leaves, the user\'s own files and a design among the left', (t) => {
