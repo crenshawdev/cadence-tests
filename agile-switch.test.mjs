@@ -377,6 +377,16 @@ test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before t
   assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
 });
 
+test('/cad-agile shows the copy list after the leave list and before the Switch question, and the report counts what was copied', () => {
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const ask = md.slice(md.indexOf('<step name="ask">'), md.indexOf('<step name="start">'));
+  const at = (needle) => { const i = ask.indexOf(needle); assert.ok(i >= 0, `the ask step has ${needle}`); return i; };
+  assert.ok(at('switch.leave') < at('switch.copy') && at('switch.copy') < at('header: "Switch"'), 'the copy list comes between the leave list and the question');
+  assert.match(ask.slice(at('switch.copy'), at('header: "Switch"')), /left out when\s+that list is empty/);
+  const report = md.slice(md.indexOf('<step name="report">'), md.indexOf('<step name="epic">'));
+  assert.match(report, /switched\.copy/);
+});
+
 test('a switch commit that was refused ends the run at the report, so no epic is added on top of it', () => {
   const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
   const commit = md.slice(md.indexOf('<step name="commit">'), md.indexOf('<step name="report">'));
