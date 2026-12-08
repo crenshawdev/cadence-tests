@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AGILE_LAYOUT, CURSOR_WORDS, STAMP_KEY, STATE_LAYOUT, markAgile, readState, rebuildState, recordsReady, statePath, updateState, writeState,
+  AGILE_LAYOUT, CURSOR_WORDS, STAMP_KEY, STATE_LAYOUT, convertAgile, markAgile, readState, rebuildState, recordsReady, statePath, updateState, writeState,
 } from '../cadence-core/bin/lib/project-state.mjs';
 import { CURSOR_STATUSES } from '../cadence-core/bin/lib/planning-files.mjs';
 
@@ -183,6 +183,41 @@ test('a layout-2 agile marker is a 4.5.1 project that needs converting: its own 
   // layout 2 without the path word is not 4.5.1's marker
   writeFileSync(statePath(root), '{"layout": 2}');
   assert.equal(readState(root).reason, 'newer-layout');
+});
+
+test('a conversion turns the layout-2 marker into the layout-3 one a new project gets, once, and refuses every other state untouched', () => {
+  const fresh = tmp();
+  markAgile(fresh);
+  const marker = readFileSync(statePath(fresh), 'utf8');
+  const root = tmp();
+  mkdirSync(join(root, 'records'));
+  writeFileSync(statePath(root), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
+  assert.deepEqual(convertAgile(root), { ok: true, changed: true });
+  assert.equal(readState(root).reason, 'agile-path');
+  assert.equal(readFileSync(statePath(root), 'utf8'), marker);
+  const before = statSync(statePath(root)).mtimeMs;
+  assert.deepEqual(convertAgile(root), { ok: true, changed: false });
+  assert.equal(statSync(statePath(root)).mtimeMs, before);
+
+  const valid = tmp();
+  writeState(valid, sample());
+  const refused = [[valid, null, 'old-path'], [tmp(), null, 'state-absent']];
+  for (const bytes of ['{"layout": 2}', '{"layout": 9, "path": "agile"}']) {
+    const r = tmp();
+    mkdirSync(join(r, 'records'));
+    writeFileSync(statePath(r), bytes);
+    refused.push([r, bytes, readState(r).reason]);
+  }
+  for (const [r, bytes, reason] of refused) {
+    const was = existsSync(statePath(r)) ? readFileSync(statePath(r), 'utf8') : null;
+    const got = convertAgile(r);
+    assert.equal(got.ok, false);
+    assert.equal(got.reason, reason);
+    assert.ok(got.detail.length > 0);
+    assert.equal(existsSync(statePath(r)) ? readFileSync(statePath(r), 'utf8') : null, bytes ?? was);
+  }
+  // an absent state leaves no records folder behind either
+  assert.equal(existsSync(join(refused[1][0], 'records')), false);
 });
 
 test('a damaged file is replaced by a write, which is how it is rebuilt', () => {
