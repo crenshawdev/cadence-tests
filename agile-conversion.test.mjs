@@ -448,3 +448,23 @@ test('/cad-agile on a project that needs converting: its own lines for a stop wr
   assert.deepEqual([agileCli(dir, 'check').action], ['already']);
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no tracked change left');
 });
+
+test('the README, the command list and the skill say a switch waits for a landed release and copies the open work, and that a 4.5.0 to 4.7.0 project is offered a conversion', () => {
+  const read = (...p) => readFileSync(join(PLUGIN_ROOT, ...p), 'utf8');
+  const readme = read('README.md');
+  const section = readme.slice(readme.indexOf('## The agile path'));
+  const agile = section.slice(0, section.indexOf('\n## ', 1) < 0 ? undefined : section.indexOf('\n## ', 1));
+  assert.ok(!/isn't built/.test(readme), 'the README says something isn\'t built');
+  assert.match(agile, /`\/cadence:cad-agile` offers to convert it/);
+  assert.match(agile, /4\.5\.0 to 4\.7\.0/);
+  assert.match(agile, /waits until[^.]*landed[^.]*`\/cadence:cad-land`/);
+  assert.match(agile, /open captures become backlog items/);
+  const row = read('cadence-core', 'references', 'COMMANDS.md').split('\n').find((l) => l.startsWith('| `/cad-agile '));
+  const description = read('skills', 'cad-agile', 'SKILL.md').match(/^description: "(.*)"$/m)?.[1];
+  for (const [name, text] of [['the COMMANDS row', row], ['the skill description', description]]) {
+    assert.ok(text, `${name} is there`);
+    assert.match(text, /conversion/, name);
+    assert.match(text, /cop(y|ies|ied)/, name);
+    assert.match(text, /landed/, name);
+  }
+});
