@@ -42,6 +42,21 @@ test('the check refuses a marked project and a 4.5.1 agile one, passes any other
   }
 });
 
+test('every kind of caller refuses a layout-2 agile project with a hint that names /cad-agile, and changes nothing', (t) => {
+  const root = scratch('cad-stop-converting-', t);
+  mkdirSync(join(root, '.planning', 'records'), { recursive: true });
+  writeFileSync(statePath(join(root, '.planning')), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
+  // an old-path seam's probe, the agile step, a record call and the agile check
+  const calls = [['planning.mjs', ...CHECK.split(' ')], ['agile.mjs', 'step'], ['agile.mjs', 'backlog', 'show'], ['agile.mjs', 'check']];
+  for (const [script, ...args] of calls) {
+    const before = tree(root);
+    const r = JSON.parse(spawnSync('node', [join(CORE, 'bin', script), ...args], { cwd: root, encoding: 'utf8' }).stdout);
+    assert.equal(r.ok, false, `${script} ${args.join(' ')}: ${JSON.stringify(r)}`);
+    assert.match(r.hint, /\/cad-agile/, `${script} ${args.join(' ')}: ${r.hint}`);
+    assert.deepEqual(tree(root), before, `${script} ${args.join(' ')}`);
+  }
+});
+
 test('/cad-new-project and /cad-adopt run the check in their first stop, before anything they write', () => {
   for (const [name, writes] of [['new-project.md', ['run `git init`', '3. `mkdir -p .planning`']], ['adopt.md', ['mkdir -p .planning\n']]]) {
     const prose = workflow(name);

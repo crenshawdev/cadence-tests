@@ -174,6 +174,8 @@ test('a layout-2 agile marker is a 4.5.1 project that needs converting: its own 
   const got = readState(root);
   assert.deepEqual([got.kind, got.reason], ['invalid', 'agile-needs-converting']);
   assert.match(got.detail, /needs converting/);
+  assert.match(got.detail, /4\.5\.0 to 4\.7\.0/);
+  assert.doesNotMatch(got.detail, /4\.5\.1/);
   assert.equal(writeState(root, sample()).reason, 'agile-needs-converting');
   assert.deepEqual([updateState(root, (s) => s).reason, updateState(root, (s) => s).why], ['state-invalid', 'agile-needs-converting']);
   assert.equal(rebuildState(root, sample()).reason, 'agile-needs-converting');
