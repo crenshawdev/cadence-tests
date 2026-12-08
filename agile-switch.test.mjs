@@ -778,3 +778,25 @@ test('stage-switch takes no agile file on a project that never switched', (t) =>
   put(fresh, 'agile/backlog.json', '{"order":[],"items":[]}\n');
   assert.deepEqual(run(fresh, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
 });
+
+test('a switch leaves the settings and the code map where they are, and the setup questions still read the answers', (t) => {
+  const dir = landedProject(t);
+  const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  config.granularity = 'coarse';
+  const configText = `${JSON.stringify(config, null, 2)}\n`;
+  writeFileSync(join(dir, 'config.json'), configText);
+  put(dir, 'records/codemap/index.json', '{"modules":[]}\n');
+  const setup = () => run(dir, ['setup']);
+  const read = () => spawnSync('node', [join(HERE, '..', 'cadence-core', 'bin', 'config.mjs'), 'get', 'granularity'],
+    { cwd: dirname(dir), encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') } });
+  const open = setup().open;
+  assert.deepEqual(open, []);
+  assert.equal(JSON.parse(read().stdout).values.granularity, 'coarse');
+  assert.equal(start(dir).ok, true);
+  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), configText);
+  assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"modules":[]}\n');
+  assert.equal(existsSync(join(oldPathArchive(dir), 'config.json')), false);
+  assert.equal(existsSync(join(oldPathArchive(dir), 'records', 'codemap')), false);
+  assert.deepEqual(setup().open, open);
+  assert.equal(JSON.parse(read().stdout).values.granularity, 'coarse');
+});
