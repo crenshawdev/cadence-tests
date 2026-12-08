@@ -1,0 +1,200 @@
+// Zero-dep tests for `agile.mjs convert`: a project the 4.5.x agile path made is converted once, and a conversion stopped partway is finished by the next run.
+// Run: node --test tests/agile-conversion.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, scratch } from './planning.test.mjs';
+import { write45, writeBetween } from './agile-convert.test.mjs';
+import { applyMove, applyWrite, convertPlan, holdList } from '../cadence-core/bin/lib/agile-convert.mjs';
+import { agileDir, convertArchive, convertListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { ensureRecordsIgnore } from '../cadence-core/bin/lib/planning-store.mjs';
+import { convertAgile, markAgile, readState, statePath, writeState } from '../cadence-core/bin/lib/project-state.mjs';
+
+const LAYOUT_2 = '{\n  "layout": 2,\n  "path": "agile"\n}\n';
+
+/** A project the 4.5.x agile path made: its setup answered, the layout-2 marker, a code map and `fill` in its agile folder. */
+function project45(t, fill = write45) {
+  const dir = answerSetup(join(scratch('cad-agile-convert-', t), '.planning'));
+  fill(agileDir(dir));
+  mkdirSync(join(dir, 'records', 'codemap'), { recursive: true });
+  writeFileSync(join(dir, 'records', 'codemap', 'index.json'), '{"files":[]}\n');
+  writeFileSync(statePath(dir), LAYOUT_2);
+  // a 4.5.x start wrote the records folder's own ignore file, as a start on this path does
+  ensureRecordsIgnore(dir);
+  return dir;
+}
+
+const convert = (dir) => agileCli(dir, 'convert');
+const names = (dir) => agileCli(dir, 'backlog', 'show').record.map((e) => e.record.name);
+
+/** What `markAgile` writes in a fresh folder. @param {import('node:test').TestContext} t */
+function markerBytes(t) {
+  const fresh = join(scratch('cad-agile-marker-', t), '.planning');
+  mkdirSync(fresh);
+  assert.equal(markAgile(fresh).ok, true);
+  return readFileSync(statePath(fresh), 'utf8');
+}
+
+/** The tree a conversion leaves with nothing stopping it, of the same fixture. */
+const cleanTree = (t, fill = write45) => {
+  const dir = project45(t, fill);
+  assert.equal(convert(dir).ok, true);
+  return fileTree(dir);
+};
+
+test('a 4.5.x project converts once: the epic and its items, the archive, what stays, and the marker 4.5.1 refuses', async (t) => {
+  const dir = project45(t);
+  const agile = agileDir(dir);
+  const old = fileTree(agile);
+  const stays = Object.fromEntries(['tasks/fix-typo/RECORD.md', 'filed.md', 'declined.md'].map((rel) => [rel, readFileSync(join(agile, rel), 'utf8')]));
+  const config = readFileSync(join(dir, 'config.json'), 'utf8');
+  // a command that isn't the conversion still refuses the project, and changes nothing
+  const before = fileTree(dirname(dir));
+  assert.equal(agileCli(dir, 'start').reason, 'agile-needs-converting');
+  assert.deepEqual(fileTree(dirname(dir)), before);
+
+  const r = convert(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 5, undefined]);
+  assert.deepEqual(r.archived, ['epics', 'releases', 'release.md', 'project.md', 'backlog.md']);
+  assert.equal(r.archive, convertArchive(agile));
+  assert.equal(agileCli(dir, 'epic', 'show', '--id', 'E-06').record.status, 'open');
+  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+
+  const now = fileTree(agile);
+  for (const [rel, text] of Object.entries(old)) {
+    if (rel.endsWith('/') || (!/^(epics|releases)\//.test(rel) && !['release.md', 'project.md', 'backlog.md'].includes(rel))) continue;
+    assert.equal(now[`_archive-4.5/${rel}`], text, `${rel} is in the archive with the bytes it had`);
+    assert.equal(now[rel], undefined, `${rel} is not left at its old place`);
+  }
+  assert.deepEqual(Object.keys(now).filter((p) => /^epics\//.test(p)), ['epics/', 'epics/E-06/', 'epics/E-06/epic.json']);
+  for (const [rel, text] of Object.entries(stays)) assert.equal(readFileSync(join(agile, rel), 'utf8'), text, rel);
+  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
+  assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"files":[]}\n');
+  assert.match(readFileSync(join(agile, 'REQUIREMENTS.md'), 'utf8'), /\*\*CAT-04\*\*/);
+
+  assert.equal(readState(dir).reason, 'agile-path');
+  assert.equal(readFileSync(statePath(dir), 'utf8'), markerBytes(t));
+  // the marker phase 1's UAT showed 4.5.1 refusing, when that plugin is on this machine
+  const old451 = join(homedir(), '.claude', 'plugins', 'cache', 'foundation', 'cadence', '4.5.1', 'cadence-core', 'bin', 'lib', 'project-state.mjs');
+  if (existsSync(old451)) assert.equal((await import(pathToFileURL(old451).href)).readState(dir).reason, 'newer-layout');
+  else t.diagnostic('4.5.1 is not on this machine, so its own reader was not asked');
+  assert.equal(agileCli(dir, 'step').ok, true);
+  assert.equal(existsSync(convertListFile(dir)), false);
+});
+
+/** One stop each: the conversion's own steps run by hand as far as the stop says, never past it. [name, moves made, writes made] */
+const STOPS = [
+  ['the list down and nothing else', 0, 0],
+  ['some moves made', 2, 0],
+  ['every move made', Infinity, 0],
+  ['the epic and the backlog written', Infinity, 2],
+  ['the requirements file rewritten', Infinity, Infinity],
+];
+
+function stopAt(dir, moves, writes, marker = false) {
+  const planned = convertPlan(dir);
+  assert.equal(planned.ok, true);
+  holdList(dir, planned.plan);
+  for (const m of planned.plan.moves.slice(0, moves)) applyMove(dir, m);
+  for (const w of planned.plan.writes.slice(0, writes)) applyWrite(dir, w);
+  if (marker) assert.equal(convertAgile(dir).ok, true);
+}
+
+test('a conversion stopped after each kind of write is finished by the next run to the tree a clean one leaves, each item once', (t) => {
+  const clean = cleanTree(t);
+  for (const [name, moves, writes] of STOPS) {
+    const dir = project45(t);
+    stopAt(dir, moves, writes);
+    const r = convert(dir);
+    assert.deepEqual([r.ok, r.finished, r.epic, r.items], [true, true, 'E-06', 5], `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual(fileTree(dir), clean, name);
+    assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves'], name);
+  }
+  // the marker is down and the list is still there: a start drops it and answers as it does for a project already on the path
+  const marked = project45(t);
+  stopAt(marked, Infinity, Infinity, true);
+  assert.equal(readState(marked).reason, 'agile-path');
+  assert.equal(existsSync(convertListFile(marked)), true);
+  const s = agileCli(marked, 'start');
+  assert.deepEqual([s.ok, s.action], [true, 'already'], JSON.stringify(s));
+  assert.deepEqual(fileTree(marked), clean);
+  assert.deepEqual(names(marked), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+});
+
+test('a close stopped partway is finished by a conversion that was itself stopped after its writes, to the tree a clean one leaves', (t) => {
+  const fill = (agile) => writeBetween(agile, true);
+  const clean = cleanTree(t, fill);
+  assert.ok(Object.hasOwn(clean, 'agile/_archive-4.5/releases/1.1.0/REQUIREMENTS.md'), 'the close finished into releases/1.1.0 and went to the archive with it');
+  assert.equal(Object.keys(clean).some((p) => p.includes('.closing-')), false);
+  // the rewritten requirements file sits where the close's own was, and a resumed run must not move it into a folder that no longer exists
+  const dir = project45(t, fill);
+  stopAt(dir, Infinity, Infinity);
+  const r = convert(dir);
+  assert.deepEqual([r.ok, r.finished], [true, true], JSON.stringify(r));
+  assert.deepEqual(fileTree(dir), clean);
+  assert.match(readFileSync(join(agileDir(dir), 'REQUIREMENTS.md'), 'utf8'), /\*\*CAT-04\*\*/);
+});
+
+test('two conversions started together each answer with one JSON object, one converts, and the tree is the clean one with each item once', async (t) => {
+  const clean = cleanTree(t);
+  const dir = project45(t);
+  const call = () => new Promise((resolve) => {
+    const child = spawn('node', [AGILE_BIN, 'convert', '--dir', dir], { env: agileEnv(dir) });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', (code) => resolve({ code, out }));
+  });
+  const calls = await Promise.all([call(), call()]);
+  const answers = calls.map((c) => JSON.parse(c.out));
+  assert.ok(answers.some((a) => a.ok === true), JSON.stringify(answers));
+  assert.equal(answers.filter((a) => a.ok === true && a.finished === undefined).length, 1, JSON.stringify(answers));
+  assert.deepEqual(fileTree(dir), clean);
+  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+});
+
+test('a project that is not a 4.5.x one is refused and left byte for byte, and so is one already converted', (t) => {
+  const old = answerSetup(join(scratch('cad-agile-convert-', t), '.planning'));
+  writeFileSync(join(old, 'PROJECT.md'), '# Toolshed\n');
+  assert.equal(writeState(old, { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] }).ok, true);
+  const empty = join(scratch('cad-agile-convert-', t), '.planning');
+  mkdirSync(empty);
+  const started = answerSetup(join(scratch('cad-agile-convert-', t), '.planning'));
+  assert.equal(agileCli(started, 'start').ok, true);
+  const done = project45(t);
+  assert.equal(convert(done).ok, true);
+  const cases = [['an old-path project', old, 'old-path'], ['an empty folder', empty, 'no-state'], ['a project a start marked', started, 'already-converted'], ['a project already converted', done, 'already-converted']];
+  for (const [name, dir, reason] of cases) {
+    const before = fileTree(dirname(dir));
+    const r = convert(dir);
+    assert.deepEqual([r.ok, r.reason], [false, reason], `${name}: ${JSON.stringify(r)}`);
+    assert.match(r.hint, /nothing was written$/, name);
+    assert.deepEqual(fileTree(dirname(dir)), before, name);
+  }
+  const gone = spawnSync('node', [AGILE_BIN, 'convert', '--dir', join(scratch('cad-agile-convert-', t), 'missing')], { encoding: 'utf8', env: agileEnv(old) });
+  assert.equal(JSON.parse(gone.stdout).reason, 'no-state');
+});
+
+test('a list holding a line no conversion writes is refused naming the list, and nothing moves', (t) => {
+  const planned = (dir) => convertPlan(dir).plan;
+  const lists = [
+    ['text that is no JSON', () => 'archive tasks\n'],
+    ['a move no conversion makes', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: [{ from: 'tasks', to: '_archive-4.5/tasks' }], writes: p.writes })],
+    ['a write outside the three a conversion makes', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: p.moves, writes: [{ path: 'filed.md', text: '' }] })],
+    ['a move out of the agile folder', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: [{ from: 'epics', to: '../epics' }], writes: p.writes })],
+  ];
+  for (const [name, make] of lists) {
+    const dir = project45(t);
+    writeFileSync(convertListFile(dir), make(planned(dir)));
+    const before = fileTree(dirname(dir));
+    const r = convert(dir);
+    assert.deepEqual([r.ok, r.reason], [false, 'convert-list'], `${name}: ${JSON.stringify(r)}`);
+    assert.ok(r.detail.includes(convertListFile(dir)), name);
+    assert.match(r.hint, /nothing was moved$/, name);
+    assert.deepEqual(fileTree(dirname(dir)), before, name);
+  }
+});
