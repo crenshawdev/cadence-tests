@@ -198,3 +198,44 @@ test('a list holding a line no conversion writes is refused naming the list, and
     assert.deepEqual(fileTree(dirname(dir)), before, name);
   }
 });
+
+test('stage-switch after a conversion stages the archived copies and names what moved and what was written, and once it is committed names nothing', (t) => {
+  const dir = project45(t);
+  const root = dirname(dir);
+  const env = agileEnv(dir);
+  const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: root, encoding: 'utf8', env });
+  git('init', '-q', '-b', 'main');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-q', '-m', '4.5.x').status, 0);
+  const tracked = git('ls-files', '-z', '--', '.planning/agile').stdout.split('\0').filter(Boolean);
+  // the user's own, never tracked: a note beside an epic that the conversion moves with it
+  writeFileSync(join(agileDir(dir), 'epics', 'E-04', 'note.md'), 'mine\n');
+  assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] }, 'nothing is converted yet, so nothing is staged');
+
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.ok(staged.paths.length > 0 && staged.staged > 0, JSON.stringify(staged));
+  assert.deepEqual(staged.paths, ['.planning/agile/backlog.md', '.planning/agile/epics', '.planning/agile/project.md', '.planning/agile/release.md', '.planning/agile/releases',
+    '.planning/agile/_archive-4.5', '.planning/agile/REQUIREMENTS.md', '.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json']);
+  const index = git('diff', '--cached', '--name-only').stdout;
+  assert.deepEqual(agileCli(dir, 'stage-switch'), staged, 'a run stopped before the commit stages the same again');
+  assert.equal(git('diff', '--cached', '--name-only').stdout, index);
+
+  const committed = git('commit', '-q', '-m', 'x', '--', '.planning/records/state.json', ...staged.paths);
+  assert.equal(committed.status, 0, committed.stderr);
+  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
+  const gone = tracked.filter((p) => /^\.planning\/agile\/(epics\/|releases\/|release\.md$|project\.md$|backlog\.md$)/.test(p));
+  assert.ok(gone.length >= 10, `the fixture tracked the old files: ${gone.length}`);
+  for (const p of gone) {
+    assert.ok(files.includes(p), `${p} is committed gone`);
+    assert.ok(files.includes(p.replace('.planning/agile/', '.planning/agile/_archive-4.5/')), `${p} is committed at its archived place`);
+  }
+  for (const p of ['.planning/agile/epics/E-06/epic.json', '.planning/agile/backlog.json', '.planning/agile/REQUIREMENTS.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
+  const note = '.planning/agile/_archive-4.5/epics/E-04/note.md';
+  assert.equal(existsSync(join(root, note)), true, 'the note moved with its epic');
+  assert.ok(!files.includes(note));
+  assert.match(git('status', '--porcelain', '--', note).stdout, /^\?\? /);
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
+  assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] }, 'once committed there is nothing to stage');
+});
