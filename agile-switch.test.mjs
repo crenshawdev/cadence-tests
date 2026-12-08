@@ -80,23 +80,62 @@ test('an old-path project with a cycle open is refused before anything is writte
   assert.equal(existsSync(oldPathArchive(dir)), false);
 });
 
-test('the old wait is gone: an unruled deferred member, and an old-path project with no state file, are switched', (t) => {
-  const member = landedProject(t);
-  put(member, 'records/deferred/2/DEFERRED-diff-plan-1.json', `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
-    base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
-  mkdirSync(join(member, 'records', 'risk-carry'), { recursive: true });
-  assert.equal(start(member).ok, true);
-  assert.equal(readState(member).reason, 'agile-path');
-  assert.ok(existsSync(join(oldPathArchive(member), 'records', 'deferred', '2', 'DEFERRED-diff-plan-1.json')));
+const MEMBER = 'records/deferred/2/DEFERRED-diff-plan-1.json';
+const putMember = (dir, rel = MEMBER) => put(dir, rel, `${JSON.stringify({ phase: '2', trigger: 'diff', discriminator: 'plan-1', round: 1,
+  base: 'abc1234', head: 'HEAD', base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), findings: [] })}\n`);
 
-  const bare = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
-  put(bare, 'PROJECT.md', '# Toolshed\n');
-  assert.equal(existsSync(join(bare, 'records', 'state.json')), false);
+/** An old-path project with no state file, as a first switch from a hand-made planning folder finds it. */
+function bareProject(t) {
+  const dir = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
+  put(dir, 'PROJECT.md', '# Toolshed\n');
+  assert.equal(existsSync(join(dir, 'records', 'state.json')), false);
+  return dir;
+}
+
+test('an old-path project whose release has not landed is refused naming the files in the way and /cad-land, by check and start alike, with nothing written', (t) => {
+  /** @type {[string, (dir: string) => void, string][]} */
+  const cases = [
+    ['an unruled deferred member', (d) => putMember(d), MEMBER],
+    ['a risk-carry folder', (d) => mkdirSync(join(d, 'records', 'risk-carry'), { recursive: true }), 'records/risk-carry'],
+    ['a deferred member that is not JSON', (d) => put(d, MEMBER, 'not json\n'), MEMBER],
+  ];
+  for (const [name, make, path] of cases) {
+    for (const dir of [landedProject(t), bareProject(t)]) {
+      make(dir);
+      const before = tree(dirname(dir));
+      for (const r of [check(dir), start(dir)]) {
+        assert.deepEqual([r.ok, r._exit, r.reason], [false, 1, 'old-path'], `${name}: ${JSON.stringify(r)}`);
+        assert.ok(r.detail.includes(join(dir, path)), `${name}: ${r.detail}`);
+        assert.match(r.hint, /\/cad-land/, name);
+        assert.match(r.hint, /nothing was written$/, name);
+      }
+      assert.deepEqual(tree(dirname(dir)), before, `${name}: every file, bytes included`);
+      assert.equal(existsSync(switchListFile(dir)), false, name);
+      assert.equal(existsSync(oldPathArchive(dir)), false, name);
+    }
+  }
+});
+
+test('an old-path project with no state file and nothing unlanded still switches', (t) => {
+  const bare = bareProject(t);
   assert.equal(check(bare).ok, true);
   assert.equal(start(bare).ok, true);
   assert.equal(readState(bare).reason, 'agile-path');
   assert.equal(readFileSync(join(oldPathArchive(bare), 'PROJECT.md'), 'utf8'), '# Toolshed\n');
   assert.equal(existsSync(join(oldPathArchive(bare), 'records', 'state.json')), false, 'no state to copy, no copy');
+});
+
+test('a switch past its marker is finished without being held to the wait again', (t) => {
+  const dir = landedProject(t);
+  const listed = check(dir).switch.archive;
+  writeFileSync(switchListFile(dir), `${listed.join('\n')}\n`);
+  mkdirSync(join(oldPathArchive(dir), 'records'), { recursive: true });
+  cpSync(join(dir, 'records', 'state.json'), join(oldPathArchive(dir), 'records', 'state.json'));
+  assert.equal(markAgile(dir, join(oldPathArchive(dir), 'records', 'state.json')).ok, true);
+  putMember(dir);
+  const r = start(dir);
+  assert.deepEqual([r.ok, r.finished], [true, true], JSON.stringify(r));
+  assert.equal(existsSync(switchListFile(dir)), false);
 });
 
 test('check names what a switch archives and what it leaves, the user\'s own files and a design among the left', (t) => {
@@ -338,6 +377,16 @@ test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before t
   assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
 });
 
+test('/cad-agile shows the copy list after the leave list and before the Switch question, and the report counts what was copied', () => {
+  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const ask = md.slice(md.indexOf('<step name="ask">'), md.indexOf('<step name="start">'));
+  const at = (needle) => { const i = ask.indexOf(needle); assert.ok(i >= 0, `the ask step has ${needle}`); return i; };
+  assert.ok(at('switch.leave') < at('switch.copy') && at('switch.copy') < at('header: "Switch"'), 'the copy list comes between the leave list and the question');
+  assert.match(ask.slice(at('switch.copy'), at('header: "Switch"')), /left out when\s+that list is empty/);
+  const report = md.slice(md.indexOf('<step name="report">'), md.indexOf('<step name="epic">'));
+  assert.match(report, /switched\.copy/);
+});
+
 test('a switch commit that was refused ends the run at the report, so no epic is added on top of it', () => {
   const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
   const commit = md.slice(md.indexOf('<step name="commit">'), md.indexOf('<step name="report">'));
@@ -565,4 +614,225 @@ test('a start told what the check showed refuses a project that has changed sinc
   const now = check(dir);
   const last = run(dir, ['start', '--expect', now.digest]);
   assert.equal(last.action, 'switch', `${JSON.stringify(last)} the digest of what is there now lets the start through`);
+});
+
+const CAPTURE_TEXT = '# Capture\n\n## Todos\n- [ ] first open todo\n- [x] a closed todo\n- [ ] second open todo\n\n## Seeds\n- None.\n';
+const REQUIREMENTS_TEXT = '# Requirements: Toolshed\n\n## Active\n\n- [ ] **XX-02**: two\n- [ ] **XX-05**: five\n- [x] **XX-01**: shipped\n';
+
+/** A landed project that carries something in each of the five old files. */
+function carryProject(t) {
+  const dir = landedProject(t);
+  put(dir, 'PROJECT.md', '# Toolshed\n\n## Core Value\nTools, found fast.\n');
+  put(dir, 'REQUIREMENTS.md', REQUIREMENTS_TEXT);
+  put(dir, 'CAPTURE.md', CAPTURE_TEXT);
+  put(dir, 'records/DECLINED.md', '# Declined\n\n- no to a thing\n');
+  put(dir, 'records/FILED.md', '# Filed\n\n- an issue\n');
+  return dir;
+}
+
+test('check lists what a switch copies beside what it archives, one line for each old file that carries something, and writes nothing', (t) => {
+  const dir = carryProject(t);
+  const before = tree(dirname(dir));
+  const r = check(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const [project, requirements, capture, declined, filed] = r.switch.copy;
+  assert.equal(r.switch.copy.length, 5, JSON.stringify(r.switch.copy));
+  assert.match(project, /^PROJECT\.md:.*agile\/project\.md$/);
+  assert.match(requirements, /^REQUIREMENTS\.md: 2 open requirements.*XX-05.*agile\/REQUIREMENTS\.md$/);
+  assert.match(capture, /^CAPTURE\.md: 2 items.*agile\/backlog\.json$/);
+  assert.match(declined, /^records\/DECLINED\.md:.*agile\/declined\.md$/);
+  assert.match(filed, /^records\/FILED\.md:.*agile\/filed\.md$/);
+  assert.deepEqual(tree(dirname(dir)), before, 'every file, bytes included');
+});
+
+test('a project whose old files carry nothing has an empty copy list, and a link among them is never followed', (t) => {
+  const dir = landedProject(t);
+  assert.deepEqual(check(dir).switch.copy, []);
+  writeFileSync(join(dirname(dir), 'outside.md'), CAPTURE_TEXT);
+  symlinkSync(join(dirname(dir), 'outside.md'), join(dir, 'CAPTURE.md'));
+  assert.deepEqual(check(dir).switch.copy, []);
+});
+
+test('a capture added after the check makes a start with its digest refuse as changed, with nothing written', (t) => {
+  const dir = carryProject(t);
+  const { digest } = check(dir);
+  put(dir, 'CAPTURE.md', `${CAPTURE_TEXT}- [ ] a third\n`);
+  const before = tree(dirname(dir));
+  const r = run(dir, ['start', '--expect', digest]);
+  assert.deepEqual([r.ok, r.reason], [false, 'changed'], JSON.stringify(r));
+  assert.deepEqual(tree(dirname(dir)), before);
+});
+
+test('an old file that is not a plain file refuses check and start naming it, and a copy target already in agile/ does too, with nothing written', (t) => {
+  const folder = carryProject(t);
+  rmSync(join(folder, 'CAPTURE.md'));
+  mkdirSync(join(folder, 'CAPTURE.md'));
+  const inWay = carryProject(t);
+  put(inWay, 'agile/filed.md', 'mine\n');
+  for (const [dir, named] of [[folder, join(folder, 'CAPTURE.md')], [inWay, 'agile/filed.md']]) {
+    const before = tree(dirname(dir));
+    for (const r of [check(dir), start(dir)]) {
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.ok(r.detail.includes(named), r.detail);
+      assert.match(r.hint, /nothing was written$/);
+    }
+    assert.deepEqual(tree(dirname(dir)), before, named);
+  }
+});
+
+const items = (dir) => run(dir, ['backlog', 'show']).record.map((e) => [e.record.name, e.record.epic]);
+const OPEN_ITEMS = [['first open todo', ''], ['second open todo', '']];
+
+test('a start copies the open work: captures become backlog items, requirements and the highest number reach agile/, and the old files stay archived byte for byte', (t) => {
+  const dir = carryProject(t);
+  const copy = check(dir).switch.copy;
+  const old = Object.fromEntries(['PROJECT.md', 'REQUIREMENTS.md', 'CAPTURE.md', 'records/DECLINED.md', 'records/FILED.md'].map((rel) => [rel, readFileSync(join(dir, rel), 'utf8')]));
+  const r = start(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.switched.copy, copy);
+  assert.deepEqual(items(dir), OPEN_ITEMS);
+  const requirements = readFileSync(join(dir, 'agile', 'REQUIREMENTS.md'), 'utf8');
+  assert.match(requirements, /^- \*\*XX-02\*\*: two\n- \*\*XX-05\*\*: five\n/m);
+  assert.doesNotMatch(requirements, /\*\*XX-01\*\*/);
+  assert.match(requirements, /\n## Highest IDs carried from the old path\n\n- XX-05\n$/);
+  assert.match(readFileSync(join(dir, 'agile', 'project.md'), 'utf8'), /### Core Value\n\nTools, found fast\./);
+  assert.equal(readFileSync(join(dir, 'agile', 'filed.md'), 'utf8'), old['records/FILED.md']);
+  assert.equal(readFileSync(join(dir, 'agile', 'declined.md'), 'utf8'), old['records/DECLINED.md']);
+  for (const [rel, bytes] of Object.entries(old)) assert.equal(readFileSync(join(oldPathArchive(dir), rel), 'utf8'), bytes, `${rel} archived`);
+  assert.equal(existsSync(switchListFile(dir)), false);
+});
+
+test('a start stopped after its moves, with the journal down and none, some or all of its writes applied, is finished by the next with each item once', (t) => {
+  const clean = carryProject(t);
+  const listed = check(clean).switch.archive;
+  assert.equal(start(clean).ok, true);
+  const want = tree(clean);
+  const agile = join(clean, 'agile');
+  const written = ['backlog.json', 'project.md', 'filed.md', 'declined.md', 'REQUIREMENTS.md'];
+  const journal = JSON.stringify({ writes: written.map((path) => ({ path, text: readFileSync(join(agile, path), 'utf8') })) }, null, 2);
+  /** @type {[string, number | null][]} each stop: how many writes are applied, null for no journal */
+  const rows = [['before the journal', null], ['journal down, none applied', 0], ['journal down, first applied', 1], ['every write applied, journal still down', 5]];
+  for (const [name, applied] of rows) {
+    const dir = carryProject(t);
+    // the stop is a finished switch with the copy taken back out and the list put back: the archive holds the old files and the marker is down
+    assert.equal(start(dir).ok, true);
+    for (const f of written) rmSync(join(dir, 'agile', f), { force: true });
+    writeFileSync(switchListFile(dir), `${listed.join('\n')}\n`);
+    if (applied !== null) {
+      writeFileSync(join(dir, 'agile', 'pending.json'), `${journal}\n`);
+      for (const f of written.slice(0, applied)) writeFileSync(join(dir, 'agile', f), readFileSync(join(agile, f), 'utf8'));
+    }
+    const r = start(dir);
+    assert.deepEqual([r.ok, r.finished], [true, true], `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual(tree(dir), want, name);
+    assert.deepEqual(items(dir), OPEN_ITEMS, name);
+  }
+});
+
+test('a finish with no sign finds a file of its own kind already in agile/ and refuses naming it, leaving every file as it was, then finishes once it is moved', (t) => {
+  const clean = carryProject(t);
+  const listed = check(clean).switch.archive;
+  assert.equal(start(clean).ok, true);
+  const want = tree(clean);
+  const written = ['backlog.json', 'project.md', 'filed.md', 'declined.md', 'REQUIREMENTS.md'];
+  const fenced = '# Requirements\n\n```\n## Highest IDs carried from the old path\n```\n';
+  for (const [rel, text] of [['project.md', 'mine\n'], ['REQUIREMENTS.md', fenced]]) {
+    const dir = carryProject(t);
+    assert.equal(start(dir).ok, true);
+    for (const f of written) rmSync(join(dir, 'agile', f), { force: true });
+    writeFileSync(switchListFile(dir), `${listed.join('\n')}\n`);
+    put(dir, `agile/${rel}`, text);
+    const before = tree(dirname(dir));
+    const r = start(dir);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.ok(r.detail.includes(join(dir, 'agile', rel)), r.detail);
+    assert.deepEqual(tree(dirname(dir)), before, `${rel}: nothing was written`);
+    renameSync(join(dir, 'agile', rel), join(dirname(dir), `moved-${rel}`));
+    const again = start(dir);
+    assert.deepEqual([again.ok, again.finished], [true, true], JSON.stringify(again));
+    assert.deepEqual(tree(dir), want, rel);
+    assert.deepEqual(items(dir), OPEN_ITEMS, rel);
+  }
+});
+
+test('a second start on the finished project says it is already on the agile path and changes no file', (t) => {
+  const dir = carryProject(t);
+  assert.equal(start(dir).ok, true);
+  const before = tree(dirname(dir));
+  const r = start(dir);
+  assert.deepEqual([r.ok, r.action], [true, 'already'], JSON.stringify(r));
+  assert.deepEqual(tree(dirname(dir)), before);
+});
+
+/** The carry project with everything committed in a repository, as switchedTracked does for the rich one. */
+function carryTracked(t, extra = () => {}) {
+  const dir = carryProject(t);
+  extra(dir);
+  const root = dirname(dir);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', env });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  assert.equal(git('commit', '-q', '-m', 'old path').status, 0);
+  return { dir, root, env, git };
+}
+
+const AGILE_FILES = ['backlog.json', 'declined.md', 'filed.md', 'project.md', 'REQUIREMENTS.md'].map((f) => `.planning/agile/${f}`);
+
+test('the switch commit holds the five files the copy wrote, and stage-switch asks for nothing once it has landed', (t) => {
+  const { dir, root, env, git } = carryTracked(t);
+  assert.equal(start(dir).ok, true);
+  const staged = run(dir, ['stage-switch']);
+  for (const p of AGILE_FILES) assert.ok(staged.paths.includes(p), `${p} in ${JSON.stringify(staged.paths)}`);
+  const index = git('diff', '--cached', '--name-only').stdout;
+  const again = run(dir, ['stage-switch']);
+  assert.deepEqual([again.staged, again.paths], [staged.staged, staged.paths]);
+  assert.equal(git('diff', '--cached', '--name-only').stdout, index, 'a second call leaves the index as it was');
+  const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
+  assert.equal(committed.status, 0, committed.stderr);
+  const held = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n');
+  for (const p of AGILE_FILES) assert.ok(held.includes(p), `HEAD holds ${p}`);
+  assert.equal(git('status', '--porcelain', '--', '.planning/agile').stdout, '');
+  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
+});
+
+test('an agile file written after the switch landed is never taken into a move-to-the-agile-path commit', (t) => {
+  const { dir, root, env } = carryTracked(t, (d) => rmSync(join(d, 'records', 'FILED.md')));
+  assert.equal(start(dir).ok, true);
+  const staged = run(dir, ['stage-switch']);
+  assert.equal(spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  put(dir, 'agile/filed.md', 'written later\n');
+  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
+});
+
+test('stage-switch takes no agile file on a project that never switched', (t) => {
+  const fresh = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
+  assert.equal(start(fresh).action, 'mark');
+  const root = dirname(fresh);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root, env });
+  put(fresh, 'agile/backlog.json', '{"order":[],"items":[]}\n');
+  assert.deepEqual(run(fresh, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
+});
+
+test('a switch leaves the settings and the code map where they are, and the setup questions still read the answers', (t) => {
+  const dir = landedProject(t);
+  const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  config.granularity = 'coarse';
+  const configText = `${JSON.stringify(config, null, 2)}\n`;
+  writeFileSync(join(dir, 'config.json'), configText);
+  put(dir, 'records/codemap/index.json', '{"modules":[]}\n');
+  const setup = () => run(dir, ['setup']);
+  const read = () => spawnSync('node', [join(HERE, '..', 'cadence-core', 'bin', 'config.mjs'), 'get', 'granularity'],
+    { cwd: dirname(dir), encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') } });
+  const open = setup().open;
+  assert.deepEqual(open, []);
+  assert.equal(JSON.parse(read().stdout).values.granularity, 'coarse');
+  assert.equal(start(dir).ok, true);
+  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), configText);
+  assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"modules":[]}\n');
+  assert.equal(existsSync(join(oldPathArchive(dir), 'config.json')), false);
+  assert.equal(existsSync(join(oldPathArchive(dir), 'records', 'codemap')), false);
+  assert.deepEqual(setup().open, open);
+  assert.equal(JSON.parse(read().stdout).values.granularity, 'coarse');
 });

@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
+import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const started = (t) => startedAgile('cad-intake-', t);
@@ -213,6 +214,45 @@ test('--brief with --payload, with neither, or with a path that is not a folder 
   const file = brief(dir, join(folder, 'brief.md'));
   assert.deepEqual([file.ok, file.reason], [false, 'no-design-dir']);
   assert.deepEqual(tree(dir), before);
+});
+
+/** A landed old-path project whose REQUIREMENTS.md holds `line` as its only requirement, switched by a start. */
+function switched(t, line) {
+  const dir = answerSetup(join(scratch('cad-intake-switch-', t), '.planning'));
+  const closed = { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] };
+  assert.equal(writeState(dir, closed).ok, true);
+  writeFileSync(join(dir, 'PROJECT.md'), '# Toolshed\n');
+  writeFileSync(join(dir, 'ROADMAP.md'), '# Roadmap: Toolshed\n\n## Phases\n');
+  writeFileSync(join(dir, 'REQUIREMENTS.md'), `# Requirements: Toolshed\n\n## Active\n\n${line}\n`);
+  const r = cli(dir, 'start');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return dir;
+}
+
+test('after a switch that carried CAT-02, a design using CAT-01 and CAT-02 is refused naming both and writes nothing, however the highest is padded', (t) => {
+  for (const line of ['- [ ] **CAT-02**: search', '- [ ] **CAT-2**: search']) {
+    const dir = switched(t, line);
+    const before = tree(dir);
+    const got = brief(dir, designCopy(dir));
+    assert.equal(got.ok, false, JSON.stringify(got));
+    assert.equal(got.reason, 'requirement-ids-used');
+    assert.match(got.detail, /CAT-01/);
+    assert.match(got.detail, /CAT-02/);
+    assert.match(got.hint, /nothing was written$/);
+    assert.deepEqual(tree(dir), before);
+  }
+});
+
+test('the same switched project adds the design renumbered past the carried highest, and an --payload item naming CAT-01', (t) => {
+  const dir = switched(t, '- [ ] **CAT-02**: search');
+  const renumber = (f) => {
+    for (const name of DESIGN_FILES) writeFileSync(join(f, name), readFileSync(join(f, name), 'utf8').replaceAll('CAT-02', 'CAT-04').replaceAll('CAT-01', 'CAT-03'));
+  };
+  const got = brief(dir, designCopy(dir, renumber));
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.ok(got.record.requirements.includes('CAT-03') && got.record.requirements.includes('CAT-04'), JSON.stringify(got.record.requirements));
+  const viaPayload = intake(dir, { ...TWO, items: [{ name: 'Old name', done_when: ['it is done'], requirements: ['CAT-01'] }] });
+  assert.equal(viaPayload.ok, true, JSON.stringify(viaPayload));
 });
 
 // agile-epic.md: the workflow /cad-agile reads to add the epic. Plan 1's tests cover the call; these hold the prose to it.

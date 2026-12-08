@@ -219,8 +219,8 @@ test('a phase whose name parses blank is named by its number, and the state is o
 
 test('a 4.5.1 agile project gets a refusal reason and hint of its own, and every other reason keeps its answer', () => {
   assert.equal(invalidReason('agile-needs-converting'), 'agile-needs-converting');
-  assert.match(invalidHint('agile-needs-converting'), /4\.5\.1.*needs converting.*nothing was changed/);
-  assert.doesNotMatch(invalidHint('agile-needs-converting'), /state-rebuild|cad-agile/);
+  assert.match(invalidHint('agile-needs-converting'), /4\.5\.0 to 4\.7\.0.*needs converting.*\/cad-agile.*nothing was changed/);
+  assert.doesNotMatch(invalidHint('agile-needs-converting'), /state-rebuild/);
   assert.deepEqual(['agile-path', 'newer-layout', 'bad-shape', undefined].map(invalidReason),
     ['agile-path', 'invalid-state', 'invalid-state', 'invalid-state']);
   assert.match(invalidHint('agile-path'), /\/cad-agile/);

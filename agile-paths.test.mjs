@@ -2,10 +2,10 @@
 // Run: node --test tests/agile-paths.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import {
-  agileLockFile, backlogFile, epicFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
-  storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
+  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  oldPathArchive, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const AGILE = join('/p', '.planning', 'agile');
@@ -71,4 +71,14 @@ test('the backlog sits in the agile folder as backlog.json', () => {
 
 test('the redo journal sits in the agile folder as pending.json', () => {
   assert.equal(pendingFile(AGILE), join(AGILE, 'pending.json'));
+});
+
+test('the conversion archives inside the agile folder under a name of its own, and keeps its list beside the switch\'s', () => {
+  const planning = join('/p', '.planning');
+  const archive = convertArchive(AGILE);
+  assert.equal(dirname(archive), AGILE);
+  assert.ok(!relative(AGILE, archive).startsWith('..'));
+  // oldPathName reads every top-level _archive-* folder as the old path's, and the switch already owns _archive-old-path
+  assert.notEqual(basename(archive), basename(oldPathArchive(planning)));
+  assert.equal(dirname(convertListFile(planning)), planning);
 });
