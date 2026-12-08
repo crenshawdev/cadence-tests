@@ -189,6 +189,13 @@ test('a list holding a line no conversion writes is refused naming the list, and
     ['a move no conversion makes', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: [{ from: 'tasks', to: '_archive-4.5/tasks' }], writes: p.writes })],
     ['a write outside the three a conversion makes', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: p.moves, writes: [{ path: 'filed.md', text: '' }] })],
     ['a move out of the agile folder', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: [{ from: 'epics', to: '../epics' }], writes: p.writes })],
+    ['JSON that is no object', () => '[]'],
+    ['a list with a line more than a conversion writes', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: p.moves, writes: p.writes, more: 1 })],
+    ['an epic no epic folder is named', (p) => JSON.stringify({ convert: 1, epic: '../E-06', items: 5, moves: p.moves, writes: p.writes })],
+    ['a count of items that is no count', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: -1, moves: p.moves, writes: p.writes })],
+    ['moves that are no list', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: 'all', writes: p.writes })],
+    ['writes that are no list', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: p.moves, writes: 'all' })],
+    ['a write with a line more than a path and a text', (p) => JSON.stringify({ convert: 1, epic: p.epic.id, items: 5, moves: p.moves, writes: [{ ...p.writes[0], mode: 'x' }] })],
   ];
   for (const [name, make] of lists) {
     const dir = project45(t);

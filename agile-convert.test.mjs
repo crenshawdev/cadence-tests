@@ -3,10 +3,10 @@
 // Also the shared fixture for agile-conversion.test.mjs: `write45` and the answers below are exported, and the tests register only when this file is the entry.
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { convertPlan } from '../cadence-core/bin/lib/agile-convert.mjs';
-import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { fileTree, isEntryFile, scratch } from './planning.test.mjs';
 
 const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
@@ -237,18 +237,21 @@ test('a story not done under a done epic is an item, and a requirement a done ep
   assert.deepEqual(plan.epic.requirements, ['LOAN-08', 'LOAN-09']);
 });
 
+/** The check every refusal shares: the fixture is changed, the plan says no naming a file, and the tree is as it was. @param {import('node:test').TestContext} t */
+const refusing = (t) => (name, fill, named) => {
+  const root = tree(t);
+  write45(agileDir(root));
+  fill(agileDir(root), root);
+  const before = fileTree(dirname(root));
+  const got = convertPlan(root);
+  assert.equal(got.ok, false, name);
+  assert.ok(got.detail.includes(named(agileDir(root))), `${name}: ${got.detail}`);
+  assert.match(got.hint, /nothing was written$/, name);
+  assert.deepEqual(fileTree(dirname(root)), before, name);
+};
+
 test('a conversion refuses what would lose a line or move a file out of the project, naming the file, and writes nothing', (t) => {
-  const refuses = (name, fill, named) => {
-    const root = tree(t);
-    write45(agileDir(root));
-    fill(agileDir(root), root);
-    const before = fileTree(dirname(root));
-    const got = convertPlan(root);
-    assert.equal(got.ok, false, name);
-    assert.ok(got.detail.includes(named(agileDir(root))), `${name}: ${got.detail}`);
-    assert.match(got.hint, /nothing was written$/, name);
-    assert.deepEqual(fileTree(dirname(root)), before, name);
-  };
+  const refuses = refusing(t);
   const req = (agile) => join(agile, 'REQUIREMENTS.md');
   // one number spelled two ways would keep one of the two lines
   refuses('a padded duplicate requirement', (agile) => edit(req(agile), '- **LOAN-09**: a member borrows a tool', '- **LOAN-09**: a member borrows a tool\n- **LOAN-009**: again'), req);
@@ -285,4 +288,38 @@ test('a conversion refuses what would lose a line or move a file out of the proj
       symlinkSync(target, at);
     }, (agile) => join(agile, name));
   }
+});
+
+test('a conversion refuses a tree it can\'t read whole or a folder it would overwrite, naming the file, and writes nothing', (t) => {
+  const refuses = refusing(t);
+  const at = (...parts) => (agile) => join(agile, ...parts);
+  const closing = (v) => at('releases', `.closing-${v}`);
+  // what the conversion would write into or over
+  refuses('an archive folder already there', (agile) => mkdirSync(join(agile, '_archive-4.5')), at('_archive-4.5'));
+  refuses('a backlog already written', (agile) => put(backlogFile(agile), '{}\n'), backlogFile);
+  // a close under way: two of them, or one no tag could carry, or its files at the top and inside it
+  refuses('two closes under way', (agile) => { writeBetween(agile, true); mkdirSync(join(agile, 'releases', '.closing-1.2.0')); }, at('releases'));
+  refuses('a close under way that no tag could name', (agile) => {
+    writeBetween(agile, true);
+    renameSync(join(agile, 'releases', '.closing-1.1.0'), join(agile, 'releases', '.closing-1..1'));
+  }, closing('1..1'));
+  refuses('a close under way and its file at the top too', (agile) => {
+    writeBetween(agile, true);
+    put(join(agile, 'REQUIREMENTS.md'), 'x\n');
+  }, closing('1.1.0'));
+  refuses('a file among the closed releases', (agile) => put(join(agile, 'releases', 'notes.txt'), 'x\n'), at('releases', 'notes.txt'));
+  // a closed release whose requirements can't be read, so the IDs it used aren't known
+  const closedReq = at('releases', '1.0.0', 'REQUIREMENTS.md');
+  refuses('a closed release without its requirements', (agile) => rmSync(closedReq(agile)), closedReq);
+  refuses('a closed release whose requirements is a folder', (agile) => { rmSync(closedReq(agile)); mkdirSync(closedReq(agile)); }, closedReq);
+  refuses('a requirements file with no release to belong to', (agile) => { writeBetween(agile); put(join(agile, 'REQUIREMENTS.md'), 'x\n'); }, at('REQUIREMENTS.md'));
+  // the open release and what it lists
+  refuses('a release file no 4.5.1 start wrote', (agile) => writeFileSync(join(agile, 'release.md'), 'nothing\n'), at('release.md'));
+  refuses('an epic folder the release does not list', (agile) => put(join(agile, 'epics', 'E-09', 'epic.md'), 'x\n'), at('epics', 'E-09'));
+  refuses('an epic number too large to count past', (agile) => edit(join(agile, 'release.md'), '- E-05: Late fees', '- E-05: Late fees\n- E-99999999999999999999: Huge'), at('release.md'));
+  refuses('a listed epic without its file', (agile) => rmSync(join(agile, 'epics', 'E-05', 'epic.md')), at('epics', 'E-05', 'epic.md'));
+  refuses('a story file with no Delivers section', (agile) => edit(join(agile, 'epics', 'E-04', 'E-04-2.md'), '## Delivers', '## Elsewhere'), at('epics', 'E-04', 'E-04-2.md'));
+  refuses('a story filed under another ID', (agile) => edit(join(agile, 'epics', 'E-04', 'E-04-2.md'), 'story: E-04-2', 'story: E-04-9'), at('epics', 'E-04', 'E-04-2.md'));
+  refuses('a requirements file cut off before its Deferred section', (agile) => edit(join(agile, 'REQUIREMENTS.md'), '## Deferred', '## Elsewhere'), at('REQUIREMENTS.md'));
+  refuses('a capture list that is a folder', (agile) => { rmSync(join(agile, 'backlog.md')); mkdirSync(join(agile, 'backlog.md')); }, at('backlog.md'));
 });
