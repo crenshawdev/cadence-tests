@@ -3,7 +3,7 @@
 // Also the shared fixture for agile-conversion.test.mjs: `write45` and the answers below are exported, and the tests register only when this file is the entry.
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { convertPlan } from '../cadence-core/bin/lib/agile-convert.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -216,4 +216,58 @@ test('a tree between releases makes no epic, carries the closed releases\' defer
   ]);
   assert.deepEqual(two.moves.slice(3), one.moves);
   assert.deepEqual([two.epic, two.backlog, two.requirements, two.writes], [one.epic, one.backlog, one.requirements, one.writes]);
+});
+
+/** Change one of the fixture's files in place. */
+const edit = (file, from, to) => {
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes(from), `${file} holds ${from}`);
+  writeFileSync(file, text.replace(from, to));
+};
+
+test('a story not done under a done epic is an item, and a requirement a done epic lists stays open while an item names it', (t) => {
+  const root = tree(t);
+  write45(agileDir(root));
+  edit(join(agileDir(root), 'epics', 'E-03', 'E-03-2.md'), 'status: done', 'status: review');
+  const plan = planOf(root);
+  assert.deepEqual(plan.backlog.items.map((i) => i.name), ['Search', 'Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(plan.backlog.items[0].requirements, ['LOAN-08']);
+  assert.match(plan.requirements, /- \*\*LOAN-08\*\*: tools are listed/);
+  assert.deepEqual(plan.epic.requirements, ['LOAN-08', 'LOAN-09']);
+});
+
+test('a conversion refuses what would lose a line or move a file out of the project, naming the file, and writes nothing', (t) => {
+  const refuses = (name, fill, named) => {
+    const root = tree(t);
+    write45(agileDir(root));
+    fill(agileDir(root), root);
+    const before = fileTree(dirname(root));
+    const got = convertPlan(root);
+    assert.equal(got.ok, false, name);
+    assert.ok(got.detail.includes(named(agileDir(root))), `${name}: ${got.detail}`);
+    assert.match(got.hint, /nothing was written$/, name);
+    assert.deepEqual(fileTree(dirname(root)), before, name);
+  };
+  const req = (agile) => join(agile, 'REQUIREMENTS.md');
+  // one number spelled two ways would keep one of the two lines
+  refuses('a padded duplicate requirement', (agile) => edit(req(agile), '- **LOAN-09**: a member borrows a tool', '- **LOAN-09**: a member borrows a tool\n- **LOAN-009**: again'), req);
+  // a wrapped bullet and a prose line would be cut from the item's done-when
+  refuses('a wrapped Done when bullet', (agile) => edit(join(agile, 'epics', 'E-04', 'epic.md'), '- a member borrows a tool', '- a member borrows a tool\n  from the shelf'), (agile) => join(agile, 'epics', 'E-04', 'epic.md'));
+  refuses('a Done when prose line', (agile) => edit(join(agile, 'epics', 'E-05', 'epic.md'), '- a late fee is charged', 'Fees are charged.'), (agile) => join(agile, 'epics', 'E-05', 'epic.md'));
+  // a close under way next to its finished folder
+  refuses('a close and its finished folder', (agile) => {
+    writeBetween(agile, true);
+    mkdirSync(join(agile, 'releases', '1.1.0'));
+  }, (agile) => join(agile, 'releases', '.closing-1.1.0'));
+  // releases/ or epics/ a link: the closing moves would land in its target
+  for (const name of ['releases', 'epics']) {
+    refuses(`a linked ${name}`, (agile, root) => {
+      const target = join(dirname(root), 'elsewhere');
+      mkdirSync(target);
+      writeFileSync(join(target, 'keep.md'), 'x\n');
+      const at = join(agile, name);
+      rmSync(at, { recursive: true });
+      symlinkSync(target, at);
+    }, (agile) => join(agile, name));
+  }
 });

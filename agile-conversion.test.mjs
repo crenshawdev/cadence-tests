@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, scratch } from './planning.test.mjs';
 import { write45, writeBetween } from './agile-convert.test.mjs';
 import { applyMove, applyWrite, convertPlan, holdList } from '../cadence-core/bin/lib/agile-convert.mjs';
-import { agileDir, convertArchive, convertListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, convertArchive, convertListFile, oldPathArchive } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { ensureRecordsIgnore } from '../cadence-core/bin/lib/planning-store.mjs';
 import { convertAgile, markAgile, readState, statePath, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 
@@ -238,4 +238,52 @@ test('stage-switch after a conversion stages the archived copies and names what 
   assert.match(git('status', '--porcelain', '--', note).stdout, /^\?\? /);
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
   assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] }, 'once committed there is nothing to stage');
+});
+
+/** A git repository over the project's folder with everything committed, and the git call that runs in it. */
+function committed(dir) {
+  const root = dirname(dir);
+  const env = agileEnv(dir);
+  const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: root, encoding: 'utf8', env });
+  git('init', '-q', '-b', 'main');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-q', '-m', '4.5.x').status, 0);
+  return git;
+}
+
+test('stage-switch takes a conversion\'s writes too where 4.5.0\'s switch left its own archive in the project', (t) => {
+  const dir = project45(t);
+  mkdirSync(oldPathArchive(dir), { recursive: true });
+  writeFileSync(join(oldPathArchive(dir), 'ROADMAP.md'), '# old\n');
+  const git = committed(dir);
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  for (const p of ['.planning/agile/REQUIREMENTS.md', '.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json', '.planning/agile/_archive-4.5']) {
+    assert.ok(staged.paths.includes(p), `${p} in ${JSON.stringify(staged)}`);
+  }
+  assert.equal(git('commit', '-q', '-m', 'x', '--', '.planning/records/state.json', ...staged.paths).status, 0);
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), []);
+  assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] });
+});
+
+test('stage-switch takes the archived copies of a close that was under way, which the conversion moved into its folder first', (t) => {
+  const dir = project45(t, (agile) => writeBetween(agile, true));
+  const root = dirname(dir);
+  const git = committed(dir);
+  const tracked = git('ls-files', '-z', '--', '.planning/agile').stdout.split('\0').filter(Boolean);
+  assert.ok(tracked.includes('.planning/agile/epics/E-03/epic.md') && tracked.includes('.planning/agile/releases/.closing-1.1.0/REQUIREMENTS.md'));
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.equal(git('commit', '-q', '-m', 'x', '--', '.planning/records/state.json', ...staged.paths).status, 0);
+  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
+  for (const [was, now] of [['epics/E-03/epic.md', 'releases/1.1.0/epics/E-03/epic.md'], ['release.md', 'releases/1.1.0/release.md'],
+    ['releases/.closing-1.1.0/REQUIREMENTS.md', 'releases/1.1.0/REQUIREMENTS.md']]) {
+    assert.ok(files.includes(`.planning/agile/${was}`), `${was} is committed gone`);
+    assert.ok(files.includes(`.planning/agile/_archive-4.5/${now}`), `${now} is committed`);
+    assert.equal(existsSync(join(root, '.planning/agile/_archive-4.5', now)), true);
+  }
+  assert.ok(files.includes('.planning/agile/REQUIREMENTS.md'), 'the rewritten requirements file');
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
+  assert.deepEqual(agileCli(dir, 'stage-switch'), { ok: true, staged: 0, paths: [] });
 });
