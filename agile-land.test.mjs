@@ -176,7 +176,29 @@ test('the land\'s merge gate reads each task\'s rulings on an agile project, and
   assert.ok(land.includes('Then name on `unruled` every `REVIEW-risk_surface*.md` nothing ruled - from those roots'));
   assert.ok(land.includes('shipped version - on an agile project the `release.version` the `cleanup` call above printed'));
   assert.ok(land.includes('else the manifest\'s `version`'));
-  assert.ok(land.includes('or that call\'s `release.title` on an agile project'));
   const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
   assert.match(skill, /^ {2}- SlashCommand$/m);
+});
+
+test('the land\'s release-tag block leaves the agile path\'s tag to /cad-release and offers it for pushing only once main\'s merge is on the remote', () => {
+  const land = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  const block = land.slice(land.indexOf('**Release tag on the pulled base'), land.indexOf('Then compute the reap decision'));
+  assert.ok(block.length > 0 && land.includes('Then compute the reap decision'));
+  const agile = block.slice(block.indexOf('On an agile project `/cad-release`'), block.indexOf('Skip silently'));
+  assert.ok(agile.includes('`/cad-release` has already made that tag'), agile);
+  // a missing tag names /cad-release, and no tag is cut on this arm
+  assert.ok(agile.includes('With no such tag, say in one line that `/cad-release` finishes the release'), agile);
+  assert.ok(!agile.includes('git tag'), agile);
+  // the arm for a tag held here and not on the remote asks "Push tag" once the merge-base check has passed
+  const ask = block.indexOf('header: "Push tag"');
+  assert.ok(agile.includes("git ls-remote --tags origin '<version>'"));
+  const ancestor = block.indexOf('git merge-base --is-ancestor');
+  assert.ok(ancestor > 0 && ancestor < ask, 'the ancestry read comes before the question');
+  assert.ok(block.indexOf('git ls-remote') < ancestor);
+  // never a push before the question, and the arm is outside the git.create_tag condition
+  assert.ok(!block.slice(0, ask).includes('git push'));
+  assert.ok(block.indexOf('`git.create_tag`') < block.indexOf('On an agile project `/cad-release`'));
+  assert.ok(!agile.includes('when `git.create_tag` is true'), agile);
+  // the skip no longer covers every existing tag
+  assert.match(block.slice(block.indexOf('Skip silently')), /^Skip silently when .*the tag is already on the remote/);
 });
