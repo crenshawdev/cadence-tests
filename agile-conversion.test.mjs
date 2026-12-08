@@ -369,3 +369,82 @@ test('a stopped conversion refuses a link planted where its replay would write, 
   rmSync(join(agileDir(dir), 'epics'));
   assert.deepEqual([convert(dir).ok, readState(dir).reason], [true, 'agile-path']);
 });
+
+// ---- /cad-agile's offer: the workflow as prose, and its own lines run for a yes and for a stop ----
+
+const PLUGIN_ROOT = dirname(dirname(dirname(AGILE_BIN)));
+const agileMd = () => readFileSync(join(PLUGIN_ROOT, 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+/** One step of agile.md, the tags to the close. @param {string} md @param {string} name */
+function stepOf(md, name) {
+  const from = md.indexOf(`<step name="${name}">`);
+  assert.ok(from >= 0, `agile.md has the ${name} step`);
+  return md.slice(from, md.indexOf('</step>', from));
+}
+/** A step's fenced blocks, in order. @param {string} step */
+const blocksOf = (step) => step.split('```').filter((_, i) => i % 2 === 1).map((b) => b.replace(/^\n/, ''));
+
+test('/cad-agile lets a project that needs converting through to one Convert-or-Stop question, converts after the setup ask and before the start, and reports it', () => {
+  const md = agileMd();
+  assert.match(stepOf(md, 'check'), /stop, except for reason `agile-needs-converting`, which goes on to the ask/);
+  const ask = stepOf(md, 'ask');
+  assert.equal((ask.match(/header: "Convert"/g) ?? []).length, 1, 'one convert question');
+  const question = ask.slice(ask.indexOf('header: "Convert"'));
+  assert.match(question, /- "Convert - /);
+  assert.match(question, /- "Stop - nothing is written"/);
+  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*backlog items[^]*archived inside\s+`\.planning\/agile\/`/);
+  const setupAsk = md.search(/agile-setup\.md` and run its ask\s+step/);
+  const convertAt = md.indexOf('agile.mjs" convert');
+  const startAt = md.indexOf('agile.mjs" start');
+  assert.ok(setupAsk > 0 && setupAsk < convertAt && convertAt > 0 && convertAt < startAt, 'the setup ask, then convert, then start');
+  assert.match(stepOf(md, 'report'), /^Converted: epic \{convert's epic\}, \{convert's items\} backlog items, \{N of convert's archived\} paths archived/m);
+});
+
+/** The workflow's lines for one step, run in the project's folder as the session runs them. @param {string} dir @param {string} block */
+function sh(dir, block) {
+  return spawnSync('sh', ['-c', block], { cwd: dirname(dir), encoding: 'utf8', env: { ...agileEnv(dir), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT } });
+}
+
+test('/cad-agile on a project that needs converting: its own lines for a stop write nothing, and for a yes end in one commit holding the marker and the conversion', (t) => {
+  const dir = project45(t);
+  const root = dirname(dir);
+  const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: root, encoding: 'utf8', env: agileEnv(dir) });
+  git('init', '-q', '-b', 'main');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-q', '-m', '4.5.x').status, 0);
+  const md = agileMd();
+
+  // the check alone is the stop path: the answer is the refusal's, and nothing is written
+  const before = fileTree(dir);
+  const status = git('status', '--porcelain').stdout;
+  const checked = sh(dir, blocksOf(stepOf(md, 'check'))[0]);
+  const answer = JSON.parse(checked.stdout.split('\n')[0]);
+  assert.deepEqual([answer.ok, answer.reason], [false, 'agile-needs-converting'], checked.stdout);
+  assert.deepEqual(fileTree(dir), before);
+  assert.equal(git('status', '--porcelain').stdout, status);
+
+  // a yes: convert, then the start without the digest the check never gave, then the commit step
+  const [convertBlock, startBlock, initBlock] = blocksOf(stepOf(md, 'start'));
+  const converted = sh(dir, convertBlock);
+  assert.equal(JSON.parse(converted.stdout).ok, true, converted.stdout + converted.stderr);
+  const started = sh(dir, startBlock.replace(" --expect <the check's digest>", ''));
+  assert.deepEqual([JSON.parse(started.stdout).ok, JSON.parse(started.stdout).action], [true, 'already'], started.stdout);
+  assert.equal(sh(dir, initBlock).status, 0);
+  const commit = stepOf(md, 'commit');
+  const [stageBlock, commitBlock] = blocksOf(commit);
+  const staged = sh(dir, stageBlock);
+  assert.match(staged.stdout, /^UNCOMMITTED$/m, 'the marker changed');
+  const paths = JSON.parse(staged.stdout.split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}').paths;
+  assert.ok(paths.includes('.planning/agile/backlog.json'), JSON.stringify(paths));
+  const message = commit.match(/"(docs: convert[^"]*)"/)?.[1];
+  assert.ok(message, 'the commit step gives a message of its own for a conversion');
+  const lines = commitBlock.replace('"docs: move to the agile path"', `"${message}"`).replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
+  const committed = sh(dir, lines);
+  assert.equal(committed.status, 0, committed.stderr);
+
+  assert.equal(git('rev-list', '--count', 'HEAD').stdout.trim(), '2', 'one new commit');
+  assert.equal(git('log', '-1', '--format=%s').stdout.trim(), message);
+  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n');
+  for (const p of ['.planning/records/state.json', '.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json']) assert.ok(files.includes(p), `${p} in ${files}`);
+  assert.deepEqual([agileCli(dir, 'check').action], ['already']);
+  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no tracked change left');
+});
