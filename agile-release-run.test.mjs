@@ -136,11 +136,14 @@ test('every agile.mjs call the file names is a row of CONTRACTS, with the flags 
 
 const ROW = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8').split('\n').find((l) => l.startsWith('| `/cad-release'));
 const PARAGRAPH = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').find((l) => l.startsWith('`/cadence:cad-release`'));
+// docs/ is the cadence-docs clone at .github/docs-pin
+const GUIDE = readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8').split('\n').find((l) => l.startsWith('| `/cadence:cad-release`'));
 
-test('the /cad-release row of COMMANDS.md and the README paragraph each say it asks for the version, name main, the tag and the release branch, say nothing is pushed and name /cad-land', () => {
+test('the /cad-release row of COMMANDS.md, the README paragraph and the guide row each say it asks for the version, name main, the tag and the release branch, say nothing is pushed and name /cad-land', () => {
   assert.ok(ROW, 'COMMANDS.md has no /cad-release row');
   assert.ok(PARAGRAPH, 'the README has no /cadence:cad-release paragraph');
-  for (const [where, text] of [['COMMANDS.md', ROW], ['README.md', PARAGRAPH]]) {
+  assert.ok(GUIDE, 'the guide has no /cadence:cad-release row');
+  for (const [where, text] of [['COMMANDS.md', ROW], ['README.md', PARAGRAPH], ['the guide', GUIDE]]) {
     assert.match(text, /asks you for the version/, where);
     assert.match(text, /merges the release branch into main/, where);
     assert.match(text, /tags that commit/, where);
