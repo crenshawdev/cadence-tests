@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -60,7 +60,7 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
   const r = convert(dir);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 5, undefined]);
-  assert.deepEqual(r.archived, ['epics', 'releases', 'release.md', 'project.md', 'backlog.md']);
+  assert.deepEqual(r.archived, ['epics', 'releases', 'release.md', 'project.md', 'backlog.md', 'REQUIREMENTS.md']);
   assert.equal(r.archive, convertArchive(agile));
   assert.equal(agileCli(dir, 'epic', 'show', '--id', 'E-06').record.status, 'open');
   assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
@@ -76,6 +76,9 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
   assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
   assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"files":[]}\n');
   assert.match(readFileSync(join(agile, 'REQUIREMENTS.md'), 'utf8'), /\*\*CAT-04\*\*/);
+  // the open release's requirements text, which the rewrite leaves out for what is done, stays in the archive
+  assert.equal(now['_archive-4.5/REQUIREMENTS.md'], old['REQUIREMENTS.md']);
+  assert.match(old['REQUIREMENTS.md'], /\*\*LOAN-08\*\*/);
 
   assert.equal(readState(dir).reason, 'agile-path');
   assert.equal(readFileSync(statePath(dir), 'utf8'), markerBytes(t));
@@ -216,8 +219,8 @@ test('stage-switch after a conversion stages the archived copies and names what 
   const staged = agileCli(dir, 'stage-switch');
   assert.equal(staged.ok, true, JSON.stringify(staged));
   assert.ok(staged.paths.length > 0 && staged.staged > 0, JSON.stringify(staged));
-  assert.deepEqual(staged.paths, ['.planning/agile/backlog.md', '.planning/agile/epics', '.planning/agile/project.md', '.planning/agile/release.md', '.planning/agile/releases',
-    '.planning/agile/_archive-4.5', '.planning/agile/REQUIREMENTS.md', '.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json']);
+  assert.deepEqual(staged.paths, ['.planning/agile/REQUIREMENTS.md', '.planning/agile/backlog.md', '.planning/agile/epics', '.planning/agile/project.md', '.planning/agile/release.md',
+    '.planning/agile/releases', '.planning/agile/_archive-4.5', '.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json']);
   const index = git('diff', '--cached', '--name-only').stdout;
   assert.deepEqual(agileCli(dir, 'stage-switch'), staged, 'a run stopped before the commit stages the same again');
   assert.equal(git('diff', '--cached', '--name-only').stdout, index);
@@ -231,7 +234,8 @@ test('stage-switch after a conversion stages the archived copies and names what 
     assert.ok(files.includes(p), `${p} is committed gone`);
     assert.ok(files.includes(p.replace('.planning/agile/', '.planning/agile/_archive-4.5/')), `${p} is committed at its archived place`);
   }
-  for (const p of ['.planning/agile/epics/E-06/epic.json', '.planning/agile/backlog.json', '.planning/agile/REQUIREMENTS.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
+  for (const p of ['.planning/agile/epics/E-06/epic.json', '.planning/agile/backlog.json', '.planning/agile/REQUIREMENTS.md', '.planning/records/state.json',
+    '.planning/agile/_archive-4.5/REQUIREMENTS.md']) assert.ok(files.includes(p), p);
   const note = '.planning/agile/_archive-4.5/epics/E-04/note.md';
   assert.equal(existsSync(join(root, note)), true, 'the note moved with its epic');
   assert.ok(!files.includes(note));
@@ -302,4 +306,66 @@ test('stage-switch leaves a closed release\'s untracked file out of the commit, 
   assert.ok(index.includes('.planning/agile/_archive-4.5/releases/1.1.0/epics/E-03/epic.md'), 'the close that was under way is staged');
   assert.ok(!index.includes('.planning/agile/_archive-4.5/releases/1.0.0/epics/E-03/epic.md'), 'the closed release\'s untracked file is not');
   assert.match(git('status', '--porcelain', '--', '.planning/agile/_archive-4.5/releases/1.0.0/epics/E-03').stdout, /^\?\? /);
+});
+
+test('stage-switch leaves a wholly untracked closed release out of the commit, though a tracked top-level file has each of its names', (t) => {
+  const dir = project45(t);
+  const agile = agileDir(dir);
+  // a closed release the user never committed, holding files named like the open release's tracked ones
+  writeFileSync(join(agile, 'releases', '1.0.0', 'release.md'), '# Release 1.0.0 mine\n');
+  const git = committed(dir);
+  assert.equal(git('rm', '-r', '-q', '--cached', '--', '.planning/agile/releases/1.0.0').status, 0);
+  assert.equal(git('commit', '-q', '-m', 'untrack').status, 0);
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  const index = git('diff', '--cached', '--name-only').stdout.split('\n');
+  assert.ok(index.includes('.planning/agile/_archive-4.5/release.md') && index.includes('.planning/agile/_archive-4.5/REQUIREMENTS.md'), 'the open release\'s own copies are staged');
+  for (const name of ['release.md', 'REQUIREMENTS.md']) {
+    const mine = `.planning/agile/_archive-4.5/releases/1.0.0/${name}`;
+    assert.equal(existsSync(join(dirname(dir), mine)), true, mine);
+    assert.ok(!index.includes(mine), `${mine} is the user's, and stays out`);
+    assert.match(git('status', '--porcelain', '--', mine).stdout, /^\?\? /);
+  }
+});
+
+test('stage-switch takes a conversion\'s writes in a project below the top of its repository, whatever the top\'s own requirements file holds', (t) => {
+  const top = scratch('cad-agile-convert-', t);
+  const dir = answerSetup(join(top, 'sub', '.planning'));
+  write45(agileDir(dir));
+  mkdirSync(dirname(statePath(dir)), { recursive: true });
+  writeFileSync(statePath(dir), LAYOUT_2);
+  ensureRecordsIgnore(dir);
+  // the repository's own .planning carries the heading a conversion writes, which the project's file at the same path from the top must not be mistaken for
+  mkdirSync(join(top, '.planning', 'agile'), { recursive: true });
+  writeFileSync(join(top, '.planning', 'agile', 'REQUIREMENTS.md'), '# Requirements\n\n## Highest IDs carried from the old path\n');
+  const env = agileEnv(dir);
+  const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: top, encoding: 'utf8', env });
+  git('init', '-q', '-b', 'main');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-q', '-m', '4.5.x').status, 0);
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  for (const p of ['.planning/agile/backlog.json', '.planning/agile/epics/E-06/epic.json']) {
+    assert.ok(staged.paths.includes(p), `${p} in ${JSON.stringify(staged)}`);
+    assert.ok(git('diff', '--cached', '--name-only').stdout.split('\n').includes(`sub/${p}`), p);
+  }
+});
+
+test('a stopped conversion refuses a link planted where its replay would write, and moves nothing', (t) => {
+  const dir = project45(t);
+  stopAt(dir, Infinity, 0);
+  const target = join(dirname(dir), 'elsewhere');
+  mkdirSync(target);
+  symlinkSync(target, join(agileDir(dir), 'epics'));
+  const before = fileTree(dirname(dir));
+  const r = convert(dir);
+  assert.deepEqual([r.ok, r.reason], [false, 'convert-agile-dir'], JSON.stringify(r));
+  assert.ok(r.detail.includes(join(agileDir(dir), 'epics')), r.detail);
+  assert.deepEqual(fileTree(dirname(dir)), before);
+  assert.equal(existsSync(join(target, 'E-06')), false, 'nothing was written through the link');
+  // with the link gone the next run finishes
+  rmSync(join(agileDir(dir), 'epics'));
+  assert.deepEqual([convert(dir).ok, readState(dir).reason], [true, 'agile-path']);
 });

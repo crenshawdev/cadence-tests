@@ -176,8 +176,9 @@ test('a release in progress converts to one epic, an item for each unfinished ep
   assert.doesNotMatch(plan.requirements, /\*\*LOAN-08\*\*/);
   assert.match(plan.requirements.split('## Highest IDs carried from the old path')[1], /^\n\n- LOAN-09\n- CAT-04\n$/);
 
-  assert.deepEqual(plan.moves.map((m) => m.from), ['epics', 'releases', 'release.md', 'project.md', 'backlog.md']);
-  assert.deepEqual(plan.moves.map((m) => m.to), ['epics', 'releases', 'release.md', 'project.md', 'backlog.md'].map((n) => `_archive-4.5/${n}`));
+  // the open requirements file goes too, last: its text of what was delivered is on disk nowhere else once it is rewritten
+  assert.deepEqual(plan.moves.map((m) => m.from), ['epics', 'releases', 'release.md', 'project.md', 'backlog.md', 'REQUIREMENTS.md']);
+  assert.deepEqual(plan.moves.map((m) => m.to), ['epics', 'releases', 'release.md', 'project.md', 'backlog.md', 'REQUIREMENTS.md'].map((n) => `_archive-4.5/${n}`));
   assert.deepEqual(plan.stays, ['tasks', 'filed.md', 'declined.md']);
   assert.deepEqual(plan.writes.map((w) => w.path), ['epics/E-06/epic.json', 'backlog.json', 'REQUIREMENTS.md']);
 });
