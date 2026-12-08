@@ -605,3 +605,67 @@ test('a start told what the check showed refuses a project that has changed sinc
   const last = run(dir, ['start', '--expect', now.digest]);
   assert.equal(last.action, 'switch', `${JSON.stringify(last)} the digest of what is there now lets the start through`);
 });
+
+const CAPTURE_TEXT = '# Capture\n\n## Todos\n- [ ] first open todo\n- [x] a closed todo\n- [ ] second open todo\n\n## Seeds\n- None.\n';
+const REQUIREMENTS_TEXT = '# Requirements: Toolshed\n\n## Active\n\n- [ ] **XX-02**: two\n- [ ] **XX-05**: five\n- [x] **XX-01**: shipped\n';
+
+/** A landed project that carries something in each of the five old files. */
+function carryProject(t) {
+  const dir = landedProject(t);
+  put(dir, 'PROJECT.md', '# Toolshed\n\n## Core Value\nTools, found fast.\n');
+  put(dir, 'REQUIREMENTS.md', REQUIREMENTS_TEXT);
+  put(dir, 'CAPTURE.md', CAPTURE_TEXT);
+  put(dir, 'records/DECLINED.md', '# Declined\n\n- no to a thing\n');
+  put(dir, 'records/FILED.md', '# Filed\n\n- an issue\n');
+  return dir;
+}
+
+test('check lists what a switch copies beside what it archives, one line for each old file that carries something, and writes nothing', (t) => {
+  const dir = carryProject(t);
+  const before = tree(dirname(dir));
+  const r = check(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const [project, requirements, capture, declined, filed] = r.switch.copy;
+  assert.equal(r.switch.copy.length, 5, JSON.stringify(r.switch.copy));
+  assert.match(project, /^PROJECT\.md:.*agile\/project\.md$/);
+  assert.match(requirements, /^REQUIREMENTS\.md: 2 open requirements.*XX-05.*agile\/REQUIREMENTS\.md$/);
+  assert.match(capture, /^CAPTURE\.md: 2 items.*agile\/backlog\.json$/);
+  assert.match(declined, /^records\/DECLINED\.md:.*agile\/declined\.md$/);
+  assert.match(filed, /^records\/FILED\.md:.*agile\/filed\.md$/);
+  assert.deepEqual(tree(dirname(dir)), before, 'every file, bytes included');
+});
+
+test('a project whose old files carry nothing has an empty copy list, and a link among them is never followed', (t) => {
+  const dir = landedProject(t);
+  assert.deepEqual(check(dir).switch.copy, []);
+  writeFileSync(join(dirname(dir), 'outside.md'), CAPTURE_TEXT);
+  symlinkSync(join(dirname(dir), 'outside.md'), join(dir, 'CAPTURE.md'));
+  assert.deepEqual(check(dir).switch.copy, []);
+});
+
+test('a capture added after the check makes a start with its digest refuse as changed, with nothing written', (t) => {
+  const dir = carryProject(t);
+  const { digest } = check(dir);
+  put(dir, 'CAPTURE.md', `${CAPTURE_TEXT}- [ ] a third\n`);
+  const before = tree(dirname(dir));
+  const r = run(dir, ['start', '--expect', digest]);
+  assert.deepEqual([r.ok, r.reason], [false, 'changed'], JSON.stringify(r));
+  assert.deepEqual(tree(dirname(dir)), before);
+});
+
+test('an old file that is not a plain file refuses check and start naming it, and a copy target already in agile/ does too, with nothing written', (t) => {
+  const folder = carryProject(t);
+  rmSync(join(folder, 'CAPTURE.md'));
+  mkdirSync(join(folder, 'CAPTURE.md'));
+  const inWay = carryProject(t);
+  put(inWay, 'agile/filed.md', 'mine\n');
+  for (const [dir, named] of [[folder, join(folder, 'CAPTURE.md')], [inWay, 'agile/filed.md']]) {
+    const before = tree(dirname(dir));
+    for (const r of [check(dir), start(dir)]) {
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.ok(r.detail.includes(named), r.detail);
+      assert.match(r.hint, /nothing was written$/);
+    }
+    assert.deepEqual(tree(dirname(dir)), before, named);
+  }
+});
