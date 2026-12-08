@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, startedAgile } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { mergeRelease, tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
+import { forwardRelease, mergeRelease, tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
 const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
@@ -633,4 +633,124 @@ test('a project that is not in a repository has no unfinished release to find, a
   record(releaseRecord(agileDir(dir), '1.0.0'), { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] });
   const got = gather(dir);
   assert.deepEqual([got.ok, got.unfinished], [true, null], JSON.stringify(got));
+});
+
+// --- the calls' refusals and failed git reads: each answers with what it found and does nothing after it ---
+
+const failed = (reason) => () => ({ ok: false, reason, detail: `${reason}: git said no`, hint: 'try again' });
+const sha = (c) => c.repeat(40);
+/** Main holds the release's merge commit, and the version is no tag yet. */
+const mergedNoTag = () => ({ ok: true, merged: true, merge: sha('e'), tag: { kind: 'none', commit: null }, own: false });
+/** The release's own annotated tag is made, on its merge commit. */
+const taggedOwn = () => ({ ok: true, merged: true, merge: sha('e'), tag: { kind: 'annotated', commit: sha('e') }, own: true });
+
+test('merge, tag and forward refuse a version git takes as no tag, naming it, before they ask git anything', (t) => {
+  const agile = cutAt(t);
+  const silent = new Proxy({}, { get: () => () => { throw new Error('asked git'); } });
+  for (const [call, run] of [['merge', mergeRelease], ['tag', tagRelease], ['forward', forwardRelease]]) {
+    const got = run(agile, '1..0', silent);
+    assert.deepEqual([got.ok, got.reason], [false, 'bad-version'], call);
+    assert.ok(got.detail.includes('1..0'), got.detail);
+  }
+});
+
+test('a git read that fails refuses the merge with that failure, and no merge is made after it', (t) => {
+  const agile = cutAt(t);
+  const reads = { tip: {}, mainTip: {}, standing: {}, outside: {}, merge: {}, recordText: { commitDocs: true } };
+  for (const [read, extra] of Object.entries(reads)) {
+    const { g, asked } = stubGit({ ...extra, [read]: failed(`no-${read}`) });
+    const got = mergeRelease(agile, '1.0.0', g);
+    assert.deepEqual([got.ok, got.reason, got.hint], [false, `no-${read}`, 'try again'], read);
+    if (read !== 'merge') assert.equal(asked.some((a) => a[0] === 'merge'), false, `${read}: merged after it failed`);
+  }
+});
+
+test('the merge is refused with no main named, with no release branch, with HEAD on no branch and when the version is a tag main does not hold, and merges nothing', (t) => {
+  const agile = cutAt(t);
+  const refuse = (over) => {
+    const { g, asked } = stubGit(over);
+    const got = mergeRelease(agile, '1.0.0', g);
+    assert.equal(asked.some((a) => a[0] === 'merge'), false, JSON.stringify(got));
+    return got;
+  };
+  const noMain = refuse({ main: undefined });
+  assert.deepEqual([noMain.ok, noMain.reason], [false, 'no-main']);
+  assert.match(noMain.hint, /git\.protected_branches/);
+  const noBranch = refuse({ tip: () => ({ ok: true, sha: null }) });
+  assert.deepEqual([noBranch.ok, noBranch.reason], [false, 'no-release-branch']);
+  assert.match(noBranch.hint, /release-branch/);
+  const detached = refuse({ current: () => '' });
+  assert.deepEqual([detached.ok, detached.reason], [false, 'wrong-branch']);
+  assert.match(detached.detail, /HEAD is on no branch/);
+  const taken = refuse({ standing: () => ({ ok: true, merged: false, merge: null, tag: { kind: 'lightweight', commit: sha('f') }, own: false }) });
+  assert.deepEqual([taken.ok, taken.reason], [false, 'version-taken']);
+  assert.match(taken.hint, /git tag -d '1\.0\.0'/);
+});
+
+test('a record in the working tree that does not read valid is refused by merge, tag and forward naming the file, and nothing is merged, tagged or moved', (t) => {
+  const agile = cutAt(t);
+  const file = releaseRecord(agile, '1.0.0');
+  writeFileSync(file, 'not json');
+  for (const [call, run] of [['merge', mergeRelease], ['tag', tagRelease], ['forward', forwardRelease]]) {
+    const { g, asked } = stubGit({ makeTag: () => { asked.push('tag'); return { ok: true }; }, move: () => { asked.push('move'); return { ok: true }; } });
+    const got = run(agile, '1.0.0', g);
+    assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], call);
+    assert.ok(got.detail.includes(file), got.detail);
+    assert.deepEqual(asked, [], `${call} went on to ask or act`);
+  }
+});
+
+test('a git read that fails refuses the tag with that failure, and no tag is made after it', (t) => {
+  const agile = cutAt(t);
+  const made = [];
+  const over = { standing: mergedNoTag, makeTag: (...args) => { made.push(args); return { ok: true }; } };
+  const cases = { tip: {}, recordText: { commitDocs: true }, makeTag: {} };
+  for (const [read, extra] of Object.entries(cases)) {
+    const { g } = stubGit({ ...over, ...extra, [read]: failed(`no-${read}`) });
+    const got = tagRelease(agile, '1.0.0', g);
+    assert.deepEqual([got.ok, got.reason], [false, `no-${read}`], read);
+    assert.equal(made.length, 0, `${read}: a tag was made`);
+  }
+  const { g } = stubGit(over);
+  const got = tagRelease(agile, '1.0.0', g);
+  assert.deepEqual([got.ok, got.made], [true, true], JSON.stringify(got));
+  assert.deepEqual([made.length, made[0][0], made[0][1], made[0][2]], [1, '1.0.0', sha('e'), 'Release 1.0.0\n']);
+});
+
+test('a git read that fails refuses the forward with that failure and moves nothing, and a release branch that cannot be found or is not a fast-forward is refused naming the call that settles it', (t) => {
+  const agile = cutAt(t);
+  const moved = [];
+  const over = { standing: taggedOwn, contains: () => ({ ok: true, held: false }), move: (...args) => { moved.push(args); return { ok: true }; } };
+  // the release branch is at 'c', the tagged commit is 'e': the first containment asks whether 'c' holds 'e', the second whether 'e' holds 'c'
+  const cases = {
+    tip: { tip: failed('no-tip') },
+    'the first containment': { contains: failed('no-contains') },
+    'the second containment': { contains: (tip) => (tip === sha('c') ? { ok: true, held: false } : failed('no-contains')()) },
+    move: { contains: (tip) => ({ ok: true, held: tip === sha('e') }), move: failed('no-move') },
+  };
+  for (const [read, extra] of Object.entries(cases)) {
+    const got = forwardRelease(agile, '1.0.0', stubGit({ ...over, ...extra }).g);
+    assert.deepEqual([got.ok, got.reason, got.hint], [false, read === 'tip' ? 'no-tip' : read === 'move' ? 'no-move' : 'no-contains', 'try again'], read);
+  }
+  assert.equal(moved.length, 0);
+  const bare = forwardRelease(agile, '1.0.0', stubGit({ ...over, tip: () => ({ ok: true, sha: null }) }).g);
+  assert.deepEqual([bare.ok, bare.reason], [false, 'no-release-branch'], JSON.stringify(bare));
+  // no main named: the hints fall back to main, the branch the release was cut from
+  const onIt = forwardRelease(agile, '1.0.0', stubGit({ ...over, main: undefined, current: () => 'release/5.0' }).g);
+  assert.deepEqual([onIt.ok, onIt.reason], [false, 'wrong-branch']);
+  assert.match(onIt.hint, /git switch --no-overwrite-ignore main,/);
+  const diverged = forwardRelease(agile, '1.0.0', stubGit({ ...over, main: undefined }).g);
+  assert.deepEqual([diverged.ok, diverged.reason], [false, 'release-diverged'], JSON.stringify(diverged));
+  assert.match(diverged.hint, /merges main into it/);
+  assert.equal(moved.length, 0);
+});
+
+test('a name with a tag under it is refused by forward as no tag of the release, naming that main does not hold the release yet, and the tag is left', (t) => {
+  const dir = written(t);
+  git(dir, 'tag', '1.0.0/rc1');
+  const got = release(dir, 'forward');
+  assert.deepEqual([got.ok, got.reason], [false, 'stray-tag'], JSON.stringify(got));
+  assert.match(got.detail, /a name with a tag under it/);
+  assert.match(got.detail, /main doesn't hold the release's commit yet/);
+  assert.equal(git(dir, 'tag', '-l'), '1.0.0/rc1');
 });

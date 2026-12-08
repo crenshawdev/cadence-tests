@@ -3,11 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGILE_BIN, agileCli, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { releaseGather } from '../cadence-core/bin/lib/agile-release.mjs';
 import { writeRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
-import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, epicFile, epicsDir, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
 const record = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
@@ -149,6 +150,82 @@ test('a project off the agile path and a story record that is not JSON are each 
   assert.ok(refused.detail.includes('ST-1.json'), refused.detail);
   assert.deepEqual(fileTree(dir), before);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+});
+
+/** A release.json that is wrong in one way each, refused by the gather and by the notes alike, naming the file: passing it over would put its stories into the next release (D-08). */
+test('a release.json that is not the shape a release has is refused by the gather and the notes naming the file, and nothing is written', (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addSprint(dir, 1, ['ST-1']);
+  const file = releaseRecord(agileDir(dir), '1.0.0');
+  const good = { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] };
+  const wrong = { 'an extra key': { ...good, note: 'mine' }, 'a cut_at that is no full commit': { ...good, cut_at: 'abc123' }, 'epics that are no list': { ...good, epics: {} } };
+  for (const [what, rec] of Object.entries(wrong)) {
+    record(file, rec);
+    const before = fileTree(dir);
+    const gathered = gather(dir);
+    assert.deepEqual([gathered.ok, gathered.reason], [false, 'invalid-record'], what);
+    assert.ok(gathered.detail.includes(file), `${what}: ${gathered.detail}`);
+    const read = agileCli(dir, 'release', 'notes', '--version', '1.0.0');
+    assert.deepEqual([read.ok, read.reason], [false, 'invalid-record'], `${what}: notes ${JSON.stringify(read)}`);
+    assert.deepEqual(fileTree(dir), before, what);
+  }
+});
+
+test('a record that cannot be read is refused by the gather naming it, not read as no release', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
+  const dir = project(t);
+  addStory(dir, 'ST-1');
+  addSprint(dir, 1, ['ST-1']);
+  addRelease(dir, '1.0.0', []);
+  const file = releaseRecord(agileDir(dir), '1.0.0');
+  chmodSync(file, 0o000);
+  let got;
+  try { got = gather(dir); } finally { chmodSync(file, 0o644); }
+  assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], JSON.stringify(got));
+  assert.ok(got.detail.includes(file), got.detail);
+});
+
+/** Each break is a record the gather needs and cannot read, and each is refused naming it rather than answered from what is left: a release that skipped it would ship or leave open the wrong requirements. */
+test('a records folder, an epic, the backlog, a story no sprint lists or the requirements file that cannot be read refuses the gather naming it, and nothing is written', (t) => {
+  const breaks = {
+    'releases is a file': (dir) => writeFileSync(releasesDir(agileDir(dir)), 'not a folder'),
+    'epics is a file': (dir) => { rmSync(epicsDir(agileDir(dir)), { recursive: true }); writeFileSync(epicsDir(agileDir(dir)), 'not a folder'); },
+    'an epic that is not JSON': (dir) => writeFileSync(epicFile(agileDir(dir), 'E-02'), 'not json'),
+    'a backlog that is not JSON': (dir) => writeFileSync(join(agileDir(dir), 'backlog.json'), 'not json'),
+    'a story no sprint lists that is not JSON': (dir) => { backlogOf(dir, []); writeFileSync(storyRecord(agileDir(dir), 'ST-9'), 'not json'); },
+    'REQUIREMENTS.md is a folder': (dir) => mkdirSync(join(agileDir(dir), 'REQUIREMENTS.md')),
+  };
+  const named = { 'releases is a file': 'releases', 'epics is a file': 'epics', 'an epic that is not JSON': 'E-02', 'a backlog that is not JSON': 'backlog.json', 'a story no sprint lists that is not JSON': 'ST-9', 'REQUIREMENTS.md is a folder': 'REQUIREMENTS.md' };
+  for (const [what, make] of Object.entries(breaks)) {
+    const dir = project(t);
+    addStory(dir, 'ST-1');
+    addSprint(dir, 1, ['ST-1']);
+    make(dir);
+    const before = fileTree(dir);
+    const got = gather(dir);
+    assert.deepEqual([got.ok, got.reason], [false, 'invalid-record'], `${what}: ${JSON.stringify(got)}`);
+    assert.ok(got.detail.includes(named[what]), `${what}: ${got.detail}`);
+    assert.deepEqual(fileTree(dir), before, what);
+  }
+});
+
+/** The unfinished release is read from git (D-18), so a git read that fails refuses the gather with that failure; only a project with no main has none to find. */
+test('a git read that fails while the unfinished release is looked for refuses the gather with that failure, and a project with no main has none to find', (t) => {
+  const dir = project(t);
+  addRelease(dir, '1.0.0', []);
+  const agile = agileDir(dir);
+  const sha = 'a'.repeat(40);
+  const failed = { ok: false, reason: 'git-failed', detail: 'git said no' };
+  const own = { ok: true, own: true, merged: true, merge: sha, tag: { kind: 'annotated', commit: sha } };
+  const reads = (over = {}) => () => ({ releaseTip: sha, main: 'main', pin: (_v, cutAt) => ({ ok: true, sha: cutAt }), standing: () => own, holds: () => ({ ok: true, held: true }), ...over });
+  const done = releaseGather(agile, reads());
+  assert.deepEqual([done.ok, done.unfinished], [true, null], JSON.stringify(done));
+  assert.deepEqual(releaseGather(agile, () => failed), failed, 'the reads themselves');
+  assert.deepEqual(releaseGather(agile, reads({ pin: () => failed })), failed, 'the release\'s commit');
+  assert.deepEqual(releaseGather(agile, reads({ standing: () => failed })), failed, 'where it stands');
+  assert.deepEqual(releaseGather(agile, reads({ holds: () => failed })), failed, 'whether the release branch holds the tag');
+  const noMain = releaseGather(agile, reads({ standing: () => ({ ok: false, reason: 'no-main', detail: 'no main' }) }));
+  assert.deepEqual([noMain.ok, noMain.unfinished], [true, null], JSON.stringify(noMain));
 });
 
 // --- the requirements report (D-10, D-15): shipped by the stories any release ships, open by everything else that names an ID ---
@@ -344,6 +421,50 @@ exec "$real" "$@"
   assert.equal(existsSync(env.SHIM_MARK), true, 'the shim never saw a rev-list');
   assert.equal(git(dir, 'rev-parse', 'release/5.0'), tip);
   assert.deepEqual(ids(got), [['', ['ST-1']]], JSON.stringify(got));
+});
+
+test('a git read that fails, or a release branch with no commit, refuses the write with that failure and makes no folder', (t) => {
+  const dir = finished(t);
+  const cut = git(dir, 'rev-parse', 'release/5.0');
+  const failed = { ok: false, reason: 'git-failed', detail: 'git said no', hint: 'try again' };
+  const gitFor = () => ({ release: 'release/5.0', releaseTip: cut });
+  const reads = (over = {}) => ({ branch: 'release/5.0', current: () => 'release/5.0', tagged: () => ({ ok: true, exists: false }), tip: () => ({ ok: true, sha: cut }), ...over });
+  const second = () => { let asked = 0; return () => (++asked > 1 ? failed : { ok: true, exists: false }); };
+  const cases = {
+    'the tag lookup': [gitFor, reads({ tagged: () => failed })],
+    'the commit the branch is at': [() => failed, reads()],
+    'the branch\'s commit after the gather': [gitFor, reads({ tip: () => failed })],
+    'the tag lookup after the gather': [gitFor, reads({ tagged: second() })],
+  };
+  for (const [what, [from, at]] of Object.entries(cases)) {
+    assert.deepEqual(writeRelease(agileDir(dir), '1.0.0', from, at), failed, what);
+    assert.equal(existsSync(releasesDir(agileDir(dir))), false, what);
+  }
+  const bare = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: null }), reads());
+  assert.deepEqual([bare.ok, bare.reason], [false, 'no-release-branch'], JSON.stringify(bare));
+  assert.match(bare.hint, /release-branch/);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+});
+
+test('a write whose gather cannot read the records is refused with that, and a folder already there is not called taken before the earlier releases read', (t) => {
+  const dir = finished(t);
+  writeFileSync(sprintFile(agileDir(dir), 2), 'not json');
+  const unread = write(dir, '1.0.0');
+  assert.deepEqual([unread.ok, unread.reason], [false, 'invalid-record'], JSON.stringify(unread));
+  assert.ok(unread.detail.includes('2.json') || unread.detail.includes('sprint'), unread.detail);
+  assert.equal(existsSync(releasesDir(agileDir(dir))), false);
+
+  const other = finished(t);
+  const folder = join(releasesDir(agileDir(other)), '1.0.0');
+  mkdirSync(folder, { recursive: true });
+  const earlier = releaseRecord(agileDir(other), '0.9.0');
+  mkdirSync(dirname(earlier), { recursive: true });
+  writeFileSync(earlier, 'not json');
+  const before = fileTree(other);
+  const held = write(other, '1.0.0');
+  assert.deepEqual([held.ok, held.reason], [false, 'invalid-record'], JSON.stringify(held));
+  assert.ok(held.detail.includes(earlier), held.detail);
+  assert.deepEqual(fileTree(other), before);
 });
 
 // --- release notes (D-11, D-15): rendered from the stored record alone ---
