@@ -7,8 +7,11 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, scratch } from './planning.test.mjs';
+import { write45 } from './agile-convert.test.mjs';
 import { DESIGN_FILES } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { ensureRecordsIgnore } from '../cadence-core/bin/lib/planning-store.mjs';
+import { statePath, writeState } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(dirname(dirname(AGILE_BIN)));
@@ -156,4 +159,46 @@ test('switch journey: a landed old-path project is checked, switched, committed 
 
   const next = agileCli(dir, 'step');
   assert.deepEqual([next.ok, next.step], [true, 'refinement'], JSON.stringify(next));
+});
+
+test('conversion journey: a 4.5.x agile project is checked, converted, committed and started, and the next step is refinement', (t) => {
+  const root = scratch('cad-journey-convert-', t);
+  const dir = answerSetup(join(root, '.planning'));
+  const agile = agileDir(dir);
+  write45(agile);
+  mkdirSync(dirname(statePath(dir)), { recursive: true });
+  writeFileSync(statePath(dir), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
+  ensureRecordsIgnore(dir);
+  const git = commitAll(root);
+  const head = git('rev-parse', 'HEAD').stdout;
+  const stays = Object.fromEntries(['tasks/fix-typo/RECORD.md', 'filed.md', 'declined.md'].map((rel) => [rel, readFileSync(join(agile, rel), 'utf8')]));
+
+  // the refusal every other command gives until the project is converted
+  const step = agileCli(dir, 'step');
+  assert.equal(step.ok, false, JSON.stringify(step));
+  assert.match(step.hint, /\/cad-agile/);
+  const probe = JSON.parse(spawnSync('node', [PLANNING, 'trace', 'ignore', '--check', '--root', '.'], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
+  assert.equal(probe.ok, false, JSON.stringify(probe));
+  assert.match(probe.hint, /\/cad-agile/);
+
+  const { check, setup } = runCheck(root);
+  assert.deepEqual([check.ok, check.reason, check.digest], [false, 'agile-needs-converting', undefined], JSON.stringify(check));
+  assert.deepEqual(setup.open, [], 'the setup is answered');
+
+  runStartAndCommit(root, undefined, true);
+  assert.notEqual(git('rev-parse', 'HEAD').stdout, head, 'the conversion is a new commit');
+  assert.equal(git('rev-list', '--count', 'HEAD').stdout.trim(), '2');
+  assert.deepEqual(tracked(git), [], 'nothing tracked under .planning is left changed');
+  assert.equal(agileCli(dir, 'check').action, 'already');
+
+  const items = agileCli(dir, 'backlog', 'show').record.map((e) => [e.record.name, e.record.epic]);
+  assert.deepEqual(items, [['Lending desk', 'E-06'], ['Return', 'E-06'], ['Renew', 'E-06'], ['Late fees', 'E-06'], ['label the shelves', '']]);
+  for (const [rel, text] of Object.entries(stays)) assert.equal(readFileSync(join(agile, rel), 'utf8'), text, `${rel} stays`);
+  const next = agileCli(dir, 'step');
+  assert.deepEqual([next.ok, next.step], [true, 'refinement'], JSON.stringify(next));
+
+  const after = fileTree(root);
+  const again = agileCli(dir, 'convert');
+  assert.equal(again.ok, false, JSON.stringify(again));
+  assert.deepEqual(fileTree(root), after, 'a second conversion changes nothing');
 });
