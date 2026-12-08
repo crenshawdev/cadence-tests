@@ -35,7 +35,7 @@ function walk(root, rel = '') {
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
 const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
-const NO_BUILD = { range: [], no_commit: false, held: '', went_back: [] };
+const NO_BUILD = { range: [], no_commit: false, held: '', went_back: [], requirements: [] };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
@@ -542,4 +542,59 @@ test('a story edit naming the no-commit mark is refused with the file byte-ident
   const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { no_commit: true }));
   assert.equal(got.ok, false, JSON.stringify(got));
   assert.equal(readFileSync(file, 'utf8'), text);
+});
+
+// --- a story's requirement IDs (D-09) ------------------------------------------
+
+test('story add takes a requirements list and story show answers it, and a story with none holds an empty one', (t) => {
+  const dir = started(t);
+  const added = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', { ...STORY, epic: '', requirements: ['REL-02', 'REL-03'] }));
+  assert.deepEqual([added.ok, added.record.requirements], [true, ['REL-02', 'REL-03']], JSON.stringify(added));
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record.requirements, ['REL-02', 'REL-03']);
+  const bare = cli(dir, 'story', 'add', '--payload', payload(dir, 's2.json', { ...STORY, epic: '' }));
+  assert.deepEqual([bare.ok, bare.record.requirements], [true, []], JSON.stringify(bare));
+});
+
+test('story edit replaces the requirements and changes no other field', (t) => {
+  const dir = started(t);
+  const added = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', { ...STORY, epic: '', requirements: ['REL-02'] }));
+  const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { requirements: ['LEND-01', 'LEND-02'] }));
+  assert.deepEqual(edited.record, { ...added.record, requirements: ['LEND-01', 'LEND-02'] }, JSON.stringify(edited));
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
+});
+
+test('a requirements value that is no list of requirement IDs is refused naming the field, with no file written', (t) => {
+  const dir = started(t);
+  const { file, text } = seedStory(dir, (r) => r);
+  const agile = agileDir(dir);
+  for (const bad of [['nope'], ['REL-02', 7], 'REL-02', null, [['REL-02']]]) {
+    const edit = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { requirements: bad }));
+    assert.equal(edit.ok, false, JSON.stringify(bad));
+    assert.match(edit.detail, /field requirements/, JSON.stringify(bad));
+    assert.equal(readFileSync(file, 'utf8'), text);
+    const add = cli(dir, 'story', 'add', '--payload', payload(dir, 's2.json', { ...STORY, epic: '', requirements: bad }));
+    assert.equal(add.ok, false, JSON.stringify(bad));
+    assert.match(add.detail, /field requirements/, JSON.stringify(bad));
+    assert.deepEqual(readdirSync(join(agile, 'stories')), ['ST-1.json']);
+  }
+});
+
+test('a story file written without requirements reads with an empty list, and the read leaves its bytes as they were', (t) => {
+  const dir = started(t);
+  const { file, text } = seedStory(dir, ({ requirements: _gone, ...old }) => old);
+  assert.equal(JSON.parse(text).requirements, undefined);
+  const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
+  assert.deepEqual([shown.ok, shown.record.requirements], [true, []], JSON.stringify(shown));
+  assert.equal(readFileSync(file, 'utf8'), text);
+});
+
+test('a fix story reads back with an empty requirements list', (t) => {
+  const dir = started(t);
+  const agile = agileDir(dir);
+  mkdirSync(dirname(sprintFile(agile, 1)), { recursive: true });
+  writeFileSync(sprintFile(agile, 1), `${JSON.stringify({ number: 1, epic: '', stories: [], status: 'building', review: '', branch: '', done_when: [] }, null, 2)}\n`);
+  const fix = cli(dir, 'sprint', 'fix-story', '--id', '1', '--payload', payload(dir, 'f.json', { delivers: 'the fix', acceptance: ['it holds'], files: ['fix.mjs'], builds_on: [], size: 'S' }));
+  assert.equal(fix.ok, true, JSON.stringify(fix));
+  const shown = cli(dir, 'story', 'show', '--id', fix.record.id);
+  assert.deepEqual([shown.ok, shown.record.requirements], [true, []], JSON.stringify(shown));
 });

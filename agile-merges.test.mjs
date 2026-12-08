@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -45,6 +45,67 @@ test('a merge is a merge commit even where a fast-forward was possible, and a se
   const second = merge(root);
   assert.deepEqual([second.ok, second.merged, second.commit], [true, false, null]);
   assert.equal(git(root, 'rev-list', '--count', `${before}..HEAD`), '2');
+});
+
+test('a merge keeps its own subject only where the caller names one, and every other caller\'s stays Merge <name> into <into>', (t) => {
+  const topic = (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); };
+  const plain = repo(t, { topic });
+  assert.equal(merge(plain).ok, true);
+  assert.equal(git(plain, 'log', '-1', '--format=%s'), 'Merge topic into release');
+  const named = repo(t, { topic });
+  const got = mergeInto(named, { into: 'release', sha: sha(named, 'topic'), name: 'topic', subject: 'Release 1.0.0: merge topic into release' });
+  assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
+  assert.equal(git(named, 'log', '-1', '--format=%s'), 'Release 1.0.0: merge topic into release');
+});
+
+test('a merge judged against a commit of the branch HEAD is on refuses when HEAD is no longer there, and merges when it is', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const judged = sha(root, 'HEAD');
+  put(root, 'f4.txt', 'y');
+  save(root, 'moved after it was judged');
+  const moved = sha(root, 'HEAD');
+  const stale = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged });
+  assert.deepEqual([stale.ok, stale.reason], [false, 'main-moved'], JSON.stringify(stale));
+  assert.match(stale.hint, /nothing was merged/);
+  assert.deepEqual([sha(root, 'HEAD'), status(root)], [moved, '']);
+  const fresh = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: moved });
+  assert.deepEqual([fresh.ok, fresh.merged], [true, true], JSON.stringify(fresh));
+});
+
+test('a branch that moves after the merge was judged, while the trial runs, is never merged into: main-moved, nothing landed and the ref where the other writer put it', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+  const judged = sha(root, 'HEAD');
+  const moved = git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'another writer');
+  // a git that moves the branch right after the trial merge ran, as a writer outside Cadence would between the call's reads and its commit
+  const bin = scratch('cad-merges-bin-', t);
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const wrapper = join(bin, 'git');
+  writeFileSync(wrapper, `#!/bin/sh\n'${real}' "$@"\nrc=$?\ncase " $* " in *" --no-commit "*) '${real}' update-ref refs/heads/release "$MOVE_TO" ;; esac\nexit $rc\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  Object.assign(process.env, { PATH: `${bin}:${path}`, MOVE_TO: moved });
+  let got;
+  try { got = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged }); } finally { Object.assign(process.env, { PATH: path }); delete process.env.MOVE_TO; }
+  assert.deepEqual([got.ok, got.reason], [false, 'main-moved'], JSON.stringify(got));
+  assert.match(got.hint, /nothing was merged/);
+  assert.equal(sha(root, 'release'), moved);
+  assert.equal(git(root, 'rev-list', '--merges', '--count', 'release'), '0');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+});
+
+test('a merge judged against the commit HEAD is at lands on it with the same tree, index and working tree git commit would leave, and no merge left open', (t) => {
+  const root = repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); }, release: (r) => { put(r, 'f4.txt', 'y'); save(r, 'release work'); } });
+  const judged = sha(root, 'HEAD');
+  const got = mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: judged, subject: 'Release 1.0.0: merge topic into release' });
+  assert.deepEqual([got.ok, got.merged, got.commit], [true, true, sha(root, 'HEAD')], JSON.stringify(got));
+  assert.deepEqual(git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [judged, sha(root, 'topic')]);
+  assert.equal(git(root, 'log', '-1', '--format=%s'), 'Release 1.0.0: merge topic into release');
+  assert.equal(status(root), '');
+  assert.equal(git(root, 'show', 'HEAD:f3.txt'), 'x');
+  assert.equal(git(root, 'show', 'HEAD:f4.txt'), 'y');
+  assert.equal(git(root, 'diff', 'HEAD'), '');
+  assert.equal(readFileSync(join(root, 'f3.txt'), 'utf8'), 'x');
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+  assert.equal(git(root, 'reflog', '-1', '--format=%gs'), 'commit (merge): Release 1.0.0: merge topic into release');
 });
 
 test('told HEAD must be elsewhere, the merge refuses and names the branch to switch to', (t) => {
@@ -1114,4 +1175,54 @@ test('the merge read for an accepted sprint is made against the release tip comm
   assert.equal(reads.length, 1, reads.join('\n'));
   assert.ok(reads[0].includes(gd(dir, 'rev-parse', 'release/5.0')), reads[0]);
   assert.equal(reads[0].includes('refs/heads/release/5.0'), false, reads[0]);
+});
+
+/** A hook script in `dir`, run by git as `name`. */
+const hook = (dir, name, body) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`); chmodSync(join(dir, name), 0o755); };
+/** The release merge as the release call makes it: judged against HEAD, made onto it. */
+const judgedMerge = (root) => mergeInto(root, { into: 'release', sha: sha(root, 'topic'), name: 'topic', intoAt: sha(root, 'HEAD'), subject: 'Release 1.0.0: merge topic into release' });
+const hookRepo = (t) => repo(t, { topic: (r) => { put(r, 'f3.txt', 'x'); save(r, 'topic work'); } });
+
+test('a merge made onto a judged commit is refused by name, trial aborted and the branch unmoved, when a pre-merge-commit hook fails', (t) => {
+  const root = hookRepo(t);
+  hook(join(root, '.git', 'hooks'), 'pre-merge-commit', 'echo "secret found" >&2; exit 1');
+  const before = sha(root, 'HEAD');
+  const got = judgedMerge(root);
+  assert.deepEqual([got.ok, got.reason], [false, 'hook-refused'], JSON.stringify(got));
+  assert.match(got.detail, /pre-merge-commit/);
+  assert.match(got.detail, /secret found/);
+  assert.match(got.hint, /nothing was merged/);
+  assert.deepEqual([sha(root, 'HEAD'), status(root)], [before, '']);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+  assert.equal(existsSync(join(root, 'f3.txt')), false);
+});
+
+test('a failing commit-msg hook refuses the same way, found through core.hooksPath', (t) => {
+  const root = hookRepo(t);
+  const dir = scratch('cad-merges-hooks-', t);
+  git(root, 'config', 'core.hooksPath', dir);
+  hook(dir, 'commit-msg', 'grep -q "Release" "$1" && { echo "no release merges" >&2; exit 1; }; exit 0');
+  const before = sha(root, 'HEAD');
+  const got = judgedMerge(root);
+  assert.deepEqual([got.ok, got.reason], [false, 'hook-refused'], JSON.stringify(got));
+  assert.match(got.detail, /commit-msg/);
+  assert.match(got.hint, /nothing was merged/);
+  assert.deepEqual([sha(root, 'HEAD'), status(root)], [before, '']);
+  assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
+  assert.equal(git(root, 'rev-list', '--merges', '--count', 'release'), '0');
+});
+
+test('passing hooks run in a merge commit\'s order, commit-msg\'s rewrite of the message is the commit\'s, and the merge lands', (t) => {
+  const root = hookRepo(t);
+  const dir = join(root, '.git', 'hooks');
+  const log = join(root, '.git', 'hooks-ran');
+  for (const name of ['pre-merge-commit', 'prepare-commit-msg', 'post-commit', 'post-merge']) hook(dir, name, `echo "${name} $*" | sed "s|/.*/||" >> '${log}'`);
+  hook(dir, 'commit-msg', `echo commit-msg >> '${log}'; printf '\\nChecked-by: hook\\n' >> "$1"`);
+  const before = sha(root, 'HEAD');
+  const got = judgedMerge(root);
+  assert.deepEqual([got.ok, got.merged, got.commit], [true, true, sha(root, 'HEAD')], JSON.stringify(got));
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').map((l) => l.trim()), ['pre-merge-commit', 'prepare-commit-msg COMMIT_EDITMSG merge', 'commit-msg', 'post-commit', 'post-merge 0']);
+  assert.deepEqual(git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [before, sha(root, 'topic')]);
+  assert.match(git(root, 'log', '-1', '--format=%B'), /^Release 1\.0\.0: merge topic into release\n\nChecked-by: hook$/);
+  assert.equal(status(root), '');
 });

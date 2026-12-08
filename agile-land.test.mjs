@@ -1,13 +1,13 @@
 // Zero-dep tests for /cad-land's reads on the agile path - the deferred queue in each task's folder, and the branch the
-// release was built on, named from its release.md.
+// release was built on, named from the release's config and its closed record.
 // Run: node --test tests/agile-land.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, closingDir, releaseFile, releasesDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, releaseFile, releaseRecord, releasesDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = import.meta.dirname;
@@ -55,12 +55,16 @@ test('deferred list on an agile project names a story\'s queued findings in its 
   assert.deepEqual(json(PLANNING, ['--dir', dir, 'deferred', 'list'], root).members, []);
 });
 
-/** Move the open release's file into the folder of the closed release `version`. */
-function close(dir, version) {
-  const agile = join(dir, 'agile');
-  mkdirSync(closingDir(agile, version), { recursive: true });
-  renameSync(releaseFile(agile), join(closingDir(agile, version), 'release.md'));
-  renameSync(closingDir(agile, version), join(releasesDir(agile), version));
+/** The record `release write` leaves for `version`, in the shape D-11 gives it; `more` replaces fields of it. */
+function record(version, more = {}) {
+  return JSON.stringify({ version, title: `Release ${version}`, cut_at: 'a'.repeat(40), epics: [], ...more });
+}
+
+/** Close the release `version`: its folder under releases/ holds the record the land reads. */
+function close(dir, version, more) {
+  const file = releaseRecord(join(dir, 'agile'), version);
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, record(version, more));
 }
 
 /** Set the repository layer's `git` block to what `answerSetup` wrote plus `extra`; `name` null drops the release branch name. */
@@ -117,17 +121,45 @@ test('land-cleanup prints the newest closed release for the tag: the highest ver
   const { root, dir } = started(t);
   const cleanup = () => json(LAND, ['cleanup', '--base', 'main'], root);
   assert.equal(cleanup().release, null);
+  close(dir, '1.0.0');
+  assert.deepEqual(cleanup().release, { version: '1.0.0', title: 'Release 1.0.0' });
   close(dir, '0.10.0');
+  close(dir, '1.2.0', { title: 'Toolshed' });
   const releases = releasesDir(join(dir, 'agile'));
-  utimesSync(join(releases, '0.10.0'), 1e9, 1e9);
-  // newer than 0.10.0, so a newest-by-mtime pick would take one of them
-  for (const name of ['0.9.0', 'notes', '9.9.9;touch pwned', '-f']) {
+  utimesSync(join(releases, '1.2.0'), 1e9, 1e9);
+  // newer than 1.2.0, so a newest-by-mtime pick would take one of them
+  for (const name of ['1.1.0', 'notes', '9.9.9;touch pwned', '-f']) {
     mkdirSync(join(releases, name));
-    writeFileSync(join(releases, name, 'release.md'), '# Release: Hostile\n\n## Epics\n\n- E-01: x\n');
+    writeFileSync(join(releases, name, 'release.json'), record(name));
   }
   const out = cleanup();
-  assert.deepEqual(out.release, { version: '0.10.0', title: 'Toolshed' }, JSON.stringify(out));
+  assert.deepEqual(out.release, { version: '1.2.0', title: 'Toolshed' }, JSON.stringify(out));
   assert.equal(out.warnings.filter((w) => w.includes('9.9.9;touch pwned') || w.includes('"-f"')).length, 2, JSON.stringify(out.warnings));
+});
+
+test('land-cleanup names the newest release with a null title for every record it cannot trust, and never fails', (t) => {
+  const { root, dir } = started(t);
+  const agile = join(dir, 'agile');
+  const file = releaseRecord(agile, '1.0.0');
+  mkdirSync(join(file, '..'), { recursive: true });
+  const target = join(scratch('cad-land-link-', t), 'real.json');
+  writeFileSync(target, record('1.0.0'));
+  const cases = {
+    'only a release.md': () => writeFileSync(join(file, '..', 'release.md'), RELEASE),
+    'not JSON': () => writeFileSync(file, '# Release: Toolshed\n'),
+    'a symbolic link': () => symlinkSync(target, file),
+    'a number for a title': () => writeFileSync(file, record('1.0.0', { title: 7 })),
+    'a title of two lines': () => writeFileSync(file, record('1.0.0', { title: 'a\nb' })),
+    'another version inside': () => writeFileSync(file, record('1.0.0', { version: '9.9.9' })),
+    'a folder where the record is': () => mkdirSync(file),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    for (const f of ['release.json', 'release.md']) rmSync(join(file, '..', f), { recursive: true, force: true });
+    make();
+    const r = spawnSync('node', [LAND, 'cleanup', '--base', 'main'], { cwd: root, encoding: 'utf8', env });
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([r.status, out.ok, out.release], [0, true, { version: '1.0.0', title: null }], `${name}: ${r.stdout}`);
+  }
 });
 
 test('land-cleanup on the old path prints no release', (t) => {
@@ -144,7 +176,33 @@ test('the land\'s merge gate reads each task\'s rulings on an agile project, and
   assert.ok(land.includes('Then name on `unruled` every `REVIEW-risk_surface*.md` nothing ruled - from those roots'));
   assert.ok(land.includes('shipped version - on an agile project the `release.version` the `cleanup` call above printed'));
   assert.ok(land.includes('else the manifest\'s `version`'));
-  assert.ok(land.includes('or that call\'s `release.title` on an agile project'));
   const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
   assert.match(skill, /^ {2}- SlashCommand$/m);
+});
+
+test('the land\'s release-tag block leaves the agile path\'s tag to /cad-release and offers it for pushing only once main\'s merge is on the remote', () => {
+  const land = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  const block = land.slice(land.indexOf('**Release tag on the pulled base'), land.indexOf('Then compute the reap decision'));
+  assert.ok(block.length > 0 && land.includes('Then compute the reap decision'));
+  const agile = block.slice(block.indexOf('On an agile project `/cad-release`'), block.indexOf('Skip silently'));
+  assert.ok(agile.includes('`/cad-release` has already made that tag'), agile);
+  // a missing tag names /cad-release, and no tag is cut on this arm
+  assert.ok(agile.includes('With no such tag, say in one line that `/cad-release` finishes the release'), agile);
+  assert.ok(!agile.includes('git tag'), agile);
+  // the arm for a tag held here and not on the remote asks "Push tag" once the merge-base check has passed
+  const ask = block.indexOf('header: "Push tag"');
+  assert.ok(agile.includes("git ls-remote --tags origin '<version>'"));
+  const ancestor = block.indexOf('git merge-base --is-ancestor');
+  assert.ok(ancestor > 0 && ancestor < ask, 'the ancestry read comes before the question');
+  assert.ok(block.indexOf('git ls-remote') < ancestor);
+  // the commit is read against the main /cad-release merged into (the first protected branch), never land's base
+  const guard = block.slice(ancestor, ask);
+  assert.ok(guard.includes("'origin/<main>'") && guard.includes('first `git.protected_branches` entry'), guard);
+  assert.ok(!guard.includes('origin/<base>'), guard);
+  // never a push before the question, and the arm is outside the git.create_tag condition
+  assert.ok(!block.slice(0, ask).includes('git push'));
+  assert.ok(block.indexOf('`git.create_tag`') < block.indexOf('On an agile project `/cad-release`'));
+  assert.ok(!agile.includes('when `git.create_tag` is true'), agile);
+  // the skip no longer covers every existing tag
+  assert.match(block.slice(block.indexOf('Skip silently')), /^Skip silently when .*the tag is already on the remote/);
 });

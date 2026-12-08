@@ -295,6 +295,28 @@ test('a cut puts its stories in the item\'s place in order, each naming the item
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
 });
 
+/** An item holding `requirements`, written through the library as the epic intake would leave it. */
+function itemWith(dir, requirements) {
+  const file = backlogFile(agileDir(dir));
+  const made = addItem(readBacklog(file).backlog, { ...NEW, requirements });
+  writeBacklog(file, made.backlog);
+  return made.item.id;
+}
+
+test('a cut gives each story the item\'s requirement IDs, unless its entry names its own list, and an item with none cuts into stories with none', (t) => {
+  const dir = started(t);
+  const both = itemWith(dir, ['LEND-01', 'LEND-02']);
+  const got = cut(dir, both, { stories: [part('a'), part('b')] });
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.requirements), [['LEND-01', 'LEND-02'], ['LEND-01', 'LEND-02']]);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').record.requirements, ['LEND-01', 'LEND-02']);
+  const own = itemWith(dir, ['LEND-01', 'LEND-02']);
+  const named = cut(dir, own, { stories: [{ ...part('c'), requirements: ['LEND-01'] }, part('d')] });
+  assert.deepEqual(named.record.map((r) => r.requirements), [['LEND-01'], ['LEND-01', 'LEND-02']], JSON.stringify(named));
+  const none = itemWith(dir, []);
+  assert.deepEqual(cut(dir, none, { stories: [part('e'), part('f')] }).record.map((r) => r.requirements), [[], []]);
+});
+
 test('a cut that names a story, a cut item, no story, a later place or an unknown story is refused with nothing written', (t) => {
   const dir = started(t);
   add(dir, { name: 'one' });
@@ -335,7 +357,7 @@ test('BACKLOG-05: a story split in place keeps its ID as the first part, the res
   assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
   assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
   const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
-  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [] });
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [], requirements: [] });
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
   assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
   assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));
@@ -399,6 +421,47 @@ test('a split from a stale read is refused, after an edit and after a first spli
   assert.equal(again.reason, 'stale');
   assert.deepEqual(state(), before);
   assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('a split leaves the requirement IDs on the story and gives them to each new part, unless an entry names its own list', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { ...part('whole'), requirements: ['LEND-01'] })).ok, true);
+  const got = split(dir, 'ST-1', [part('smaller'), part('second'), { ...part('third'), requirements: ['LEND-02'] }]);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.map((r) => r.requirements), [['LEND-01'], ['LEND-01'], ['LEND-02']]);
+  assert.deepEqual(['ST-1', 'ST-2', 'ST-3'].map((id) => cli(dir, 'story', 'show', '--id', id).record.requirements), [['LEND-01'], ['LEND-01'], ['LEND-02']]);
+});
+
+test('a split whose first part leaves a story file written without requirements as it is is refused as no-change, adding no story', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  const { requirements: _gone, ...old } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, `${JSON.stringify(old, null, 2)}\n`);
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  const before = state();
+  const same = split(dir, 'ST-1', [part('whole'), part('rest')]);
+  assert.deepEqual([same.ok, same.reason], [false, 'no-change'], JSON.stringify(same));
+  assert.deepEqual(state(), before);
+});
+
+test('a split whose first part leaves a phase-5 or phase-2 story file as it is is refused as no-change, adding no story', (t) => {
+  const dir = started(t);
+  assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  const current = JSON.parse(readFileSync(file, 'utf8'));
+  const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
+  const shapes = {
+    'phase 5: an empty range pair, no requirements': ({ requirements: _r, ...rest }) => ({ ...rest, range: { first: '', last: '' } }),
+    'phase 2: no size, item, range or requirements': ({ requirements: _r, size: _s, item: _i, range: _g, ...rest }) => rest,
+  };
+  for (const [name, old] of Object.entries(shapes)) {
+    writeFileSync(file, `${JSON.stringify(old(current), null, 2)}\n`);
+    const before = state();
+    const same = split(dir, 'ST-1', [part('whole'), part('rest')]);
+    assert.deepEqual([same.ok, same.reason], [false, 'no-change'], `${name}: ${JSON.stringify(same)}`);
+    assert.deepEqual(state(), before, name);
+  }
 });
 
 test('a split whose first part leaves the story as it is is refused, and a split replayed with the same payload and rev is refused as stale, each adding nothing', (t) => {
