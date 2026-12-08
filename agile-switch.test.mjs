@@ -719,6 +719,32 @@ test('a start stopped after its moves, with the journal down and none, some or a
   }
 });
 
+test('a finish with no sign finds a file of its own kind already in agile/ and refuses naming it, leaving every file as it was, then finishes once it is moved', (t) => {
+  const clean = carryProject(t);
+  const listed = check(clean).switch.archive;
+  assert.equal(start(clean).ok, true);
+  const want = tree(clean);
+  const written = ['backlog.json', 'project.md', 'filed.md', 'declined.md', 'REQUIREMENTS.md'];
+  const fenced = '# Requirements\n\n```\n## Highest IDs carried from the old path\n```\n';
+  for (const [rel, text] of [['project.md', 'mine\n'], ['REQUIREMENTS.md', fenced]]) {
+    const dir = carryProject(t);
+    assert.equal(start(dir).ok, true);
+    for (const f of written) rmSync(join(dir, 'agile', f), { force: true });
+    writeFileSync(switchListFile(dir), `${listed.join('\n')}\n`);
+    put(dir, `agile/${rel}`, text);
+    const before = tree(dirname(dir));
+    const r = start(dir);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.ok(r.detail.includes(join(dir, 'agile', rel)), r.detail);
+    assert.deepEqual(tree(dirname(dir)), before, `${rel}: nothing was written`);
+    renameSync(join(dir, 'agile', rel), join(dirname(dir), `moved-${rel}`));
+    const again = start(dir);
+    assert.deepEqual([again.ok, again.finished], [true, true], JSON.stringify(again));
+    assert.deepEqual(tree(dir), want, rel);
+    assert.deepEqual(items(dir), OPEN_ITEMS, rel);
+  }
+});
+
 test('a second start on the finished project says it is already on the agile path and changes no file', (t) => {
   const dir = carryProject(t);
   assert.equal(start(dir).ok, true);

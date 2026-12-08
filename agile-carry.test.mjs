@@ -94,3 +94,22 @@ test('the two ledgers come back as they are, and an empty or missing one carries
   assert.equal(got.filed, null);
   assert.equal(readCarry({}).declined, null);
 });
+
+test('indented lines under an open requirement are part of it, and one under a closed bullet is not carried', () => {
+  const text = [
+    '## Active', '',
+    '- [ ] **XX-01**: sign in', '    only after a second factor', '  and never by link',
+    '- [x] **XX-02**: shipped', '    its own note', '',
+    '- [ ] **XX-03**: plain', '',
+  ].join('\n');
+  assert.deepEqual(openRequirements(text), [
+    { id: 'XX-01', text: 'sign in only after a second factor and never by link' },
+    { id: 'XX-03', text: 'plain' },
+  ]);
+});
+
+test('the highest-numbers heading inside a code fence is not the sign, and its list is not read', () => {
+  const text = `# Requirements\n\n\`\`\`\n${HIGHEST_HEADING}\n\n- XX-09\n\`\`\`\n`;
+  assert.equal(hasHighest(text), false);
+  assert.deepEqual(readHighest(text), []);
+});
