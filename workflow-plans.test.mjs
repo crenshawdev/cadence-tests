@@ -233,6 +233,37 @@ test('the plan checker contract reads the files its dispatch names and still nam
   assert.match(step1, /CONTEXT decisions/);
 });
 
+// --- /cad-plan: the size check -------------------------------------------------
+
+const SIZE_STEP = stepOf(PLAN_MD, 'check_size');
+const sizeFlat = SIZE_STEP.replace(/\s+/g, ' ');
+
+test('check_size says a plan over the byte ceiling is reported with its figure and the run goes on, with no re-dispatch', () => {
+  assert.match(sizeFlat, /`plan-too-many-bytes`, the BYTES that plan's `files:` frontmatter declares, is reported and the run goes on: say the figure/);
+  assert.match(sizeFlat, /declares 712,004 bytes against a ceiling of 675,000" - with no re-dispatch\./);
+});
+
+test('check_size gives plan-too-many-tasks one re-dispatch, to split the tasks across more plans', () => {
+  assert.match(sizeFlat, /`plan-too-many-tasks` names the PLAN file and both numbers\.[^`]*re-dispatch ONCE instructed to split this plan's tasks across more plans\./);
+});
+
+test('check_size holds its three re-dispatch phrases in order and no fourth', () => {
+  const found = SIZE_STEP.match(/re-?dispatch\w*(?:\s+ONCE)?/gi) || [];
+  assert.equal(found.length, 3);
+  const flat = SIZE_STEP.replace(/\s+/g, ' ');
+  const at = (s) => flat.indexOf(s);
+  assert.ok(at('re-dispatch ONCE') !== -1 && at('re-dispatch ONCE') < at('`plan-too-many-bytes`'));
+  assert.ok(at('with no re-dispatch') > at('`plan-too-many-bytes`'));
+  assert.ok(at('one re-dispatch, or the user') > at('with no re-dispatch'));
+});
+
+test('check_size hands plan-size both ceilings, so the byte ceiling is the one the planner is handed', () => {
+  const calls = SIZE_STEP.match(/planning\.mjs" plan-size [^`]*/g) || [];
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /--max-tasks \{workflow\.max_plan_tasks\}/);
+  assert.match(calls[0], /--max-bytes \{workflow\.max_plan_bytes\}/);
+});
+
 // --- /cad-plan: the brief check ------------------------------------------------
 
 const BRIEF_STEP = stepOf(PLAN_MD, 'check_brief');

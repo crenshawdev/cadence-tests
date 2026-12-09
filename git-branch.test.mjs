@@ -305,6 +305,18 @@ test('agile: on a protected base the release branch name names the branch, and o
   assert.deepEqual([off.action, off.branch], ['stay', 'feat/thing']);
 });
 
+// the commit-to-main setting: all three together, which neither path's tests above set at once
+const COMMIT_TO_MAIN = { integration_branch: 'trunk', auto_branch: 'off', on_protected: 'allow' };
+
+test('old path: the commit-to-main setting stays on main, and the same three values on the agile path do not', (t) => {
+  const old = decide(fixture(t, COMMIT_TO_MAIN), 'main');
+  assert.deepEqual([old.ok, old.action, old.branch, old.mode], [true, 'stay', null, 'trunk'], JSON.stringify(old));
+  const agile = decide(agileFixture(t, { ...RB, ...COMMIT_TO_MAIN }), 'main');
+  assert.equal(agile.ok, true, JSON.stringify(agile));
+  assert.notEqual(agile.action, 'stay', JSON.stringify(agile));
+  assert.equal(agile.branch, 'release/5.0');
+});
+
 test('agile: on the branch the start was told to commit on anyway nothing is asked, and every other answer keeps its shape', (t) => {
   const kept = '# Release: Tool Shed\n\n## Goal\n\nLend tools.\n\n## Epics\n\n- E-01: Catalog\n\n## Branch\n\n- Commit here anyway: main\n';
   for (const gitConfig of [{}, { auto_branch: 'auto' }, { integration_branch: 'trunk' }, { integration_branch_name: 'seldon/hardin' }]) {
