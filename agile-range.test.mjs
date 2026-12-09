@@ -16,7 +16,13 @@ const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodi
 const sha = (root, ref = 'HEAD') => git(root, 'rev-parse', ref);
 
 /** One agile.mjs call, answered as the JSON object it prints. */
-const cli = (dir, ...args) => JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
+const cli = (dir, ...args) => {
+  const r = spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) });
+  // a child that dies before it prints leaves only its exit and stderr, so the failure carries both
+  try { return JSON.parse(r.stdout); } catch {
+    throw new Error(`agile.mjs ${args.join(' ')} printed no JSON (status ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.message}` : ''}): ${r.stderr}`);
+  }
+};
 const range = (dir, id, ...flags) => cli(dir, 'story', 'range', '--id', id, ...flags);
 const pair = (dir, id, first, last) => range(dir, id, '--first', first, '--last', last);
 const open = (dir, id) => range(dir, id, '--start');
