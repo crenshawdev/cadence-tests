@@ -226,6 +226,11 @@ test('git.on_protected=refuse denies; =allow stays silent', (t) => {
     project(t, 'main', { git: { on_protected: 'allow' } })), null);
 });
 
+test('an old-path project on main with integration_branch trunk, auto_branch off and on_protected allow commits with no question', (t) => {
+  const dir = project(t, 'main', { git: { integration_branch: 'trunk', auto_branch: 'off', on_protected: 'allow' } });
+  assert.equal(guard('git commit -m "x"', dir), null);
+});
+
 test('on_protected "deny" is an alias of refuse, not a silent soft-ask (#38)', (t) => {
   const d = guard('git commit -m "x"',
     project(t, 'main', { git: { on_protected: 'deny' } }));

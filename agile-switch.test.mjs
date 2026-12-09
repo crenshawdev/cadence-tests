@@ -836,3 +836,15 @@ test('a switch leaves the settings and the code map where they are, and the setu
   assert.deepEqual(setup().open, open);
   assert.equal(JSON.parse(read().stdout).values.granularity, 'coarse');
 });
+
+test('a switch leaves a commit-to-main project\'s three git settings in config.json byte for byte, and archives no config', (t) => {
+  const dir = landedProject(t);
+  const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  config.git = { ...config.git, integration_branch: 'trunk', auto_branch: 'off', on_protected: 'allow' };
+  const before = `${JSON.stringify(config, null, 2)}\n`;
+  writeFileSync(join(dir, 'config.json'), before);
+  const r = start(dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), before);
+  assert.equal(existsSync(join(oldPathArchive(dir), 'config.json')), false);
+});
