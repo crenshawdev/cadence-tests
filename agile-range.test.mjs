@@ -632,6 +632,23 @@ test('another story\'s open range stops a start in its own repository only, and 
   assert.deepEqual(bare(stored(dir, 'ST-1').range), [{ first: base, last: p1 }, { first: c0, last: '', repo: 'docs' }]);
 });
 
+test('the range-open hint passes a clone directory with a space or a quote as one shell argument', (t) => {
+  const { dir, root } = world(t);
+  writeFileSync(join(root, '.gitignore'), "/my docs/\n/it's/\n");
+  git(root, 'add', '.gitignore');
+  git(root, 'commit', '-q', '-m', 'ignore the clones');
+  for (const [name, quoted] of [['my docs', "'my docs'"], ["it's", "'it'\\''s'"]]) {
+    mkdirSync(join(root, name));
+    git(join(root, name), 'init', '-q', '-b', 'main');
+    make(join(root, name), 'clone base');
+    assert.equal(startIn(dir, 'ST-1', name).ok, true);
+    const held = startIn(dir, 'ST-2', name);
+    assert.equal(held.reason, 'range-open', JSON.stringify(held));
+    assert.ok(held.hint.includes(` --repo ${quoted} --last `), held.hint);
+    assert.equal(closeIn(dir, 'ST-1', name, 'HEAD').ok, true);
+  }
+});
+
 test('a close for a clone names the open entry it was asked about: another start\'s token is range-moved', (t) => {
   const { dir, root } = world(t);
   withClone(root);
