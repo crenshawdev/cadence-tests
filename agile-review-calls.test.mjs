@@ -561,3 +561,27 @@ test('a FIFO at a REVIEW- or a record path is listed unreadable with its story a
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1), /regular file/.test(u.detail)]), [
     ['ST-1', 'ADJUDICATION-risk_surface-rs-30.json', true], ['ST-1', 'REVIEW-plan-4.md', true]]);
 });
+
+// --- the diff review reads each repository's range ---------------------------
+
+const CORE = join(dirname(PLANNING), '..');
+const prose = (...path) => readFileSync(join(CORE, ...path), 'utf8');
+
+test('build.md fires the diff review for a clone\'s entry over the clone\'s own two ends, on every path and every arm', () => {
+  const text = prose('workflows', 'build.md');
+  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const nine = step('diff-review');
+  // 1: the reference every path passes is the clone's diff as text, never the refs object, and it is the inline --read value too
+  assert.match(nine, /never passes the\s+bare refs object `\{base_ref, head_ref\}`/);
+  assert.match(nine, /The reference is the text\s+`git -C <dir> diff <first>\.\.<last>`/);
+  assert.match(nine, /the value of the inline bracket's\s+`--read`/);
+  // 2: the discriminator is spelled in the clone and the settle carries --repo
+  assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short` prints it/);
+  assert.match(nine, /The settle is written with `--repo <dir>`/);
+  // 3: a resume finds a clone's record by the same spelling
+  assert.match(step('unfinished'), /git -C <dir> rev-parse --short/);
+  // 4: the build step no longer says the review leaves a clone's commits out
+  assert.doesNotMatch(step('build'), /which holds none of a clone's commits/);
+  // 5: a clone-only story is reviewed
+  assert.match(nine, /made even\s+when the project's side of the dispatch landed no commit/);
+});
