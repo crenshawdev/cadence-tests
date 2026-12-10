@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
@@ -514,6 +514,30 @@ test('a --repo that is not an ignored nested repository\'s own directory, or is 
   // the other forms of the call name no pair, and a pair needs both commits
   assert.equal(range(dir, 'ST-1', '--repo', 'docs', '--first', c0).reason, 'range-form');
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('a start in a clone whose branch has no commit yet is refused with its own reason and nothing written, and goes through once it has one', (t) => {
+  const { dir, root } = world(t);
+  writeFileSync(join(root, '.gitignore'), '/docs/\n');
+  git(root, 'add', '.gitignore');
+  git(root, 'commit', '-q', '-m', 'ignore the clone');
+  const clone = join(root, 'docs');
+  mkdirSync(clone);
+  git(clone, 'init', '-q', '-b', 'main');
+  const state = () => [storyBytes(dir, 'ST-1'), git(clone, 'for-each-ref'), git(clone, 'symbolic-ref', 'HEAD')];
+  const before = state();
+  const got = range(dir, 'ST-1', '--repo', 'docs', '--start');
+  assert.deepEqual([got.ok, got.reason], [false, 'clone-no-commit'], JSON.stringify(got));
+  assert.match(got.detail, /no commit yet.*no first commit to start from/);
+  assert.match(got.hint, /make a first commit in "docs"/);
+  assert.deepEqual(state(), before);
+  // a branch ref git can't read is another cause, and keeps the git failure
+  mkdirSync(join(clone, '.git', 'refs', 'heads'), { recursive: true });
+  writeFileSync(join(clone, '.git', 'refs', 'heads', 'main'), 'junk\n');
+  assert.equal(range(dir, 'ST-1', '--repo', 'docs', '--start').reason, 'git-failed');
+  rmSync(join(clone, '.git', 'refs', 'heads', 'main'));
+  make(clone, 'first');
+  assert.equal(range(dir, 'ST-1', '--repo', 'docs', '--start').ok, true);
 });
 
 test('a project pair and a clone pair on one story sit side by side, the project entry with no repo key', (t) => {
