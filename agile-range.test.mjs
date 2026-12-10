@@ -445,3 +445,88 @@ test('a close that names the open range it was asked about leaves a newer one al
   const pairForm = range(dir, 'ST-1', '--first', t1, '--last', c3, '--expect-first', t1);
   assert.deepEqual([pairForm.ok, pairForm.reason], [false, 'range-form']);
 });
+
+// --- a story that commits in an ignored nested clone (BL-38): its range is checked against what the clone has checked out ---
+
+/** An ignored nested repository `docs` and a plain directory `notes` in the root, which `.gitignore` names and the sprint branch commits; the clone's directory, with its first commit. */
+function withClone(root) {
+  writeFileSync(join(root, '.gitignore'), '/docs/\n/notes/\n');
+  git(root, 'add', '.gitignore');
+  git(root, 'commit', '-q', '-m', 'ignore the clone');
+  const clone = join(root, 'docs');
+  mkdirSync(clone);
+  mkdirSync(join(root, 'notes'));
+  git(clone, 'init', '-q', '-b', 'main');
+  return { clone, c0: make(clone, 'clone base') };
+}
+/** What a call that moved a branch, HEAD or a ref in the clone would have changed. */
+const cloneState = (clone) => [git(clone, 'for-each-ref'), git(clone, 'symbolic-ref', 'HEAD'), sha(clone)].join('\n');
+const inClone = (dir, id, first, last, repo = 'docs') => range(dir, id, '--repo', repo, '--first', first, '--last', last);
+
+test('a story that commits only in a clone records one entry naming it, and the clone keeps its refs and HEAD', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  const [c1, c2, c3] = [make(clone), make(clone), make(clone, 'fix')];
+  const before = cloneState(clone);
+  const got = inClone(dir, 'ST-1', c0, c2);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: c0, last: c2, repo: 'docs' }]);
+  assert.equal(stored(dir, 'ST-1').no_commit, false);
+  assert.deepEqual(got.unmarked.map((c) => c.id), [c1, c2]);
+  // the same call again, and a fix that follows directly: the entry is answered as it is and then extended in place
+  assert.equal(inClone(dir, 'ST-1', c0, c2).ok, true);
+  assert.equal(inClone(dir, 'ST-1', c2, c3).ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: c0, last: c3, repo: 'docs' }]);
+  assert.equal(cloneState(clone), before);
+});
+
+test('a clone commit that is not on what the clone has checked out is refused with the story file byte-identical', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  const c1 = make(clone);
+  git(clone, 'switch', '-q', '-c', 'side');
+  const onSide = make(clone, 'side only');
+  git(clone, 'switch', '-q', 'main');
+  const before = [storyBytes(dir, 'ST-1'), cloneState(clone)];
+  const got = inClone(dir, 'ST-1', c0, onSide);
+  assert.deepEqual([got.ok, got.reason], [false, 'bad-range'], JSON.stringify(got));
+  assert.match(got.detail, /docs's checked-out branch doesn't hold/);
+  // a project commit is no commit of the clone, and a value naming none is no commit
+  assert.equal(inClone(dir, 'ST-1', c0, sha(root)).reason, 'bad-commit');
+  assert.equal(inClone(dir, 'ST-1', c0, 'nothing-here').reason, 'bad-commit');
+  assert.deepEqual([storyBytes(dir, 'ST-1'), cloneState(clone)], before);
+  assert.equal(inClone(dir, 'ST-1', c0, c1).ok, true);
+});
+
+test('a --repo that is not an ignored nested repository\'s own directory, or is used outside the pair form, is refused with nothing written', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  git(root, 'init', '-q', '-b', 'main', join(root, 'loose'));
+  mkdirSync(join(clone, 'sub'));
+  const c1 = make(clone);
+  const bytes = storyBytes(dir, 'ST-1');
+  // not ignored, ignored with no repository, a step up, a rooted path, a path below the clone, a trailing slash, a flag-shaped value, and a directory that isn't there
+  for (const repo of ['loose', 'notes', 'docs/..', '..', '/docs', 'docs/sub', 'docs/', '-x', 'missing']) {
+    const got = inClone(dir, 'ST-1', c0, c1, repo);
+    assert.deepEqual([got.ok, got.reason], [false, 'bad-repo'], `${JSON.stringify(repo)}: ${JSON.stringify(got)}`);
+  }
+  for (const flags of [['--start'], ['--last', c1]]) assert.equal(range(dir, 'ST-1', '--repo', 'docs', ...flags).reason, 'range-form');
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+});
+
+test('a project pair and a clone pair on one story sit side by side, the project entry with no repo key', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  const base = sha(root);
+  const [p1, c1] = [make(root, 'project work'), make(clone, 'clone work')];
+  assert.equal(inClone(dir, 'ST-1', c0, c1).ok, true);
+  const got = pair(dir, 'ST-1', base, p1);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(stored(dir, 'ST-1').range, [{ first: c0, last: c1, repo: 'docs' }, { first: base, last: p1 }]);
+  // the clone's commits are not the project's: another story's project range may not be refused over them, nor the clone's pair over the project's
+  const p2 = make(root, 'st2 work');
+  assert.equal(pair(dir, 'ST-2', p1, p2).ok, true);
+  const c2 = make(clone, 'st2 clone work');
+  assert.equal(inClone(dir, 'ST-2', c1, c2).ok, true);
+  assert.deepEqual(stored(dir, 'ST-2').range, [{ first: p1, last: p2 }, { first: c1, last: c2, repo: 'docs' }]);
+});
