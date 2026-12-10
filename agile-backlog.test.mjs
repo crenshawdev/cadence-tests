@@ -213,6 +213,13 @@ test('a backlog add moves the old capture file into the backlog as items in file
   assert.equal(existsSync(old), false);
 });
 
+test('a closed capture in the old capture file is left out when the file moves into the backlog', (t) => {
+  const dir = started(t);
+  writeFileSync(oldCaptureFile(agileDir(dir)), '## Todos\n\n- [x] already done\n- [ ] still open\n');
+  assert.equal(add(dir, { name: 'the new one' }).ok, true);
+  assert.deepEqual(names(dir), [['BL-1', 'still open'], ['BL-2', 'the new one']]);
+});
+
 test('a backlog move moves the old capture file in at the bottom of what the backlog holds, then moves, and removes the old file', (t) => {
   const dir = started(t);
   assert.equal(add(dir, { name: 'already here' }).ok, true);

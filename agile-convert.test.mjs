@@ -151,6 +151,15 @@ const planOf = (root) => {
 /** A scratch planning folder. @param {import('node:test').TestContext} t */
 const tree = (t) => join(scratch('cad-convert-', t), '.planning');
 
+test('a closed capture is not carried into the backlog as an open item', (t) => {
+  const root = tree(t);
+  write45(agileDir(root));
+  put(join(agileDir(root), 'backlog.md'), '## Todos\n- [x] deploy.sh has no rollback\n- [ ] label the shelves\n');
+  const names = planOf(root).backlog.items.map((i) => i.name);
+  assert.ok(names.includes('label the shelves'), names.join(' | '));
+  assert.ok(!names.some((n) => n.includes('deploy.sh')), names.join(' | '));
+});
+
 test('a release in progress converts to one epic, an item for each unfinished epic and story, the open requirements and the moves', (t) => {
   const root = tree(t);
   write45(agileDir(root));
