@@ -86,7 +86,7 @@ test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /ca
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
   const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
-  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move or drop.**')));
   for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, name === 'retrospective.md records step' ? /git status --porcelain -- \.planning\/agile\/backlog\.md`? prints a line that starts/ : /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
