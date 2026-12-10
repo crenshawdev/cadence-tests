@@ -2,8 +2,8 @@
 // Run: node --test tests/agile-wave.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -52,13 +52,25 @@ test('the wave takes A and D, and leaves B out naming A and C out naming a.mjs a
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual([got.kind, got.sprint, got.sprint_status], ['wave', 1, 'planned']);
   assert.deepEqual(ids(got.stories), ['ST-1', 'ST-4']);
-  assert.deepEqual(got.stories[0], { id: 'ST-1', status: 'ready', files: ['a.mjs'], file: storyRecord(agileDir(dir), 'ST-1'), planned: false });
+  assert.deepEqual(got.stories[0], { id: 'ST-1', status: 'ready', files: ['a.mjs'], file: storyRecord(agileDir(dir), 'ST-1'), planned: false, main_tree: false });
   assert.equal(got.sprint_file, sprintFile(agileDir(dir), 1));
   assert.deepEqual(ids(got.left_out), ['ST-2', 'ST-3']);
   assert.deepEqual([out(got, 'ST-2').waits_on, out(got, 'ST-2').held], [['ST-1'], false]);
   assert.match(out(got, 'ST-2').reason, /builds on ST-1 \(ready\)/);
   assert.deepEqual(out(got, 'ST-3').shares, [{ with: 'ST-1', path: 'a.mjs', theirs: 'a.mjs' }]);
   assert.match(out(got, 'ST-3').reason, /shares a\.mjs with ST-1/);
+});
+
+test('a story with a file under an ignored nested clone reads main_tree true, and its wave-mate reads false', (t) => {
+  const dir = world(t, [['tests/x.test.mjs'], ['b.mjs'], ['a.mjs']]);
+  const root = dirname(dir);
+  mkdirSync(join(root, 'tests'));
+  writeFileSync(join(root, '.gitignore'), '/tests/\n');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['init', '-q'], { cwd: join(root, 'tests') });
+  const got = wave(dir);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.stories.map((s) => [s.id, s.main_tree]), [['ST-1', true], ['ST-3', false]]);
 });
 
 test('a directory entry and a path inside it are never in one wave', (t) => {
