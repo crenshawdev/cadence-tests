@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
 import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { AGILE_BIN, WHO, agileEnv, answerSetup, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -529,4 +529,43 @@ test('a project pair and a clone pair on one story sit side by side, the project
   const c2 = make(clone, 'st2 clone work');
   assert.equal(inClone(dir, 'ST-2', c1, c2).ok, true);
   assert.deepEqual(stored(dir, 'ST-2').range, [{ first: p1, last: p2 }, { first: c1, last: c2, repo: 'docs' }]);
+});
+
+// --- the readers that work in the project's repository take only the project's own entries ---
+
+/** A story file as `world` writes it, with `over` on it. */
+const seed = (dir, id, over) => write(storyRecord(agileDir(dir), id), { ...stored(dir, id), ...over });
+
+test('a sent-back sprint lands the project\'s commits of a story that also holds a clone\'s entry, and a story with only a clone\'s entry has nothing to pick', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  const base = sha(root);
+  const [p1, c1] = [make(root, 'st1 project'), make(clone, 'st1 clone')];
+  const c2 = make(clone, 'st2 clone');
+  seed(dir, 'ST-1', { status: 'done', range: [{ first: c0, last: c1, repo: 'docs' }, { first: base, last: p1 }] });
+  seed(dir, 'ST-2', { status: 'done', range: [{ first: c1, last: c2, repo: 'docs' }] });
+  write(sprintFile(agileDir(dir), 1), { ...JSON.parse(readFileSync(sprintFile(agileDir(dir), 1), 'utf8')), stories: ['ST-1', 'ST-2', 'ST-3'], status: 'in-review', review: 'sent-back' });
+  git(root, 'switch', '-q', git(root, 'branch', '--format=%(refname:short)', '--list', 'release/*'));
+  const got = cli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-3');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.accepted, [{ story: 'ST-1', picks: [p1] }]);
+});
+
+test('a result for a story whose list ends in a clone\'s entry is for its last project entry, and a past-the-build result is not refused over another story\'s clone entry', (t) => {
+  const { dir, root } = world(t);
+  const { clone, c0 } = withClone(root);
+  const base = sha(root);
+  const [p1, c1] = [make(root, 'st1 project'), make(clone, 'st1 clone')];
+  const p2 = make(root, 'st2 project');
+  const c2 = make(clone, 'st2 clone');
+  seed(dir, 'ST-1', { status: 'review', range: [{ first: base, last: p1 }, { first: c0, last: c1, repo: 'docs' }] });
+  seed(dir, 'ST-2', { status: 'in-progress', range: [{ first: p1, last: p2 }, { first: c1, last: c2, repo: 'docs' }] });
+  const verdict = (id, built) => agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built, lines: [{ line: 'a', ruling: 'pass', showed: 'it did' }] }));
+  assert.equal(verdict('ST-1', c1).reason, 'bad-result');
+  const past = verdict('ST-1', p2);
+  assert.equal(past.ok, true, JSON.stringify(past));
+  // a story that built only in a clone was built to no project commit
+  seed(dir, 'ST-2', { status: 'review', range: [{ first: c1, last: c2, repo: 'docs' }] });
+  assert.equal(verdict('ST-2', c2).reason, 'bad-result');
+  assert.equal(verdict('ST-2', '').ok, true);
 });
