@@ -412,7 +412,7 @@ test('/cad-agile lets a project that needs converting through to one Convert-or-
   const question = ask.slice(ask.indexOf('header: "Convert"'));
   assert.match(question, /- "Convert - /);
   assert.match(question, /- "Stop - nothing is written"/);
-  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*backlog items[^]*archived inside\s+`\.planning\/agile\/`/);
+  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*not yet cut into stories, becomes a backlog item[^]*archived inside\s+`\.planning\/agile\/`/);
   const setupAsk = md.search(/agile-setup\.md` and run its ask\s+step/);
   const convertAt = md.indexOf('agile.mjs" convert');
   const startAt = md.indexOf('agile.mjs" start');
