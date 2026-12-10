@@ -262,6 +262,20 @@ function committed(dir) {
   return git;
 }
 
+test('stage-switch leaves the copies git ignores out and stages the rest, where it used to fail at git add', (t) => {
+  const dir = project45(t);
+  const git = committed(dir);
+  writeFileSync(join(dirname(dir), '.gitignore'), '/.planning/agile/_archive-4.5/\n');
+  assert.equal(git('add', '.gitignore').status, 0);
+  assert.equal(git('commit', '-q', '-m', 'ignore the archive').status, 0);
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  const index = git('diff', '--cached', '--name-only').stdout.split('\n').filter(Boolean);
+  assert.ok(index.includes('.planning/agile/backlog.json'), index.join(' '));
+  assert.deepEqual(index.filter((p) => p.startsWith('.planning/agile/_archive-4.5/')), [], 'nothing git ignores is staged');
+});
+
 test('stage-switch takes a conversion\'s writes too where 4.5.0\'s switch left its own archive in the project', (t) => {
   const dir = project45(t);
   mkdirSync(oldPathArchive(dir), { recursive: true });
