@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
 import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -670,4 +671,14 @@ test('a story file holding two open entries for one repository, or a closed entr
   seed(dir, 'ST-1', { range: [a, b] });
   assert.equal(close(dir, 'ST-1', sha(root)).ok, true);
   assert.deepEqual(bare(stored(dir, 'ST-1').range), [{ first: c0, last: '', repo: 'docs' }]);
+});
+
+test('build.md makes the range rule\'s start and close in each clone the start answers, and ties built to an entry with no repo', () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
+  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const build = step('build');
+  assert.match(build, /holds `repos`, the ignored nested clones the story's `files` reach/);
+  assert.match(build, /story range --id <story> --repo <dir> --start\n/);
+  assert.match(build, /story range --id <story> --repo <dir> --last HEAD\n/);
+  assert.match(step('check'), /`built` is HEAD when `range` holds an entry with no\s+`repo`, and the empty string otherwise/);
 });
