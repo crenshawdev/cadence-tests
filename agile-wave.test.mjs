@@ -52,7 +52,7 @@ test('the wave takes A and D, and leaves B out naming A and C out naming a.mjs a
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual([got.kind, got.sprint, got.sprint_status], ['wave', 1, 'planned']);
   assert.deepEqual(ids(got.stories), ['ST-1', 'ST-4']);
-  assert.deepEqual(got.stories[0], { id: 'ST-1', status: 'ready', files: ['a.mjs'], file: storyRecord(agileDir(dir), 'ST-1') });
+  assert.deepEqual(got.stories[0], { id: 'ST-1', status: 'ready', files: ['a.mjs'], file: storyRecord(agileDir(dir), 'ST-1'), planned: false });
   assert.equal(got.sprint_file, sprintFile(agileDir(dir), 1));
   assert.deepEqual(ids(got.left_out), ['ST-2', 'ST-3']);
   assert.deepEqual([out(got, 'ST-2').waits_on, out(got, 'ST-2').held], [['ST-1'], false]);

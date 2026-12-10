@@ -35,7 +35,7 @@ function walk(root, rel = '') {
 
 const EPIC = { id: 'E-02', name: 'Records', outcome: 'The agile path keeps its records' };
 const NO_DESIGN = { requirements: [], spine_decisions: [], source: '' };
-const NO_BUILD = { range: [], no_commit: false, held: '', went_back: [], requirements: [] };
+const NO_BUILD = { range: [], no_commit: false, held: '', went_back: [], requirements: [], planned: false };
 const STORY = { delivers: 'A record is written', acceptance: ['it reads back', 'nothing else moves'], files: ['a/b.mjs'], builds_on: [], epic: 'E-02', size: 'S' };
 
 test('a made epic and story read back every field written, as JSON files and nothing else', (t) => {
@@ -157,6 +157,19 @@ test('story edit replaces the content fields and leaves the ID, epic and status'
   assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
   const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
   assert.equal(epicChange.ok, false);
+});
+
+test('story edit marks a plan checked and reviewed, and a different plan takes the mark away', (t) => {
+  const dir = started(t);
+  cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  const edit = (name, body) => cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, name, body)).record.planned;
+  assert.equal(edit('p1.json', { plan: 'p' }), false);
+  assert.equal(edit('m1.json', { planned: true }), true);
+  assert.equal(edit('p2.json', { plan: 'p' }), true, 'the same plan keeps its mark');
+  assert.equal(edit('p3.json', { plan: 'q' }), false, 'a different plan has to be checked and reviewed again');
+  assert.equal(edit('m2.json', { plan: 'r', planned: true }), true);
+  assert.equal(cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'm3.json', { planned: 'yes' })).ok, false);
 });
 
 test('a project that is not on the agile path refuses a record call and makes no agile folder', (t) => {
