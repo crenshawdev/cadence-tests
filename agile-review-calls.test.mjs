@@ -594,3 +594,9 @@ test('review-workflow.md composes a clone fire\'s artifact with git -C and write
   // 2: the checker's diff file is written from that repository
   assert.match(bullet('checker_artifact'), /refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`/);
 });
+
+test('review-cross-model.md redirects a clone\'s range diff into the artifact file with git -C, and still ships one composer', () => {
+  const doc = prose('references', 'review-cross-model.md');
+  assert.match(doc, /refs fire whose site names a repository `<dir>`[\s\S]*?redirects `git -C <dir> diff` over the two refs\s+into that artifact file in place of the range diff/);
+  assert.equal(doc.match(/node -e '[^']*'/g).length, 1, 'the file holds one node -e composer');
+});
