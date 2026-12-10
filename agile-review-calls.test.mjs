@@ -539,6 +539,16 @@ test('a REVIEW- file with nothing beside it that is not the reviewer\'s object i
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-diff-2.md'], ['ST-1', 'REVIEW-plan-1.md']]);
 });
 
+test('a Markdown review with nothing beside it is named as a review with no recorded outcome, not as JSON that failed to parse', (t) => {
+  const w = fireWorld(t);
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-d4b80e8-6559282.md', '# Review risk_surface-d4b80e8-6559282\n\nRange: d4b80e8..6559282\n');
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-risk_surface-d4b80e8-6559282.md']]);
+  assert.match(got.unreadable[0].detail, /no recorded outcome/);
+  assert.doesNotMatch(got.unreadable[0].detail, /JSON/);
+});
+
 const fifo = (file) => spawnSync('mkfifo', [file]).status === 0;
 
 test('a FIFO at a REVIEW- or a record path is listed unreadable with its story and the review does not hang on it', { timeout: 30000 }, (t) => {
