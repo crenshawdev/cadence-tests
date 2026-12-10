@@ -576,12 +576,17 @@ test('build.md fires the diff review for a clone\'s entry over the clone\'s own 
   assert.match(nine, /The reference is the text\s+`git -C <dir> diff <first>\.\.<last>`/);
   assert.match(nine, /the value of the inline bracket's\s+`--read`/);
   // 2: the discriminator is spelled in the clone and the settle carries --repo
-  assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short` prints it/);
+  assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short=16` prints it/);
   assert.match(nine, /The settle is written with `--repo <dir>`/);
   // 3: a resume finds a clone's record by the same spelling
-  assert.match(step('unfinished'), /git -C <dir> rev-parse --short/);
+  assert.match(step('unfinished'), /git -C <dir> rev-parse --short=16`/);
   // 4: the build step no longer says the review leaves a clone's commits out
   assert.doesNotMatch(step('build'), /which holds none of a clone's commits/);
+  // 6: the records folder is shared and the name carries no repository, so a clone's ends are spelled 16 long, said in both places
+  assert.match(nine, /records folder is shared by the\s+project and every clone[\s\S]*?spelled 16 long/);
+  assert.match(step('unfinished'), /records folder is\s+shared by the project and every clone[\s\S]*?spelled 16 long/);
+  // 7: a clone's directory may hold a space, so the reference is filled in single-quoted
+  assert.match(nine, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
   // 5: a clone-only story is reviewed
   assert.match(nine, /made even\s+when the project's side of the dispatch landed no commit/);
 });
@@ -593,10 +598,13 @@ test('review-workflow.md composes a clone fire\'s artifact with git -C and write
   assert.match(bullet('artifact'), /refs fire whose site names a repository `<dir>`[\s\S]*?it is the same text with `-C <dir>` after `git`, then the two refs/);
   // 2: the checker's diff file is written from that repository
   assert.match(bullet('checker_artifact'), /refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`/);
+  // 3: a directory with a space reaches the command as one argument
+  assert.match(bullet('artifact'), /`<dir>` is filled in single-quoted, a `'` inside it written as `'\\''`/);
 });
 
 test('review-cross-model.md redirects a clone\'s range diff into the artifact file with git -C, and still ships one composer', () => {
   const doc = prose('references', 'review-cross-model.md');
   assert.match(doc, /refs fire whose site names a repository `<dir>`[\s\S]*?redirects `git -C <dir> diff` over the two refs\s+into that artifact file in place of the range diff/);
+  assert.match(doc, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
   assert.equal(doc.match(/node -e '[^']*'/g).length, 1, 'the file holds one node -e composer');
 });
