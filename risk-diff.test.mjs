@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { ensureRoadmap } from './planning.test.mjs';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,8 @@ import { scanDiff, scanDeclared } from '../cadence-core/bin/lib/risk-diff.mjs';
 import { CATEGORIES } from '../cadence-core/bin/lib/surface-scan.mjs';
 import { REVIEWER_TEXT_PATHSPECS } from '../cadence-core/bin/planning/risk-check.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const PLANNING = join(HERE, 'planning.mjs');
@@ -1408,6 +1410,92 @@ test('risk-check status --repo: with no named range it is refused, since the pha
   const r = riskStatus(dir, ['--phase', '1', '--repo', name], repo);
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'bad-args');
+});
+
+// --- a clone fire settles: adjudication takes the repository too ---------------
+
+const FIRE_SPRINT = '.planning/agile/sprints/1/sprint.json';
+const FIRE_STORY = '.planning/agile/stories/ST-9.json';
+const FIRE_HOME = 'agile/stories/ST-9.json.records';
+
+/** A clone project on the agile path, holding the sprint and story files a story's fire names. */
+function cloneStoryProject(t) {
+  const made = cloneProject(t);
+  assert.equal(markAgile(made.dir).ok, true);
+  mkdirSync(join(made.dir, 'agile', 'sprints', '1'), { recursive: true });
+  mkdirSync(join(made.dir, 'agile', 'stories'), { recursive: true });
+  writeFileSync(join(made.repo, FIRE_SPRINT), '{}\n');
+  writeFileSync(join(made.repo, FIRE_STORY), '{}\n');
+  return made;
+}
+
+/** One planning call inside the project, answered as the JSON line it prints. */
+function planningIn(repo, args) {
+  let stdout;
+  try {
+    stdout = execFileSync('node', [PLANNING, ...args],
+      { encoding: 'utf8', cwd: repo, env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL } });
+  } catch (e) { stdout = e.stdout; }
+  return parseJson(stdout);
+}
+
+/** The clone's range: a base, `src.js` the payload cites, then an auth module that trips a surface. */
+function cloneFireRange(clone) {
+  const base = commitFile(clone, 'README.md', 'start\n');
+  commitFile(clone, 'src.js', 'let x = 2;\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  return { base, head, range: `${base.slice(0, 7)}-${head.slice(0, 7)}` };
+}
+
+const adjudicateArgs = (r, name, payload) => ['adjudication', '--sprint', FIRE_SPRINT, '--story', FIRE_STORY,
+  '--trigger', 'risk_surface', '--discriminator', r.range, '--repo', name, '--base', r.base, '--head', r.head, '--payload', payload];
+
+test('adjudication --repo: a clone fire leaves its record in the project, naming the clone, citations checked there', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const adj = planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, adjPayload())));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  assert.deepEqual([adj.repo, adj.base_id, adj.head_id], [name, r.base, r.head]);
+  assert.deepEqual(adj.citations, { checked: true, missing: 0 });
+  assert.equal(adj.record, `${FIRE_HOME}/ADJUDICATION-risk_surface-${r.range}.json`);
+  const rec = parseJson(readFileSync(join(repo, '.planning', adj.record), 'utf8'));
+  assert.deepEqual([rec.repo, rec.citations.checked], [name, true]);
+  assert.equal(rec.entries.some((e) => e.citation_missing), false);
+});
+
+test('adjudication --repo: the fire settles, so risk-check status --repo passes over the clone range', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const scope = ['--sprint', FIRE_SPRINT, '--story', FIRE_STORY];
+  const ran = planningIn(repo, ['risk-check', 'run', ...scope, '--repo', name, '--base', r.base, '--head', r.head]);
+  assert.ok(ran.ok && ran.matches.length > 0, JSON.stringify(ran));
+  const ask = ['risk-check', 'status', ...scope, '--repo', name, '--base', r.base, '--head', r.head];
+  assert.equal(planningIn(repo, ask).ok, false);
+
+  assert.equal(planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, adjPayload()))).ok, true);
+  const detail = join(repo, 'detail.txt');
+  writeFileSync(detail, 'risk_surface: 1 survivors; voices openai\n');
+  const receipt = planningIn(repo, ['trace', 'append', ...scope, '--family', 'outcome', '--event', 'adjudication',
+    '--trigger', 'risk_surface', '--base', r.base, '--sha', r.head, '--raised', '1', '--survivors', '1',
+    '--downgraded', '0', '--refuted', '0', '--detail-file', detail]);
+  assert.equal(receipt.ok, true, JSON.stringify(receipt));
+  const after = planningIn(repo, ask);
+  assert.equal(after.ok, true, JSON.stringify(after));
+});
+
+test('adjudication --repo: a directory that is no ignored clone is refused with no record, and a tracked fix_file is refused', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const refused = planningIn(repo, adjudicateArgs(r, 'docs', adjPayloadFile(repo, adjPayload())));
+  assert.deepEqual([refused.ok, refused.reason], [false, 'bad-args'], JSON.stringify(refused));
+
+  const payload = adjPayload();
+  const ruling = payload.voices[0].rulings[0];
+  delete ruling.fix_commit;
+  ruling.fix_file = 'src.js';
+  const tracked = planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, payload)));
+  assert.deepEqual([tracked.ok, tracked.reason], [false, 'fix-file-tracked'], JSON.stringify(tracked));
+  assert.equal(existsSync(join(repo, '.planning', FIRE_HOME)), false);
 });
 
 test('risk-check status: a named range is required even when its return never landed', (t) => {
