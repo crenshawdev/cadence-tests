@@ -424,6 +424,52 @@ test('lease-check: a nested repository whose staged set cannot be read is never 
   assert.equal(r._exit, 1);
 });
 
+test('lease-check: a clone named with glob characters is still read when a tracked root path matches the glob', (t) => {
+  const made = leaseRepo({ files: ['c[1]/a.txt'] }, t);
+  const { repo, dir } = made;
+  writeFileSync(join(repo, '.gitignore'), '/c\\[1\\]/\n');
+  stage(repo, 'c1');
+  execFileSync('git', ['commit', '-q', '-m', 'x'], { cwd: repo });
+  mkdirSync(join(repo, 'c[1]'));
+  execFileSync('git', ['init', '-q'], { cwd: join(repo, 'c[1]') });
+  stage(join(repo, 'c[1]'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'undeclared-files');
+  assert.deepEqual(r.undeclared, ['c[1]/b.txt']);
+});
+
+/** A repository `at` holding one commit, staged as a gitlink in `repo` with diff.ignoreSubmodules=all set in `repo`'s config. */
+function stageGitlinkIgnored(repo, at) {
+  execFileSync('git', ['config', 'diff.ignoreSubmodules', 'all'], { cwd: repo });
+  const inner = join(repo, at);
+  mkdirSync(inner, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: inner });
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: inner });
+  execFileSync('git', ['add', '--', at], { cwd: repo, stdio: 'ignore' });
+}
+
+test('lease-check: a staged gitlink the diff.ignoreSubmodules config would hide is still refused, in the root and in a clone', (t) => {
+  const root = leaseRepo({ files: ['a.txt'] }, t);
+  stageGitlinkIgnored(root.repo, 'vendor');
+  const r = leaseCheck(root.repo, root.dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.reason, 'undeclared-files', JSON.stringify(r));
+  assert.deepEqual(r.undeclared, ['vendor']);
+  const { repo, dir } = nestedLeaseRepo(t);
+  stageGitlinkIgnored(join(repo, 'tests'), 'vendor');
+  const n = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(n.reason, 'undeclared-files', JSON.stringify(n));
+  assert.deepEqual(n.undeclared, ['tests/vendor']);
+});
+
+test('lease-check: an exported GIT_DIR does not send the clone read to the root\'s index', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1'], { GIT_DIR: join(repo, '.git') });
+  assert.equal(r.reason, 'undeclared-files', JSON.stringify(r));
+  assert.deepEqual(r.undeclared, ['tests/b.txt']);
+});
+
 test('lease-check: nothing staged is a clean lease, not a refusal', (t) => {
   const { repo, dir } = leaseRepo({ files: ['a.txt'] }, t);
   const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
