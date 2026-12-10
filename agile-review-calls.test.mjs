@@ -585,3 +585,12 @@ test('build.md fires the diff review for a clone\'s entry over the clone\'s own 
   // 5: a clone-only story is reviewed
   assert.match(nine, /made even\s+when the project's side of the dispatch landed no commit/);
 });
+
+test('review-workflow.md composes a clone fire\'s artifact with git -C and writes the checker\'s diff file from the clone', () => {
+  const doc = prose('references', 'review-workflow.md');
+  const bullet = (name) => doc.split('\n').find((l) => l.startsWith(`- \`${name}\``));
+  // 1: the artifact string names the clone for a refs fire over a clone's range
+  assert.match(bullet('artifact'), /refs fire whose site names a repository `<dir>`[\s\S]*?it is the same text with `-C <dir>` after `git`, then the two refs/);
+  // 2: the checker's diff file is written from that repository
+  assert.match(bullet('checker_artifact'), /refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`/);
+});
