@@ -11,7 +11,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, renameSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, renameSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { PLANNING, ensureRoadmap, seamSource, run, isEntryFile, stampState, scratch } from './planning.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
@@ -370,16 +370,58 @@ test('source: planning.mjs\'s no-staged-set detail goes through redactUrl', () =
   // `capture-check`'s unreadable-but-present arm is the same caller-named-path
   // class, unwrapped for the same reason `capture-sections`' is: an `fs` error
   // over the path `--file` or `--dir` just named carries no remote credential.
-  // CADENCE-CENSUS: planning-detail-sites | asserts: 15 error-detail sites across the whole planning seam, 6 of them wrapped in redactUrl
+  // The SEVENTH wrapped site is `cmdLeaseCheck`'s nested-repository read: a clone's git failure quotes its path back like the root's does.
+  // CADENCE-CENSUS: planning-detail-sites | asserts: 16 error-detail sites across the whole planning seam, 7 of them wrapped in redactUrl
   const IDIOM = /e && e\.message \? e\.message : String\(e\)/g;
   const WRAPPED = /redactUrl\(e && e\.message \? e\.message : String\(e\)\)/g;
   const src = seamSource();
-  assert.equal((src.match(IDIOM) || []).length, 15, 'the planning seam gained or lost a detail site');
-  assert.equal((src.match(WRAPPED) || []).length, 6,
+  assert.equal((src.match(IDIOM) || []).length, 16, 'the planning seam gained or lost a detail site');
+  assert.equal((src.match(WRAPPED) || []).length, 7,
     'a git-failure detail (no-staged-set, resolveRange, risk-check run\'s diff catch, '
     + 'task-record\'s range read or groundCitations\' probe) or readQueue\'s '
     + 'provider-authored parse detail is unredacted');
   assert.match(src, /could not read the staged set: \$\{redactUrl\(/);
+});
+
+/**
+ * `leaseRepo`'s phase form with an ignored nested repository: the root ignores `/tests/`, `tests/` holds its own
+ * `git init`, and the plan declares the one file `tests/a.txt` in it.
+ */
+function nestedLeaseRepo(t) {
+  const made = leaseRepo({ files: ['tests/a.txt'] }, t);
+  writeFileSync(join(made.repo, '.gitignore'), '/tests/\n');
+  mkdirSync(join(made.repo, 'tests'));
+  execFileSync('git', ['init', '-q'], { cwd: join(made.repo, 'tests') });
+  return made;
+}
+
+test('lease-check: an undeclared file staged in an ignored nested repository is refused by its project path', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'undeclared-files');
+  assert.deepEqual(r.undeclared, ['tests/b.txt']);
+  assert.equal(r._exit, 1);
+});
+
+test('lease-check: a declared file staged in an ignored nested repository passes', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'a.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.staged, 1);
+  assert.equal(r._exit, 0);
+});
+
+test('lease-check: a nested repository whose staged set cannot be read is never a pass', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  rmSync(join(repo, 'tests', '.git'), { recursive: true });
+  writeFileSync(join(repo, 'tests', '.git'), `gitdir: ${join(repo, 'no-such-gitdir')}\n`);
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'no-staged-set');
+  assert.equal(r._exit, 1);
 });
 
 test('lease-check: nothing staged is a clean lease, not a refusal', (t) => {
