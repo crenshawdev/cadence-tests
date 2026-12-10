@@ -1743,6 +1743,35 @@ test('risk-check status: the PHASE-WIDE arm needs a receipt per fired range too'
   assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
 });
 
+test('risk-check status: the NAMED arm holds the plan\'s other fired ranges to a receipt too', (t) => {
+  // Demerzel's ST-8: a fix fired a narrowed review over b..c that never recorded an
+  // outcome, the whole-range a..c review passed, and the named ask over a..c said
+  // recorded. The phase-wide read then refused the plan when the next story moved.
+  const { repo, dir } = repoFixture(t, FROZEN_PHASE_1);
+  const a = commitFile(repo, 'README.md', 'start\n');
+  const b = commitFile(repo, 'docs/one.md', 'one\n');
+  const c = commitFile(repo, 'docs/two.md', 'two\n');
+  const lines = [...FROZEN_PHASE_1,
+    recordLine('1', a, b, { base_id: a, head_id: b, matches: ['secrets'] }),
+    receiptLine('gate_pass', '1', { sha: b, base: a }),
+    recordLine('1', b, c, { base_id: b, head_id: c, matches: ['secrets'] }),
+    recordLine('1', a, c, { base_id: a, head_id: c, matches: ['secrets'] }),
+    receiptLine('gate_pass', '1', { sha: c, base: a })];
+  const named = ['--phase', '1', '--plan', '1', '--base', a, '--head', c];
+
+  mkdirSync(recordsDir(dir), { recursive: true });
+  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${lines.join('\n')}\n`);
+  const orphan = riskStatus(dir, named, repo);
+  assert.equal(orphan.ok, false, JSON.stringify(orphan));
+  assert.equal(orphan.plans[0].state, 'unfired');
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).plans[0].state, 'unfired', 'the two arms agree');
+
+  writeFileSync(join(recordsDir(dir), 'trace.jsonl'),
+    `${[...lines, receiptLine('gate_pass', '1', { sha: c, base: b })].join('\n')}\n`);
+  assert.equal(riskStatus(dir, named, repo).ok, true);
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
+});
+
 test('risk-check status: a receipt for another BASE over the same head settles nothing', (t) => {
   // Two records can share a head and differ at the base; they are different
   // diffs over different surfaces, so one's fire says nothing about the other.
