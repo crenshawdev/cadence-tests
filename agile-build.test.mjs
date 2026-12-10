@@ -150,9 +150,10 @@ test('the story input is composed before the planner is resolved, and the resolv
 
 test('the plan reaches the record through story edit and no other way, and the size call and the brief check follow it in that order', () => {
   const at = (re) => BUILD.search(re);
-  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.ok(at(/story edit --id/) < at(/story size --id/) && at(/story size --id/) < at(/<step name="plan-brief">/), 'the plan, its size and its brief are out of order');
   assert.match(step('plan-brief'), /--role executor/);
+  assert.match(step('plan-done'), /`\{"planned": true\}`[^]*story edit --id <story> --payload <file>/);
   assert.match(step('plan-write'), /The script is the plan's only writer, and the run writes no PLAN\.md/);
   assert.match(step('plan'), /Return the plan and write no file/);
   assert.match(step('plan-write'), /--max-tasks <workflow\.max_plan_tasks> --max-bytes <workflow\.max_plan_bytes>/);
@@ -222,8 +223,16 @@ test('at or under the threshold the main session plans and no planner is resolve
   assert.ok(at('rest of this step is skipped') < at('--role cad-planner'));
 });
 
+test('a planned story skips steps 6 to 8c, and step 8c ends the run before the build so a host can clear', () => {
+  assert.match(step('plan'), /`planned: true`[^]*steps 6 to 8c are skipped for it/);
+  const done = step('plan-done');
+  assert.match(done, /goes to step 12 before this story's step 9/);
+  assert.match(done, /after the last one goes to step 12\s+before step 5a's moves/);
+  assert.match(step('report'), /Each story this run planned/);
+});
+
 test('both arms meet at one story edit call, the size call with its hold and the brief check, and a refused inline plan is revised once in the main session', () => {
-  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(step('plan'), /Both arms meet at step 7's write, its size call and its hold, and step 8's brief\s+check/);
   assert.match(step('plan-write'), /as the planner returned it, without its marker lines, or as this session wrote it/);
   assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why/);
@@ -259,7 +268,7 @@ test('the checker is dispatched only when workflow.plan_check is true, after the
 
 test('a checker fix lands through story edit and the size call with its hold, and a stop at the revision\'s last ask leaves the story unbuilt', () => {
   const s = step('plan-check');
-  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(s, /is written through step 7's `story edit` call as a whole\s+plan, and followed by step 7's size call again with its hold for a plan over the\s+task ceiling/);
   assert.match(s, /a warning's fold and a\s+revision's fixes alike/);
   assert.match(s, /plan-revision\.md/);
@@ -358,7 +367,7 @@ test('a fix a diff review calls for is a continuation with the story\'s commit s
 
 test('a plan review\'s picks reach the plan through story edit, followed by the size call with its hold', () => {
   const s = step('plan-review');
-  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit']);
+  assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(s, /is applied to the plan\s+through step 7's `story edit` call as a whole plan before the story is built, and\s+followed by step 7's size call again with its hold for a plan over the task\s+ceiling/);
   assert.match(s, /`plan\.md`'s\s+`review` step states them/);
   assert.match(s, /Do not run the checker again afterward/);
@@ -1207,7 +1216,7 @@ test('every story of the wave is planned, then moved to in-progress, before the 
   const s = step('wave-mode');
   assert.ok(BUILD.indexOf('step name="wave-mode"') < BUILD.indexOf('step name="launch"'));
   assert.ok(BUILD.indexOf('step name="launch"') < BUILD.indexOf('step name="plan"'));
-  assert.match(s, /Plan every story of the wave first, steps 6 to 8b for each in the\s+answer's order, building none of them in between/);
+  assert.match(s, /Plan every story of the wave first, steps 6 to 8c for each in the\s+answer's order, building none of them in between/);
   assert.match(s, /A story that isn't built, held or\s+not, leaves the wave/);
   assert.match(s, /When fewer than two stories are left,\s+the ones left build one at a time in the main tree from step 9, and a story planned\s+here is never planned again/);
   assert.ok(s.indexOf('Plan every story') < s.indexOf('story move --id <story> --to in-progress'));
@@ -1234,7 +1243,7 @@ test('a refused launch closes each bracket as an escalation and builds the wave 
   const s = step('launch');
   assert.match(s, /A launch the host refuses\*\* closes each story's opened bracket as an `escalation`,\s+one call per story/);
   assert.match(s, /trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor/);
-  assert.match(s, /already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't\s+made again: each starts at step 9's item 2, the range rule's start form/);
+  assert.match(s, /already planned and already `in-progress`, so steps 6 to 8c and step 9's move aren't\s+made again: each starts at step 9's item 2, the range rule's start form/);
 });
 
 // ---- the wave's notice, its merges and the ranges (Phase 7, plan 7) ----
