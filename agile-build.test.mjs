@@ -179,6 +179,19 @@ test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and o
   assert.match(step('plan-write'), /story hold --id <story> --why "<the plan's tasks against the ceiling>"/);
 });
 
+test('a plan that needs a file outside the story\'s files lists it, and the build asks before it adds it or holds the story', () => {
+  const s = step('plan').replace(/\s+/g, ' ');
+  assert.match(s, /plan it with that file and list it under `Files to add:` with why/);
+  assert.match(s, /`## PLANNING COMPLETE`: step 7, after the files ask below when the plan lists `Files to add:`/);
+  assert.match(s, /The story isn't sent to the sprint's review for that/);
+  assert.match(s, /Add them, or hold the story\? Nothing is written until you answer/);
+  assert.match(s, /run step 7's `story edit` call with it before the plan is written/);
+  assert.match(s, /On "Hold the story", take the `## PHASE TOO BIG` arm above/);
+  const contract = readFileSync(join(ROOT, 'skills', 'cad-planner-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(contract, /A story's files that fall short are added, never refused/);
+  assert.match(contract, /open the reason with which of the two it is: `Too big` or `Needs a story first`/);
+});
+
 test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {
   assert.doesNotMatch(BUILD, /refine|refinement/i);
   assert.equal([...BUILD.matchAll(/phases\//g)].length, 0);

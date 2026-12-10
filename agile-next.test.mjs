@@ -39,7 +39,7 @@ test('the count step states the number and asks before any line names a write, a
 test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
   const calls = REFINE.split('\n').filter((l) => l.includes('agile.mjs'));
   assert.ok(calls.length >= 6, 'refine.md names too few calls to be read');
-  const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move']);
+  const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move', 'story unhold']);
   for (const line of calls) {
     const m = /agile\.mjs" ([a-z-]+ [a-z-]+)/.exec(line);
     assert.ok(m && allowed.has(m[1]), `not a call refinement may make: ${line.trim()}`);
@@ -53,10 +53,15 @@ test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a 
 test('refine.md takes a held ready story as an entry to refine and still skips the other ready stories, says the build held it, and splits it through the calls a split already makes', () => {
   const read = flat(step('read'));
   assert.match(read, /stories still in backlog status, and a held ready story, one whose `record` has a `held` that isn't empty/);
-  assert.match(read, /The build held it as too big/);
+  assert.match(read, /The build held it and a sent-back sprint returned it/);
   assert.match(read, /Other ready stories are skipped/);
   const refine = flat(step('refine'));
-  assert.match(refine, /A held story is always split by that rule/);
+  assert.match(refine, /what it needs follows from that reason, never from the hold alone/);
+  assert.match(refine, /One the build found too big is split by that rule/);
+  assert.match(refine, /One that needs work no story delivers is split into that work and the story as it was, which builds on it/);
+  assert.match(refine, /One whose `files` fell short, with nothing else wrong, isn't split/);
+  assert.match(refine, /story unhold --id <story ID>/);
+  assert.doesNotMatch(refine, /always split/);
   assert.match(refine, /`story show` for its `rev` and its `built_on_by`, the sizes ask, the split, then the move of each part to ready/);
   assert.match(flat(step('count')), /A held story is among them, with the reason its `held` gives/);
 });
