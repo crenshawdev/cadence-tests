@@ -59,11 +59,11 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
 
   const r = convert(dir);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 5, undefined]);
+  assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 4, undefined]);
   assert.deepEqual(r.archived, ['epics', 'releases', 'release.md', 'project.md', 'backlog.md', 'REQUIREMENTS.md']);
   assert.equal(r.archive, convertArchive(agile));
   assert.equal(agileCli(dir, 'epic', 'show', '--id', 'E-06').record.status, 'open');
-  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 
   const now = fileTree(agile);
   for (const [rel, text] of Object.entries(old)) {
@@ -114,9 +114,9 @@ test('a conversion stopped after each kind of write is finished by the next run 
     const dir = project45(t);
     stopAt(dir, moves, writes);
     const r = convert(dir);
-    assert.deepEqual([r.ok, r.finished, r.epic, r.items], [true, true, 'E-06', 5], `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual([r.ok, r.finished, r.epic, r.items], [true, true, 'E-06', 4], `${name}: ${JSON.stringify(r)}`);
     assert.deepEqual(fileTree(dir), clean, name);
-    assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves'], name);
+    assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves'], name);
   }
   // the marker is down and the list is still there: a start drops it and answers as it does for a project already on the path
   const marked = project45(t);
@@ -126,7 +126,7 @@ test('a conversion stopped after each kind of write is finished by the next run 
   const s = agileCli(marked, 'start');
   assert.deepEqual([s.ok, s.action], [true, 'already'], JSON.stringify(s));
   assert.deepEqual(fileTree(marked), clean);
-  assert.deepEqual(names(marked), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(marked), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 });
 
 test('a close stopped partway is finished by a conversion that was itself stopped after its writes, to the tree a clean one leaves', (t) => {
@@ -157,7 +157,7 @@ test('two conversions started together each answer with one JSON object, one con
   assert.ok(answers.some((a) => a.ok === true), JSON.stringify(answers));
   assert.equal(answers.filter((a) => a.ok === true && a.finished === undefined).length, 1, JSON.stringify(answers));
   assert.deepEqual(fileTree(dir), clean);
-  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 });
 
 test('a project that is not a 4.5.x one is refused and left byte for byte, and so is one already converted', (t) => {

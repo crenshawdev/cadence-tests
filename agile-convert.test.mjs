@@ -160,7 +160,7 @@ test('a closed capture is not carried into the backlog as an open item', (t) => 
   assert.ok(!names.some((n) => n.includes('deploy.sh')), names.join(' | '));
 });
 
-test('a release in progress converts to one epic, an item for each unfinished epic and story, the open requirements and the moves', (t) => {
+test('a release in progress converts to one epic, an item for each unfinished story and each epic not yet cut, the open requirements and the moves', (t) => {
   const root = tree(t);
   write45(agileDir(root));
   const before = fileTree(root);
@@ -170,15 +170,15 @@ test('a release in progress converts to one epic, an item for each unfinished ep
   assert.deepEqual([plan.epic.id, plan.epic.name, plan.epic.status], ['E-06', 'Lending', 'open']);
   assert.deepEqual(plan.epic.requirements, ['LOAN-09']);
   const items = plan.backlog.items;
-  assert.deepEqual(plan.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4', 'BL-5']);
-  assert.deepEqual(items.map((i) => i.name), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
-  assert.deepEqual(items.map((i) => i.epic), ['E-06', 'E-06', 'E-06', 'E-06', '']);
-  assert.deepEqual(items[0].done_when, LENDING.doneWhen);
+  assert.deepEqual(plan.backlog.order, ['BL-1', 'BL-2', 'BL-3', 'BL-4']);
+  // Lending desk is cut into stories, so its unfinished ones carry it and its done Borrow doesn't come back; Late fees has none, so it's one item
+  assert.deepEqual(items.map((i) => i.name), ['Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(items.map((i) => i.epic), ['E-06', 'E-06', 'E-06', '']);
+  assert.deepEqual(items[0].done_when, ['returning works', 'a late return is flagged']);
+  assert.equal(items[0].outcome, 'A return.');
   assert.deepEqual(items[0].requirements, ['LOAN-09']);
-  assert.equal(items[0].outcome, 'The desk lends tools.');
-  assert.deepEqual(items[1].done_when, ['returning works', 'a late return is flagged']);
-  assert.equal(items[1].outcome, 'A return.');
-  assert.deepEqual(items[1].requirements, ['LOAN-09']);
+  assert.deepEqual(items[2].done_when, ['a late fee is charged']);
+  assert.equal(items[2].outcome, 'Fees.');
 
   assert.match(plan.requirements, /- \*\*LOAN-09\*\*: a member borrows a tool/);
   assert.match(plan.requirements, /- \*\*CAT-04\*\*: photos of tools/);
@@ -240,7 +240,7 @@ test('a story not done under a done epic is an item, and a requirement a done ep
   write45(agileDir(root));
   edit(join(agileDir(root), 'epics', 'E-03', 'E-03-2.md'), 'status: done', 'status: review');
   const plan = planOf(root);
-  assert.deepEqual(plan.backlog.items.map((i) => i.name), ['Search', 'Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(plan.backlog.items.map((i) => i.name), ['Search', 'Return', 'Renew', 'Late fees', 'label the shelves']);
   assert.deepEqual(plan.backlog.items[0].requirements, ['LOAN-08']);
   assert.match(plan.requirements, /- \*\*LOAN-08\*\*: tools are listed/);
   assert.deepEqual(plan.epic.requirements, ['LOAN-08', 'LOAN-09']);
