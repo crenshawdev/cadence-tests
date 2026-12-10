@@ -1498,6 +1498,28 @@ test('adjudication --repo: a directory that is no ignored clone is refused with 
   assert.equal(existsSync(join(repo, '.planning', FIRE_HOME)), false);
 });
 
+// --- build.md runs the risk step for every entry of a story's range -------------
+
+test('build.md makes the risk step for a clone\'s entry with its --repo, and leaves the diff review to the project\'s entries', () => {
+  const text = readFileSync(join(HERE, '..', 'workflows', 'build.md'), 'utf8');
+  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const risk = step('risk');
+  // 1: a run and a status call form for a clone, each carrying the flag
+  assert.match(risk, /risk-check run [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
+  assert.match(risk, /risk-check status [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
+  // 2: the unfinished-story gate asks its status for a clone's entry the same way
+  assert.match(step('unfinished'), /risk-check status [^\n]*--repo <dir>[^\n]*--base <first> --head <last>/);
+  // 3: the risk step takes every entry now, and the diff review still only the project's
+  const build = step('build');
+  assert.doesNotMatch(build, /The risk step and the `diff` review,[^.]*take the entries with no `repo`/);
+  assert.match(build, /The risk step, in steps 5e, 5f and 9a,\s+takes every entry, a clone's with `--repo <dir>` naming its `repo`/);
+  assert.match(build, /The `diff` review,\s+in steps 5e, 5f, 9b and 11, takes the entries with no `repo`/);
+  // 4: a clone fire's record is written with the flag, a clean settle included
+  assert.match(risk, /adjudication\s+record is written with `--repo <dir>`, at every settle, a clean one included/);
+  // 5: the clone's diff names both ends
+  assert.match(risk, /git -C <dir> diff <that clone's base> <that clone's head>/);
+});
+
 test('risk-check status: a named range is required even when its return never landed', (t) => {
   const { repo, dir } = repoFixture(t, [FROZEN_PHASE_1[0]]);
   const a = commitFile(repo, 'README.md', 'start\n');
