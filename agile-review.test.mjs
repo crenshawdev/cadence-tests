@@ -204,7 +204,7 @@ test('the ask is made every time and the run never picks for the user', () => {
 
 test("a held story is named in the ask before the options: it can't be built in this sprint, only a send-back takes it out, and both options are still offered (D-29)", () => {
   const s = NOT_RIGHT();
-  assert.match(s, /When a story in step 3's `stories` has a `held` reason, the question says, before the two options, which story is held, that it can't be built in this sprint, and that only a send-back takes it out of the sprint\. Both options are still offered, and fixing inside stays a choice the user can make/);
+  assert.match(s, /When a story in step 3's `stories` has a `held` reason, the question says, before the two options, which story is held, that it can't be built in this sprint while it is held, that `story unhold --id <story>` lifts a hold whose fix needs no split once that fix is made, and that only a send-back takes it out of the sprint\. Both options are still offered, and fixing inside stays a choice the user can make/);
   assert.ok(s.indexOf('A held story is named in the ask') > s.indexOf('- options:'));
 });
 

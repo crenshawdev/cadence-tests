@@ -151,3 +151,36 @@ test('a project not on the agile path answers ok:false and makes no agile folder
   assert.equal(got.reason, 'not-agile');
   assert.equal(existsSync(agileDir(dir)), false);
 });
+
+const unhold = (dir, id, ...more) => agileCli(dir, 'story', 'unhold', '--id', id, ...more);
+
+test('story unhold empties a hold and changes no other field, and the story can then start', (t) => {
+  const dir = world(t);
+  const was = show(dir, 'ST-1');
+  assert.equal(hold(dir, 'ST-1', 'its lease misses a file').ok, true);
+  const edited = agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { files: ['one.mjs', 'two.mjs'] }));
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  const got = unhold(dir, 'ST-1');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record, { ...was, files: ['one.mjs', 'two.mjs'] });
+  assert.deepEqual(show(dir, 'ST-1'), got.record);
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+});
+
+test('story unhold refuses a story that is not held, one with no record and a bad ID, writing nothing', (t) => {
+  const dir = world(t);
+  const before = bytes(dir, 'ST-1');
+  const notHeld = unhold(dir, 'ST-1');
+  refused(dir, 'ST-1', notHeld, before);
+  assert.equal(notHeld.reason, 'not-held');
+
+  assert.equal(hold(dir, 'ST-1', 'why').ok, true);
+  const held = bytes(dir, 'ST-1');
+  assert.equal(unhold(dir, 'ST-x').ok, false);
+  assert.equal(bytes(dir, 'ST-1'), held);
+
+  const missing = unhold(dir, 'ST-9');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'no-record');
+  assert.equal(existsSync(storyRecord(agileDir(dir), 'ST-9')), false);
+});
