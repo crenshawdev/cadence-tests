@@ -498,7 +498,7 @@ test('a clone commit that is not on what the clone has checked out is refused wi
   assert.equal(inClone(dir, 'ST-1', c0, c1).ok, true);
 });
 
-test('a --repo that is not an ignored nested repository\'s own directory, or is used outside the pair form, is refused with nothing written', (t) => {
+test('a --repo that is not an ignored nested repository\'s own directory, or is given a pair with a commit missing, is refused with nothing written', (t) => {
   const { dir, root } = world(t);
   const { clone, c0 } = withClone(root);
   git(root, 'init', '-q', '-b', 'main', join(root, 'loose'));
@@ -510,7 +510,8 @@ test('a --repo that is not an ignored nested repository\'s own directory, or is 
     const got = inClone(dir, 'ST-1', c0, c1, repo);
     assert.deepEqual([got.ok, got.reason], [false, 'bad-repo'], `${JSON.stringify(repo)}: ${JSON.stringify(got)}`);
   }
-  for (const flags of [['--start'], ['--last', c1]]) assert.equal(range(dir, 'ST-1', '--repo', 'docs', ...flags).reason, 'range-form');
+  // the other forms of the call name no pair, and a pair needs both commits
+  assert.equal(range(dir, 'ST-1', '--repo', 'docs', '--first', c0).reason, 'range-form');
   assert.equal(storyBytes(dir, 'ST-1'), bytes);
 });
 
@@ -568,4 +569,105 @@ test('a result for a story whose list ends in a clone\'s entry is for its last p
   seed(dir, 'ST-2', { status: 'review', range: [{ first: c1, last: c2, repo: 'docs' }] });
   assert.equal(verdict('ST-2', c2).reason, 'bad-result');
   assert.equal(verdict('ST-2', '').ok, true);
+});
+
+// --- the start and the close forms take the repository: a build opens and closes one entry in each repository it reaches ---
+
+const startIn = (dir, id, repo) => range(dir, id, '--repo', repo, '--start');
+const closeIn = (dir, id, repo, last, ...more) => range(dir, id, '--repo', repo, '--last', last, ...more);
+const refs = (clone) => `${git(clone, 'for-each-ref')}\n${git(clone, 'symbolic-ref', 'HEAD')}\n${sha(clone)}`;
+
+test('a build that commits only in a clone ends with one entry naming it, whichever repository closes first, and the clone is left as it was', (t) => {
+  const { dir, root } = world(t);
+  const { clone } = withClone(root);
+  for (const [id, clonesFirst] of [['ST-1', false], ['ST-2', true]]) {
+    const idle = refs(clone);
+    assert.equal(open(dir, id).ok, true);
+    assert.equal(startIn(dir, id, 'docs').ok, true);
+    assert.equal(refs(clone), idle);
+    const first = sha(clone);
+    const made = make(clone, `${id} clone work`);
+    const busy = refs(clone);
+    const closes = [() => close(dir, id, sha(root)), () => closeIn(dir, id, 'docs', 'HEAD')];
+    for (const call of clonesFirst ? closes.reverse() : closes) assert.equal(call().ok, true);
+    assert.deepEqual(bare(stored(dir, id).range), [{ first, last: made, repo: 'docs' }]);
+    assert.equal(stored(dir, id).no_commit, false);
+    assert.equal(refs(clone), busy);
+  }
+});
+
+test('a build with no commit in either repository leaves an empty range and the no-commit mark', (t) => {
+  const { dir, root } = world(t);
+  const { clone } = withClone(root);
+  const idle = refs(clone);
+  assert.equal(open(dir, 'ST-1').ok, true);
+  assert.equal(startIn(dir, 'ST-1', 'docs').ok, true);
+  assert.deepEqual(stored(dir, 'ST-1').range.map((r) => r.repo), [undefined, 'docs']);
+  assert.equal(closeIn(dir, 'ST-1', 'docs', 'HEAD').ok, true);
+  assert.equal(close(dir, 'ST-1', sha(root)).ok, true);
+  assert.deepEqual([stored(dir, 'ST-1').range, stored(dir, 'ST-1').no_commit], [[], true]);
+  assert.equal(refs(clone), idle);
+});
+
+test('another story\'s open range stops a start in its own repository only, and the hint\'s close carries the repository', (t) => {
+  const { dir, root } = world(t);
+  withClone(root);
+  assert.equal(startIn(dir, 'ST-1', 'docs').ok, true);
+  const bytes = storyBytes(dir, 'ST-2');
+  const held = startIn(dir, 'ST-2', 'docs');
+  assert.deepEqual([held.ok, held.reason], [false, 'range-open'], JSON.stringify(held));
+  assert.match(held.hint, /story range --id ST-1 --repo docs --last/);
+  assert.equal(storyBytes(dir, 'ST-2'), bytes);
+  // ST-1 holds no open range of the project's, so ST-2's project start is taken, and ST-1's own project start is then the one refused
+  assert.equal(open(dir, 'ST-2').ok, true);
+  const mine = open(dir, 'ST-1');
+  assert.deepEqual([mine.ok, mine.reason], [false, 'range-open']);
+  assert.doesNotMatch(mine.hint, /--repo/);
+  // a pair is refused only against an open range of its own repository, and the entry it adds goes before the open one
+  const clone = join(root, 'docs');
+  const [base, p1, c0, c1] = [sha(root), make(root, 'project'), sha(clone), make(clone, 'clone')];
+  assert.equal(inClone(dir, 'ST-1', c0, c1).reason, 'range-open');
+  assert.equal(pair(dir, 'ST-1', base, p1).ok, true);
+  assert.deepEqual(bare(stored(dir, 'ST-1').range), [{ first: base, last: p1 }, { first: c0, last: '', repo: 'docs' }]);
+});
+
+test('a close for a clone names the open entry it was asked about: another start\'s token is range-moved', (t) => {
+  const { dir, root } = world(t);
+  withClone(root);
+  const one = startIn(dir, 'ST-1', 'docs').record.range[0];
+  assert.equal(closeIn(dir, 'ST-1', 'docs', 'HEAD').ok, true);
+  const two = startIn(dir, 'ST-1', 'docs').record.range[0];
+  assert.notEqual(one.token, two.token);
+  const bytes = storyBytes(dir, 'ST-1');
+  const got = closeIn(dir, 'ST-1', 'docs', 'HEAD', '--expect-first', one.first, '--expect-token', one.token);
+  assert.deepEqual([got.ok, got.reason], [false, 'range-moved'], JSON.stringify(got));
+  assert.equal(storyBytes(dir, 'ST-1'), bytes);
+  assert.equal(closeIn(dir, 'ST-1', 'docs', 'HEAD', '--expect-first', two.first, '--expect-token', two.token).ok, true);
+});
+
+test('a call naming no repository answers the clones the story\'s files reach, and a call naming one answers none', (t) => {
+  const { dir, root } = world(t);
+  withClone(root);
+  seed(dir, 'ST-1', { files: ['cadence-core/x.mjs', 'docs/a.md', 'docs/b/c.md'] });
+  const got = open(dir, 'ST-1');
+  assert.deepEqual(got.repos, ['docs']);
+  assert.equal(close(dir, 'ST-1', sha(root)).ok, true);
+  assert.deepEqual(open(dir, 'ST-2').repos, []);
+  assert.equal('repos' in startIn(dir, 'ST-1', 'docs'), false);
+});
+
+test('a story file holding two open entries for one repository, or a closed entry after an open one, is invalid', (t) => {
+  const { dir, root } = world(t);
+  const { c0 } = withClone(root);
+  const base = sha(root);
+  const token = (n) => `${n}`.repeat(16);
+  const [a, b] = [{ first: base, last: '', token: token(1) }, { first: c0, last: '', token: token(2), repo: 'docs' }];
+  for (const list of [[a, { ...a, token: token(3) }], [b, { ...b, token: token(3) }], [a, { first: c0, last: sha(root), repo: 'docs' }]]) {
+    seed(dir, 'ST-1', { range: list });
+    assert.equal(open(dir, 'ST-1').reason, 'invalid-record', JSON.stringify(list));
+  }
+  // one open entry for each repository is what a build holds
+  seed(dir, 'ST-1', { range: [a, b] });
+  assert.equal(close(dir, 'ST-1', sha(root)).ok, true);
+  assert.deepEqual(bare(stored(dir, 'ST-1').range), [{ first: c0, last: '', repo: 'docs' }]);
 });
