@@ -217,6 +217,17 @@ test('--agile marks a step once, and a commit on the same step earns the next ma
   assert.equal(runAgile(root, dir, point).marked, true);
 });
 
+test('--agile counts a changed story record as progress, so a run that saves plans and commits nothing is marked again', (t) => {
+  const { root, dir, point } = agileRepo(t);
+  addItem(dir);
+  assert.equal(runAgile(root, dir, point).marked, true);
+  assert.equal(runAgile(root, dir, point).reason, 'no-progress');
+  const stories = join(dir, 'agile', 'stories');
+  mkdirSync(stories, { recursive: true });
+  writeFileSync(join(stories, 'ST-1.json'), '{}\n');
+  assert.equal(runAgile(root, dir, point).marked, true);
+});
+
 test('--agile marks nothing when nothing is waiting', (t) => {
   const { root, dir, point } = agileRepo(t);
   const r = runAgile(root, dir, point);
