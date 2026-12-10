@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { ensureRoadmap } from './planning.test.mjs';
 import { tmpdir } from 'node:os';
@@ -1350,6 +1350,64 @@ test('risk-check status: the range triple is all three or none', (t) => {
   const half = riskStatus(dir, ['--phase', '1', '--plan', '1']);
   assert.equal(half.ok, false, JSON.stringify(half));
   assert.equal(half.reason, 'bad-args');
+});
+
+/** A clone project whose trace holds the phase-1 start, so a `run` and a `status` here share one corr. */
+function cloneStatusProject(t) {
+  const made = cloneProject(t);
+  mkdirSync(recordsDir(made.dir), { recursive: true });
+  writeFileSync(join(recordsDir(made.dir), 'trace.jsonl'), `${FROZEN_PHASE_1[0]}\n`);
+  return made;
+}
+
+test('risk-check status --repo: a matched clone range is refused until its fire receipt is recorded, then passes', (t) => {
+  const { repo, dir, clone, name } = cloneStatusProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const ran = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(ran.ok, true, JSON.stringify(ran));
+  const ask = ['--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head];
+
+  const before = riskStatus(dir, ask, repo);
+  assert.equal(before.ok, false, JSON.stringify(before));
+  assert.equal(before.reason, 'risk-fire-missing');
+  assert.equal(before.plans[0].state, 'unfired');
+  assert.equal(before.plans[0].wanted.repo, name);
+  assert.equal(before.plans[0].records[0].repo, name);
+
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${receiptLine('adjudication', '1', { sha: head, base })}\n`);
+  const after = riskStatus(dir, ask, repo);
+  assert.equal(after.ok, true, JSON.stringify(after));
+  assert.equal(after.plans[0].state, 'recorded');
+});
+
+test('risk-check status --repo: a record of the other repository never answers the ask, either way round', (t) => {
+  const { repo, dir, clone, name } = cloneStatusProject(t);
+  const a = commitFile(clone, 'README.md', 'start\n');
+  const b = commitFile(clone, 'docs/one.md', 'one\n');
+  // other bytes than the clone's commits, or the two repositories would hold the same ids
+  const pa = commitFile(repo, 'README.md', 'project start\n');
+  const pb = commitFile(repo, 'docs/one.md', 'project one\n');
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${[
+    recordLine('1', a, b, { base_id: a, head_id: b }),
+    recordLine('1', pa, pb, { base_id: pa, head_id: pb, repo: name }),
+  ].join('\n')}\n`);
+
+  // the project's record holds the clone's ids and names no repository
+  const clones = riskStatus(dir, ['--phase', '1', '--plan', '1', '--repo', name, '--base', a, '--head', b], repo);
+  assert.equal(clones.ok, false, JSON.stringify(clones));
+  assert.equal(clones.plans[0].state, 'stale');
+  // the clone's record holds the project's ids and names the clone
+  const project = riskStatus(dir, ['--phase', '1', '--plan', '1', '--base', pa, '--head', pb], repo);
+  assert.equal(project.ok, false, JSON.stringify(project));
+  assert.equal(project.plans[0].state, 'stale');
+});
+
+test('risk-check status --repo: with no named range it is refused, since the phase-wide answer names no repository', (t) => {
+  const { repo, dir, name } = cloneStatusProject(t);
+  const r = riskStatus(dir, ['--phase', '1', '--repo', name], repo);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'bad-args');
 });
 
 test('risk-check status: a named range is required even when its return never landed', (t) => {
