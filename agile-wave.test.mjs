@@ -73,6 +73,13 @@ test('a story with a file under an ignored nested clone reads main_tree true, an
   assert.deepEqual(got.stories.map((s) => [s.id, s.main_tree]), [['ST-1', true], ['ST-3', false]]);
 });
 
+test("build.md step 5a keeps a wave out of worktrees when a story's main_tree is true", () => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
+  const step = text.match(/<step name="wave-mode">[\s\S]*?<\/step>/)[0];
+  assert.match(step, /- no story of the answer has `main_tree` true/);
+  assert.match(step, /only when the other four hold/);
+});
+
 test('a directory entry and a path inside it are never in one wave', (t) => {
   const dir = world(t, [['src/'], ['src/x.mjs']]);
   const got = wave(dir);
