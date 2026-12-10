@@ -842,6 +842,81 @@ test('risk-check run: --plan with nothing after it is refused, never read as pla
   assert.equal(r.reason, 'bad-args');
 });
 
+// --- the risk check over a nested clone's range --------------------------------
+
+/** A `riskRepo` project with an ignored nested git repository inside it, `name` being the clone's root-relative directory. */
+function cloneProject(t, name = 'tests') {
+  const made = riskRepo(t);
+  writeFileSync(join(made.repo, '.gitignore'), `/${name}/\n`);
+  const clone = join(made.repo, name);
+  mkdirSync(clone);
+  for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'],
+    ['config', 'commit.gpgsign', 'false']]) execFileSync('git', args, { cwd: clone });
+  return { ...made, clone, name };
+}
+
+test('risk-check run --repo: a clone range that trips a surface answers matches and a record naming the clone', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
+  assert.equal(r.repo, name);
+  assert.deepEqual([r.base_id, r.head_id], [base, head]);
+  const records = riskRecords(dir);
+  assert.equal(records.length, 1, `expected exactly one risk_check line, got ${records.length}`);
+  assert.deepEqual([records[0].repo, records[0].base_id, records[0].head_id], [name, base, head]);
+});
+
+test('risk-check run --repo: a clone\'s paths are matched as project paths, its directory first', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t, 'migrations');
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'notes.txt', 'plain text\n');
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'migrations'), JSON.stringify(r.matches));
+
+  // the same file in the project's own repository under a neutral path says nothing
+  const rootBase = commitFile(repo, 'README.md', 'start\n');
+  const rootHead = commitFile(repo, 'docs/notes.txt', 'plain text\n');
+  const plain = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '2', '--base', rootBase, '--head', rootHead]);
+  assert.equal(plain.ok, true, JSON.stringify(plain));
+  assert.deepEqual(plain.matches, []);
+});
+
+test('risk-check run --repo: a directory that is not an ignored nested repository is refused and leaves no record', (t) => {
+  const { repo, dir, clone } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  mkdirSync(join(repo, 'docs'));
+  for (const bad of ['docs', 'tests/', '../tests', 'nowhere']) {
+    const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', bad, '--base', base, '--head', base]);
+    assert.equal(r.ok, false, `${bad}: ${JSON.stringify(r)}`);
+    assert.equal(r.reason, 'bad-args', bad);
+  }
+  assert.deepEqual(riskRecords(dir), []);
+});
+
+test('risk-check run --repo: --staged scans the clone\'s index against its base', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  stageFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--staged']);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
+  assert.deepEqual([r.staged, r.repo, r.base_id], [true, name, base]);
+  assert.equal(riskRecords(dir)[0].repo, name);
+});
+
+test('risk-check run: a call with no --repo leaves a record and an envelope with no `repo` field', (t) => {
+  const { repo, dir } = riskRepo(t);
+  const base = commitFile(repo, 'README.md', 'start\n');
+  const head = commitFile(repo, 'docs/notes.md', 'text\n');
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--base', base, '--head', head]);
+  assert.equal('repo' in r, false, JSON.stringify(r));
+  assert.equal('repo' in riskRecords(dir)[0], false);
+});
+
 // --- the `risk-check status` gate ---------------------------------------------
 
 /**
