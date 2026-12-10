@@ -692,6 +692,9 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // The executor contract was re-pinned when phase 8 of the agile path had it take a landing-collision dispatch, the one a
 // sprint's review makes with a sprint and no story: no lease gate, and its report at the path the dispatch names, every
 // other rule kept as it was - a deliberate change, made with the phase.
+// It was re-pinned again when the commit protocol went per repository: stage with `git -C` in the repository that holds
+// each file, lease-check once from the root, commit in each repository with staged files - a deliberate change, made with
+// the story.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
@@ -727,7 +730,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'cadence-core/references/reviewer-brief.md': '6974d26ea29421e245cf335cc973103abf4f65098c7b73255b5aa1aa4de085ad',
   'cadence-core/templates/PLAN.md': '198575472986a5f81469d2ee8306442d8cfa9f2ac971016517eb648e59e389ee',
   'skills/cad-assumptions-analyzer-contract/SKILL.md': 'd566cf8317ac5e82627ee3fb3f1023279cc8225067489abfd903ea0ab6001515',
-  'skills/cad-executor-contract/SKILL.md': 'bdb99bdbe9d6a3b53995cef55947b2ef96a9dff16651e399cc5c287e734232d9',
+  'skills/cad-executor-contract/SKILL.md': '5e25940f3ef4a50d5ac54235361ee5a08c2fc0adcee1cae38ba259c4a9387031',
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
   'skills/cad-planner-contract/SKILL.md': 'f79c6e0c57d1a3987dc8e01a4ab19ffcaa51324690f0c614dc5677152e04820d',
   'skills/cad-reviewer-contract/SKILL.md': '08a769e7b9d078f7888fa4696a23140ecd1083048690c5718fc9c3df9b04aad6',
