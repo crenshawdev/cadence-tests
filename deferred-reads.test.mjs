@@ -84,6 +84,7 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-execute', 'references/execute-parallel.md', ['execute_parallel'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-execute', 'references/execute-workflow.md', ['execute_workflow'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-execute', 'workflows/execute-checkpoint.md', ['handle_checkpoint'], 1, 'cadence-core/workflows/execute.md'),
+  row('cad-execute', 'workflows/execute-close.md', ['goal_check'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
   row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan.md'),
@@ -136,8 +137,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 30 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 30);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 31 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 31);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
@@ -491,7 +492,7 @@ test('grammar: a nested close does not switch the enclosing frame off', () => {
   const text = readFileSync(join(REPO, ...EXECUTE_WF.split('/')), 'utf8');
   const labelOf = regionLabels(text);
   const labels = new Set(text.split('\n').map((_, i) => labelOf(i)));
-  for (const name of ['locate', 'git_guard', 'choose_path', 'execute_parallel', 'done']) {
+  for (const name of ['locate', 'git_guard', 'choose_path', 'execute_parallel', 'goal_check']) {
     assert.ok(labels.has(name), `${name} must be a labelled region`);
   }
   assert.ok(labels.has('git_guard(3)'), 'nested items take nested labels');

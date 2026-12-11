@@ -911,9 +911,9 @@ test('EXP-03: only the plans without a completed report reach a dispatch', () =>
 
   // 4. And the set does NOT reach `summary`: SUMMARY.md is the phase's record,
   //    so a skipped plan's report is still read there.
-  const summary = stepBody(execute, 'summary', 'execute.md');
+  const summary = stepBody(doc('cadence-core', 'workflows', 'execute-close.md'), 'summary', 'execute-close.md');
   assert.match(summary, /each plan's `<plandir>\/records\/reports\/plan-<k>\.md`/,
-    "execute.md's summary step no longer reads every plan's report, so a plan skipped at "
+    "execute-close.md's summary step no longer reads every plan's report, so a plan skipped at "
     + 'dispatch drops out of the phase record its work is part of');
 });
 
@@ -1419,7 +1419,7 @@ test('execute.md state: a deferring run points the cursor at its queue and commi
   // itself in git. `.planning/trace.jsonl` is gitignored and the sibling REVIEW
   // file is committed by nothing, so an untracked member is gone on a fresh
   // clone - and the land it was written to stop publishes over it.
-  const wf = doc('cadence-core', 'workflows', 'execute.md');
+  const wf = doc('cadence-core', 'workflows', 'execute-close.md');
   const labelOf = regionLabels(wf);
   const state = wf.split('\n').filter((l, i) => labelOf(i) === 'state').join('\n');
 
