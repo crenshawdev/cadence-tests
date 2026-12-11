@@ -312,7 +312,7 @@ test('cite-count: three runs are told apart by their records alone', (t) => {
   };
 
   // State one: the backend is off. No payload is passed, because on that path
-  // `workflows/plan.md` never makes the call that would produce one.
+  // `workflows/plan-spawn.md` never makes the call that would produce one.
   const offTree = makeTree({
     phases: { 2: { plan: ['PLAN-1.md'] } },
     config: { memory: { backend: 'none' } },

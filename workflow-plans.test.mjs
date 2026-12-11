@@ -73,6 +73,8 @@ test('plan-graph.md names no Cadence-only file, and an inline plan can read the 
 // --- /cad-plan: the plan-graph block -------------------------------------------------------------------------
 
 const PLAN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan.md'), 'utf8');
+// the planner's dispatch lives in this section file: the plan-graph stretch, the planner stretch and the prompt are read from it
+const SPAWN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-spawn.md'), 'utf8');
 const OPENING = 'The prompt carries a plan-graph block';
 const VOCAB = /\b(?:depends_on|Pins|width|brief|wave|waves|plan-graph|workflow_plans)\b/gi; // what `grep -c -w -i` counts
 const MARKERS = /\*\*(?:Reads|Decisions|Pins):\*\*/g;
@@ -124,9 +126,9 @@ function reviewStretchOf(text) {
 }
 
 test('the stretch names plan-graph.md, which exists, and says gaps and revision carry it', () => {
-  const at = stretchOf(PLAN_MD);
-  assert.ok(at, 'no gated stretch in plan.md');
-  const text = PLAN_MD.slice(at.start, at.end).replace(/\s+/g, ' ');
+  const at = stretchOf(SPAWN_MD);
+  assert.ok(at, 'no gated stretch in plan-spawn.md');
+  const text = SPAWN_MD.slice(at.start, at.end).replace(/\s+/g, ' ');
   const named = text.match(/<plan_graph>[^<]*\$\{CLAUDE_PLUGIN_ROOT\}\/(cadence-core\/references\/plan-graph\.md)[^<]*<\/plan_graph>/);
   assert.ok(named, 'the block names no reference');
   assert.ok(existsSync(join(ROOT, named[1])));
@@ -135,9 +137,9 @@ test('the stretch names plan-graph.md, which exists, and says gaps and revision 
 });
 
 test('the stretch sits after the code map block and before revision mode', () => {
-  const at = stretchOf(PLAN_MD);
-  assert.ok(PLAN_MD.indexOf('</code_map>\n```') < at.start);
-  assert.ok(at.end < PLAN_MD.indexOf('Revision mode:'));
+  const at = stretchOf(SPAWN_MD);
+  assert.ok(SPAWN_MD.indexOf('</code_map>\n```') < at.start);
+  assert.ok(at.end < SPAWN_MD.indexOf('Revision mode:'));
 });
 
 test('inline_plan reads the reference for the task fields only and carries no block', () => {
@@ -149,14 +151,14 @@ test('inline_plan reads the reference for the task fields only and carries no bl
 // --- /cad-plan: the planner's phase input ---------------------------------------------------------------------
 
 const REVISION_READ = '`--bracket-read ".planning/ROADMAP.md,.planning/REQUIREMENTS.md,.planning/PROJECT.md,.planning/phases/{N}/CONTEXT.md"`.';
-const PLANNER_STRETCH = (() => { const at = plannerStretchOf(PLAN_MD); return at ? PLAN_MD.slice(at.start, at.end) : ''; })();
+const PLANNER_STRETCH = (() => { const at = plannerStretchOf(SPAWN_MD); return at ? SPAWN_MD.slice(at.start, at.end) : ''; })();
 const plannerFlat = PLANNER_STRETCH.replace(/\s+/g, ' ');
 
 test('the planner stretch sits in spawn_planner outside the prompt fence and composes the phase input once with --out-dir', () => {
-  const at = plannerStretchOf(PLAN_MD);
-  assert.ok(at, 'no planner stretch in plan.md');
-  assert.ok(PLAN_MD.indexOf('<step name="spawn_planner">') < at.start);
-  assert.ok(at.end < PLAN_MD.indexOf('<planning_context>\nPhase:'));
+  const at = plannerStretchOf(SPAWN_MD);
+  assert.ok(at, 'no planner stretch in plan-spawn.md');
+  assert.ok(SPAWN_MD.indexOf('<step name="spawn_planner">') < at.start);
+  assert.ok(at.end < SPAWN_MD.indexOf('<planning_context>\nPhase:'));
   const calls = PLANNER_STRETCH.match(/planning\.mjs" brief [^\n]*/g) || [];
   assert.equal(calls.length, 1);
   assert.match(calls[0], /--phase \{N\} --role phase --out-dir <the scratch directory>/);
@@ -274,7 +276,14 @@ test('the brief check sits after check_size and before check_census and check_ga
   assert.ok(at('check_size') < at('check_brief'));
   assert.ok(at('check_brief') < at('check_census'));
   assert.ok(at('check_brief') < at('check_gate'));
-  assert.ok(at('handle_return') < at('check_brief'));
+  // handle_return left plan.md for plan-spawn.md, so its old index here is -1 and would pass on anything: each ordering names the file that holds both steps
+  const spawnAt = (n) => SPAWN_MD.indexOf(`<step name="${n}">`);
+  assert.notEqual(spawnAt('spawn_planner'), -1, 'plan-spawn.md has no spawn_planner step');
+  assert.notEqual(spawnAt('handle_return'), -1, 'plan-spawn.md has no handle_return step');
+  assert.ok(spawnAt('spawn_planner') < spawnAt('handle_return'));
+  assert.notEqual(at('spawn_planner'), -1, 'plan.md has no spawn_planner step');
+  assert.notEqual(at('check_brief'), -1, 'plan.md has no check_brief step');
+  assert.ok(at('spawn_planner') < at('check_brief'));
 });
 
 test('the brief check makes one call, with --phase and --plan and no --out-dir, once per plan file', () => {
@@ -474,6 +483,6 @@ test('the verifier contract\'s step 1 names the stand-in input, which carries th
 
 // the phase input stands in for the four document lines, so this line is the prompt's only phase path and a phase-gate hook reads it
 test('the planner prompt names the phase folder it writes to', () => {
-  const prompt = PLAN_MD.slice(PLAN_MD.indexOf('<planning_context>\nPhase:'), PLAN_MD.indexOf('</planning_context>'));
+  const prompt = SPAWN_MD.slice(SPAWN_MD.indexOf('<planning_context>\nPhase:'), SPAWN_MD.indexOf('</planning_context>'));
   assert.ok(prompt.includes('Write the plan files in .planning/phases/{N}/.'));
 });

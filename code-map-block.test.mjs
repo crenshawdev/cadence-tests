@@ -56,6 +56,8 @@ test('references/code-map.md keeps the rule that a slice replaces no reading and
 // --- /cad-plan: one scan, one line, one block, and nothing about a map with the switch off -----------------------
 
 const PLAN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan.md'), 'utf8');
+// the planner's dispatch, and the gated stretch with it, lives in this section file; parse and inline_plan stay in plan.md
+const SPAWN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-spawn.md'), 'utf8');
 const OPENING = 'When `planning.code_map` read in `parse` is `true`, the prompt carries a code map block';
 const WHOLE_MAP = /\bmap\b/gi; // what `grep -i -w map` matches: `code_map` is one word, `/cad-map` holds the word
 
@@ -84,9 +86,9 @@ test('parse reads the switch in its one config.mjs get, which adds a key and no 
 });
 
 test('the stretch holds the scan, then the line with both counts, then the block, and a failed scan leaves the block out', () => {
-  const at = stretchOf(PLAN_MD);
-  assert.ok(at, 'no gated stretch in plan.md');
-  const text = PLAN_MD.slice(at.start, at.end).replace(/\s+/g, ' ');
+  const at = stretchOf(SPAWN_MD);
+  assert.ok(at, 'no gated stretch in plan-spawn.md');
+  const text = SPAWN_MD.slice(at.start, at.end).replace(/\s+/g, ' ');
   const order = [text.indexOf('planning.mjs" codemap scan'), text.indexOf('print one line with its `stale` and `unbuilt` counts and `/cad-map`'),
     text.indexOf('<code_map>')];
   assert.ok(order.every((i) => i !== -1), `a piece of the stretch is missing: ${order}`);
@@ -97,14 +99,14 @@ test('the stretch holds the scan, then the line with both counts, then the block
 });
 
 test('the stretch starts no reader and names no workflow, mapper or script', () => {
-  const at = stretchOf(PLAN_MD);
-  const text = PLAN_MD.slice(at.start, at.end);
+  const at = stretchOf(SPAWN_MD);
+  const text = SPAWN_MD.slice(at.start, at.end);
   assert.doesNotMatch(text, /Workflow|cad-mapper|code-map\.js/);
 });
 
 test('the block names the reference, and the reference exists', () => {
-  const at = stretchOf(PLAN_MD);
-  const block = PLAN_MD.slice(PLAN_MD.indexOf('<code_map>', at.start), at.end);
+  const at = stretchOf(SPAWN_MD);
+  const block = SPAWN_MD.slice(SPAWN_MD.indexOf('<code_map>', at.start), at.end);
   const named = block.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/(cadence-core\/references\/code-map\.md)/);
   assert.ok(named, 'the block names no reference');
   assert.ok(existsSync(join(ROOT, named[1])));
@@ -118,17 +120,17 @@ test('a scan outside a git repository answers ok:false, the state the failed arm
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('with the switch off a planner sees nothing about a map: every whole-word map in plan.md is inside the stretch', () => {
-  assert.ok([...PLAN_MD.matchAll(WHOLE_MAP)].length > 0, 'plan.md holds no whole-word map, so this pins nothing');
-  assert.deepEqual(mapsOutside(PLAN_MD).map((m) => m.index), []);
-  const at = PLAN_MD.indexOf('<planning_context>\nPhase:');
-  const prompt = PLAN_MD.slice(at, PLAN_MD.indexOf('</planning_context>', at));
+test('with the switch off a planner sees nothing about a map: every whole-word map in plan-spawn.md is inside the stretch', () => {
+  assert.ok([...SPAWN_MD.matchAll(WHOLE_MAP)].length > 0, 'plan-spawn.md holds no whole-word map, so this pins nothing');
+  assert.deepEqual(mapsOutside(SPAWN_MD).map((m) => m.index), []);
+  const at = SPAWN_MD.indexOf('<planning_context>\nPhase:');
+  const prompt = SPAWN_MD.slice(at, SPAWN_MD.indexOf('</planning_context>', at));
   assert.ok(prompt.length > 500, 'the prompt fence was not found');
   assert.doesNotMatch(prompt, WHOLE_MAP);
 });
 
 test('the pin fails when the stretch loses its opening sentence', () => {
-  assert.ok(mapsOutside(PLAN_MD.replace(OPENING, 'x')).length > 0);
+  assert.ok(mapsOutside(SPAWN_MD.replace(OPENING, 'x')).length > 0);
 });
 
 // An inline plan has no prompt to carry a block, but the scan and the line still run, by reference to their one spelling
@@ -177,7 +179,7 @@ test('spend_gate reads the switch in its one config.mjs get, and analyze scans b
 test('the analyzer\'s block equals /cad-plan\'s byte for byte, and context.md adds no workflow word', () => {
   const block = blockOf(CONTEXT_MD);
   assert.ok(block, 'no block in context.md');
-  assert.equal(block, blockOf(PLAN_MD));
+  assert.equal(block, blockOf(SPAWN_MD));
   assert.doesNotMatch(CONTEXT_MD, /Workflow|workflow-run|workflow-claim|workflow-layers/);
 });
 
