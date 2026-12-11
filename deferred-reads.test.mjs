@@ -124,6 +124,10 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
   // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
   row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
+  // verify.md's section files: one row per reading file and section
+  row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
+  // the deep pass needs the suite-command rule before the core's walk Read
+  row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
 ]);`;
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
@@ -138,6 +142,7 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   // and /cad-new-project and /cad-adopt Read the testing and roles files they reach. One left in Phase 1
   // (D-14) with the agile-build workflow, the only step that read review-cross-model.md from /cad-agile.
   // Twelve came in when build.md's steps moved to section files: build.md and the section files that hand off each Read the one they reach.
+  // Two came in when verify.md's walk moved to a section file: the core's walk and the deep pass's dispatch each Read it.
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
   // from row() on, since an edit to the builder changes every row while the table's own text stays put
   const start = src.indexOf('function row(');
@@ -147,8 +152,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 38 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 38);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 40 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 40);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
