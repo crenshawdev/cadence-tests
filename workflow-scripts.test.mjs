@@ -773,9 +773,8 @@ test('each site that fires risk_surface says the workflow notice resumes its ste
   const RESUME = /the launch end(?:s|ing) the turn and the notice resum(?:es|ing) this step, with nothing else dispatched in between/g;
   const between = (text, from, to) => { const i = text.indexOf(from); return i < 0 ? '' : text.slice(i, text.indexOf(to, i + from.length)); };
   const sites = [
-    // the risk fire's sentence moved to execute-review.md, and the diff fire's stays in execute.md's step
-    ['cadence-core/workflows/execute.md', (t) => between(t, '<step name="execute_sequential">', '</step>'), 1],
-    ['cadence-core/workflows/execute-review.md', (t) => t, 1],
+    // both fires' sentences live in execute-review.md: the risk step's and the diff review's
+    ['cadence-core/workflows/execute-review.md', (t) => t, 2],
     ['cadence-core/references/execute-workflow.md', (t) => between(t, '- **Step 5, the suite and the risk sequence.**', '### A wave of one plan'), 1],
     ['cadence-core/workflows/task.md', (t) => between(t, '<step name="risk_check">', '</step>'), 1],
     ['cadence-core/workflows/debug.md', (t) => between(t, '## Resolve', '## Consult'), 1],

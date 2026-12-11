@@ -24,6 +24,7 @@ const slice = (text, from, to) => {
 const KEY = 'review.triggers.diff.when';
 const SCHEMA = JSON.parse(read('cadence-core', 'config.schema.json'));
 const EXEC = read('cadence-core', 'workflows', 'execute.md');
+const REVIEW = read('cadence-core', 'workflows', 'execute-review.md');
 const PARALLEL = read('cadence-core', 'references', 'execute-parallel.md');
 const WORKFLOW = read('cadence-core', 'references', 'execute-workflow.md');
 const TRIGGERS = read('cadence-core', 'references', 'review-triggers.md');
@@ -59,7 +60,8 @@ test('locate reads the key and says phase_end is the only answer that moves the 
 });
 
 test('execute_sequential skips the per-plan fire under phase_end and fires once after the last plan, before goal_check', () => {
-  const seq = step('execute_sequential');
+  // the diff review is execute-review.md's second section
+  const seq = slice(REVIEW, '## The diff review');
   const fire = seq.indexOf('Then fire the `diff` review trigger');
   const arm = seq.indexOf('`phase_end`', fire);
   assert.ok(fire > 0 && arm > fire, 'the phase_end arm sits inside the existing fire');
