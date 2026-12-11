@@ -1501,8 +1501,8 @@ test('adjudication --repo: a directory that is no ignored clone is refused with 
 // --- build.md runs the risk step for every entry of a story's range -------------
 
 test('build.md makes the risk step for a clone\'s entry with its --repo, and leaves the diff review to the project\'s entries', () => {
-  const text = readFileSync(join(HERE, '..', 'workflows', 'build.md'), 'utf8');
-  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const file = (name) => ({ build: 'build.md', risk: 'build-review.md', unfinished: 'build-unfinished.md' })[name];
+  const step = (name) => readFileSync(join(HERE, '..', 'workflows', file(name)), 'utf8').match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
   const risk = step('risk');
   // 1: a run and a status call form for a clone, each carrying the flag
   assert.match(risk, /risk-check run [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);

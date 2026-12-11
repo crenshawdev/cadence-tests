@@ -715,8 +715,8 @@ test('a story file holding two open entries for one repository, or a closed entr
 });
 
 test('build.md makes the range rule\'s start and close in each clone the start answers, and ties built to an entry with no repo', () => {
-  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
-  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const file = (name) => ({ build: 'build.md', check: 'build-check.md' })[name];
+  const step = (name) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', file(name)), 'utf8').match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
   const build = step('build');
   assert.match(build, /holds `repos`, the ignored nested clones the story's `files` reach/);
   assert.match(build, /story range --id <story> --repo <dir> --start\n/);

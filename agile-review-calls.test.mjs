@@ -568,8 +568,8 @@ const CORE = join(dirname(PLANNING), '..');
 const prose = (...path) => readFileSync(join(CORE, ...path), 'utf8');
 
 test('build.md fires the diff review for a clone\'s entry over the clone\'s own two ends, on every path and every arm', () => {
-  const text = prose('workflows', 'build.md');
-  const step = (name) => text.match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const file = (name) => ({ build: 'build.md', 'diff-review': 'build-review.md', unfinished: 'build-unfinished.md' })[name];
+  const step = (name) => prose('workflows', file(name)).match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
   const nine = step('diff-review');
   // 1: the reference every path passes is the clone's diff as text, never the refs object, and it is the inline --read value too
   assert.match(nine, /never passes the\s+bare refs object `\{base_ref, head_ref\}`/);
