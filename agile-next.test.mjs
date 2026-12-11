@@ -496,11 +496,11 @@ test('the skill, the COMMANDS row, the README and the guide say /cad-next runs t
     assert.match(text, /retrospective/i, name);
     assert.deepEqual(unbuiltSentences(text), [], name);
   }
-  assert.match(row, /The retrospective runs once the review has finished, on the release branch\. It shows the sprint's evidence, takes what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+  assert.match(row, /The retrospective runs once the review has finished, on the release branch\. It shows the sprint's evidence, drafts what went well, what could be better and what to change next for you to approve, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
   for (const text of [readme, guide]) {
-    assert.match(text, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, asks what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+    assert.match(text, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, drafts what went well, what could be better and what to change next for you to approve, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
   }
-  assert.match(row, /The review runs once every story is built and checked and shows what the sprint delivered/);
+  assert.match(row, /The review runs once every story is done or held and shows what the sprint delivered/);
   assert.match(row, /an accepted sprint lands on the release branch/);
   assert.match(row, /you choose between sending it back and fixing it inside the sprint/);
   assert.match(readme, /When the review is next, it shows what the sprint delivered/);
