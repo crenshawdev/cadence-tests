@@ -77,6 +77,8 @@ const PLAN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan.md'),
 const SPAWN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-spawn.md'), 'utf8');
 // the five checks on the written plan live in this section file: the checker stretch, check_size and check_brief are read from it
 const CHECKS_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-checks.md'), 'utf8');
+// the plan review lives in this section file: the review stretch is read from it
+const REVIEW_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-review.md'), 'utf8');
 const OPENING = 'The prompt carries a plan-graph block';
 const VOCAB = /\b(?:depends_on|Pins|width|brief|wave|waves|plan-graph|workflow_plans)\b/gi; // what `grep -c -w -i` counts
 const MARKERS = /\*\*(?:Reads|Decisions|Pins):\*\*/g;
@@ -207,13 +209,13 @@ test('the checker stretch sits in check_gate before its prompt, brackets the pla
 
 // --- /cad-plan: the plan review's phase input ------------------------------------------------------------------
 
-const REVIEW_STRETCH = (() => { const at = reviewStretchOf(PLAN_MD); return at ? PLAN_MD.slice(at.start, at.end) : ''; })();
+const REVIEW_STRETCH = (() => { const at = reviewStretchOf(REVIEW_MD); return at ? REVIEW_MD.slice(at.start, at.end) : ''; })();
 const reviewFlat = REVIEW_STRETCH.replace(/\s+/g, ' ');
 
 test('the review stretch names the phase input in place of the three artifacts, names none of them, and spells no call', () => {
-  const at = reviewStretchOf(PLAN_MD);
-  assert.ok(at, 'no review stretch in plan.md');
-  assert.ok(PLAN_MD.indexOf('<step name="review">') < at.start);
+  const at = reviewStretchOf(REVIEW_MD);
+  assert.ok(at, 'no review stretch in plan-review.md');
+  assert.ok(REVIEW_MD.indexOf('<step name="review">') < at.start);
   assert.match(reviewFlat, /The payload is the PLAN file\(s\) plus the phase input in place of the three artifacts/);
   assert.match(reviewFlat, /Name the phase input `spawn_planner`'s stretch composed/);
   assert.match(reviewFlat, /rides the fire's `--read` bracket list in place of the three/);
