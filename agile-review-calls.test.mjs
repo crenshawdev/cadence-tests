@@ -539,6 +539,16 @@ test('a REVIEW- file with nothing beside it that is not the reviewer\'s object i
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-diff-2.md'], ['ST-1', 'REVIEW-plan-1.md']]);
 });
 
+test('a Markdown review with nothing beside it is named as a review with no recorded outcome, not as JSON that failed to parse', (t) => {
+  const w = fireWorld(t);
+  inRecords(w, 'ST-1', 'REVIEW-risk_surface-d4b80e8-6559282.md', '# Review risk_surface-d4b80e8-6559282\n\nRange: d4b80e8..6559282\n');
+  const got = seen(w.dir, 1);
+  assert.deepEqual(got.stories[0].fires, []);
+  assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1)]), [['ST-1', 'REVIEW-risk_surface-d4b80e8-6559282.md']]);
+  assert.match(got.unreadable[0].detail, /no recorded outcome/);
+  assert.doesNotMatch(got.unreadable[0].detail, /JSON/);
+});
+
 const fifo = (file) => spawnSync('mkfifo', [file]).status === 0;
 
 test('a FIFO at a REVIEW- or a record path is listed unreadable with its story and the review does not hang on it', { timeout: 30000 }, (t) => {
@@ -550,4 +560,51 @@ test('a FIFO at a REVIEW- or a record path is listed unreadable with its story a
   assert.deepEqual(got.stories[0].fires, []);
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.split('/').at(-1), /regular file/.test(u.detail)]), [
     ['ST-1', 'ADJUDICATION-risk_surface-rs-30.json', true], ['ST-1', 'REVIEW-plan-4.md', true]]);
+});
+
+// --- the diff review reads each repository's range ---------------------------
+
+const CORE = join(dirname(PLANNING), '..');
+const prose = (...path) => readFileSync(join(CORE, ...path), 'utf8');
+
+test('build.md fires the diff review for a clone\'s entry over the clone\'s own two ends, on every path and every arm', () => {
+  const file = (name) => ({ build: 'build.md', 'diff-review': 'build-review.md', unfinished: 'build-unfinished.md' })[name];
+  const step = (name) => prose('workflows', file(name)).match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const nine = step('diff-review');
+  // 1: the reference every path passes is the clone's diff as text, never the refs object, and it is the inline --read value too
+  assert.match(nine, /never passes the\s+bare refs object `\{base_ref, head_ref\}`/);
+  assert.match(nine, /The reference is the text\s+`git -C <dir> diff <first>\.\.<last>`/);
+  assert.match(nine, /the value of the inline bracket's\s+`--read`/);
+  // 2: the discriminator is spelled in the clone and the settle carries --repo
+  assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short=16` prints it/);
+  assert.match(nine, /The settle is written with `--repo <dir>`/);
+  // 3: a resume finds a clone's record by the same spelling
+  assert.match(step('unfinished'), /git -C <dir> rev-parse --short=16`/);
+  // 4: the build step no longer says the review leaves a clone's commits out
+  assert.doesNotMatch(step('build'), /which holds none of a clone's commits/);
+  // 6: the records folder is shared and the name carries no repository, so a clone's ends are spelled 16 long, said in both places
+  assert.match(nine, /records folder is shared by the\s+project and every clone[\s\S]*?spelled 16 long/);
+  assert.match(step('unfinished'), /records folder is\s+shared by the project and every clone[\s\S]*?spelled 16 long/);
+  // 7: a clone's directory may hold a space, so the reference is filled in single-quoted
+  assert.match(nine, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
+  // 5: a clone-only story is reviewed
+  assert.match(nine, /made even\s+when the project's side of the dispatch landed no commit/);
+});
+
+test('review-workflow.md composes a clone fire\'s artifact with git -C and writes the checker\'s diff file from the clone', () => {
+  const doc = prose('references', 'review-workflow.md');
+  const bullet = (name) => doc.split('\n').find((l) => l.startsWith(`- \`${name}\``));
+  // 1: the artifact string names the clone for a refs fire over a clone's range
+  assert.match(bullet('artifact'), /refs fire whose site names a repository `<dir>`[\s\S]*?it is the same text with `-C <dir>` after `git`, then the two refs/);
+  // 2: the checker's diff file is written from that repository
+  assert.match(bullet('checker_artifact'), /refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`/);
+  // 3: a directory with a space reaches the command as one argument
+  assert.match(bullet('artifact'), /`<dir>` is filled in single-quoted, a `'` inside it written as `'\\''`/);
+});
+
+test('review-cross-model.md redirects a clone\'s range diff into the artifact file with git -C, and still ships one composer', () => {
+  const doc = prose('references', 'review-cross-model.md');
+  assert.match(doc, /refs fire whose site names a repository `<dir>`[\s\S]*?redirects `git -C <dir> diff` over the two refs\s+into that artifact file in place of the range diff/);
+  assert.match(doc, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
+  assert.equal(doc.match(/node -e '[^']*'/g).length, 1, 'the file holds one node -e composer');
 });

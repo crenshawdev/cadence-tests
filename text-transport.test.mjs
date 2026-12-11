@@ -37,14 +37,14 @@ test('the register is frozen, rows and all', () => {
   }
 });
 
-// CADENCE-CENSUS: text-transport-register | asserts: the register is 38 rows, 20 of them derived
+// CADENCE-CENSUS: text-transport-register | asserts: the register is 39 rows, 21 of them derived
 test('the register pins its row count', () => {
   // The count is the enumeration's own claim: the phase examined these sites
   // and no others. Adding a site without deciding whether it is caller-derived
   // is exactly the drift the register exists against, so the number moves in
   // the commit that adds the row and never on its own.
-  assert.equal(TEXT_TRANSPORT.length, 38);
-  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 20);
+  assert.equal(TEXT_TRANSPORT.length, 39);
+  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 21);
 });
 
 test('every out-of-scope row carries a reason, and every row is well formed', () => {

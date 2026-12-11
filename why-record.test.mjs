@@ -490,7 +490,7 @@ test("the template's own placeholder prose is not a deviation", () => {
 test('MARKER_GAP names the marker the write side prescribes and never says "none"', () => {
   assert.ok(MARKER_GAP.includes('corrected by plan-<k> deviation:'),
     'the marker is named by its literal spelling so a reader can grep for it');
-  assert.ok(MARKER_GAP.includes('workflows/execute.md'), 'and so is the workflow that prescribes it');
+  assert.ok(MARKER_GAP.includes('workflows/execute-close.md'), 'and so is the workflow that prescribes it');
   assert.ok(/write side/i.test(MARKER_GAP), 'the gap is located on the write side, not reported as an empty result');
 });
 

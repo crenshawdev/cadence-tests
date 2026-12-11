@@ -264,7 +264,7 @@ test('risk_surface fires on a completed range, and both fire sites carry the tra
   // to plan completion; the executor must no longer own a risk checkpoint, and
   // cad-execute must carry the same rails cad-task already had.
   const executor = doc('skills', 'cad-executor-contract', 'SKILL.md');
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
 
   // The executor stops for structural reasons only - a risky diff is not one.
   assert.doesNotMatch(executor, /CHECKPOINT: \{[^}]*risk_surface/,
@@ -279,9 +279,9 @@ test('risk_surface fires on a completed range, and both fire sites carry the tra
 
   // The same three rails task.md carries, so the range diff cannot be committed
   // or left behind as a stray artifact.
-  assert.match(execute, /plan-<k>-risk\.diff/, 'execute.md names no range-diff file');
-  assert.match(execute, /never stage it/i, 'execute.md dropped the never-stage rail');
-  assert.match(execute, /delete it once the\s+trigger returns/i, 'execute.md dropped the delete rail');
+  assert.match(execute, /plan-<k>-risk\.diff/, 'execute-review.md names no range-diff file');
+  assert.match(execute, /never stage it/i, 'execute-review.md dropped the never-stage rail');
+  assert.match(execute, /delete it once the\s+trigger returns/i, 'execute-review.md dropped the delete rail');
 });
 
 // --- the measured byte count, wherever prose copies it -----------------------
@@ -911,9 +911,9 @@ test('EXP-03: only the plans without a completed report reach a dispatch', () =>
 
   // 4. And the set does NOT reach `summary`: SUMMARY.md is the phase's record,
   //    so a skipped plan's report is still read there.
-  const summary = stepBody(execute, 'summary', 'execute.md');
+  const summary = stepBody(doc('cadence-core', 'workflows', 'execute-close.md'), 'summary', 'execute-close.md');
   assert.match(summary, /each plan's `<plandir>\/records\/reports\/plan-<k>\.md`/,
-    "execute.md's summary step no longer reads every plan's report, so a plan skipped at "
+    "execute-close.md's summary step no longer reads every plan's report, so a plan skipped at "
     + 'dispatch drops out of the phase record its work is part of');
 });
 
@@ -964,10 +964,10 @@ test('both fire sites invoke the risk-check seam rather than reading a prose lis
   // could not tell "the detection step was skipped" from "it ran and matched
   // nothing". The heuristics stay heuristics; what moved is that the answer is
   // computed by something that always returns one and always records it.
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
   const task = doc('cadence-core', 'workflows', 'task.md');
   assert.match(execute, /risk-check run/,
-    "execute.md's post-plan step no longer calls the risk-check seam");
+    "execute-review.md's risk step no longer calls the risk-check seam");
   assert.match(task, /risk-check run/,
     "task.md's risk_check step no longer calls the risk-check seam");
   // FST-02's third shipped byte. The two below it - the transient `.diff` rails
@@ -980,7 +980,7 @@ test('both fire sites invoke the risk-check seam rather than reading a prose lis
   // An unjudged range is not a cleared one, and widening is the only safe
   // direction on the one gate whose schema default is `blocking`.
   assert.match(execute, /inconclusive/,
-    'execute.md dropped the rule that an inconclusive range fires the trigger');
+    'execute-review.md dropped the rule that an inconclusive range fires the trigger');
 });
 
 test('cad-land step 3: the auto_close branch takes its value from `git-publish.mjs authorized`', () => {
@@ -1419,7 +1419,7 @@ test('execute.md state: a deferring run points the cursor at its queue and commi
   // itself in git. `.planning/trace.jsonl` is gitignored and the sibling REVIEW
   // file is committed by nothing, so an untracked member is gone on a fresh
   // clone - and the land it was written to stop publishes over it.
-  const wf = doc('cadence-core', 'workflows', 'execute.md');
+  const wf = doc('cadence-core', 'workflows', 'execute-close.md');
   const labelOf = regionLabels(wf);
   const state = wf.split('\n').filter((l, i) => labelOf(i) === 'state').join('\n');
 
@@ -1445,11 +1445,11 @@ test('ENFORCEMENT, execute.md: the plan is not reported done while risk-check st
   // prevent, and it passes every other check in this phase. A tree carrying
   // `risk-check run` at both fire sites and NEITHER this sentence nor task.md's
   // `written: false` sentence must go RED here.
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
   assert.match(execute, /risk-check status/,
-    'execute.md detects a risk surface but never re-reads the record before reporting done');
+    'execute-review.md detects a risk surface but never re-reads the record before reporting done');
   assert.match(execute, /not reported done while that call refuses/i,
-    'execute.md calls risk-check status without withholding done on its refusal - '
+    'execute-review.md calls risk-check status without withholding done on its refusal - '
     + 'detection without enforcement is the outcome RSK-02 exists to prevent');
 });
 
@@ -1569,13 +1569,11 @@ test('RSK-11, task.md: the surfaces-unanswered refusal is answered in the run, n
 // a workflow-semantics claim.
 
 test('ENFORCEMENT, execute.md: the blocking FAIL arm dispatches a continuation cad-executor', () => {
-  const wf = doc('cadence-core', 'workflows', 'execute.md');
-  const labelOf = regionLabels(wf);
-  const step = wf.split('\n')
-    .filter((l, i) => String(labelOf(i) ?? '').startsWith('execute_sequential'))
-    .join('\n').replace(/\s+/g, ' ');
-  assert.ok(step.length > 0, 'execute.md has no execute_sequential step - the whole '
-    + 'sequential path, gates included, is gone');
+  // the risk step moved to execute-review.md, so the whole file is the step's text now
+  const wf = doc('cadence-core', 'workflows', 'execute-review.md');
+  const step = wf.replace(/\s+/g, ' ');
+  assert.ok(step.length > 0, 'execute-review.md is empty - the whole '
+    + 'risk step, gates included, is gone');
 
   // The `risk_surface` arm ALONE, bounded by two seam invocations rather than
   // by prose: `risk-check run` opens the fire and `risk-check status` closes
@@ -1644,6 +1642,7 @@ test('ENFORCEMENT, execute.md: the guardrail still forbids a coordinator Edit/Wr
 
 test('PAR-01: the parallel path REACHES execute.md\'s risk sequence instead of copying it', () => {
   const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const review = doc('cadence-core', 'workflows', 'execute-review.md');
   const parallel = doc('cadence-core', 'references', 'execute-parallel.md');
 
   assert.match(parallel, /risk-check run/,
@@ -1664,10 +1663,10 @@ test('PAR-01: the parallel path REACHES execute.md\'s risk sequence instead of c
   // direction, not on a reformat that changed no fact. A second copy of one
   // rule is two statements that disagree at the next edit.
   for (const marker of [/inconclusive/, /never stage it/]) {
-    assert.match(execute, marker,
-      `workflows/execute.md lost ${marker}, the sequence references/execute-parallel.md defers to`);
+    assert.match(review, marker,
+      `workflows/execute-review.md lost ${marker}, the sequence references/execute-parallel.md defers to`);
     assert.doesNotMatch(parallel, marker,
-      `references/execute-parallel.md restates ${marker}, which workflows/execute.md states - `
+      `references/execute-parallel.md restates ${marker}, which workflows/execute-review.md states - `
       + 'the parallel path points at that sequence and carries no copy of it');
   }
 });
@@ -3174,8 +3173,9 @@ function assertNoneArm(name, text) {
 }
 
 test('setup: a declined provider question stops both entry points before any write', () => {
-  for (const wf of ['new-project.md', 'adopt.md']) {
-    assertNoneArm(wf, doc('cadence-core', 'workflows', wf));
+  // new-project's forge step moved to its section file; adopt.md still carries its own
+  for (const [wf, file] of [['new-project.md', 'new-project-setup.md'], ['adopt.md', 'adopt.md']]) {
+    assertNoneArm(wf, doc('cadence-core', 'workflows', file));
   }
 });
 
@@ -3184,8 +3184,8 @@ test('setup: the none-of-these check FAILS when the arm is deleted', () => {
   // shown to be able to fail - the species of green this file exists to refuse.
   // A scratch COPY in memory, not on disk: the rule reads text, so a temp file
   // would prove the same thing one syscall later.
-  for (const wf of ['new-project.md', 'adopt.md']) {
-    const live = doc('cadence-core', 'workflows', wf);
+  for (const [wf, file] of [['new-project.md', 'new-project-setup.md'], ['adopt.md', 'adopt.md']]) {
+    const live = doc('cadence-core', 'workflows', file);
     const armAt = live.indexOf('On "None of these" the step REFUSES and stops');
     const persistAt = live.indexOf('Persist the answers in ONE call');
     assert.ok(armAt > -1 && persistAt > armAt, `${wf}: fixture assumption broken`);
@@ -3249,7 +3249,7 @@ function assertConfirmBeforeCreate(name, text) {
 }
 
 test('setup: the create confirmation is put BEFORE the create runs', () => {
-  assertConfirmBeforeCreate('new-project.md', doc('cadence-core', 'workflows', 'new-project.md'));
+  assertConfirmBeforeCreate('new-project.md', doc('cadence-core', 'workflows', 'new-project-setup.md'));
 });
 
 test('setup: the confirmation-order check FAILS when the create is moved above it', () => {
@@ -3257,7 +3257,7 @@ test('setup: the confirmation-order check FAILS when the create is moved above i
   // file would prove the same thing one syscall later. The invocation LINE is
   // moved to sit above the question, which is exactly the tree this check
   // exists to redden and is otherwise indistinguishable from the live one.
-  const live = doc('cadence-core', 'workflows', 'new-project.md');
+  const live = doc('cadence-core', 'workflows', 'new-project-setup.md');
   const confirmAt = live.indexOf('Create <owner>/<name> on <provider> now?');
   const createAt = live.indexOf('forge.mjs" create');
   assert.ok(confirmAt > -1 && createAt > confirmAt, 'fixture assumption broken');
@@ -3737,10 +3737,10 @@ test('RSK-10: every risk-check run invocation names --base and exactly one scope
 
   // The two sites the improvised spelling came from, each asking the seam over
   // the index rather than describing the scope in words.
-  const verify = stepBody(doc('cadence-core', 'workflows', 'verify.md'),
-    'route_failures', 'workflows/verify.md');
+  const verify = stepBody(doc('cadence-core', 'workflows', 'verify-failures.md'),
+    'route_failures', 'workflows/verify-failures.md');
   assert.ok(verify.split('\n').some((l) => l.includes('risk-check run') && /--staged\b/.test(l)),
-    "verify.md's route_failures step no longer asks the seam over the staged set with "
+    "verify-failures.md's route_failures step no longer asks the seam over the staged set with "
     + '`--staged`, which is the gap a coordinator filled with `HEAD..STAGED`');
 
   const debug = doc('cadence-core', 'workflows', 'debug.md');
@@ -3761,7 +3761,7 @@ test('RSK-10: every risk-check run invocation names --base and exactly one scope
   // unreviewed. So each site needs a `git add` BEFORE its invocation line,
   // and `empty: true` named as the not-a-pass it is on this arm.
   const stagedSites = [
-    { where: 'workflows/verify.md', body: verify },
+    { where: 'workflows/verify-failures.md', body: verify },
     { where: 'workflows/debug.md', body: debug.slice(debug.indexOf('## Resolve')) },
   ];
   for (const { where, body } of stagedSites) {
@@ -3811,9 +3811,9 @@ const SKIP_CONDITION = 'landed no commits';
  */
 const SKIP_SITES = [
   {
-    where: 'cadence-core/workflows/execute.md',
-    body: () => stepBody(doc('cadence-core', 'workflows', 'execute.md'),
-      'execute_sequential', 'workflows/execute.md'),
+    // the risk step is execute-review.md's whole first section, so the file is the body
+    where: 'cadence-core/workflows/execute-review.md',
+    body: () => doc('cadence-core', 'workflows', 'execute-review.md'),
     end: '{pre-plan HEAD}',
   },
   {
@@ -3918,7 +3918,7 @@ test('the eight relay sites carry the data-not-instructions sentence', async () 
     ['cadence-core', 'references', 'consult.md'],
     ['cadence-core', 'references', 'risk-surface.md'],
     ['cadence-core', 'references', 'execute-parallel.md'],
-    ['cadence-core', 'workflows', 'execute.md'],
+    ['cadence-core', 'workflows', 'execute-review.md'],
     ['cadence-core', 'workflows', 'task.md'],
   ];
   const want = DATA_RULE.replace(/\s+/g, ' ');
@@ -4039,8 +4039,9 @@ test('every commit or stage sentence that names a generated view also names the 
 // under the edit. Both "Change phases" loops state the order phase.md uses.
 
 test('new-project.md and adopt.md: "Change phases" runs the renumber seam before the hand edit (#392)', () => {
-  for (const file of ['new-project.md', 'adopt.md']) {
-    const wf = doc('cadence-core', 'workflows', file);
+  // new-project's roadmap step moved to its section file; adopt.md still carries its own
+  for (const [file, home] of [['new-project.md', 'new-project-roadmap.md'], ['adopt.md', 'adopt.md']]) {
+    const wf = doc('cadence-core', 'workflows', home);
     const start = wf.indexOf('On "Change phases"');
     assert.ok(start > -1, `${file} has no "Change phases" passage`);
     const passage = flat(wf.slice(start, wf.indexOf('Run `criteria-size` again', start)));
@@ -4085,11 +4086,11 @@ test('phase.md: the add arm sends opened_cycle to PROJECT.md ### Active and REQU
 // a brief a few hundred bytes over used to cost a whole second planner pass, so the planner checks its own
 test('plan-graph.md: the planner runs check_brief\'s brief call before it returns and splits a plan over the ceiling', () => {
   const call = 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" brief --phase';
-  const wf = doc('cadence-core', 'workflows', 'plan.md');
+  const wf = doc('cadence-core', 'workflows', 'plan-checks.md');
   const start = wf.indexOf('<step name="check_brief">');
-  assert.ok(start > -1, 'plan.md has no check_brief step');
+  assert.ok(start > -1, 'plan-checks.md has no check_brief step');
   assert.ok(wf.slice(start, wf.indexOf('</step>', start)).includes(call),
-    'plan.md check_brief no longer runs the brief call, so nothing backs the planner up');
+    'plan-checks.md check_brief no longer runs the brief call, so nothing backs the planner up');
   const graph = flat(doc('cadence-core', 'references', 'plan-graph.md'));
   const at = graph.indexOf('## Brief size');
   assert.ok(at > -1, 'plan-graph.md has no ## Brief size section');

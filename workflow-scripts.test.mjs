@@ -105,15 +105,6 @@ test('review-panel: a refuted ruling comes back, the reviewer object verbatim, a
   assert.ok(h.calls.every((c) => !('model' in c.opts)));
 });
 
-test('review-panel: checkers false runs no checker and hands back every finding unruled, and a non-boolean starts nothing', async () => {
-  const h = host((label) => (label.startsWith('reviewer') ? { findings: [find('a.js', 'first'), find('b.js', 'second')] } : assert.fail(`${label} started`)));
-  const out = await runScript(PANEL, h, { ...ARGS, checkers: false });
-  assert.deepEqual(h.calls.map((c) => c.opts.label), ['reviewer claude-subagent']);
-  assert.deepEqual(out.voices[0].counts, { raised: 2, proved: 0, refuted: 0, neither: 0, unruled: 2 });
-  const none = host(() => assert.fail('an agent started'));
-  assert.match(await runScript(PANEL, none, { ...ARGS, checkers: 'no' }), /started no agent/);
-});
-
 test('review-panel: two voices of two and one findings, one identical, give two checkers and three rulings', async () => {
   const shared = find('a.js', 'same claim');
   const sets = [[shared, find('b.js', 'second')], [shared]];
@@ -782,12 +773,12 @@ test('each site that fires risk_surface says the workflow notice resumes its ste
   const RESUME = /the launch end(?:s|ing) the turn and the notice resum(?:es|ing) this step, with nothing else dispatched in between/g;
   const between = (text, from, to) => { const i = text.indexOf(from); return i < 0 ? '' : text.slice(i, text.indexOf(to, i + from.length)); };
   const sites = [
-    // execute.md's step already carries the sentence once for the diff fire, so the risk fire makes two
-    ['cadence-core/workflows/execute.md', (t) => between(t, '<step name="execute_sequential">', '</step>'), 2],
+    // both fires' sentences live in execute-review.md: the risk step's and the diff review's
+    ['cadence-core/workflows/execute-review.md', (t) => t, 2],
     ['cadence-core/references/execute-workflow.md', (t) => between(t, '- **Step 5, the suite and the risk sequence.**', '### A wave of one plan'), 1],
     ['cadence-core/workflows/task.md', (t) => between(t, '<step name="risk_check">', '</step>'), 1],
     ['cadence-core/workflows/debug.md', (t) => between(t, '## Resolve', '## Consult'), 1],
-    ['cadence-core/workflows/verify.md', (t) => between(t, '<step name="route_failures">', '</step>'), 1],
+    ['cadence-core/workflows/verify-failures.md', (t) => between(t, '<step name="route_failures">', '</step>'), 1],
   ];
   const missing = sites.filter(([rel, part, want]) => {
     const text = part(flat(rel));

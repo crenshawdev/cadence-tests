@@ -154,6 +154,14 @@ test('a story sent back to ready reads with no range, mark or result, and its re
   assert.deepEqual(JSON.parse(bytes(dir, 'ST-1')), { ...had, status: 'ready', range: [], no_commit: false, result: '', went_back: [{ sprint: 3, ...built }] });
 });
 
+test('a story sent back to ready has its plan to check again', (t) => {
+  const dir = world(t);
+  writeFileSync(file(dir, 'ST-1'), JSON.stringify({ ...JSON.parse(bytes(dir, 'ST-1')), status: 'done', plan: 'p', planned: true }, null, 2) + '\n');
+  sprintByHand(dir, 3, ['ST-1'], 'sent-back', 'in-review');
+  assert.equal(move(dir, 'ST-1', 'ready', '--sprint', '3').ok, true);
+  assert.equal(JSON.parse(bytes(dir, 'ST-1')).planned, false);
+});
+
 test('a story waits for the stories it builds on, and a story that builds on nothing moves on its own', (t) => {
   const dir = world(t, 3, { 2: ['ST-1'] });
   for (const id of ['ST-1', 'ST-2', 'ST-3']) assert.equal(move(dir, id, 'ready').ok, true);

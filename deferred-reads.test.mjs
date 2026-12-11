@@ -83,9 +83,16 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-debug', 'references/recall.md', ['The method loop/1'], 1, 'cadence-core/workflows/debug.md'),
   row('cad-execute', 'references/execute-parallel.md', ['execute_parallel'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-execute', 'references/execute-workflow.md', ['execute_workflow'], 1, 'cadence-core/workflows/execute.md'),
+  row('cad-execute', 'workflows/execute-checkpoint.md', ['handle_checkpoint'], 1, 'cadence-core/workflows/execute.md'),
+  row('cad-execute', 'workflows/execute-close.md', ['goal_check'], 1, 'cadence-core/workflows/execute.md'),
+  row('cad-execute', 'workflows/execute-review.md', ['execute_sequential'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
-  row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan.md'),
+  row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan-checks.md'),
+  // one consult site, two anchors: route sends a run to spawn_planner or inline_plan and never both, and each needs its own Read
+  row('cad-plan', 'workflows/plan-spawn.md', ['spawn_planner', 'inline_plan'], 2, 'cadence-core/workflows/plan.md'),
+  row('cad-plan', 'workflows/plan-checks.md', ['check_size'], 1, 'cadence-core/workflows/plan.md'),
+  row('cad-plan', 'workflows/plan-review.md', ['review'], 1, 'cadence-core/workflows/plan.md'),
   // one site: the route, the walk's pick and the menu are three doors into the one section
   row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (\`--surfaces\`)'], 1, 'cadence-core/workflows/config.md'),
   row('cad-config', 'workflows/config-testing.md', ['Testing policy (\`--testing\`)'], 1, 'cadence-core/workflows/config.md'),
@@ -97,6 +104,32 @@ export const DEFERRED_READS = Object.freeze([
     ['Roles interview (\`--roles\`)', 'Stakes migration (a retired routing key is still on disk)'], 2, 'cadence-core/workflows/config.md'),
   row('cad-new-project', 'workflows/config-roles.md', ['setup(4)'], 1, 'cadence-core/workflows/new-project.md'),
   row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
+  // new-project.md's section files: one row per reading file and section
+  row('cad-new-project', 'workflows/new-project-setup.md', ['setup(6)'], 1, 'cadence-core/workflows/new-project.md'),
+  row('cad-new-project', 'workflows/new-project-roadmap.md', ['roadmap'], 1, 'cadence-core/workflows/new-project.md'),
+  // /cad-agile reaches the forge pick without passing new-project.md's Read, so it has its own row
+  row('cad-agile', 'workflows/new-project-setup.md', ['ask'], 1, 'cadence-core/workflows/agile-setup.md'),
+  // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
+  row('cad-next', 'workflows/build-wave.md', ['wave-mode'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-plan.md', ['scratch'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-review.md', ['build(5)'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-check.md', ['build(6)'], 1, 'cadence-core/workflows/build.md'),
+  // a section that hands off to another section has its own row: a run reaches it without passing the core's Read
+  row('cad-next', 'workflows/build-wave.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-check.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['after-merge'], 1, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-check.md', ['after-merge(5)'], 1, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
+  // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
+  row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
+  // verify.md's section files: one row per reading file and section
+  row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
+  // the deep pass needs the suite-command rule before the core's walk Read
+  row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
+  row('cad-verify', 'workflows/verify-failures.md', ['route_failures'], 1, 'cadence-core/workflows/verify.md'),
+  row('cad-verify', 'workflows/verify-complete.md', ['complete'], 1, 'cadence-core/workflows/verify.md'),
 ]);`;
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
@@ -110,6 +143,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   // policy and Roles arms moved to cold files: /cad-config Reads each arm's file,
   // and /cad-new-project and /cad-adopt Read the testing and roles files they reach. One left in Phase 1
   // (D-14) with the agile-build workflow, the only step that read review-cross-model.md from /cad-agile.
+  // Twelve came in when build.md's steps moved to section files: build.md and the section files that hand off each Read the one they reach.
+  // Four came in when verify.md's steps moved to section files: the core's walk and the deep pass's dispatch each Read the walk, and the core's route_failures and complete each Read theirs.
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
   // from row() on, since an edit to the builder changes every row while the table's own text stays put
   const start = src.indexOf('function row(');
@@ -119,8 +154,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 17 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 17);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 42 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 42);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
@@ -474,7 +509,7 @@ test('grammar: a nested close does not switch the enclosing frame off', () => {
   const text = readFileSync(join(REPO, ...EXECUTE_WF.split('/')), 'utf8');
   const labelOf = regionLabels(text);
   const labels = new Set(text.split('\n').map((_, i) => labelOf(i)));
-  for (const name of ['locate', 'git_guard', 'choose_path', 'execute_parallel', 'done']) {
+  for (const name of ['locate', 'git_guard', 'choose_path', 'execute_parallel', 'goal_check']) {
     assert.ok(labels.has(name), `${name} must be a labelled region`);
   }
   assert.ok(labels.has('git_guard(3)'), 'nested items take nested labels');

@@ -140,9 +140,21 @@ const askStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="ask">'), WORKFLOW.i
 const writeStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="write">'));
 const WRITES = ['config.mjs" set', 'git config --local', 'test-policy render', "> .planning/config.json"];
 
+test('records committed into a planning folder git ignores is an open question, and either setting answers it', (t) => {
+  for (const [commitDocs, ignore, open] of [[undefined, '/.planning/\n', ['records']], [true, '/.planning/agile/\n', ['records']],
+    [false, '/.planning/\n', []], [undefined, '', []]]) {
+    const { root, dir } = project(t);
+    answered(dir, (c) => { if (commitDocs !== undefined) c.planning = { commit_docs: commitDocs }; });
+    who(root);
+    writeFileSync(join(root, '.gitignore'), ignore);
+    const r = setup(dir);
+    assert.deepEqual(r.open, open, `commit_docs ${commitDocs}, ignoring ${JSON.stringify(ignore)}: ${JSON.stringify(r)}`);
+  }
+});
+
 test('every question is asked, in the order the setup call lists them, before the first line that writes', () => {
   assert.ok(askStep.length > 0 && writeStep.length > 0, 'both steps are there');
-  const at = ['**reviewers.**', '**forge.**', '**surfaces.**', '**release branch.**', '**git identity.**', '**testing.**'].map((p) => askStep.indexOf(p));
+  const at = ['**reviewers.**', '**forge.**', '**surfaces.**', '**release branch.**', '**git identity.**', '**records.**', '**testing.**'].map((p) => askStep.indexOf(p));
   assert.ok(at.every((n) => n >= 0), `each part is in the ask step: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'the parts follow D-22\'s order');
   for (const w of WRITES) assert.ok(!askStep.includes(w), `the ask step never names ${w}`);

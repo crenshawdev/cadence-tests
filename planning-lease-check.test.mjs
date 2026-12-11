@@ -11,7 +11,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, renameSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, renameSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { PLANNING, ensureRoadmap, seamSource, run, isEntryFile, stampState, scratch } from './planning.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
@@ -370,16 +370,104 @@ test('source: planning.mjs\'s no-staged-set detail goes through redactUrl', () =
   // `capture-check`'s unreadable-but-present arm is the same caller-named-path
   // class, unwrapped for the same reason `capture-sections`' is: an `fs` error
   // over the path `--file` or `--dir` just named carries no remote credential.
-  // CADENCE-CENSUS: planning-detail-sites | asserts: 15 error-detail sites across the whole planning seam, 6 of them wrapped in redactUrl
+  // The SEVENTH wrapped site is `cmdLeaseCheck`'s nested-repository read: a clone's git failure quotes its path back like the root's does.
+  // CADENCE-CENSUS: planning-detail-sites | asserts: 16 error-detail sites across the whole planning seam, 7 of them wrapped in redactUrl
   const IDIOM = /e && e\.message \? e\.message : String\(e\)/g;
   const WRAPPED = /redactUrl\(e && e\.message \? e\.message : String\(e\)\)/g;
   const src = seamSource();
-  assert.equal((src.match(IDIOM) || []).length, 15, 'the planning seam gained or lost a detail site');
-  assert.equal((src.match(WRAPPED) || []).length, 6,
+  assert.equal((src.match(IDIOM) || []).length, 16, 'the planning seam gained or lost a detail site');
+  assert.equal((src.match(WRAPPED) || []).length, 7,
     'a git-failure detail (no-staged-set, resolveRange, risk-check run\'s diff catch, '
     + 'task-record\'s range read or groundCitations\' probe) or readQueue\'s '
     + 'provider-authored parse detail is unredacted');
   assert.match(src, /could not read the staged set: \$\{redactUrl\(/);
+});
+
+/**
+ * `leaseRepo`'s phase form with an ignored nested repository: the root ignores `/tests/`, `tests/` holds its own
+ * `git init`, and the plan declares the one file `tests/a.txt` in it.
+ */
+function nestedLeaseRepo(t) {
+  const made = leaseRepo({ files: ['tests/a.txt'] }, t);
+  writeFileSync(join(made.repo, '.gitignore'), '/tests/\n');
+  mkdirSync(join(made.repo, 'tests'));
+  execFileSync('git', ['init', '-q'], { cwd: join(made.repo, 'tests') });
+  return made;
+}
+
+test('lease-check: an undeclared file staged in an ignored nested repository is refused by its project path', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'undeclared-files');
+  assert.deepEqual(r.undeclared, ['tests/b.txt']);
+  assert.equal(r._exit, 1);
+});
+
+test('lease-check: a declared file staged in an ignored nested repository passes', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'a.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.staged, 1);
+  assert.equal(r._exit, 0);
+});
+
+test('lease-check: a nested repository whose staged set cannot be read is never a pass', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  rmSync(join(repo, 'tests', '.git'), { recursive: true });
+  writeFileSync(join(repo, 'tests', '.git'), `gitdir: ${join(repo, 'no-such-gitdir')}\n`);
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'no-staged-set');
+  assert.equal(r._exit, 1);
+});
+
+test('lease-check: a clone named with glob characters is still read when a tracked root path matches the glob', (t) => {
+  const made = leaseRepo({ files: ['c[1]/a.txt'] }, t);
+  const { repo, dir } = made;
+  writeFileSync(join(repo, '.gitignore'), '/c\\[1\\]/\n');
+  stage(repo, 'c1');
+  execFileSync('git', ['commit', '-q', '-m', 'x'], { cwd: repo });
+  mkdirSync(join(repo, 'c[1]'));
+  execFileSync('git', ['init', '-q'], { cwd: join(repo, 'c[1]') });
+  stage(join(repo, 'c[1]'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'undeclared-files');
+  assert.deepEqual(r.undeclared, ['c[1]/b.txt']);
+});
+
+/** A repository `at` holding one commit, staged as a gitlink in `repo` with diff.ignoreSubmodules=all set in `repo`'s config. */
+function stageGitlinkIgnored(repo, at) {
+  execFileSync('git', ['config', 'diff.ignoreSubmodules', 'all'], { cwd: repo });
+  const inner = join(repo, at);
+  mkdirSync(inner, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: inner });
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: inner });
+  execFileSync('git', ['add', '--', at], { cwd: repo, stdio: 'ignore' });
+}
+
+test('lease-check: a staged gitlink the diff.ignoreSubmodules config would hide is still refused, in the root and in a clone', (t) => {
+  const root = leaseRepo({ files: ['a.txt'] }, t);
+  stageGitlinkIgnored(root.repo, 'vendor');
+  const r = leaseCheck(root.repo, root.dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(r.reason, 'undeclared-files', JSON.stringify(r));
+  assert.deepEqual(r.undeclared, ['vendor']);
+  const { repo, dir } = nestedLeaseRepo(t);
+  stageGitlinkIgnored(join(repo, 'tests'), 'vendor');
+  const n = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
+  assert.equal(n.reason, 'undeclared-files', JSON.stringify(n));
+  assert.deepEqual(n.undeclared, ['tests/vendor']);
+});
+
+test('lease-check: an exported GIT_DIR does not send the clone read to the root\'s index', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  stage(join(repo, 'tests'), 'b.txt');
+  const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1'], { GIT_DIR: join(repo, '.git') });
+  assert.equal(r.reason, 'undeclared-files', JSON.stringify(r));
+  assert.deepEqual(r.undeclared, ['tests/b.txt']);
 });
 
 test('lease-check: nothing staged is a clean lease, not a refusal', (t) => {

@@ -1322,7 +1322,7 @@ test('with the records committed, the finish brings the sprint branch\'s agile f
     const file = `.planning/agile/stories/ST-${n}.json`;
     const built = JSON.parse(shown(root, c.tip, file));
     const went = { sprint: 1, range: built.range, no_commit: built.no_commit, result: built.result };
-    assert.equal(at(file), json({ ...built, status: 'ready', range: [], no_commit: false, result: '', went_back: [went], requirements: [] }), `ST-${n}`);
+    assert.equal(at(file), json({ ...built, status: 'ready', range: [], no_commit: false, result: '', went_back: [went], requirements: [], planned: false }), `ST-${n}`);
   }
   assert.equal(at(REVIEW), `${shown(root, c.tip, REVIEW)}\n`);
   assert.equal(existsSync(join(root, OLD_NOTE)), false);

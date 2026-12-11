@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { ensureRoadmap } from './planning.test.mjs';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,8 @@ import { scanDiff, scanDeclared } from '../cadence-core/bin/lib/risk-diff.mjs';
 import { CATEGORIES } from '../cadence-core/bin/lib/surface-scan.mjs';
 import { REVIEWER_TEXT_PATHSPECS } from '../cadence-core/bin/planning/risk-check.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const PLANNING = join(HERE, 'planning.mjs');
@@ -842,6 +844,81 @@ test('risk-check run: --plan with nothing after it is refused, never read as pla
   assert.equal(r.reason, 'bad-args');
 });
 
+// --- the risk check over a nested clone's range --------------------------------
+
+/** A `riskRepo` project with an ignored nested git repository inside it, `name` being the clone's root-relative directory. */
+function cloneProject(t, name = 'tests') {
+  const made = riskRepo(t);
+  writeFileSync(join(made.repo, '.gitignore'), `/${name}/\n`);
+  const clone = join(made.repo, name);
+  mkdirSync(clone);
+  for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'],
+    ['config', 'commit.gpgsign', 'false']]) execFileSync('git', args, { cwd: clone });
+  return { ...made, clone, name };
+}
+
+test('risk-check run --repo: a clone range that trips a surface answers matches and a record naming the clone', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
+  assert.equal(r.repo, name);
+  assert.deepEqual([r.base_id, r.head_id], [base, head]);
+  const records = riskRecords(dir);
+  assert.equal(records.length, 1, `expected exactly one risk_check line, got ${records.length}`);
+  assert.deepEqual([records[0].repo, records[0].base_id, records[0].head_id], [name, base, head]);
+});
+
+test('risk-check run --repo: a clone\'s paths are matched as project paths, its directory first', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t, 'migrations');
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'notes.txt', 'plain text\n');
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'migrations'), JSON.stringify(r.matches));
+
+  // the same file in the project's own repository under a neutral path says nothing
+  const rootBase = commitFile(repo, 'README.md', 'start\n');
+  const rootHead = commitFile(repo, 'docs/notes.txt', 'plain text\n');
+  const plain = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '2', '--base', rootBase, '--head', rootHead]);
+  assert.equal(plain.ok, true, JSON.stringify(plain));
+  assert.deepEqual(plain.matches, []);
+});
+
+test('risk-check run --repo: a directory that is not an ignored nested repository is refused and leaves no record', (t) => {
+  const { repo, dir, clone } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  mkdirSync(join(repo, 'docs'));
+  for (const bad of ['docs', 'tests/', '../tests', 'nowhere']) {
+    const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', bad, '--base', base, '--head', base]);
+    assert.equal(r.ok, false, `${bad}: ${JSON.stringify(r)}`);
+    assert.equal(r.reason, 'bad-args', bad);
+  }
+  assert.deepEqual(riskRecords(dir), []);
+});
+
+test('risk-check run --repo: --staged scans the clone\'s index against its base', (t) => {
+  const { repo, dir, clone, name } = cloneProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  stageFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--staged']);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
+  assert.deepEqual([r.staged, r.repo, r.base_id], [true, name, base]);
+  assert.equal(riskRecords(dir)[0].repo, name);
+});
+
+test('risk-check run: a call with no --repo leaves a record and an envelope with no `repo` field', (t) => {
+  const { repo, dir } = riskRepo(t);
+  const base = commitFile(repo, 'README.md', 'start\n');
+  const head = commitFile(repo, 'docs/notes.md', 'text\n');
+  const r = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--base', base, '--head', head]);
+  assert.equal('repo' in r, false, JSON.stringify(r));
+  assert.equal('repo' in riskRecords(dir)[0], false);
+});
+
 // --- the `risk-check status` gate ---------------------------------------------
 
 /**
@@ -1277,6 +1354,172 @@ test('risk-check status: the range triple is all three or none', (t) => {
   assert.equal(half.reason, 'bad-args');
 });
 
+/** A clone project whose trace holds the phase-1 start, so a `run` and a `status` here share one corr. */
+function cloneStatusProject(t) {
+  const made = cloneProject(t);
+  mkdirSync(recordsDir(made.dir), { recursive: true });
+  writeFileSync(join(recordsDir(made.dir), 'trace.jsonl'), `${FROZEN_PHASE_1[0]}\n`);
+  return made;
+}
+
+test('risk-check status --repo: a matched clone range is refused until its fire receipt is recorded, then passes', (t) => {
+  const { repo, dir, clone, name } = cloneStatusProject(t);
+  const base = commitFile(clone, 'README.md', 'start\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  const ran = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head]);
+  assert.equal(ran.ok, true, JSON.stringify(ran));
+  const ask = ['--phase', '1', '--plan', '1', '--repo', name, '--base', base, '--head', head];
+
+  const before = riskStatus(dir, ask, repo);
+  assert.equal(before.ok, false, JSON.stringify(before));
+  assert.equal(before.reason, 'risk-fire-missing');
+  assert.equal(before.plans[0].state, 'unfired');
+  assert.equal(before.plans[0].wanted.repo, name);
+  assert.equal(before.plans[0].records[0].repo, name);
+
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${receiptLine('adjudication', '1', { sha: head, base })}\n`);
+  const after = riskStatus(dir, ask, repo);
+  assert.equal(after.ok, true, JSON.stringify(after));
+  assert.equal(after.plans[0].state, 'recorded');
+});
+
+test('risk-check status --repo: a record of the other repository never answers the ask, either way round', (t) => {
+  const { repo, dir, clone, name } = cloneStatusProject(t);
+  const a = commitFile(clone, 'README.md', 'start\n');
+  const b = commitFile(clone, 'docs/one.md', 'one\n');
+  // other bytes than the clone's commits, or the two repositories would hold the same ids
+  const pa = commitFile(repo, 'README.md', 'project start\n');
+  const pb = commitFile(repo, 'docs/one.md', 'project one\n');
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${[
+    recordLine('1', a, b, { base_id: a, head_id: b }),
+    recordLine('1', pa, pb, { base_id: pa, head_id: pb, repo: name }),
+  ].join('\n')}\n`);
+
+  // the project's record holds the clone's ids and names no repository
+  const clones = riskStatus(dir, ['--phase', '1', '--plan', '1', '--repo', name, '--base', a, '--head', b], repo);
+  assert.equal(clones.ok, false, JSON.stringify(clones));
+  assert.equal(clones.plans[0].state, 'stale');
+  // the clone's record holds the project's ids and names the clone
+  const project = riskStatus(dir, ['--phase', '1', '--plan', '1', '--base', pa, '--head', pb], repo);
+  assert.equal(project.ok, false, JSON.stringify(project));
+  assert.equal(project.plans[0].state, 'stale');
+});
+
+test('risk-check status --repo: with no named range it is refused, since the phase-wide answer names no repository', (t) => {
+  const { repo, dir, name } = cloneStatusProject(t);
+  const r = riskStatus(dir, ['--phase', '1', '--repo', name], repo);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.reason, 'bad-args');
+});
+
+// --- a clone fire settles: adjudication takes the repository too ---------------
+
+const FIRE_SPRINT = '.planning/agile/sprints/1/sprint.json';
+const FIRE_STORY = '.planning/agile/stories/ST-9.json';
+const FIRE_HOME = 'agile/stories/ST-9.json.records';
+
+/** A clone project on the agile path, holding the sprint and story files a story's fire names. */
+function cloneStoryProject(t) {
+  const made = cloneProject(t);
+  assert.equal(markAgile(made.dir).ok, true);
+  mkdirSync(join(made.dir, 'agile', 'sprints', '1'), { recursive: true });
+  mkdirSync(join(made.dir, 'agile', 'stories'), { recursive: true });
+  writeFileSync(join(made.repo, FIRE_SPRINT), '{}\n');
+  writeFileSync(join(made.repo, FIRE_STORY), '{}\n');
+  return made;
+}
+
+/** One planning call inside the project, answered as the JSON line it prints. */
+function planningIn(repo, args) {
+  let stdout;
+  try {
+    stdout = execFileSync('node', [PLANNING, ...args],
+      { encoding: 'utf8', cwd: repo, env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL } });
+  } catch (e) { stdout = e.stdout; }
+  return parseJson(stdout);
+}
+
+/** The clone's range: a base, `src.js` the payload cites, then an auth module that trips a surface. */
+function cloneFireRange(clone) {
+  const base = commitFile(clone, 'README.md', 'start\n');
+  commitFile(clone, 'src.js', 'let x = 2;\n');
+  const head = commitFile(clone, 'src/auth/login.ts', AUTH_MODULE);
+  return { base, head, range: `${base.slice(0, 7)}-${head.slice(0, 7)}` };
+}
+
+const adjudicateArgs = (r, name, payload) => ['adjudication', '--sprint', FIRE_SPRINT, '--story', FIRE_STORY,
+  '--trigger', 'risk_surface', '--discriminator', r.range, '--repo', name, '--base', r.base, '--head', r.head, '--payload', payload];
+
+test('adjudication --repo: a clone fire leaves its record in the project, naming the clone, citations checked there', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const adj = planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, adjPayload())));
+  assert.equal(adj.ok, true, JSON.stringify(adj));
+  assert.deepEqual([adj.repo, adj.base_id, adj.head_id], [name, r.base, r.head]);
+  assert.deepEqual(adj.citations, { checked: true, missing: 0 });
+  assert.equal(adj.record, `${FIRE_HOME}/ADJUDICATION-risk_surface-${r.range}.json`);
+  const rec = parseJson(readFileSync(join(repo, '.planning', adj.record), 'utf8'));
+  assert.deepEqual([rec.repo, rec.citations.checked], [name, true]);
+  assert.equal(rec.entries.some((e) => e.citation_missing), false);
+});
+
+test('adjudication --repo: the fire settles, so risk-check status --repo passes over the clone range', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const scope = ['--sprint', FIRE_SPRINT, '--story', FIRE_STORY];
+  const ran = planningIn(repo, ['risk-check', 'run', ...scope, '--repo', name, '--base', r.base, '--head', r.head]);
+  assert.ok(ran.ok && ran.matches.length > 0, JSON.stringify(ran));
+  const ask = ['risk-check', 'status', ...scope, '--repo', name, '--base', r.base, '--head', r.head];
+  assert.equal(planningIn(repo, ask).ok, false);
+
+  assert.equal(planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, adjPayload()))).ok, true);
+  const detail = join(repo, 'detail.txt');
+  writeFileSync(detail, 'risk_surface: 1 survivors; voices openai\n');
+  const receipt = planningIn(repo, ['trace', 'append', ...scope, '--family', 'outcome', '--event', 'adjudication',
+    '--trigger', 'risk_surface', '--base', r.base, '--sha', r.head, '--raised', '1', '--survivors', '1',
+    '--downgraded', '0', '--refuted', '0', '--detail-file', detail]);
+  assert.equal(receipt.ok, true, JSON.stringify(receipt));
+  const after = planningIn(repo, ask);
+  assert.equal(after.ok, true, JSON.stringify(after));
+});
+
+test('adjudication --repo: a directory that is no ignored clone is refused with no record, and a tracked fix_file is refused', (t) => {
+  const { repo, clone, name } = cloneStoryProject(t);
+  const r = cloneFireRange(clone);
+  const refused = planningIn(repo, adjudicateArgs(r, 'docs', adjPayloadFile(repo, adjPayload())));
+  assert.deepEqual([refused.ok, refused.reason], [false, 'bad-args'], JSON.stringify(refused));
+
+  const payload = adjPayload();
+  const ruling = payload.voices[0].rulings[0];
+  delete ruling.fix_commit;
+  ruling.fix_file = 'src.js';
+  const tracked = planningIn(repo, adjudicateArgs(r, name, adjPayloadFile(repo, payload)));
+  assert.deepEqual([tracked.ok, tracked.reason], [false, 'fix-file-tracked'], JSON.stringify(tracked));
+  assert.equal(existsSync(join(repo, '.planning', FIRE_HOME)), false);
+});
+
+// --- build.md runs the risk step for every entry of a story's range -------------
+
+test('build.md makes the risk step for a clone\'s entry with its --repo, and leaves the diff review to the project\'s entries', () => {
+  const file = (name) => ({ build: 'build.md', risk: 'build-review.md', unfinished: 'build-unfinished.md' })[name];
+  const step = (name) => readFileSync(join(HERE, '..', 'workflows', file(name)), 'utf8').match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
+  const risk = step('risk');
+  // 1: a run and a status call form for a clone, each carrying the flag
+  assert.match(risk, /risk-check run [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
+  assert.match(risk, /risk-check status [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
+  // 2: the unfinished-story gate asks its status for a clone's entry the same way
+  assert.match(step('unfinished'), /risk-check status [^\n]*--repo <dir>[^\n]*--base <first> --head <last>/);
+  // 3: the risk step takes every entry now, and the diff review still only the project's
+  const build = step('build');
+  assert.doesNotMatch(build, /The risk step and the `diff` review,[^.]*take the entries with no `repo`/);
+  assert.match(build, /The risk step, in steps 5e, 5f and 9a,\s+takes every entry, a clone's with `--repo <dir>` naming its `repo`/);
+  assert.match(build, /The `diff` review,\s+in steps 5e, 5f, 9b and 11, takes the entries with no `repo`/);
+  // 4: a clone fire's record is written with the flag, a clean settle included
+  assert.match(risk, /adjudication\s+record is written with `--repo <dir>`, at every settle, a clean one included/);
+  // 5: the clone's diff names both ends
+  assert.match(risk, /git -C <dir> diff <that clone's base> <that clone's head>/);
+});
+
 test('risk-check status: a named range is required even when its return never landed', (t) => {
   const { repo, dir } = repoFixture(t, [FROZEN_PHASE_1[0]]);
   const a = commitFile(repo, 'README.md', 'start\n');
@@ -1558,7 +1801,7 @@ test('risk-check status: a range the detector CLEARED needs no receipt at all', 
 });
 
 test('risk-check status: an INCONCLUSIVE range still needs the fire receipt', (t) => {
-  // workflows/execute.md fires `risk_surface` on `inconclusive: true` exactly
+  // workflows/execute-review.md fires `risk_surface` on `inconclusive: true` exactly
   // as it does on a match, so the receipt is owed on both - or a range the seam
   // could not judge clears itself by being unjudgeable.
   const dir = traceFixture(t, [...FROZEN_PHASE_1,
@@ -1740,6 +1983,35 @@ test('risk-check status: the PHASE-WIDE arm needs a receipt per fired range too'
   writeFileSync(join(recordsDir(dir), 'trace.jsonl'),
     `${[...FROZEN_PHASE_1, first, fired, widened,
       receiptLine('gate_pass', '1', { sha: c, base: a })].join('\n')}\n`);
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
+});
+
+test('risk-check status: the NAMED arm holds the plan\'s other fired ranges to a receipt too', (t) => {
+  // Demerzel's ST-8: a fix fired a narrowed review over b..c that never recorded an
+  // outcome, the whole-range a..c review passed, and the named ask over a..c said
+  // recorded. The phase-wide read then refused the plan when the next story moved.
+  const { repo, dir } = repoFixture(t, FROZEN_PHASE_1);
+  const a = commitFile(repo, 'README.md', 'start\n');
+  const b = commitFile(repo, 'docs/one.md', 'one\n');
+  const c = commitFile(repo, 'docs/two.md', 'two\n');
+  const lines = [...FROZEN_PHASE_1,
+    recordLine('1', a, b, { base_id: a, head_id: b, matches: ['secrets'] }),
+    receiptLine('gate_pass', '1', { sha: b, base: a }),
+    recordLine('1', b, c, { base_id: b, head_id: c, matches: ['secrets'] }),
+    recordLine('1', a, c, { base_id: a, head_id: c, matches: ['secrets'] }),
+    receiptLine('gate_pass', '1', { sha: c, base: a })];
+  const named = ['--phase', '1', '--plan', '1', '--base', a, '--head', c];
+
+  mkdirSync(recordsDir(dir), { recursive: true });
+  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${lines.join('\n')}\n`);
+  const orphan = riskStatus(dir, named, repo);
+  assert.equal(orphan.ok, false, JSON.stringify(orphan));
+  assert.equal(orphan.plans[0].state, 'unfired');
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).plans[0].state, 'unfired', 'the two arms agree');
+
+  writeFileSync(join(recordsDir(dir), 'trace.jsonl'),
+    `${[...lines, receiptLine('gate_pass', '1', { sha: c, base: b })].join('\n')}\n`);
+  assert.equal(riskStatus(dir, named, repo).ok, true);
   assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
 });
 

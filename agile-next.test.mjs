@@ -39,7 +39,7 @@ test('the count step states the number and asks before any line names a write, a
 test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
   const calls = REFINE.split('\n').filter((l) => l.includes('agile.mjs'));
   assert.ok(calls.length >= 6, 'refine.md names too few calls to be read');
-  const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move']);
+  const allowed = new Set(['backlog show', 'story show', 'backlog cut', 'story edit', 'story split', 'story move', 'story unhold']);
   for (const line of calls) {
     const m = /agile\.mjs" ([a-z-]+ [a-z-]+)/.exec(line);
     assert.ok(m && allowed.has(m[1]), `not a call refinement may make: ${line.trim()}`);
@@ -53,10 +53,15 @@ test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a 
 test('refine.md takes a held ready story as an entry to refine and still skips the other ready stories, says the build held it, and splits it through the calls a split already makes', () => {
   const read = flat(step('read'));
   assert.match(read, /stories still in backlog status, and a held ready story, one whose `record` has a `held` that isn't empty/);
-  assert.match(read, /The build held it as too big/);
+  assert.match(read, /The build held it and a sent-back sprint returned it/);
   assert.match(read, /Other ready stories are skipped/);
   const refine = flat(step('refine'));
-  assert.match(refine, /A held story is always split by that rule/);
+  assert.match(refine, /what it needs follows from that reason, never from the hold alone/);
+  assert.match(refine, /One the build found too big is split by that rule/);
+  assert.match(refine, /One that needs work no story delivers is split into that work and the story as it was, which builds on it/);
+  assert.match(refine, /One whose `files` fell short, with nothing else wrong, isn't split/);
+  assert.match(refine, /story unhold --id <story ID>/);
+  assert.doesNotMatch(refine, /always split/);
   assert.match(refine, /`story show` for its `rev` and its `built_on_by`, the sizes ask, the split, then the move of each part to ready/);
   assert.match(flat(step('count')), /A held story is among them, with the reason its `held` gives/);
 });
@@ -86,7 +91,7 @@ test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /ca
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
   const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
-  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move.**')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move or drop.**')));
   for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, name === 'retrospective.md records step' ? /git status --porcelain -- \.planning\/agile\/backlog\.md`? prints a line that starts/ : /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
@@ -491,11 +496,11 @@ test('the skill, the COMMANDS row, the README and the guide say /cad-next runs t
     assert.match(text, /retrospective/i, name);
     assert.deepEqual(unbuiltSentences(text), [], name);
   }
-  assert.match(row, /The retrospective runs once the review has finished, on the release branch\. It shows the sprint's evidence, takes what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+  assert.match(row, /The retrospective runs once the review has finished, on the release branch\. It shows the sprint's evidence, drafts what went well, what could be better and what to change next for you to approve, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
   for (const text of [readme, guide]) {
-    assert.match(text, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, asks what went well, what could be better and what to change next, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
+    assert.match(text, /When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, drafts what went well, what could be better and what to change next for you to approve, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint/);
   }
-  assert.match(row, /The review runs once every story is built and checked and shows what the sprint delivered/);
+  assert.match(row, /The review runs once every story is done or held and shows what the sprint delivered/);
   assert.match(row, /an accepted sprint lands on the release branch/);
   assert.match(row, /you choose between sending it back and fixing it inside the sprint/);
   assert.match(readme, /When the review is next, it shows what the sprint delivered/);

@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, chmodSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLANNING, makeTree, run, isEntryFile } from './planning.test.mjs';
-import { adjRepo, adjRun, adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
+import { adjRepo, adjRun, adjPayload, adjPayloadFile, adjCloneStory } from './planning-adjudication.test.mjs';
 
 /** `node:test`'s `test` when run directly, a no-op when imported (see header). */
 const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
@@ -654,4 +654,39 @@ test('adjudication + deferred record: a symlink at the carried home is refused, 
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'no-phase-dir');
   assert.deepEqual(readdirSync(join(dir, 'elsewhere')), []);
+});
+
+// --- deferred record --repo: a story's fire over an ignored nested clone's range ----------
+
+const CLONE_HOME = 'agile/stories/ST-20.json.records';
+
+test('deferred record --repo: a clone range queues its member in the story\'s folder, naming the clone and its ids', (t) => {
+  const { repo, dir, name, base, head, range, args } = adjCloneStory(t);
+  const r = defRun(repo, dir, args(adjPayloadFile(repo, defPayload()), ['--repo', name]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.record, `${CLONE_HOME}/DEFERRED-risk_surface-${range}.json`);
+  assert.deepEqual([r.repo, r.base_id, r.head_id], [name, base, head]);
+  const rec = JSON.parse(readFileSync(join(dir, r.record), 'utf8'));
+  assert.deepEqual([rec.repo, rec.base_id, rec.head_id], [name, base, head]);
+  assert.deepEqual(rec.findings, defPayload().findings);
+
+  // the added key must not make the queue's own reader drop the member
+  const listed = defList(dir);
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+  assert.deepEqual(listed.members.map((m) => m.path), [r.record]);
+});
+
+test('deferred record --repo: the same range without it is refused unresolved-range and queues nothing', (t) => {
+  const { repo, dir, args } = adjCloneStory(t);
+  const r = defRun(repo, dir, args(adjPayloadFile(repo, defPayload())));
+  assert.deepEqual([r.ok, r.reason], [false, 'unresolved-range'], JSON.stringify(r));
+  assert.equal(existsSync(join(dir, CLONE_HOME)), false);
+});
+
+test('deferred record --repo: a directory that is no ignored clone is refused bad-args and queues nothing', (t) => {
+  const { repo, dir, args } = adjCloneStory(t);
+  mkdirSync(join(repo, 'docs'));
+  const r = defRun(repo, dir, args(adjPayloadFile(repo, defPayload()), ['--repo', 'docs']));
+  assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
+  assert.equal(existsSync(join(dir, CLONE_HOME)), false);
 });

@@ -204,7 +204,7 @@ test('the ask is made every time and the run never picks for the user', () => {
 
 test("a held story is named in the ask before the options: it can't be built in this sprint, only a send-back takes it out, and both options are still offered (D-29)", () => {
   const s = NOT_RIGHT();
-  assert.match(s, /When a story in step 3's `stories` has a `held` reason, the question says, before the two options, which story is held, that it can't be built in this sprint, and that only a send-back takes it out of the sprint\. Both options are still offered, and fixing inside stays a choice the user can make/);
+  assert.match(s, /When a story in step 3's `stories` has a `held` reason, the question says, before the two options, which story is held, that it can't be built in this sprint while it is held, that `story unhold --id <story>` lifts a hold whose fix needs no split once that fix is made, and that only a send-back takes it out of the sprint\. Both options are still offered, and fixing inside stays a choice the user can make/);
   assert.ok(s.indexOf('A held story is named in the ask') > s.indexOf('- options:'));
 });
 
@@ -595,7 +595,7 @@ test("on ok:false the send-back step prints detail, hint and the answer's files,
   const s = flat(BACK());
   assert.match(s, /On `ok:false` from any call but a pick's collision, a suite call's `suite-failed` or `suite-killed` and a finish's `collision`, `release-moved` or `sprint-branch-moved`, or when git refuses a switch or the commit, print `detail` and `hint`, one line each, and each path in `files` when the answer lists them, as the finish does for a file both branches changed \(D-30\), and end/);
   assert.match(s, /That the sprint stays in review as sent back, and that the retrospective is its next step \(D-22\)/);
-  assert.match(s, /A held story is named as held, with refinement as where it is split/);
+  assert.match(s, /A held story is named as held, with refinement as where its hold is settled/);
   assert.match(s, /That the sprint's branch is deleted/);
   assert.match(s, /The run ends here and starts no other step \(D-06\)/);
   assert.doesNotMatch(REVIEW, /branch -[dD]|git merge(?!-base)|git reset/);

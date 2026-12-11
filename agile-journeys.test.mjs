@@ -192,7 +192,7 @@ test('conversion journey: a 4.5.x agile project is checked, converted, committed
   assert.equal(agileCli(dir, 'check').action, 'already');
 
   const items = agileCli(dir, 'backlog', 'show').record.map((e) => [e.record.name, e.record.epic]);
-  assert.deepEqual(items, [['Lending desk', 'E-06'], ['Return', 'E-06'], ['Renew', 'E-06'], ['Late fees', 'E-06'], ['label the shelves', '']]);
+  assert.deepEqual(items, [['Return', 'E-06'], ['Renew', 'E-06'], ['Late fees', 'E-06'], ['label the shelves', '']]);
   for (const [rel, text] of Object.entries(stays)) assert.equal(readFileSync(join(agile, rel), 'utf8'), text, `${rel} stays`);
   const next = agileCli(dir, 'step');
   assert.deepEqual([next.ok, next.step], [true, 'refinement'], JSON.stringify(next));

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLANNING, ensureRoadmap, run, isEntryFile, scratch } from './planning.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 /** `node:test`'s `test` when run directly, a no-op when imported (see header). */
 const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
@@ -1482,4 +1483,108 @@ test('D-03: one authorization id does NOT let a receipt settle a second range', 
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.equal(after._exit, 0);
   assert.equal(after.plans[0].state, 'recorded');
+});
+
+// --- adjudication --repo: a story's fire over an ignored nested clone's range ------------
+
+const CLONE = 'clone';
+const CLONE_SPRINT = '.planning/agile/sprints/1/sprint.json';
+const CLONE_STORY = '.planning/agile/stories/ST-20.json';
+const CLONE_HOME = 'agile/stories/ST-20.json.records';
+
+/**
+ * An agile-path project with a sprint and a story file, and an ignored nested clone holding its own commits.
+ * The two repositories track different files on purpose: `proj-only.js` only the project, `clone-only.js` only the clone,
+ * so a read made in the wrong repository gives the opposite answer. `src.js` is the clone's too, and the payload cites it.
+ * Returns {repo, dir, name, clone, base, head, range, args}; `args(payload, extra)` is a story fire's argv over the clone's range.
+ */
+export function adjCloneStory(t) {
+  const repo = scratch('cad-adj-clone-', t);
+  const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const commit = (cwd, rel, body) => {
+    writeFileSync(join(cwd, rel), body);
+    git(cwd, 'add', '--', rel);
+    git(cwd, 'commit', '-q', '-m', `add ${rel}`);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  const init = (cwd) => {
+    git(cwd, 'init', '-q');
+    for (const kv of [['user.email', 't@example.com'], ['user.name', 'T'], ['commit.gpgsign', 'false']]) git(cwd, 'config', ...kv);
+  };
+  init(repo);
+  const dir = join(repo, '.planning');
+  mkdirSync(join(dir, 'agile', 'sprints', '1'), { recursive: true });
+  mkdirSync(join(dir, 'agile', 'stories'), { recursive: true });
+  assert.equal(markAgile(dir).ok, true);
+  writeFileSync(join(repo, CLONE_SPRINT), '{}\n');
+  writeFileSync(join(repo, CLONE_STORY), '{}\n');
+  writeFileSync(join(repo, '.gitignore'), `/${CLONE}/\n`);
+  git(repo, 'add', '--', '.gitignore');
+  commit(repo, 'proj-only.js', 'let p = 1;\n');
+
+  const clone = join(repo, CLONE);
+  mkdirSync(clone);
+  init(clone);
+  const base = commit(clone, 'src.js', 'let x = 1;\n');
+  commit(clone, 'src.js', 'let x = 2;\n');
+  const head = commit(clone, 'clone-only.js', 'let c = 1;\n');
+  const range = `${base.slice(0, 7)}-${head.slice(0, 7)}`;
+  const args = (payload, extra = []) => ['--sprint', CLONE_SPRINT, '--story', CLONE_STORY, '--trigger', 'risk_surface',
+    '--discriminator', range, '--base', base, '--head', head, '--payload', payload, ...extra];
+  return { repo, dir, name: CLONE, clone, base, head, range, args };
+}
+
+/** adjPayload with its one finding citing `file`. */
+function citingPayload(file) {
+  const p = adjPayload();
+  p.voices[0].returned.findings[0].file = file;
+  return p;
+}
+
+test('adjudication --repo: a clone range leaves its record in the story\'s folder, naming the clone and its two ids', (t) => {
+  const { repo, dir, name, clone, base, head, range, args } = adjCloneStory(t);
+  const before = readdirSync(clone).sort();
+  const r = adjRun(repo, dir, args(adjPayloadFile(repo, adjPayload()), ['--repo', name]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.record, `${CLONE_HOME}/ADJUDICATION-risk_surface-${range}.json`);
+  const rec = JSON.parse(readFileSync(join(dir, r.record), 'utf8'));
+  assert.deepEqual([rec.repo, rec.base_id, rec.head_id], [name, base, head]);
+  assert.deepEqual(readdirSync(clone).sort(), before, 'the clone\'s working tree gained a file');
+});
+
+test('adjudication --repo: the same range without it is refused unresolved-range and writes nothing', (t) => {
+  const { repo, dir, args } = adjCloneStory(t);
+  const r = adjRun(repo, dir, args(adjPayloadFile(repo, adjPayload())));
+  assert.deepEqual([r.ok, r.reason], [false, 'unresolved-range'], JSON.stringify(r));
+  assert.equal(existsSync(join(dir, CLONE_HOME)), false);
+});
+
+test('adjudication --repo: a cited file only the clone holds is found, not marked missing', (t) => {
+  const { repo, dir, name, args } = adjCloneStory(t);
+  const r = adjRun(repo, dir, args(adjPayloadFile(repo, citingPayload('clone-only.js')), ['--repo', name]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.citations, { checked: true, missing: 0 });
+  const rec = JSON.parse(readFileSync(join(dir, r.record), 'utf8'));
+  assert.equal(rec.entries.some((e) => e.citation_missing), false);
+});
+
+test('adjudication --repo: a cited file only the project tracks is marked citation_missing', (t) => {
+  const { repo, dir, name, args } = adjCloneStory(t);
+  const r = adjRun(repo, dir, args(adjPayloadFile(repo, citingPayload('proj-only.js')), ['--repo', name]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.citations, { checked: true, missing: 1 });
+  const rec = JSON.parse(readFileSync(join(dir, r.record), 'utf8'));
+  assert.equal(rec.entries[0].citation_missing, true);
+});
+
+test('adjudication --repo: a fix_file the clone does not track is accepted though the project tracks it', (t) => {
+  const { repo, dir, name, args } = adjCloneStory(t);
+  const p = adjPayload();
+  const ruling = p.voices[0].rulings[0];
+  delete ruling.fix_commit;
+  ruling.fix_file = 'proj-only.js';
+  const r = adjRun(repo, dir, args(adjPayloadFile(repo, p), ['--repo', name]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const rec = JSON.parse(readFileSync(join(dir, r.record), 'utf8'));
+  assert.equal(rec.entries[0].fix_file, 'proj-only.js');
 });

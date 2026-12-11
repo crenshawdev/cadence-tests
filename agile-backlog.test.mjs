@@ -213,6 +213,33 @@ test('a backlog add moves the old capture file into the backlog as items in file
   assert.equal(existsSync(old), false);
 });
 
+test('backlog drop takes one item out of the order, keeps its record and never hands its ID out again', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one' }).ok, true);
+  assert.equal(add(dir, { name: 'two' }).ok, true);
+  assert.deepEqual(cli(dir, 'backlog', 'drop', '--id', 'BL-2'), { ok: true, record: ['BL-1'] });
+  assert.equal(add(dir, { name: 'three' }).record.id, 'BL-3', 'the dropped ID is not handed out again');
+  assert.deepEqual(names(dir), [['BL-1', 'one'], ['BL-3', 'three']]);
+});
+
+test('backlog drop refuses a story, an unlisted item and a bad ID, and writes nothing', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one' }).ok, true);
+  const before = readFileSync(backlogFile(agileDir(dir)), 'utf8');
+  for (const [id, reason] of [['ST-1', 'bad-id'], ['BL-9', 'not-listed'], ['nope', 'bad-id']]) {
+    const r = cli(dir, 'backlog', 'drop', '--id', id);
+    assert.deepEqual([r.ok, r.reason], [false, reason], id);
+  }
+  assert.equal(readFileSync(backlogFile(agileDir(dir)), 'utf8'), before);
+});
+
+test('a closed capture in the old capture file is left out when the file moves into the backlog', (t) => {
+  const dir = started(t);
+  writeFileSync(oldCaptureFile(agileDir(dir)), '## Todos\n\n- [x] already done\n- [ ] still open\n');
+  assert.equal(add(dir, { name: 'the new one' }).ok, true);
+  assert.deepEqual(names(dir), [['BL-1', 'still open'], ['BL-2', 'the new one']]);
+});
+
 test('a backlog move moves the old capture file in at the bottom of what the backlog holds, then moves, and removes the old file', (t) => {
   const dir = started(t);
   assert.equal(add(dir, { name: 'already here' }).ok, true);
@@ -357,7 +384,7 @@ test('BACKLOG-05: a story split in place keeps its ID as the first part, the res
   assert.deepEqual(got.record.map((r) => r.id), ['ST-1', 'ST-2', 'ST-3']);
   assert.deepEqual(order(dir), ['ST-1', 'ST-2', 'ST-3', 'BL-2']);
   const read = (id) => cli(dir, 'story', 'show', '--id', id).record;
-  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [], requirements: [] });
+  assert.deepEqual(read('ST-1'), { id: 'ST-1', ...part('first'), size: 'S', epic: 'E-02', item: 'BL-1', plan: '', result: '', status: 'backlog', range: [], no_commit: false, held: '', went_back: [], requirements: [], planned: false });
   for (const id of ['ST-2', 'ST-3']) assert.deepEqual([read(id).item, read(id).epic, read(id).status], ['BL-1', 'E-02', 'backlog']);
   assert.deepEqual(read('ST-3').builds_on, ['ST-1']);
   assert.deepEqual(got.record, ['ST-1', 'ST-2', 'ST-3'].map(read));

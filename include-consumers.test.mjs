@@ -166,7 +166,7 @@ test('a workflows/ include is exempt even when nothing names it anywhere', (t) =
 });
 
 test('naming is the <branch>/<file> path form, never the basename', (t) => {
-  // `workflows/verify.md` says bare `UAT.md` eight times for the runtime
+  // verify.md's section files say bare `UAT.md` eight times for the runtime
   // artifact `.planning/phases/<N>/UAT.md`; basename matching would stop the
   // check firing on the one instance it must catch (D-09).
   const root = emptyRoot(t);

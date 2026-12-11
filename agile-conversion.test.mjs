@@ -59,11 +59,11 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
 
   const r = convert(dir);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 5, undefined]);
+  assert.deepEqual([r.epic, r.items, r.finished], ['E-06', 4, undefined]);
   assert.deepEqual(r.archived, ['epics', 'releases', 'release.md', 'project.md', 'backlog.md', 'REQUIREMENTS.md']);
   assert.equal(r.archive, convertArchive(agile));
   assert.equal(agileCli(dir, 'epic', 'show', '--id', 'E-06').record.status, 'open');
-  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 
   const now = fileTree(agile);
   for (const [rel, text] of Object.entries(old)) {
@@ -114,9 +114,9 @@ test('a conversion stopped after each kind of write is finished by the next run 
     const dir = project45(t);
     stopAt(dir, moves, writes);
     const r = convert(dir);
-    assert.deepEqual([r.ok, r.finished, r.epic, r.items], [true, true, 'E-06', 5], `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual([r.ok, r.finished, r.epic, r.items], [true, true, 'E-06', 4], `${name}: ${JSON.stringify(r)}`);
     assert.deepEqual(fileTree(dir), clean, name);
-    assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves'], name);
+    assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves'], name);
   }
   // the marker is down and the list is still there: a start drops it and answers as it does for a project already on the path
   const marked = project45(t);
@@ -126,7 +126,7 @@ test('a conversion stopped after each kind of write is finished by the next run 
   const s = agileCli(marked, 'start');
   assert.deepEqual([s.ok, s.action], [true, 'already'], JSON.stringify(s));
   assert.deepEqual(fileTree(marked), clean);
-  assert.deepEqual(names(marked), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(marked), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 });
 
 test('a close stopped partway is finished by a conversion that was itself stopped after its writes, to the tree a clean one leaves', (t) => {
@@ -157,7 +157,7 @@ test('two conversions started together each answer with one JSON object, one con
   assert.ok(answers.some((a) => a.ok === true), JSON.stringify(answers));
   assert.equal(answers.filter((a) => a.ok === true && a.finished === undefined).length, 1, JSON.stringify(answers));
   assert.deepEqual(fileTree(dir), clean);
-  assert.deepEqual(names(dir), ['Lending desk', 'Return', 'Renew', 'Late fees', 'label the shelves']);
+  assert.deepEqual(names(dir), ['Return', 'Renew', 'Late fees', 'label the shelves']);
 });
 
 test('a project that is not a 4.5.x one is refused and left byte for byte, and so is one already converted', (t) => {
@@ -261,6 +261,20 @@ function committed(dir) {
   assert.equal(git('commit', '-q', '-m', '4.5.x').status, 0);
   return git;
 }
+
+test('stage-switch leaves the copies git ignores out and stages the rest, where it used to fail at git add', (t) => {
+  const dir = project45(t);
+  const git = committed(dir);
+  writeFileSync(join(dirname(dir), '.gitignore'), '/.planning/agile/_archive-4.5/\n');
+  assert.equal(git('add', '.gitignore').status, 0);
+  assert.equal(git('commit', '-q', '-m', 'ignore the archive').status, 0);
+  assert.equal(convert(dir).ok, true);
+  const staged = agileCli(dir, 'stage-switch');
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  const index = git('diff', '--cached', '--name-only').stdout.split('\n').filter(Boolean);
+  assert.ok(index.includes('.planning/agile/backlog.json'), index.join(' '));
+  assert.deepEqual(index.filter((p) => p.startsWith('.planning/agile/_archive-4.5/')), [], 'nothing git ignores is staged');
+});
 
 test('stage-switch takes a conversion\'s writes too where 4.5.0\'s switch left its own archive in the project', (t) => {
   const dir = project45(t);
@@ -398,7 +412,7 @@ test('/cad-agile lets a project that needs converting through to one Convert-or-
   const question = ask.slice(ask.indexOf('header: "Convert"'));
   assert.match(question, /- "Convert - /);
   assert.match(question, /- "Stop - nothing is written"/);
-  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*backlog items[^]*archived inside\s+`\.planning\/agile\/`/);
+  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*not yet cut into stories, becomes a backlog item[^]*archived inside\s+`\.planning\/agile\/`/);
   const setupAsk = md.search(/agile-setup\.md` and run its ask\s+step/);
   const convertAt = md.indexOf('agile.mjs" convert');
   const startAt = md.indexOf('agile.mjs" start');

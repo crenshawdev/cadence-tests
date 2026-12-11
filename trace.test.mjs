@@ -3293,19 +3293,21 @@ function proseSurfaces() {
  * per-file producer assertion "overfitting to today's file layout": the bracket
  * set stopped being an accident of layout the day it became a stated
  * requirement, so binding the test to it is now the point. A file dropping to
- * zero brackets, or `plan.md` quietly shedding one of its two, is a paid
+ * zero brackets, or `plan-spawn.md` quietly shedding its one, is a paid
  * dispatch whose cost never reaches the record - which a global "somebody
  * writes a dispatch somewhere" check cannot see.
  *
  * A moved dispatch moves its ROW. `plan.md` carried four until its BLOCKER
  * revision - the revision-mode planner spawn and the narrowed checker
  * re-dispatch - moved to `references/plan-revision.md`; it is 2 and 2 now, not
- * 4 and unwatched. A file absent from this map is checked by nothing, so the
+ * 4 and unwatched. ST-4 then moved the planner's dispatch to `workflows/plan-spawn.md` (1) and the checker's to
+ * `workflows/plan-checks.md` (1), so `plan.md` has no row: its core no longer brackets a worker. A file absent from this map is checked by nothing, so the
  * row travels with the prose.
  */
 const BRACKETING = new Map([
   [join('cadence-core', 'workflows', 'context.md'), 1],
-  [join('cadence-core', 'workflows', 'plan.md'), 2],
+  [join('cadence-core', 'workflows', 'plan-spawn.md'), 1],
+  [join('cadence-core', 'workflows', 'plan-checks.md'), 1],
   [join('cadence-core', 'references', 'plan-revision.md'), 2],
   // step 4's by-hand reviewer dispatch moved out of review-triggers.md
   [join('cadence-core', 'references', 'review-inline.md'), 1],
