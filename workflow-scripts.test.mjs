@@ -778,7 +778,7 @@ test('each site that fires risk_surface says the workflow notice resumes its ste
     ['cadence-core/references/execute-workflow.md', (t) => between(t, '- **Step 5, the suite and the risk sequence.**', '### A wave of one plan'), 1],
     ['cadence-core/workflows/task.md', (t) => between(t, '<step name="risk_check">', '</step>'), 1],
     ['cadence-core/workflows/debug.md', (t) => between(t, '## Resolve', '## Consult'), 1],
-    ['cadence-core/workflows/verify.md', (t) => between(t, '<step name="route_failures">', '</step>'), 1],
+    ['cadence-core/workflows/verify-failures.md', (t) => between(t, '<step name="route_failures">', '</step>'), 1],
   ];
   const missing = sites.filter(([rel, part, want]) => {
     const text = part(flat(rel));

@@ -141,7 +141,9 @@ const ASK_FILES = [
   ['cadence-core/workflows/execute.md', 4],
   ['cadence-core/workflows/execute-checkpoint.md', 1],
   ['cadence-core/workflows/task.md', 1],
-  ['cadence-core/workflows/verify.md', 3],
+  ['cadence-core/workflows/verify.md', 1],
+  // the Fix and Retest asks moved here with route_failures
+  ['cadence-core/workflows/verify-failures.md', 2],
   ['skills/cad-land/SKILL.md', 6],
   // the six triage-gate asks, spread over the router and the two arm files that ask
   ['cadence-core/references/triage-gate.md', 1],
@@ -156,7 +158,7 @@ const DOC_ROWS = [
   { doc: 'docs/WORKFLOW.md', cells: ['`/cad-context`', 'How big is this phase?'], file: 'cadence-core/workflows/context.md', header: 'Size', notOptions: [] },
   { doc: 'docs/WORKFLOW.md', cells: ['`/cad-land`', 'How to publish'], file: 'skills/cad-land/SKILL.md', header: 'Publish', notOptions: ['no option preselected'] },
   { doc: 'docs/WORKFLOW.md', cells: ['`/cad-plan`', 'The `plan` review trigger'], file: 'cadence-core/references/triage-gate-adjudicated.md', header: 'Findings', notOptions: ['advisory', 'blocking', 'adjudicated'] },
-  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-verify`', 'What to do with a failure'], file: 'cadence-core/workflows/verify.md', header: 'Fix', notOptions: [] },
+  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-verify`', 'What to do with a failure'], file: 'cadence-core/workflows/verify-failures.md', header: 'Fix', notOptions: [] },
 ];
 
 const SLASH = [
@@ -318,12 +320,12 @@ test('no option in task.md\'s collision ask carries "recommended"', () => {
 });
 
 test('each arm of verify\'s route_failures step is named by a label of the fix ask', () => {
-  const text = read('cadence-core/workflows/verify.md');
+  const text = read('cadence-core/workflows/verify-failures.md');
   const step = /<step name="route_failures">([\s\S]*?)<\/step>/.exec(text);
-  assert.ok(step, 'verify.md has no route_failures step');
+  assert.ok(step, 'verify-failures.md has no route_failures step');
   const arms = [...step[1].matchAll(/^\d+\.\s+\*\*([^*]+)\*\*\s+->/gm)].map((m) => m[1]);
   assert.equal(arms.length, 3);
   const fix = asksIn(text).asks.find((a) => a.header === 'Fix');
-  assert.ok(fix, 'verify.md has no ask headed Fix');
+  assert.ok(fix, 'verify-failures.md has no ask headed Fix');
   assert.deepEqual(arms.filter((a) => !fix.options.some((o) => o.label === a)), []);
 });

@@ -3737,10 +3737,10 @@ test('RSK-10: every risk-check run invocation names --base and exactly one scope
 
   // The two sites the improvised spelling came from, each asking the seam over
   // the index rather than describing the scope in words.
-  const verify = stepBody(doc('cadence-core', 'workflows', 'verify.md'),
-    'route_failures', 'workflows/verify.md');
+  const verify = stepBody(doc('cadence-core', 'workflows', 'verify-failures.md'),
+    'route_failures', 'workflows/verify-failures.md');
   assert.ok(verify.split('\n').some((l) => l.includes('risk-check run') && /--staged\b/.test(l)),
-    "verify.md's route_failures step no longer asks the seam over the staged set with "
+    "verify-failures.md's route_failures step no longer asks the seam over the staged set with "
     + '`--staged`, which is the gap a coordinator filled with `HEAD..STAGED`');
 
   const debug = doc('cadence-core', 'workflows', 'debug.md');
@@ -3761,7 +3761,7 @@ test('RSK-10: every risk-check run invocation names --base and exactly one scope
   // unreviewed. So each site needs a `git add` BEFORE its invocation line,
   // and `empty: true` named as the not-a-pass it is on this arm.
   const stagedSites = [
-    { where: 'workflows/verify.md', body: verify },
+    { where: 'workflows/verify-failures.md', body: verify },
     { where: 'workflows/debug.md', body: debug.slice(debug.indexOf('## Resolve')) },
   ];
   for (const { where, body } of stagedSites) {
