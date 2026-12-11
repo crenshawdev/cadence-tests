@@ -541,7 +541,7 @@ const GRANTS = {
   'cad-planner': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: [],
     color: 'green', gloss: 'phase plan authoring' },
   'cad-verifier': { tools: ['Read', 'Write', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: ['Edit', 'MultiEdit'],
-    color: 'green', gloss: 'goal-backward phase verification' },
+    color: 'green', gloss: 'phase and story verification' },
   'cad-reviewer': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'red', gloss: 'adversarial artifact review' },
   'cad-plan-checker': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'green', gloss: 'goal-backward plan gate' },
   'cad-assumptions-analyzer': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'cyan',
@@ -695,6 +695,8 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // It was re-pinned again when the commit protocol went per repository: stage with `git -C` in the repository that holds
 // each file, lease-check once from the root, commit in each repository with staged files - a deliberate change, made with
 // the story.
+// The verifier's five agent files were re-pinned when their description came to name stories beside phases, since the
+// verifier checks a story against its acceptance lines and only a phase goal-backward - a deliberate change.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
@@ -722,11 +724,11 @@ const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-reviewer-medium.md': 'cc462849ea2369d9dcab6194774b1a10626912605579ce2d6f99ca0a492407a3',
   'agents/cad-reviewer-xhigh.md': 'fc137badb3885423d8400f2e8d4fbc34838d2ece9c986fe0d1e631a9be08e79b',
   'agents/cad-reviewer.md': 'b6578c66670ff1747fb3db0e507769b91d8eae0e37dd21a4c1286fab1ed2023e',
-  'agents/cad-verifier-low.md': 'd8266bd9b5da606ae50cd38e478afccb09cd94ddb52b7a024ebbfea3f3a299c5',
-  'agents/cad-verifier-max.md': '9a54cc02b60569fa505ceef67df41912b802fc53da98fe4f2f2ffc8684dd38bf',
-  'agents/cad-verifier-medium.md': '4aafe7f84e3468f17df7dab47cbd8b67e4380371dab94e7bda2d64306a351c5f',
-  'agents/cad-verifier-xhigh.md': '0b0ee84201447762958bba8fdc392c04eb030e8d7aeed27c350251579eaf62ec',
-  'agents/cad-verifier.md': 'ae467cbd520e5bc296dbf59ae83fac8ff6ed539ed698ddd6a0049b615f1f4e0a',
+  'agents/cad-verifier-low.md': 'f7f0aa405b9ccfff323ef3393122469cee9da6e84dfada8c503f1004c237a782',
+  'agents/cad-verifier-max.md': 'f0484f130cd6aeeeee244c690307f982d9d8d0e5b1238daa3ae50fc548398bfc',
+  'agents/cad-verifier-medium.md': '055113f2fabcb6e559599057438d03135668d4e14ac009525dc5644d44518ee8',
+  'agents/cad-verifier-xhigh.md': 'ac5b436e3daae4df93edbefb6ee241375b779f444456322d6006f746c7e4c3eb',
+  'agents/cad-verifier.md': '48ac564662bd2f2f956aee7a1b7d7cb3f61ed92753cfe4448bc8fc9d81da9e49',
   'cadence-core/references/reviewer-brief.md': '6974d26ea29421e245cf335cc973103abf4f65098c7b73255b5aa1aa4de085ad',
   'cadence-core/templates/PLAN.md': '198575472986a5f81469d2ee8306442d8cfa9f2ac971016517eb648e59e389ee',
   'skills/cad-assumptions-analyzer-contract/SKILL.md': 'd566cf8317ac5e82627ee3fb3f1023279cc8225067489abfd903ea0ab6001515',
