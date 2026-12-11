@@ -66,6 +66,11 @@
 //                        phase input's `brief --role phase`, `recall`, `codemap scan` and the planner's `trace close`
 //                        at handle_return. They are `plan-spawn.md`'s 0 -> 5 below: a moved call, not a dropped one,
 //                        so the two rows still sum to 19.
+//   plan.md    14 -> 8   ST-4 then moved the five checks on the written plan to plan-checks.md (-6): `plan-size` at
+//                        check_size, `brief` at check_brief, `lease-check --plan-time` at check_census, `cite-count
+//                        --point planned` at count_planned and the checker's `route.mjs resolve` and `trace close` at
+//                        check_gate. They are `plan-checks.md`'s 0 -> 6: moved, not dropped, so the three plan rows
+//                        sum to 19 still.
 //   context.md  6 -> 8   the workflow branch of `analyze` (v3.12, D-01) spells two NEW invocations (+2): `config.mjs
 //                        workflow-layers` for the both-layer read and `planning.mjs workflow-run --analyzer` on the
 //                        notice. Both sit on a branch that is off by default; the old path's six are untouched, and the
@@ -131,14 +136,12 @@ const CENSUS = [
   },
   {
     file: join('cadence-core', 'workflows', 'plan.md'),
-    calls: 14,
-    note: 'status, the batched config.mjs get, `test-policy check` at parse (3), plan-size x2 at parse and '
-      + 'check_size (5), `route.mjs resolve` and `trace close` for the checker at check_gate (7), `brief` at '
-      + 'check_brief (8), `lease-check --plan-time` at check_census (9), `cite-count` at count_planned and '
-      + 'count_committed (11), seed-reqs and `cursor set` at commit (13), and the `clear-point.mjs` mark after '
-      + 'the report (14). The planner\'s five sit in plan-spawn.md. A fifteenth means a call came back - most '
-      + 'likely a restated count or a restated census call in inline_plan, a third resolve, a restated compose, or a '
-      + '`trace append` beside the seam\'s own in-code outcome event.',
+    calls: 8,
+    note: 'status, the batched config.mjs get and `test-policy check` at parse, plan-size at parse (4), '
+      + '`cite-count --point committed` at count_committed (5), seed-reqs and `cursor set` at commit (7), and the '
+      + '`clear-point.mjs` mark after the report (8). The planner\'s five sit in plan-spawn.md and the checks\' six in '
+      + 'plan-checks.md. A ninth means a call came back - most likely a restated count or a restated census call in '
+      + 'inline_plan, or a `trace append` beside the seam\'s own in-code outcome event.',
   },
   {
     file: join('cadence-core', 'workflows', 'plan-spawn.md'),
@@ -147,6 +150,14 @@ const CENSUS = [
       + 'code map\'s `codemap scan` at spawn_planner (4), plus the planner\'s `trace close` at handle_return (5). '
       + 'A sixth means a call came back - most likely a second resolve, a second scan, a restated compose, or a '
       + 'restated count in a recall block that the count steps in plan.md only reference.',
+  },
+  {
+    file: join('cadence-core', 'workflows', 'plan-checks.md'),
+    calls: 6,
+    note: 'plan-size at check_size (1), `brief` at check_brief (2), `lease-check --plan-time` at check_census (3), '
+      + '`cite-count --point planned` at count_planned (4), and the checker\'s `route.mjs resolve` and `trace close` '
+      + 'at check_gate (6). A seventh means a call came back - most likely a second resolve, a restated compose, or a '
+      + 'restated count in a step that only references count_planned and count_committed.',
   },
 ];
 
@@ -167,7 +178,7 @@ test('the census counter is not dead: it joins continuations and ignores prose',
 // joins to its row. The header's arithmetic is that number's provenance, not a
 // second reading of the tree - which is what makes it a census and not the
 // derived measurement the registry exempts.
-// CADENCE-CENSUS: seam-call-counts | asserts: workflows/plan.md instructs exactly 14 seam invocations, workflows/plan-spawn.md exactly 5 and workflows/context.md exactly 9
+// CADENCE-CENSUS: seam-call-counts | asserts: workflows/plan.md instructs exactly 8 seam invocations, workflows/plan-spawn.md exactly 5, workflows/plan-checks.md exactly 6 and workflows/context.md exactly 9
 for (const row of CENSUS) {
   test(`${row.file} instructs exactly ${row.calls} seam invocations`, () => {
     const text = readFileSync(join(REPO, row.file), 'utf8');

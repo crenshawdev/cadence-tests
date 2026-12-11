@@ -75,6 +75,8 @@ test('plan-graph.md names no Cadence-only file, and an inline plan can read the 
 const PLAN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan.md'), 'utf8');
 // the planner's dispatch lives in this section file: the plan-graph stretch, the planner stretch and the prompt are read from it
 const SPAWN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-spawn.md'), 'utf8');
+// the five checks on the written plan live in this section file: the checker stretch, check_size and check_brief are read from it
+const CHECKS_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-checks.md'), 'utf8');
 const OPENING = 'The prompt carries a plan-graph block';
 const VOCAB = /\b(?:depends_on|Pins|width|brief|wave|waves|plan-graph|workflow_plans)\b/gi; // what `grep -c -w -i` counts
 const MARKERS = /\*\*(?:Reads|Decisions|Pins):\*\*/g;
@@ -186,14 +188,14 @@ test('plan-revision.md step 1 keeps its read-set and names the planner stretch\'
 
 // --- /cad-plan: the checker's phase input ---------------------------------------------------------------------
 
-const CHECKER_STRETCH = (() => { const at = checkerStretchOf(PLAN_MD); return at ? PLAN_MD.slice(at.start, at.end) : ''; })();
+const CHECKER_STRETCH = (() => { const at = checkerStretchOf(CHECKS_MD); return at ? CHECKS_MD.slice(at.start, at.end) : ''; })();
 const checkerFlat = CHECKER_STRETCH.replace(/\s+/g, ' ');
 
 test('the checker stretch sits in check_gate before its prompt, brackets the plans plus the composed path and names no whole document', () => {
-  const at = checkerStretchOf(PLAN_MD);
-  assert.ok(at, 'no checker stretch in plan.md');
-  assert.ok(PLAN_MD.indexOf('<step name="check_gate">') < at.start);
-  assert.ok(at.end < PLAN_MD.indexOf('<verification_context>'));
+  const at = checkerStretchOf(CHECKS_MD);
+  assert.ok(at, 'no checker stretch in plan-checks.md');
+  assert.ok(CHECKS_MD.indexOf('<step name="check_gate">') < at.start);
+  assert.ok(at.end < CHECKS_MD.indexOf('<verification_context>'));
   const m = /`--bracket-read` value is `([^`]*)`/.exec(checkerFlat);
   assert.ok(m, 'the flag is not in backticks with its value apart');
   assert.equal(m[1], '.planning/phases/{N}/PLAN*.md,<the phase input path>');
@@ -237,7 +239,7 @@ test('the plan checker contract reads the files its dispatch names and still nam
 
 // --- /cad-plan: the size check -------------------------------------------------
 
-const SIZE_STEP = stepOf(PLAN_MD, 'check_size');
+const SIZE_STEP = stepOf(CHECKS_MD, 'check_size');
 const sizeFlat = SIZE_STEP.replace(/\s+/g, ' ');
 
 test('check_size says a plan over the byte ceiling is reported with its figure and the run goes on, with no re-dispatch', () => {
@@ -268,22 +270,22 @@ test('check_size hands plan-size both ceilings, so the byte ceiling is the one t
 
 // --- /cad-plan: the brief check ------------------------------------------------
 
-const BRIEF_STEP = stepOf(PLAN_MD, 'check_brief');
+const BRIEF_STEP = stepOf(CHECKS_MD, 'check_brief');
 const briefFlat = BRIEF_STEP.replace(/\s+/g, ' ');
 
 test('the brief check sits after check_size and before check_census and check_gate', () => {
-  const at = (n) => PLAN_MD.indexOf(`<step name="${n}">`);
-  assert.ok(at('check_size') < at('check_brief'));
-  assert.ok(at('check_brief') < at('check_census'));
-  assert.ok(at('check_brief') < at('check_gate'));
-  // handle_return left plan.md for plan-spawn.md, so its old index here is -1 and would pass on anything: each ordering names the file that holds both steps
-  const spawnAt = (n) => SPAWN_MD.indexOf(`<step name="${n}">`);
-  assert.notEqual(spawnAt('spawn_planner'), -1, 'plan-spawn.md has no spawn_planner step');
-  assert.notEqual(spawnAt('handle_return'), -1, 'plan-spawn.md has no handle_return step');
-  assert.ok(spawnAt('spawn_planner') < spawnAt('handle_return'));
-  assert.notEqual(at('spawn_planner'), -1, 'plan.md has no spawn_planner step');
-  assert.notEqual(at('check_brief'), -1, 'plan.md has no check_brief step');
-  assert.ok(at('spawn_planner') < at('check_brief'));
+  // each ordering names the file that holds both steps, and a missing step fails here: an index of -1 would pass `<` on anything
+  const indexIn = (text, file, n) => {
+    const i = text.indexOf(`<step name="${n}">`);
+    assert.notEqual(i, -1, `${file} has no ${n} step`);
+    return i;
+  };
+  const checkAt = (n) => indexIn(CHECKS_MD, 'plan-checks.md', n);
+  assert.ok(checkAt('check_size') < checkAt('check_brief'));
+  assert.ok(checkAt('check_brief') < checkAt('check_census'));
+  assert.ok(checkAt('check_brief') < checkAt('check_gate'));
+  assert.ok(indexIn(SPAWN_MD, 'plan-spawn.md', 'spawn_planner') < indexIn(SPAWN_MD, 'plan-spawn.md', 'handle_return'));
+  assert.ok(indexIn(PLAN_MD, 'plan.md', 'spawn_planner') < indexIn(PLAN_MD, 'plan.md', 'check_size'));
 });
 
 test('the brief check makes one call, with --phase and --plan and no --out-dir, once per plan file', () => {
