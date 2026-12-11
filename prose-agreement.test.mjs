@@ -4039,8 +4039,9 @@ test('every commit or stage sentence that names a generated view also names the 
 // under the edit. Both "Change phases" loops state the order phase.md uses.
 
 test('new-project.md and adopt.md: "Change phases" runs the renumber seam before the hand edit (#392)', () => {
-  for (const file of ['new-project.md', 'adopt.md']) {
-    const wf = doc('cadence-core', 'workflows', file);
+  // new-project's roadmap step moved to its section file; adopt.md still carries its own
+  for (const [file, home] of [['new-project.md', 'new-project-roadmap.md'], ['adopt.md', 'adopt.md']]) {
+    const wf = doc('cadence-core', 'workflows', home);
     const start = wf.indexOf('On "Change phases"');
     assert.ok(start > -1, `${file} has no "Change phases" passage`);
     const passage = flat(wf.slice(start, wf.indexOf('Run `criteria-size` again', start)));
