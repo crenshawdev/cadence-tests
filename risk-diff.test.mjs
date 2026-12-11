@@ -1801,7 +1801,7 @@ test('risk-check status: a range the detector CLEARED needs no receipt at all', 
 });
 
 test('risk-check status: an INCONCLUSIVE range still needs the fire receipt', (t) => {
-  // workflows/execute.md fires `risk_surface` on `inconclusive: true` exactly
+  // workflows/execute-review.md fires `risk_surface` on `inconclusive: true` exactly
   // as it does on a match, so the receipt is owed on both - or a range the seam
   // could not judge clears itself by being unjudgeable.
   const dir = traceFixture(t, [...FROZEN_PHASE_1,

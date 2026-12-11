@@ -264,7 +264,7 @@ test('risk_surface fires on a completed range, and both fire sites carry the tra
   // to plan completion; the executor must no longer own a risk checkpoint, and
   // cad-execute must carry the same rails cad-task already had.
   const executor = doc('skills', 'cad-executor-contract', 'SKILL.md');
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
 
   // The executor stops for structural reasons only - a risky diff is not one.
   assert.doesNotMatch(executor, /CHECKPOINT: \{[^}]*risk_surface/,
@@ -279,9 +279,9 @@ test('risk_surface fires on a completed range, and both fire sites carry the tra
 
   // The same three rails task.md carries, so the range diff cannot be committed
   // or left behind as a stray artifact.
-  assert.match(execute, /plan-<k>-risk\.diff/, 'execute.md names no range-diff file');
-  assert.match(execute, /never stage it/i, 'execute.md dropped the never-stage rail');
-  assert.match(execute, /delete it once the\s+trigger returns/i, 'execute.md dropped the delete rail');
+  assert.match(execute, /plan-<k>-risk\.diff/, 'execute-review.md names no range-diff file');
+  assert.match(execute, /never stage it/i, 'execute-review.md dropped the never-stage rail');
+  assert.match(execute, /delete it once the\s+trigger returns/i, 'execute-review.md dropped the delete rail');
 });
 
 // --- the measured byte count, wherever prose copies it -----------------------
@@ -964,10 +964,10 @@ test('both fire sites invoke the risk-check seam rather than reading a prose lis
   // could not tell "the detection step was skipped" from "it ran and matched
   // nothing". The heuristics stay heuristics; what moved is that the answer is
   // computed by something that always returns one and always records it.
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
   const task = doc('cadence-core', 'workflows', 'task.md');
   assert.match(execute, /risk-check run/,
-    "execute.md's post-plan step no longer calls the risk-check seam");
+    "execute-review.md's risk step no longer calls the risk-check seam");
   assert.match(task, /risk-check run/,
     "task.md's risk_check step no longer calls the risk-check seam");
   // FST-02's third shipped byte. The two below it - the transient `.diff` rails
@@ -980,7 +980,7 @@ test('both fire sites invoke the risk-check seam rather than reading a prose lis
   // An unjudged range is not a cleared one, and widening is the only safe
   // direction on the one gate whose schema default is `blocking`.
   assert.match(execute, /inconclusive/,
-    'execute.md dropped the rule that an inconclusive range fires the trigger');
+    'execute-review.md dropped the rule that an inconclusive range fires the trigger');
 });
 
 test('cad-land step 3: the auto_close branch takes its value from `git-publish.mjs authorized`', () => {
@@ -1445,11 +1445,11 @@ test('ENFORCEMENT, execute.md: the plan is not reported done while risk-check st
   // prevent, and it passes every other check in this phase. A tree carrying
   // `risk-check run` at both fire sites and NEITHER this sentence nor task.md's
   // `written: false` sentence must go RED here.
-  const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const execute = doc('cadence-core', 'workflows', 'execute-review.md');
   assert.match(execute, /risk-check status/,
-    'execute.md detects a risk surface but never re-reads the record before reporting done');
+    'execute-review.md detects a risk surface but never re-reads the record before reporting done');
   assert.match(execute, /not reported done while that call refuses/i,
-    'execute.md calls risk-check status without withholding done on its refusal - '
+    'execute-review.md calls risk-check status without withholding done on its refusal - '
     + 'detection without enforcement is the outcome RSK-02 exists to prevent');
 });
 
@@ -1569,13 +1569,11 @@ test('RSK-11, task.md: the surfaces-unanswered refusal is answered in the run, n
 // a workflow-semantics claim.
 
 test('ENFORCEMENT, execute.md: the blocking FAIL arm dispatches a continuation cad-executor', () => {
-  const wf = doc('cadence-core', 'workflows', 'execute.md');
-  const labelOf = regionLabels(wf);
-  const step = wf.split('\n')
-    .filter((l, i) => String(labelOf(i) ?? '').startsWith('execute_sequential'))
-    .join('\n').replace(/\s+/g, ' ');
-  assert.ok(step.length > 0, 'execute.md has no execute_sequential step - the whole '
-    + 'sequential path, gates included, is gone');
+  // the risk step moved to execute-review.md, so the whole file is the step's text now
+  const wf = doc('cadence-core', 'workflows', 'execute-review.md');
+  const step = wf.replace(/\s+/g, ' ');
+  assert.ok(step.length > 0, 'execute-review.md is empty - the whole '
+    + 'risk step, gates included, is gone');
 
   // The `risk_surface` arm ALONE, bounded by two seam invocations rather than
   // by prose: `risk-check run` opens the fire and `risk-check status` closes
@@ -1644,6 +1642,7 @@ test('ENFORCEMENT, execute.md: the guardrail still forbids a coordinator Edit/Wr
 
 test('PAR-01: the parallel path REACHES execute.md\'s risk sequence instead of copying it', () => {
   const execute = doc('cadence-core', 'workflows', 'execute.md');
+  const review = doc('cadence-core', 'workflows', 'execute-review.md');
   const parallel = doc('cadence-core', 'references', 'execute-parallel.md');
 
   assert.match(parallel, /risk-check run/,
@@ -1664,10 +1663,10 @@ test('PAR-01: the parallel path REACHES execute.md\'s risk sequence instead of c
   // direction, not on a reformat that changed no fact. A second copy of one
   // rule is two statements that disagree at the next edit.
   for (const marker of [/inconclusive/, /never stage it/]) {
-    assert.match(execute, marker,
-      `workflows/execute.md lost ${marker}, the sequence references/execute-parallel.md defers to`);
+    assert.match(review, marker,
+      `workflows/execute-review.md lost ${marker}, the sequence references/execute-parallel.md defers to`);
     assert.doesNotMatch(parallel, marker,
-      `references/execute-parallel.md restates ${marker}, which workflows/execute.md states - `
+      `references/execute-parallel.md restates ${marker}, which workflows/execute-review.md states - `
       + 'the parallel path points at that sequence and carries no copy of it');
   }
 });
@@ -3811,9 +3810,9 @@ const SKIP_CONDITION = 'landed no commits';
  */
 const SKIP_SITES = [
   {
-    where: 'cadence-core/workflows/execute.md',
-    body: () => stepBody(doc('cadence-core', 'workflows', 'execute.md'),
-      'execute_sequential', 'workflows/execute.md'),
+    // the risk step is execute-review.md's whole first section, so the file is the body
+    where: 'cadence-core/workflows/execute-review.md',
+    body: () => doc('cadence-core', 'workflows', 'execute-review.md'),
     end: '{pre-plan HEAD}',
   },
   {
@@ -3918,7 +3917,7 @@ test('the eight relay sites carry the data-not-instructions sentence', async () 
     ['cadence-core', 'references', 'consult.md'],
     ['cadence-core', 'references', 'risk-surface.md'],
     ['cadence-core', 'references', 'execute-parallel.md'],
-    ['cadence-core', 'workflows', 'execute.md'],
+    ['cadence-core', 'workflows', 'execute-review.md'],
     ['cadence-core', 'workflows', 'task.md'],
   ];
   const want = DATA_RULE.replace(/\s+/g, ' ');
