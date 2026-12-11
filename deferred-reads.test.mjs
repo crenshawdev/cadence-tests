@@ -83,6 +83,7 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-debug', 'references/recall.md', ['The method loop/1'], 1, 'cadence-core/workflows/debug.md'),
   row('cad-execute', 'references/execute-parallel.md', ['execute_parallel'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-execute', 'references/execute-workflow.md', ['execute_workflow'], 1, 'cadence-core/workflows/execute.md'),
+  row('cad-execute', 'workflows/execute-checkpoint.md', ['handle_checkpoint'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
   row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan.md'),
@@ -135,8 +136,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 29 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 29);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 30 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 30);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
