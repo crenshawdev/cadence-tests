@@ -131,7 +131,8 @@ export function rowOf(docText, cells) {
 // a file's asks adds the file here with the count its own Action lists.
 const ASK_FILES = [
   ['cadence-core/workflows/context.md', 8],
-  ['cadence-core/workflows/new-project.md', 9],
+  ['cadence-core/workflows/new-project.md', 5],
+  ['cadence-core/workflows/new-project-setup.md', 4],
   ['cadence-core/workflows/adopt.md', 5],
   ['cadence-core/workflows/plan.md', 3],
   // the checker's "No check" ask moved here with check_gate

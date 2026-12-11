@@ -3173,8 +3173,9 @@ function assertNoneArm(name, text) {
 }
 
 test('setup: a declined provider question stops both entry points before any write', () => {
-  for (const wf of ['new-project.md', 'adopt.md']) {
-    assertNoneArm(wf, doc('cadence-core', 'workflows', wf));
+  // new-project's forge step moved to its section file; adopt.md still carries its own
+  for (const [wf, file] of [['new-project.md', 'new-project-setup.md'], ['adopt.md', 'adopt.md']]) {
+    assertNoneArm(wf, doc('cadence-core', 'workflows', file));
   }
 });
 
@@ -3183,8 +3184,8 @@ test('setup: the none-of-these check FAILS when the arm is deleted', () => {
   // shown to be able to fail - the species of green this file exists to refuse.
   // A scratch COPY in memory, not on disk: the rule reads text, so a temp file
   // would prove the same thing one syscall later.
-  for (const wf of ['new-project.md', 'adopt.md']) {
-    const live = doc('cadence-core', 'workflows', wf);
+  for (const [wf, file] of [['new-project.md', 'new-project-setup.md'], ['adopt.md', 'adopt.md']]) {
+    const live = doc('cadence-core', 'workflows', file);
     const armAt = live.indexOf('On "None of these" the step REFUSES and stops');
     const persistAt = live.indexOf('Persist the answers in ONE call');
     assert.ok(armAt > -1 && persistAt > armAt, `${wf}: fixture assumption broken`);
@@ -3248,7 +3249,7 @@ function assertConfirmBeforeCreate(name, text) {
 }
 
 test('setup: the create confirmation is put BEFORE the create runs', () => {
-  assertConfirmBeforeCreate('new-project.md', doc('cadence-core', 'workflows', 'new-project.md'));
+  assertConfirmBeforeCreate('new-project.md', doc('cadence-core', 'workflows', 'new-project-setup.md'));
 });
 
 test('setup: the confirmation-order check FAILS when the create is moved above it', () => {
@@ -3256,7 +3257,7 @@ test('setup: the confirmation-order check FAILS when the create is moved above i
   // file would prove the same thing one syscall later. The invocation LINE is
   // moved to sit above the question, which is exactly the tree this check
   // exists to redden and is otherwise indistinguishable from the live one.
-  const live = doc('cadence-core', 'workflows', 'new-project.md');
+  const live = doc('cadence-core', 'workflows', 'new-project-setup.md');
   const confirmAt = live.indexOf('Create <owner>/<name> on <provider> now?');
   const createAt = live.indexOf('forge.mjs" create');
   assert.ok(confirmAt > -1 && createAt > confirmAt, 'fixture assumption broken');

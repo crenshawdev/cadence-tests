@@ -104,6 +104,8 @@ export const DEFERRED_READS = Object.freeze([
     ['Roles interview (\`--roles\`)', 'Stakes migration (a retired routing key is still on disk)'], 2, 'cadence-core/workflows/config.md'),
   row('cad-new-project', 'workflows/config-roles.md', ['setup(4)'], 1, 'cadence-core/workflows/new-project.md'),
   row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
+  // new-project.md's section files: one row per reading file and section
+  row('cad-new-project', 'workflows/new-project-setup.md', ['setup(6)'], 1, 'cadence-core/workflows/new-project.md'),
   // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
   row('cad-next', 'workflows/build-wave.md', ['wave-mode'], 1, 'cadence-core/workflows/build.md'),
   row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
@@ -142,8 +144,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 35 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 35);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 36 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 36);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
