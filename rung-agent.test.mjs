@@ -726,7 +726,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
   'skills/cad-planner-contract/SKILL.md': '723b3ac19d6bd8ea332b4ad8fdcb758815cfed67e9aeab8d5b61ebea8406bcd5',
   'skills/cad-reviewer-contract/SKILL.md': '5cf6082095f1691ac5ff0f3e66f819b3f8824506757242e870a4db86ead5cd66',
-  'skills/cad-verifier-contract/SKILL.md': '5069dbe0c5de5c8edd7c4b22b0ee6230656f93b17856e4716f2311ef6168933b',
+  'skills/cad-verifier-contract/SKILL.md': '33e3af57b02848c2cac2f511235f642c7f02dc4f14cdd36f9be40544dcd63105',
 };
 
 test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {

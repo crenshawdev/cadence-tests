@@ -937,7 +937,7 @@ test('a story that enters the run in review is the unfinished step\'s, and a blo
 
 test('the check is made at HEAD: built is read with git rev-parse HEAD, and the commits between a story\'s last and built are the result call\'s to judge', () => {
   const s = step('check');
-  assert.match(s, /Before it rules\s+a line the verifier confirms `built` is an ancestor of HEAD with only\s+`\.planning\/agile\/` changed since, and that no tracked file outside `\.planning\/` is\s+modified/);
+  assert.match(s, /Before it rules\s+a line the verifier confirms `built` is an ancestor of HEAD with only\s+`\.planning\/agile\/` changed since, and runs `agile\.mjs story tree-check`: no tracked file outside `\.planning\/` is\s+modified/);
   assert.match(s, /A wave's merges and a wave-mate's fix sit past a merged story's own last\s+commit, so the check is made at HEAD/);
   assert.match(s, /the result call's to judge: it refuses a commit past the story's build that no story's\s+range holds/);
   assert.doesNotMatch(BUILD, /only an earlier run's records commit can sit past/);
@@ -948,7 +948,7 @@ test('the check is made at HEAD: built is read with git rev-parse HEAD, and the 
 test('a failed line goes to the fix round, and an empty, blocked or refused check leaves the story in review and goes to the run\'s end', () => {
   const s = step('check');
   assert.match(s, /`in-progress`: a line failed, and the answer's `failed` holds the numbers of the\s+lines\. The story goes to step 11 for its one fix round, with the verifier's file\s+as the failing lines/);
-  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, a tracked file outside `\.planning\/` is modified, or an untracked\s+file outside `\.planning\/` is not ignored\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
+  assert.match(s, /An empty or unusable return, a `blocked:` return from the\s+verifier \(`built` is not an ancestor of HEAD, a commit past it changes more than\s+`\.planning\/agile\/`, a tracked file outside `\.planning\/` is modified, or an untracked\s+file outside `\.planning\/` is not ignored, either one the story's snapshot doesn't hold unchanged\), a missing\s+file, or a result call that answers `ok:false` reads as no pass/);
   assert.match(s, /an untracked\s+file outside `\.planning\/` is not ignored/);
   assert.match(step('check'), /no untracked, unignored file sits outside it/);
   assert.match(s, /the story stays in `review`, the run names it and goes to step 12/);
