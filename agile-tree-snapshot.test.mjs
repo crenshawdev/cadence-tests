@@ -1,9 +1,10 @@
-// Zero-dep tests for the verifier's clean-tree rule against a story's build-start snapshot (BL-51): story move --to in-progress takes it once, story tree-check reads it.
+// Zero-dep tests for the verifier's clean-tree rule against a story's build-start snapshot (BL-51): story move --to in-progress takes it once, under the git common folder,
+// and story tree-check reads it.
 // Run: node --test tests/agile-tree-snapshot.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileDir, sprintFile, storyRecord, storyRecordsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, WHO, agileEnv, startedAgile } from './planning.test.mjs';
@@ -16,9 +17,10 @@ const cli = (dir, ...args) => {
   try { return JSON.parse(r.stdout); } catch { throw new Error(`agile.mjs ${args.join(' ')} printed no JSON (status ${r.status}): ${r.stderr}`); }
 };
 const write = (file, rec) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`); };
-const snapshotOf = (dir, id) => join(storyRecordsDir(storyRecord(agileDir(dir), id)), 'build-tree.snapshot');
+const snapshotOf = (dir, id) => join(dirname(dir), '.git', 'cadence', `${id}-tree.snapshot`);
 const move = (dir, id) => cli(dir, 'story', 'move', '--id', id, '--to', 'in-progress');
 const check = (dir, id) => cli(dir, 'story', 'tree-check', '--id', id);
+const recordsFolder = (dir, id) => storyRecordsDir(storyRecord(agileDir(dir), id));
 
 /** A started agile project in git with a committed tracked.txt, sprint 1 building and listing ST-1 ready. */
 function world(t) {
@@ -49,6 +51,8 @@ test('the user\'s own changes from before the build pass, and the snapshot is ta
   assert.deepEqual(JSON.parse(first).paths.map((p) => p.path).sort(), ['.idea/workspace.xml', 'gone.txt', 'tracked.txt']);
   assert.equal(JSON.parse(first).paths.find((p) => p.path === 'gone.txt').hash, 'deleted');
   assert.deepEqual(check(dir, 'ST-1'), { ok: true, snapshot: true, tracked: [], untracked: [] });
+  // nothing of it lands in the records, which a project may commit
+  assert.equal(existsSync(recordsFolder(dir, 'ST-1')) && readdirSync(recordsFolder(dir, 'ST-1')).some((f) => f.includes('snapshot')), false);
 
   // a resume never takes it again: what the build left since stays out of it
   writeFileSync(join(root, 'left.txt'), 'executor\n');
@@ -92,4 +96,17 @@ test('with no snapshot every change outside the planning folder blocks, as befor
   assert.equal(existsSync(snapshotOf(dir, 'ST-1')), false);
   assert.deepEqual(check(dir, 'ST-1'), { ok: true, snapshot: false, tracked: ['tracked.txt'], untracked: ['mine.txt'] });
   assert.equal(check(dir, 'nope').reason, 'bad-id');
+});
+
+test('a worktree of the repository reads the same snapshot', (t) => {
+  const { dir, root } = world(t);
+  writeFileSync(join(root, 'mine.txt'), 'user\n');
+  assert.equal(move(dir, 'ST-1').ok, true);
+  const wt = join(root, '..', `${root.split('/').pop()}-wt`);
+  t.after(() => rmSync(wt, { recursive: true, force: true }));
+  git(root, 'worktree', 'add', '-q', wt);
+  writeFileSync(join(wt, 'mine.txt'), 'user\n');
+  writeFileSync(join(wt, 'new.txt'), 'new\n');
+  const r = spawnSync('node', [AGILE_BIN, 'story', 'tree-check', '--id', 'ST-1', '--dir', join(wt, '.planning')], { encoding: 'utf8', env: agileEnv(dir), cwd: wt });
+  assert.deepEqual(JSON.parse(r.stdout), { ok: true, snapshot: true, tracked: [], untracked: ['new.txt'] });
 });
