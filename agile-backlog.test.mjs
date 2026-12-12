@@ -209,8 +209,15 @@ test('a backlog add moves the old capture file into the backlog as items in file
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.record.id, 'BL-4');
   assert.deepEqual(names(dir), [['BL-1', 'fix the door'], ['BL-2', 'a seed idea'], ['BL-3', 'a note to keep'], ['BL-4', 'the new one']]);
-  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [], ...NO_DESIGN });
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [], ...NO_DESIGN, outcome: 'fix the door' });
   assert.equal(existsSync(old), false);
+});
+
+test('an old capture moved in is named by its first sentence, the (backlog) tag off, with the whole capture as its outcome (BL-47)', (t) => {
+  const dir = started(t);
+  writeFileSync(oldCaptureFile(agileDir(dir)), '## Todos\n\n- [ ] (backlog) Retry the upload. It drops on a flaky link, so back off and try three times.\n');
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'Retry the upload', epic: '', done_when: [], ...NO_DESIGN,
+    outcome: 'Retry the upload. It drops on a flaky link, so back off and try three times.' });
 });
 
 test('backlog drop takes one item out of the order, keeps its record and never hands its ID out again', (t) => {
