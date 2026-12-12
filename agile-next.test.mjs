@@ -109,7 +109,7 @@ test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /ca
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
   const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
-  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move or drop.**')));
+  const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move, drop or edit.**')));
   for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, name === 'retrospective.md records step' ? /git status --porcelain -- \.planning\/agile\/backlog\.md`? prints a line that starts/ : /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
@@ -118,6 +118,19 @@ test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /ca
     assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
     assert.match(text, /When it is false, make no commit/, name);
   }
+});
+
+test('/cad-backlog edits an item\'s done-when lines through a payload it writes, commits the sprints the call names, and /cad-help lists the edit (BL-46)', () => {
+  const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
+  const head = BACKLOG.slice(0, BACKLOG.indexOf('---', 4));
+  assert.match(head, /description: "[^"]*changes one item's done-when lines"/);
+  assert.match(head, /argument-hint: "[^"]*\| edit <item> <done-when lines>\]"/);
+  assert.match(head, /allowed-tools:\n(  - \w+\n)*  - Write\n/);
+  const body = flat(BACKLOG);
+  assert.match(body, /`\{"done_when": \[<one string per line>\]\}`, to a scratch file with the Write tool, and pass its PATH; never put the lines in the command line/);
+  assert.match(body, /agile\.mjs" backlog edit --id <item> --payload <path>/);
+  assert.match(body, /`\.planning\/agile\/sprints\/<n>\/sprint\.json` for each number in its `sprints` added to the paths/);
+  assert.match(readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8'), /`\/cad-backlog \[[^`]*\\\|edit <item> <done-when lines>\]` \|[^|]*with `edit` replaces one item's done-when lines/);
 });
 
 test('the skill includes the workflow, and a failing write or move sends the run to the commit step, which commits the stories folder', () => {

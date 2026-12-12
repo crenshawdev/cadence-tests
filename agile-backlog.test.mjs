@@ -764,10 +764,10 @@ test('captureItem names a todo by its first sentence, tag off, cut at a word nea
 
 const edit = (dir, id, body) => cli(dir, 'backlog', 'edit', '--id', id, '--payload', payload(dir, body));
 /** A sprint file holding copies of done-when lines, as sprint planning writes it. */
-const sprintWith = (dir, n, done_when) => {
+const sprintWith = (dir, n, done_when, status = 'planned') => {
   const file = sprintFile(agileDir(dir), n);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ number: n, epic: '', stories: [], status: 'planned', review: '', branch: '', done_when }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ number: n, epic: '', stories: [], status, review: '', branch: '', done_when }, null, 2)}\n`);
   return file;
 };
 const sprintLines = (file) => JSON.parse(readFileSync(file, 'utf8')).done_when;
@@ -804,4 +804,22 @@ test('backlog edit refuses a story, an unknown item and a payload with other fie
     assert.equal(r.reason, reason, r.detail);
   }
   assert.deepEqual([bytes(dir), readFileSync(holds, 'utf8')], before);
+});
+
+test('backlog edit leaves a closed sprint\'s copy as it was judged and rewrites every open sprint\'s, whatever its status (BL-46)', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one', done_when: ['old'] }).ok, true);
+  const copy = [{ item: 'BL-1', lines: ['old'] }];
+  const closed = sprintWith(dir, 1, copy, 'closed');
+  const closedBefore = readFileSync(closed, 'utf8');
+  const open = ['building', 'in-review', 'planned'].map((status, i) => sprintWith(dir, i + 2, copy, status));
+  const r = edit(dir, 'BL-1', { done_when: ['new'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.sprints, [2, 3, 4]);
+  assert.equal(readFileSync(closed, 'utf8'), closedBefore);
+  for (const file of open) assert.deepEqual(sprintLines(file), [{ item: 'BL-1', lines: ['new'] }]);
+  // emptied, only the open copies go
+  assert.equal(edit(dir, 'BL-1', { done_when: [] }).ok, true);
+  assert.equal(readFileSync(closed, 'utf8'), closedBefore);
+  for (const file of open) assert.deepEqual(sprintLines(file), []);
 });
