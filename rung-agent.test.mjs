@@ -682,6 +682,8 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // the story.
 // The reviewer contract was re-pinned when Cadence stopped recording per-agent figures: an advisory reviewer writes its
 // findings file and no longer closes its own record - a deliberate change.
+// The verifier contract was re-pinned when its untracked-file block stopped counting the host's worktrees under
+// .claude/worktrees/, which a wave's kept worktree had tripped - a deliberate change.
 
 const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
@@ -721,7 +723,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
   'skills/cad-planner-contract/SKILL.md': '42bccee59fb6c96aa20f1898f6bf4d22c4c014cd421459577d8afd945519944d',
   'skills/cad-reviewer-contract/SKILL.md': '5cf6082095f1691ac5ff0f3e66f819b3f8824506757242e870a4db86ead5cd66',
-  'skills/cad-verifier-contract/SKILL.md': '9e3efe327f7eac97c33b9de802cb1231ae2a1b2f429878bdc49d3568a1907103',
+  'skills/cad-verifier-contract/SKILL.md': '5069dbe0c5de5c8edd7c4b22b0ee6230656f93b17856e4716f2311ef6168933b',
 };
 
 test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {

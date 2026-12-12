@@ -42,10 +42,11 @@ const prep = (s) => JSON.stringify({ ok: true, story: s, agent_type: 'cadence:ca
 const result = (status, failed) => JSON.stringify({ ok: true, record: { status }, ...(failed ? { failed } : {}) });
 
 /** A host whose clerk answers each command by what it names. */
-function wave({ digests = {}, settle, results = {} } = {}) {
+function wave({ digests = {}, settle, results = {}, verifiers = {} } = {}) {
   return host((label, prompt) => {
     if (label.startsWith('story ')) return digests[label.slice(6)] ?? COMPLETE;
-    if (label.startsWith('reviewer') || label.startsWith('verifier')) return 'done';
+    if (label.startsWith('verifier')) return verifiers[label.slice(9)] ?? 'done';
+    if (label.startsWith('reviewer')) return 'done';
     const cmds = prompt.split('\n').filter((l) => l.startsWith('cd '));
     return { outputs: cmds.map((c) => {
       if (c.includes('wave-settle')) return typeof settle === 'string' ? settle : JSON.stringify(settle);
@@ -107,6 +108,34 @@ test('build-wave: a failing line hands the story back for its fix round, and an 
   assert.deepEqual(refused.stories[1], { story: 'ST-2', state: 'handed-back', reason: 'check-unusable', detail: 'no file' });
   const garbled = await run(wave({ settle: 'not json' }), ARGS);
   assert.deepEqual(garbled.stories.map((s) => s.reason), ['settle-unreadable', 'settle-unreadable']);
+});
+
+test('build-wave: a blocked verifier hands its story back with its own blocked line, and no result call is made for it', async () => {
+  const line = 'blocked: tracked changes outside .planning/: src/a.mjs';
+  const h = wave({ settle: cleared('ST-1', 'ST-2'), verifiers: { 'ST-1': `Checked the tree first.\n${line}` } });
+  const out = await run(h, ARGS);
+  assert.deepEqual(out.stories[0], { story: 'ST-1', state: 'handed-back', reason: 'check-unusable', detail: line });
+  assert.deepEqual(out.stories[1], { story: 'ST-2', state: 'done' });
+  assert.ok(!h.calls.some((c) => /story result --id ST-1\b/.test(c.prompt)));
+});
+
+test('untrackedOutside: a host worktree under .claude/worktrees/ is not a loose file, and anything else outside the planning folder still refuses', async () => {
+  const { untrackedOutside } = await import('../cadence-core/bin/lib/agile-git.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'cadwt-'));
+  const g = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'a.txt'), 'a\n');
+  g('add', 'a.txt'); g('commit', '-q', '-m', 'root');
+  mkdirSync(join(dir, '.planning'), { recursive: true });
+  writeFileSync(join(dir, '.planning', 'x.json'), '{}');
+  mkdirSync(join(dir, '.claude', 'worktrees', 'wf_1-2'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'worktrees', 'wf_1-2', 'README.md'), 'kept\n');
+  assert.deepEqual(untrackedOutside(dir, '.planning', 'run'), { ok: true });
+  writeFileSync(join(dir, 'loose.mjs'), 'x\n');
+  const refused = untrackedOutside(dir, '.planning', 'run');
+  assert.equal(refused.reason, 'untracked-files');
+  assert.match(refused.detail, /loose\.mjs/);
+  assert.doesNotMatch(refused.detail, /worktrees/);
 });
 
 test('build-wave: the clerk is told to run nothing else and to give each call ten minutes, since the settle can run the suite', async () => {

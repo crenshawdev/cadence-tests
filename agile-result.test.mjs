@@ -372,6 +372,12 @@ test('the verifier contract blocks on an untracked file outside .planning/ ahead
   assert.equal(git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=no'), '');
 });
 
+test('the verifier contract leaves a host worktree under .claude/worktrees/ out of its untracked-file block, and build-check says so too', () => {
+  assert.match(CONTRACT, /never add `--ignored`\. Nor does `\.claude\/worktrees\/`, the host's worktrees for Cadence's workflow agents\./);
+  const check = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build-check.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(check, /no untracked, unignored file sits outside it, a host worktree under `\.claude\/worktrees\/` aside/);
+});
+
 test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
   assert.match(CONTRACT, /When your dispatch gave no `built` \(the story has no range\), there is no commit to confirm: rule against `HEAD` as it stands and write `built` as an empty string/);
   assert.ok(CONTRACT.indexOf('Before you rule any line') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
