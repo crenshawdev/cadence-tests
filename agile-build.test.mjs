@@ -202,7 +202,7 @@ test('the plan reaches the record through story edit and no other way, and the s
 
 test('a story over the task ceiling and a PHASE TOO BIG return are held through the hold call, and a refused brief or an unmarked return is named and makes none', () => {
   assert.equal([...BUILD.matchAll(/story hold --id/g)].length, 2);
-  assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why, so it isn't built/);
+  assert.match(step('plan-write'), /Over the task ceiling the story is handed back as `over-ceiling`, and this session holds it with both numbers as why, so it isn't built/);
   assert.match(step('plan'), /`## PHASE TOO BIG`: hold the story with what the planner said as why, and it isn't built/);
   assert.match(step('plan'), /empty or unmarked return: the story isn't built and isn't held\. Name it with\s+what came back/i);
   assert.match(step('plan-brief'), /A second refusal means the story isn't built/);
@@ -223,7 +223,8 @@ test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and o
 test('a plan that needs a file outside the story\'s files lists it, and the build asks before it adds it or holds the story', () => {
   const s = step('plan').replace(/\s+/g, ' ');
   assert.match(s, /plan it with that file and list it under `Files to add:` with why/);
-  assert.match(s, /`## PLANNING COMPLETE`: step 7, after the files ask below when the return lists `Files to add:`/);
+  assert.match(s, /\| `files-to-add` \| The files ask below\. \|/);
+  assert.match(s, /Then the story goes back into the workflow `--from write`/);
   assert.match(s, /list it under `Files to add:` with why, in your return after the marker/);
   assert.match(s, /The story isn't sent to the sprint's review for that/);
   assert.match(s, /Add them, or hold the story\? Nothing is written until you answer/);
@@ -269,9 +270,9 @@ test('a planned story skips steps 6 to 8c, and step 8c ends the run before the b
 test('one story edit call writes the plan from its file, followed by the size call with its hold and the brief check, and a refused brief has the planner revise the file once', () => {
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(step('plan-write'), /Write the plan the planner left in the story's plan file into the story's\s+record/);
-  assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why/);
+  assert.match(step('plan-write'), /Over the task ceiling the story is handed back as `over-ceiling`, and this session\s+holds it with both numbers as why/);
   const b = step('plan-brief');
-  assert.match(b, /dispatch the\s+planner once more as step 6 does, with `--attempt 2`, `Mode: revision`/);
+  assert.match(b, /resolves the\s+planner with `--attempt 2` and writes its prompt, and the workflow dispatches the\s+planner once more as step 6 does, with `Mode: revision`/);
   assert.match(b, /Write that plan as step 7 does, size it again and make\s+this call again\. A second refusal means the story isn't built/);
   assert.doesNotMatch(b, /hold/);
 });
@@ -305,14 +306,15 @@ test('a checker fix lands through story edit and the size call with its hold, an
   const s = step('plan-check');
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(s, /is made in the plan file and written through step 7's\s+`story edit` call, and followed by step 7's size call again with its hold for a\s+plan over the task ceiling/);
-  assert.match(s, /copy\s+the plan file to `<the scratch directory>\/<story>-plan-before\.md` with `cp`/);
-  assert.match(s, /fold the worthwhile ones into the plan file\s+with the Edit tool/);
+  assert.match(s, /`--step revise` copies\s+the plan file to `<the scratch directory>\/<story>-plan-before\.md` as `cp` would/);
+  assert.match(s, /the planner, resolved by `--step fold`, folds\s+the worthwhile ones into the plan file/);
   assert.match(s, /a warning's fold and a\s+revision's fixes alike/);
   assert.match(s, /plan-revision\.md/);
   assert.match(s, /If the user stops at that reference's last ask, the story\s+isn't built/);
   assert.match(s, /the plan's text before and after the revision,\s+those two files by path/);
   assert.match(s, /A held story isn't built/);
-  assert.match(s, /An empty or unmarked return: say so, and ask whether to go on without the check\s+or stop\. On stop, the story isn't built/);
+  assert.match(s, /An empty or unmarked return, from the checker or the re-check, hands the story back\s+as `checker-unusable`: say so, and ask whether to go on without the check\s+or stop\. On going on, the story goes back into the workflow `--from review`\. On stop, the story isn't built/);
+  assert.match(s, /A BLOCKER the re-check still\s+finds hands the story back as `blocker-standing`/);
 });
 
 test('the checker gate is conditional on no story field', () => {
@@ -1299,7 +1301,8 @@ test('the wave is built side by side only when its four conditions hold, one lin
 test('a wave of two or more stories is planned first in one run, and the next run\'s step 4a builds it, never step 5a', () => {
   const s = step('wave-mode');
   assert.ok(coreAt(READ('build-plan.md')) < coreAt('step name="wave-mode"'));
-  assert.match(s, /Plan every story of the wave first, steps 6 to 8c for each in the\s+answer's order, building none of them in between/);
+  assert.match(s, /The plan-wave workflow plans every story of the wave first, steps 6 to 8c for each in the\s+answer's order, building none of them in between/);
+  assert.match(s, /step 6's `sprint plan-prep` for a wave with a story to plan/);
   assert.match(s, /A story that isn't built, held or\s+not, leaves the wave/);
   assert.match(s, /Step 8c sends the run to step 12 after\s+the last one, and the next run's step 4a builds the wave/);
   assert.match(s, /When fewer than two stories\s+are left, the ones left build one at a time in the main tree from step 9, and a story\s+planned here is never planned again/);
@@ -2062,7 +2065,7 @@ test("the planner's prompt and the executor's prompt each say the standing rules
   assert.match(step('build'), /The prompt says the brief's `## Standing rules` bind the build, and that a brief with no such section has none\./);
   // the script composed the section into what each run already reads, so the file opens no rules file and makes no call it didn't make before
   assert.doesNotMatch(BUILD, /rules\.json/);
-  const before = ['sprint branch', 'sprint move', 'sprint wave', 'sprint wave-prep', 'sprint wave-state', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story show', 'story size'];
+  const before = ['sprint branch', 'sprint move', 'sprint plan-prep', 'sprint wave', 'sprint wave-prep', 'sprint wave-state', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story size'];
   assert.deepEqual([...new Set(calls())].sort(), before);
 });
 

@@ -348,11 +348,11 @@ test('wave-settle: a settle killed in its suite leaves wave-settle.json saying w
   assert.deepEqual(left.cleared, []);
 });
 
-test('wave-state: each story\'s status from its record with the numbers of its failed lines, and a bad --stories refused', (t) => {
+test('wave-state: each story\'s status and planned flag from its record with the numbers of its failed lines, and a bad --stories refused', (t) => {
   const dir = project(t);
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
   const got = cli(dir, 'sprint', 'wave-state', '--id', '1', '--stories', 'ST-1,ST-2');
-  assert.deepEqual(got.stories, [{ story: 'ST-1', status: 'in-progress' }, { story: 'ST-2', status: 'ready' }]);
+  assert.deepEqual(got.stories, [{ story: 'ST-1', status: 'in-progress', planned: true }, { story: 'ST-2', status: 'ready', planned: true }]);
   assert.equal(cli(dir, 'sprint', 'wave-state', '--id', '1', '--stories', 'nope').reason, 'bad-args');
   assert.equal(cli(dir, 'sprint', 'wave-state', '--id', '1').reason, 'bad-args');
 });
