@@ -71,8 +71,9 @@ test('an epic is made once, and edit replaces content while the ID, epic and sta
   makeStory(agile, STORY);
   const edited = editStory(agile, 'ST-1', { delivers: 'Changed', files: ['c.mjs'] });
   assert.deepEqual(edited.record, { id: 'ST-1', ...STORY, delivers: 'Changed', files: ['c.mjs'], item: '', plan: '', result: '', status: 'backlog', ...NO_BUILD });
+  assert.deepEqual(edited.changed, ['delivers', 'files']);
   for (const key of ['id', 'epic', 'item', 'status']) assert.equal(editStory(agile, 'ST-1', { [key]: 'ST-9' }).ok, false, key);
-  assert.deepEqual(readStory(agile, 'ST-1'), edited);
+  assert.deepEqual(readStory(agile, 'ST-1').record, edited.record);
 });
 
 test('a record edited by hand into something invalid is refused when read, naming the file', (t) => {
@@ -153,8 +154,8 @@ test('story edit replaces the content fields and leaves the ID, epic and status'
   cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
   const change = { delivers: 'New', acceptance: ['x'], files: ['y.mjs'], builds_on: [], plan: 'p', result: 'r' };
   const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', change));
-  assert.deepEqual(edited.record, { id: 'ST-1', ...change, epic: 'E-02', size: 'S', item: '', status: 'backlog', ...NO_BUILD });
-  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
+  assert.deepEqual(edited, { ok: true, id: 'ST-1', changed: ['delivers', 'acceptance', 'files', 'plan', 'result'], planned: false }, 'the answer names what changed and carries no record');
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, { id: 'ST-1', ...change, epic: 'E-02', size: 'S', item: '', status: 'backlog', ...NO_BUILD });
   const epicChange = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c2.json', { epic: '' }));
   assert.equal(epicChange.ok, false);
 });
@@ -163,13 +164,50 @@ test('story edit marks a plan checked and reviewed, and a different plan takes t
   const dir = started(t);
   cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
   cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
-  const edit = (name, body) => cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, name, body)).record.planned;
+  const edit = (name, body) => cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, name, body)).planned;
   assert.equal(edit('p1.json', { plan: 'p' }), false);
   assert.equal(edit('m1.json', { planned: true }), true);
   assert.equal(edit('p2.json', { plan: 'p' }), true, 'the same plan keeps its mark');
   assert.equal(edit('p3.json', { plan: 'q' }), false, 'a different plan has to be checked and reviewed again');
   assert.equal(edit('m2.json', { plan: 'r', planned: true }), true);
   assert.equal(cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'm3.json', { planned: 'yes' })).ok, false);
+});
+
+test('story edit --plan-file writes the file\'s text as the plan and answers only what changed, alone or beside a payload', (t) => {
+  const dir = started(t);
+  cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  const plan = '## Tasks\n\n### Task 1: one\n- **Files:** a.mjs\n';
+  const file = join(dir, 'ST-1-plan.md');
+  writeFileSync(file, `\n${plan}\n\n`);
+  const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--plan-file', file);
+  assert.deepEqual(got, { ok: true, id: 'ST-1', changed: ['plan'], planned: false });
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.plan, plan.trim());
+  writeFileSync(file, 'q');
+  const both = cli(dir, 'story', 'edit', '--id', 'ST-1', '--plan-file', file, '--payload', payload(dir, 'm.json', { planned: true }));
+  assert.deepEqual(both, { ok: true, id: 'ST-1', changed: ['plan', 'planned'], planned: true });
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.plan, 'q');
+});
+
+test('story edit refuses a plan file that is missing or empty, a plan named twice and a call with neither flag, and writes nothing', (t) => {
+  const dir = started(t);
+  cli(dir, 'epic', 'add', '--payload', payload(dir, 'e.json', EPIC));
+  cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', STORY));
+  const before = readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8');
+  const empty = join(dir, 'empty.md');
+  writeFileSync(empty, '  \n');
+  const full = join(dir, 'full.md');
+  writeFileSync(full, 'p');
+  for (const [args, reason] of [
+    [['--plan-file', join(dir, 'nope.md')], 'plan-file'],
+    [['--plan-file', empty], 'plan-file'],
+    [['--plan-file', full, '--payload', payload(dir, 'p.json', { plan: 'other' })], 'payload'],
+    [[], 'missing-flag'],
+  ]) {
+    const got = cli(dir, 'story', 'edit', '--id', 'ST-1', ...args);
+    assert.deepEqual([got.ok, got.reason], [false, reason], JSON.stringify(got));
+  }
+  assert.equal(readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8'), before);
 });
 
 test('a project that is not on the agile path refuses a record call and makes no agile folder', (t) => {
@@ -540,7 +578,9 @@ test('a list of two ranges and an open last one read back in order, and survive 
     const shown = cli(dir, 'story', 'show', '--id', 'ST-1');
     assert.deepEqual([shown.ok, shown.record.range], [true, range], JSON.stringify(shown));
     const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { delivers: 'Changed' }));
-    assert.deepEqual([edited.ok, edited.record.delivers, edited.record.range], [true, 'Changed', range], JSON.stringify(edited));
+    assert.deepEqual([edited.ok, edited.changed], [true, ['delivers']], JSON.stringify(edited));
+    const after = cli(dir, 'story', 'show', '--id', 'ST-1');
+    assert.deepEqual([after.record.delivers, after.record.range], ['Changed', range], JSON.stringify(after));
     const moved = cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready');
     assert.deepEqual([moved.ok, moved.record.status, moved.record.range], [true, 'ready', range], JSON.stringify(moved));
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).range, range);
@@ -572,8 +612,8 @@ test('story edit replaces the requirements and changes no other field', (t) => {
   const dir = started(t);
   const added = cli(dir, 'story', 'add', '--payload', payload(dir, 's.json', { ...STORY, epic: '', requirements: ['REL-02'] }));
   const edited = cli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payload(dir, 'c.json', { requirements: ['LEND-01', 'LEND-02'] }));
-  assert.deepEqual(edited.record, { ...added.record, requirements: ['LEND-01', 'LEND-02'] }, JSON.stringify(edited));
-  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, edited.record);
+  assert.deepEqual(edited.changed, ['requirements'], JSON.stringify(edited));
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-1').record, { ...added.record, requirements: ['LEND-01', 'LEND-02'] });
 });
 
 test('a requirements value that is no list of requirement IDs is refused naming the field, with no file written', (t) => {

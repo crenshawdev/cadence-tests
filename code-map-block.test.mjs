@@ -56,7 +56,7 @@ test('references/code-map.md keeps the rule that a slice replaces no reading and
 // --- /cad-plan: one scan, one line, one block, and nothing about a map with the switch off -----------------------
 
 const PLAN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan.md'), 'utf8');
-// the planner's dispatch, and the gated stretch with it, lives in this section file; parse and inline_plan stay in plan.md
+// the planner's dispatch, and the gated stretch with it, lives in this section file; parse stays in plan.md
 const SPAWN_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'plan-spawn.md'), 'utf8');
 const OPENING = 'When `planning.code_map` read in `parse` is `true`, the prompt carries a code map block';
 const WHOLE_MAP = /\bmap\b/gi; // what `grep -i -w map` matches: `code_map` is one word, `/cad-map` holds the word
@@ -133,15 +133,10 @@ test('the pin fails when the stretch loses its opening sentence', () => {
   assert.ok(mapsOutside(SPAWN_MD.replace(OPENING, 'x')).length > 0);
 });
 
-// An inline plan has no prompt to carry a block, but the scan and the line still run, by reference to their one spelling
-test('inline_plan makes spawn_planner\'s scan and prints its line, with no second spelling and no block', () => {
-  const start = PLAN_MD.indexOf('<step name="inline_plan">');
-  assert.notEqual(start, -1, 'no inline_plan step');
-  const inline = flat(PLAN_MD.slice(start, PLAN_MD.indexOf('</step>', start)));
-  assert.match(inline, /with that key `true`, make that scan once and print that line before planning/);
-  assert.match(inline, /on `ok:false`, or output that won't parse, print nothing about it and go on planning/);
-  assert.match(inline, /An inline plan has no prompt, so it carries no block/);
-  assert.doesNotMatch(inline, /codemap scan|<code_map>/);
+test('plan.md has no inline_plan step: the planner agent writes every plan', () => {
+  assert.equal(PLAN_MD.indexOf('<step name="inline_plan">'), -1);
+  assert.equal(PLAN_MD.indexOf('<step name="route">'), -1);
+  assert.match(flat(PLAN_MD), /`--inline` - retired in 5\.1\.0: cad-planner writes every plan/);
 });
 
 test('the planner contract, the planner rungs, the plan skill and the testing policy hold no whole-word map', () => {

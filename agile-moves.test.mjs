@@ -275,7 +275,8 @@ test('size L is accepted on a backlog story, and XL or an item in the payload is
   const made = add(dir, { ...story(), size: 'L' });
   assert.equal(made.record.size, 'L');
   assert.equal(cli(dir, 'story', 'show', '--id', made.record.id).record.size, 'L');
-  assert.equal(edit(dir, 'ST-1', { size: 'L' }).record.size, 'L');
+  assert.equal(edit(dir, 'ST-1', { size: 'L' }).ok, true);
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.size, 'L');
   const listed = stories(dir);
   const kept = bytes(dir, 'ST-1');
   for (const bad of [{ size: 'XL' }, { item: 'BL-1' }]) {
@@ -296,7 +297,8 @@ test('a ready story edited to size L or to an empty files list is refused, and a
     assert.deepEqual([got.ok, got.reason], [false, 'not-refined'], JSON.stringify(bad));
     assert.equal(bytes(dir, 'ST-1'), kept);
   }
-  assert.equal(edit(dir, 'ST-2', { size: 'L' }).record.size, 'L');
+  assert.equal(edit(dir, 'ST-2', { size: 'L' }).ok, true);
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-2').record.size, 'L');
 });
 
 test('a story file with every field but size and item reads with both empty, an edit writes both, and a file short of another field is refused', (t) => {

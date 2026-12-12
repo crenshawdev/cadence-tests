@@ -100,7 +100,12 @@ const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired
 // `planning.workflow_plans`, `workflow.use_workflows`, `workflow.multi_workflow` and `workflow.execute_workflows`, left
 // the schema when each one's on path became the only path. Their rows joined this map in the same commit and share one
 // builder, so a config that still sets one meets a message saying what runs now and both `config.mjs unset` commands.
-const RETIRED_KEYS_SHA256 = '53f99cabe850a0ccad1009b86be4ef6b84f3908190ad862a9a0d7122cb3a5bdf';
+//
+// A TWELFTH time, off
+// `53f99cabe850a0ccad1009b86be4ef6b84f3908190ad862a9a0d7122cb3a5bdf`, by decision: `workflow.inline_plan_threshold` left
+// the schema in v5.1.0 when the planner agent became the only writer of a plan (John: "Here forward all plans via
+// workflow deprecated any switches"). Its row joined this map in the same commit; the eight risk.override rows are untouched.
+const RETIRED_KEYS_SHA256 = '9ff215ed183500d37f89bca3e83deb317501a3495610fc427d0cb35a4e4be43a';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -464,6 +469,17 @@ test('every Object.prototype member reads as not-retired, never as a v2.0.0 remo
   const members = Object.getOwnPropertyNames(Object.prototype);
   assert.ok(members.length >= 12, JSON.stringify(members));
   for (const k of members) assert.equal(retiredKeyError(k), null, k);
+});
+
+test('workflow.inline_plan_threshold is retired in v5.1.0, says the planner writes every plan, and a config holding it warns', () => {
+  const err = retiredKeyError('workflow.inline_plan_threshold');
+  assert.match(err, /^retired in v5\.1\.0: /);
+  assert.match(err, /planner agent writes every plan/);
+  assert.match(err, /config\.mjs unset workflow\.inline_plan_threshold/);
+  assert.match(err, /config\.mjs unset --global workflow\.inline_plan_threshold/);
+  const w = retiredKeysIn({ workflow: { inline_plan_threshold: 3 } });
+  assert.equal(w.length, 1, JSON.stringify(w));
+  assert.match(w[0], /"workflow\.inline_plan_threshold" was retired in v5\.1\.0 and is ignored/);
 });
 
 test('the guard costs the vocabulary nothing: a real retirement still reports since, replacement and detail', () => {

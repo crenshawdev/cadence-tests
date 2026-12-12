@@ -142,8 +142,8 @@ const CENSUS = [
     note: 'status, the batched config.mjs get and `test-policy check` at parse, plan-size at parse (4), '
       + '`cite-count --point committed` at count_committed (5), seed-reqs and `cursor set` at commit (7), and the '
       + '`clear-point.mjs` mark after the report (8). The planner\'s five sit in plan-spawn.md and the checks\' six in '
-      + 'plan-checks.md. A ninth means a call came back - most likely a restated count or a restated census call in '
-      + 'inline_plan, or a `trace append` beside the seam\'s own in-code outcome event.',
+      + 'plan-checks.md. A ninth means a call came back - most likely a restated count or a restated census call, '
+      + 'or a `trace append` beside the seam\'s own in-code outcome event.',
   },
   {
     file: join('cadence-core', 'workflows', 'plan-spawn.md'),

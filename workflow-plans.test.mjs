@@ -65,9 +65,9 @@ test('plan-graph.md has the planner fix a frontmatter_issues entry and run plan-
   assert.match(GRAPH, /A `frontmatter_issues` entry in that answer means a plan you wrote is wrong, so fix it and run it again before you return/);
 });
 
-test('plan-graph.md names no Cadence-only file, and an inline plan can read the task fields section alone', () => {
+test('plan-graph.md names no Cadence-only file and no inline plan', () => {
   assert.doesNotMatch(GRAPH, /tests-pin|weight-budgets\.json/);
-  assert.match(GRAPH, /An inline plan reads only `## The task fields`/);
+  assert.doesNotMatch(GRAPH, /inline plan/i);
 });
 
 // --- /cad-plan: the plan-graph block -------------------------------------------------------------------------
@@ -144,12 +144,6 @@ test('the stretch sits after the code map block and before revision mode', () =>
   const at = stretchOf(SPAWN_MD);
   assert.ok(SPAWN_MD.indexOf('</code_map>\n```') < at.start);
   assert.ok(at.end < SPAWN_MD.indexOf('Revision mode:'));
-});
-
-test('inline_plan reads the reference for the task fields only and carries no block', () => {
-  const inline = stepOf(PLAN_MD, 'inline_plan').replace(/\s+/g, ' ');
-  assert.match(inline, /Read `references\/plan-graph\.md` once, for its task fields section only/);
-  assert.match(inline, /`depends_on` and the width don't apply, and it carries no block/);
 });
 
 // --- /cad-plan: the planner's phase input ---------------------------------------------------------------------
@@ -307,10 +301,6 @@ test('the brief check relays reads_missing and reads_unchecked in one line per p
   assert.match(briefFlat, /An `ok:true` answer may carry `reads_missing`[^.]*or `reads_unchecked`: relay either in one line per plan and re-dispatch nothing for it\./);
   assert.ok(briefFlat.indexOf('reads_missing') < briefFlat.indexOf('On `ok:false`'));
   assert.doesNotMatch(briefFlat, /\bmap\b/i);
-});
-
-test('inline_plan does not name the brief call', () => {
-  assert.doesNotMatch(stepOf(PLAN_MD, 'inline_plan'), /planning\.mjs" brief|check_brief/);
 });
 
 test('the planner contract, executor contract, planner rungs, plan skill, template and gaps workflow hold none of it', () => {

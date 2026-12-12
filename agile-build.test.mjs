@@ -192,7 +192,11 @@ test('the plan reaches the record through story edit and no other way, and the s
   assert.match(step('plan-brief'), /--role executor/);
   assert.match(step('plan-done'), /`\{"planned": true\}`[^]*story edit --id <story> --payload <file>/);
   assert.match(step('plan-write'), /The script is the plan's only writer, and the run writes no PLAN\.md/);
-  assert.match(step('plan'), /Return the plan and write no file/);
+  assert.match(step('plan'), /Write the plan to the plan file with the Write tool, and write no other file\. Return\s+only your marker and the plan's task count, never the plan/);
+  assert.match(step('plan-write'), /story edit --id <story> --plan-file <the story's plan file>/);
+  assert.match(step('plan-write'), /The answer\s+names the fields that changed and carries no plan/);
+  const contract = readFileSync(join(ROOT, 'skills', 'cad-planner-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(contract, /For a story, write it in that same shape to the `Plan file` your dispatch names and never return its text/);
   assert.match(step('plan-write'), /--max-tasks <workflow\.max_plan_tasks> --max-bytes <workflow\.max_plan_bytes>/);
 });
 
@@ -219,10 +223,11 @@ test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and o
 test('a plan that needs a file outside the story\'s files lists it, and the build asks before it adds it or holds the story', () => {
   const s = step('plan').replace(/\s+/g, ' ');
   assert.match(s, /plan it with that file and list it under `Files to add:` with why/);
-  assert.match(s, /`## PLANNING COMPLETE`: step 7, after the files ask below when the plan lists `Files to add:`/);
+  assert.match(s, /`## PLANNING COMPLETE`: step 7, after the files ask below when the return lists `Files to add:`/);
+  assert.match(s, /list it under `Files to add:` with why, in your return after the marker/);
   assert.match(s, /The story isn't sent to the sprint's review for that/);
   assert.match(s, /Add them, or hold the story\? Nothing is written until you answer/);
-  assert.match(s, /run step 7's `story edit` call with it before the plan is written/);
+  assert.match(s, /run `story edit --id <story> --payload <that file>` before the plan is written/);
   assert.match(s, /On "Hold the story", take the `## PHASE TOO BIG` arm above/);
   const contract = readFileSync(join(ROOT, 'skills', 'cad-planner-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(contract, /A story's files that fall short are added, never refused/);
@@ -232,8 +237,7 @@ test('a plan that needs a file outside the story\'s files lists it, and the buil
 test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {
   assert.doesNotMatch(BUILD, /refine|refinement/i);
   assert.equal([...BUILD.matchAll(/phases\//g)].length, 0);
-  // the inline arm reads the plan template's shape: that path is a read, never a write
-  assert.doesNotMatch(BUILD.replace(/writes no PLAN\.md/g, '').replace(/cadence-core\/templates\/PLAN\.md/g, ''), /PLAN\.md/);
+  assert.doesNotMatch(BUILD.replace(/writes no PLAN\.md/g, ''), /PLAN\.md/);
   assert.doesNotMatch(planStep(), /cad-executor/);
 });
 
@@ -245,32 +249,13 @@ test('a story is planned just before it is built, one at a time, never the whole
 
 // ---- who plans a story ----
 
-test('the threshold is read in the settings call and the estimate comes from the story input, never from the story\'s size', () => {
-  assert.match(step('scratch'), /config\.mjs" get [^`]*workflow\.inline_plan_threshold/);
+test('the planner agent plans every story into a plan file the run names, and no threshold or estimate picks who plans', () => {
+  assert.doesNotMatch(BUILD, /inline_plan_threshold|this session plans|this session wrote/);
+  assert.doesNotMatch(step('scratch'), /workflow\.inline_plan_threshold/);
   const s = step('plan');
-  assert.match(s, /estimate how many tasks the story's plan will hold, from what the input holds: its goal, its acceptance lines and its files/);
-  assert.ok(s.indexOf('--role story') < s.indexOf('estimate how many tasks'), 'the estimate is made before the story input is composed');
-  assert.equal([...BUILD.matchAll(/workflow\.inline_plan_threshold/g)].length, 2);
-});
-
-test('at or under the threshold the main session plans and no planner is resolved, over it the planner agent plans, and 0 sends every story to the agent', () => {
-  const s = step('plan');
-  const at = (text) => {
-    const i = s.indexOf(text);
-    assert.ok(i >= 0, `the plan step never says: ${text}`);
-    return i;
-  };
-  assert.match(s, /At or under `workflow\.inline_plan_threshold`:\*\* this session plans the story, under the planner's rules as `plan\.md`'s `inline_plan` step states them/);
-  assert.match(s, /goal-backward truths, the files the tasks touch read first, the task anatomy/);
-  assert.match(s, /templates\/PLAN\.md/);
-  assert.match(s, /plan-graph\.md`, read once/);
-  assert.match(s, /With `testing\.scope` set, read `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/references\/test-policy\.md` once/);
-  assert.match(s, /No planner is resolved or dispatched, and the rest of this step is skipped/);
-  assert.match(s, /\*\*Over it:\*\* the planner agent plans the story/);
-  assert.match(s, /\*\*A threshold of 0\*\* sends every story to the agent, since no estimate is under 1/);
-  // the planner's resolve comes after the rule that picks it, so the inline arm never reaches it
-  assert.ok(at('At or under `workflow.inline_plan_threshold`') < at('--role cad-planner'));
-  assert.ok(at('rest of this step is skipped') < at('--role cad-planner'));
+  assert.match(s, /\*\*The planner agent plans every story\.\*\* It writes the plan to the story's plan\s+file, `<the scratch directory>\/<story>-plan\.md`/);
+  assert.match(s, /Plan file: \{the story's plan file, by its absolute path\}/);
+  assert.match(step('plan-brief'), /the same\s+plan file, which it edits in place/);
 });
 
 test('a planned story skips steps 6 to 8c, and step 8c ends the run before the build so a host can clear', () => {
@@ -281,14 +266,13 @@ test('a planned story skips steps 6 to 8c, and step 8c ends the run before the b
   assert.match(step('report'), /Each story this run planned/);
 });
 
-test('both arms meet at one story edit call, the size call with its hold and the brief check, and a refused inline plan is revised once in the main session', () => {
+test('one story edit call writes the plan from its file, followed by the size call with its hold and the brief check, and a refused brief has the planner revise the file once', () => {
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
-  assert.match(step('plan'), /Both arms meet at step 7's write, its size call and its hold, and step 8's brief\s+check/);
-  assert.match(step('plan-write'), /as the planner returned it, without its marker lines, or as this session wrote it/);
+  assert.match(step('plan-write'), /Write the plan the planner left in the story's plan file into the story's\s+record/);
   assert.match(step('plan-write'), /Over the task ceiling, hold the story with both numbers as why/);
-  assert.match(step('plan'), /a plan that passes the task ceiling is written as it comes and held by step 7's size call/);
   const b = step('plan-brief');
-  assert.match(b, /When this session wrote it, revise it here from the refusal\. Write that plan as step 7 does, size it again and make this call again\. A second refusal means the story isn't built/);
+  assert.match(b, /dispatch the\s+planner once more as step 6 does, with `--attempt 2`, `Mode: revision`/);
+  assert.match(b, /Write that plan as step 7 does, size it again and make\s+this call again\. A second refusal means the story isn't built/);
   assert.doesNotMatch(b, /hold/);
 });
 
@@ -320,11 +304,13 @@ test('the checker is dispatched only when workflow.plan_check is true, after the
 test('a checker fix lands through story edit and the size call with its hold, and a stop at the revision\'s last ask leaves the story unbuilt', () => {
   const s = step('plan-check');
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
-  assert.match(s, /is written through step 7's `story edit` call as a whole\s+plan, and followed by step 7's size call again with its hold for a plan over the\s+task ceiling/);
+  assert.match(s, /is made in the plan file and written through step 7's\s+`story edit` call, and followed by step 7's size call again with its hold for a\s+plan over the task ceiling/);
+  assert.match(s, /copy\s+the plan file to `<the scratch directory>\/<story>-plan-before\.md` with `cp`/);
+  assert.match(s, /fold the worthwhile ones into the plan file\s+with the Edit tool/);
   assert.match(s, /a warning's fold and a\s+revision's fixes alike/);
   assert.match(s, /plan-revision\.md/);
   assert.match(s, /If the user stops at that reference's last ask, the story\s+isn't built/);
-  assert.match(s, /the plan's text before and\s+after the revision/);
+  assert.match(s, /the plan's text before and after the revision,\s+those two files by path/);
   assert.match(s, /A held story isn't built/);
   assert.match(s, /An empty or unmarked return: say so, and ask whether to go on without the check\s+or stop\. On stop, the story isn't built/);
 });
@@ -420,7 +406,7 @@ test('a fix a diff review calls for is a continuation with the story\'s commit s
 test('a plan review\'s picks reach the plan through story edit, followed by the size call with its hold', () => {
   const s = step('plan-review');
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
-  assert.match(s, /is applied to the plan\s+through step 7's `story edit` call as a whole plan before the story is built, and\s+followed by step 7's size call again with its hold for a plan over the task\s+ceiling/);
+  assert.match(s, /is made in the plan file\s+and written through step 7's `story edit` call before the story is built, and\s+followed by step 7's size call again with its hold for a plan over the task\s+ceiling/);
   assert.match(s, /`plan\.md`'s\s+`review` step states them/);
   assert.match(s, /Do not run the checker again afterward/);
 });
@@ -2069,11 +2055,7 @@ test('a story branch merges with --no-ff, because a fast-forward leaves no merge
   assert.doesNotMatch(BUILD, /git merge '<branch>'/);
 });
 
-test("the inline plan, the planner's prompt and the executor's prompt each say the standing rules of the input or the brief bind the work, and no rules file is opened", () => {
-  const plan = step('plan');
-  const inline = /\*\*At or under `workflow\.inline_plan_threshold`:\*\*(.*?)\*\*Over it:\*\*/.exec(plan);
-  assert.ok(inline, 'the inline arm');
-  assert.match(inline[1], /The plan follows the `## Standing rules` of the story input read above; an input with no such section has none\./);
+test("the planner's prompt and the executor's prompt each say the standing rules of the input or the brief bind the work, and no rules file is opened", () => {
   const context = /<planning_context>([\s\S]*?)<\/planning_context>/.exec(BUILD);
   assert.ok(context, 'the planner prompt');
   assert.match(context[1], /The story input's `## Standing rules` bind the plan; an input with no such section has none\./);
