@@ -1649,16 +1649,23 @@ test('a range that doesn\'t pass gets the risk step blocking whatever the settin
   assert.match(s, /\*\*While a range refuses\*\*[^.]*nothing more is\s+done for its story: it keeps its status, the report names it and the run goes on to\s+the next story/);
 });
 
-test('a passing range still owes its diff review: a record is looked for at blocking, adjudicated and deferred, the review fires again at advisory and nothing fires at off', () => {
+test('a passing range still owes its diff review: a file is looked for at every gate but off, the advisory one named by the range, and nothing fires at off', () => {
   const s = UNFINISHED();
   assert.match(s, /\*\*A range that passes still owes its `diff` review when that review never settled\*\*\s+\(D-18, D-35\)/);
-  assert.match(s, /`off` owes nothing\. `advisory` leaves\s+no record to test, so the review fires again over the range and the run goes on/);
-  assert.match(s, /At\s+`deferred`, `blocking` or `adjudicated` the review is step 9b's fire over the range[^]*unless its settled record is there/);
+  assert.match(s, /`off` owes nothing\. At every\s+other gate the review is step 9b's fire over the range[^]*unless its settled record is there/);
+  assert.match(s, /`advisory`: its findings file, `REVIEW-diff-<short first>-<short last>\.md`/);
+  assert.doesNotMatch(s, /`advisory` leaves\s+no record to test/);
+  assert.match(s, /uses the same three file names in the story's records folder/);
   assert.match(s, /`blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>\.json`/);
   assert.match(s, /`deferred`: the fire's queue member, `DEFERRED-diff-<short first>-<short last>\.json`/);
   assert.match(s, /tests that the file is there and reads nothing in it/);
   assert.match(s, /The story isn't checked until the\s+review settles/);
   assert.match(s, /config\.mjs" get review\.triggers\.diff\.gate/);
+});
+
+test('step 9b names an advisory diff fire\'s findings file by its refs, the name step 5f tests for', () => {
+  const s = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'build-review.md'), 'utf8');
+  assert.match(s, /`advisory` fires\s+and the run goes on to the check, its findings file named by the refs,\s+`REVIEW-diff-<short first>-<short last>\.md`/);
 });
 
 test('a status answer is read by the asked story\'s own row, and a refusal naming only other stories sends no range to the risk step', () => {

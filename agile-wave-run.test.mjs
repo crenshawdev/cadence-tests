@@ -278,6 +278,10 @@ test('wave-settle: merges both in order, records each range pre-wave..tip, clear
     assert.throws(() => git(dir, 'rev-parse', '--verify', '-q', `refs/heads/cadence/sprint-1-${s}`));
     const c = got.cleared.find((x) => x.story === s);
     assert.match(readFileSync(c.reviewer.prompt_file, 'utf8'), new RegExp(`committed range ${pre}\\.\\.${tips[s]}`));
+    // named by its range, so a resumed story's step 5f can see the review already ran
+    const named = `REVIEW-diff-${git(dir, 'rev-parse', '--short', pre)}-${git(dir, 'rev-parse', '--short', tips[s])}.md`;
+    assert.equal(c.reviewer.findings.split('/').at(-1), named);
+    assert.match(readFileSync(c.reviewer.prompt_file, 'utf8'), new RegExp(`Findings path: .*/${s}\\.json\\.records/${named.replace(/[.]/g, '\\.')}$`, 'm'));
   }
   assert.equal(git(dir, 'log', '--merges', '--format=%s').split('\n').length, 2);
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'wave-settle.json'), 'utf8')).cleared.map((c) => c.story), ['ST-1', 'ST-2']);
