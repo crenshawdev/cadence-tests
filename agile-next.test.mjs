@@ -183,8 +183,8 @@ test('next.md names no agile.mjs call but step and release-branch', () => {
 
 test('the skill\'s allowed-tools gain the four entries the build dispatches with, and the description says a build, the review and the retrospective run', () => {
   const tools = /allowed-tools:\n((?:  - .*\n)+)/.exec(SKILL)[1].split('\n').filter(Boolean).map((l) => l.replace(/^  - /, ''));
-  for (const t of ['Task', 'Workflow', 'Workflow(cadence:execute-wave)', 'Workflow(cadence:review-panel)']) assert.ok(tools.includes(t), t);
-  assert.deepEqual(tools, ['Read', 'Write', 'Grep', 'Glob', 'AskUserQuestion', 'PushNotification', 'Task', 'Workflow', 'Workflow(cadence:execute-wave)', 'Workflow(cadence:review-panel)']);
+  for (const t of ['Task', 'Workflow', 'Workflow(cadence:build-wave)', 'Workflow(cadence:review-panel)']) assert.ok(tools.includes(t), t);
+  assert.deepEqual(tools, ['Read', 'Write', 'Grep', 'Glob', 'AskUserQuestion', 'PushNotification', 'Task', 'Workflow', 'Workflow(cadence:build-wave)', 'Workflow(cadence:review-panel)']);
   assert.match(/^description: (.*)$/m.exec(SKILL)[1], /runs refinement, sprint planning, a build, the sprint's review or the retrospective when one is next/);
 });
 
