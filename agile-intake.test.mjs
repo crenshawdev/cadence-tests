@@ -39,6 +39,23 @@ const TWO = {
   ],
 };
 
+test('--at top puts the new items above everything in payload order, --at bottom matches no --at, and another value is refused', (t) => {
+  const dir = started(t);
+  made(dir, 'backlog', 'add', { name: 'an old item' });
+  made(dir, 'backlog', 'add', { name: 'another old item' });
+  const top = cli(dir, 'epic', 'intake', '--payload', payload(dir, TWO), '--at', 'top');
+  assert.equal(top.ok, true, JSON.stringify(top));
+  assert.deepEqual(backlog(dir).order, ['BL-3', 'BL-4', 'BL-1', 'BL-2']);
+  const bottom = cli(dir, 'epic', 'intake', '--payload', payload(dir, { ...TWO, name: 'Second' }), '--at', 'bottom');
+  assert.equal(bottom.ok, true, JSON.stringify(bottom));
+  assert.deepEqual(backlog(dir).order, ['BL-3', 'BL-4', 'BL-1', 'BL-2', 'BL-5', 'BL-6']);
+  const before = tree(dir);
+  const bad = cli(dir, 'epic', 'intake', '--payload', payload(dir, { ...TWO, name: 'Third' }), '--at', 'middle');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'bad-placement');
+  assert.deepEqual(tree(dir), before);
+});
+
 test('on a project with E-02 already there, a payload of two items writes E-03 and two items at the bottom, in order', (t) => {
   const dir = started(t);
   made(dir, 'epic', 'add', { id: 'E-02', name: 'Old', outcome: 'Already here' });
@@ -260,7 +277,15 @@ const EPIC_MD = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agil
 
 test('agile-epic.md makes no agile.mjs call but the epic call, from a design folder or a payload file', () => {
   const calls = [...EPIC_MD.matchAll(/agile\.mjs" (.*)$/gm)].map((m) => m[1]);
-  assert.deepEqual(calls, ["epic intake --brief '<folder>'", 'epic intake --payload <D>/payload.json']);
+  assert.deepEqual(calls, ["epic intake --brief '<folder>' --at <at>", 'epic intake --payload <D>/payload.json --at <at>']);
+});
+
+test('agile-epic.md asks once, through the ask-user seam, top or bottom, with no option recommended', () => {
+  const add = EPIC_MD.slice(EPIC_MD.indexOf('<step name="add">'), EPIC_MD.indexOf('**With `--brief'));
+  assert.match(add, /Ask once, through the ask-user seam/);
+  assert.match(add, /No option is\s+recommended/);
+  assert.match(add, /options: "Top", "Bottom"/);
+  assert.doesNotMatch(add, /\(recommended\)/);
 });
 
 /** The epic workflow's commit step, and the status line it runs as the workflow spells it. */

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addItem, backlogProblem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
+import { addItem, backlogProblem, captureItem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
 import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
@@ -742,4 +742,15 @@ test('combine: a counter the sprint\'s item needs and can\'t get refuses with no
   assert.deepEqual([r.ok, r.reason, r.backlog], [false, 'counter-exhausted', undefined]);
   const spared = combineBacklogs(baseTwo, release, grown(baseTwo, [item('BL-3', 'sprint')]));
   assert.equal(spared.ok, true);
+});
+
+test('captureItem names a todo by its first sentence, tag off, cut at a word near 100 characters, and keeps the whole text as the outcome', () => {
+  assert.deepEqual(captureItem('(backlog) Fix the clock. It drifts.'), { name: 'Fix the clock', outcome: 'Fix the clock. It drifts.' });
+  assert.deepEqual(captureItem('(Backlog)  read v1.2 notes first? then more'), { name: 'read v1.2 notes first?', outcome: 'read v1.2 notes first? then more' });
+  assert.deepEqual(captureItem('no sentence end here'), { name: 'no sentence end here', outcome: 'no sentence end here' });
+  assert.deepEqual(captureItem('(backlog)'), { name: '(backlog)', outcome: '(backlog)' });
+  const long = 'word '.repeat(40).trim();
+  const { name, outcome } = captureItem(long);
+  assert.equal(outcome, long);
+  assert.equal(name, `${'word '.repeat(20).trim()}…`);
 });

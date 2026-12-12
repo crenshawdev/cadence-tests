@@ -724,7 +724,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-assumptions-analyzer-contract/SKILL.md': 'd566cf8317ac5e82627ee3fb3f1023279cc8225067489abfd903ea0ab6001515',
   'skills/cad-executor-contract/SKILL.md': '5e25940f3ef4a50d5ac54235361ee5a08c2fc0adcee1cae38ba259c4a9387031',
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
-  'skills/cad-planner-contract/SKILL.md': '723b3ac19d6bd8ea332b4ad8fdcb758815cfed67e9aeab8d5b61ebea8406bcd5',
+  'skills/cad-planner-contract/SKILL.md': '06b593a1d46992ae94e4ae115685dd30872c3803d4bc2a071ce0f4767cb7eec9',
   'skills/cad-reviewer-contract/SKILL.md': '5cf6082095f1691ac5ff0f3e66f819b3f8824506757242e870a4db86ead5cd66',
   'skills/cad-verifier-contract/SKILL.md': '33e3af57b02848c2cac2f511235f642c7f02dc4f14cdd36f9be40544dcd63105',
 };

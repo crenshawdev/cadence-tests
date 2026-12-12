@@ -291,6 +291,7 @@ test('plan-prep: an unplanned two-story wave answers the workflow\'s args side b
     const prompt = readFileSync(s.planner.prompt_file, 'utf8');
     assert.match(prompt, new RegExp(`Plan file: ${out}/${s.story}-plan\\.md`));
     assert.match(prompt, /Mode: standard/);
+    assert.match(prompt, /^Build: side by side, in the story's own worktree\..*refuses a command that leaves the worktree.*`main_tree: true`/m);
     assert.ok(existsSync(join(out, `${s.story}-story-input.md`)));
     assert.equal(agileCli(dir, 'story', 'show', '--id', s.story).record.status, 'ready');
   }
@@ -317,8 +318,23 @@ test('plan-step: write puts the plan file in the record with its size and brief,
   assert.deepEqual([r.ok, r.gate, r.planned], [true, 'advisory', true], JSON.stringify(r));
   assert.match(r.reviewer.findings, /REVIEW-plan\.md$/);
   assert.match(readFileSync(r.reviewer.prompt_file, 'utf8'), /Refute this story plan against its goal/);
+  assert.match(readFileSync(r.reviewer.prompt_file, 'utf8'), /^Build: side by side, in the story's own worktree\./m);
+  assert.match(readFileSync(rv.prompt_file, 'utf8'), /^Build: side by side/m);
   assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-1').record.planned, true);
   assert.deepEqual(cli(dir, 'sprint', 'wave-state', '--id', '1', '--stories', 'ST-1,ST-2').stories.map((s) => s.planned), [true, false]);
+});
+
+test('plan-prep: a wave that builds one at a time tells its planner the main tree, with no worktree limit', (t) => {
+  const dir = project(t);
+  const out = scratchOut(t);
+  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  cfg.parallelization.use_worktrees = false;
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
+  const got = cli(dir, 'sprint', 'plan-prep', '--id', '1', '--main-root', dirname(dir), '--out-dir', out);
+  assert.equal(got.side_by_side, false, JSON.stringify(got));
+  const prompt = readFileSync(got.args.stories[0].planner.prompt_file, 'utf8');
+  assert.match(prompt, /^Build: in the main tree, one story at a time, so no worktree limit applies\.$/m);
+  assert.doesNotMatch(prompt, /main_tree/);
 });
 
 test('plan-step: a blocking plan gate answers the gate unmarked, for main to fire by hand', (t) => {
@@ -329,6 +345,7 @@ test('plan-step: a blocking plan gate answers the gate unmarked, for main to fir
   writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
   const r = cli(dir, 'sprint', 'plan-step', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--step', 'review');
   assert.deepEqual([r.ok, r.gate, r.planned], [true, 'blocking', undefined], JSON.stringify(r));
+  assert.equal(r.build, 'Build: in the main tree, one story at a time, so no worktree limit applies.', 'no prep recorded a worktree');
   assert.notEqual(agileCli(dir, 'story', 'show', '--id', 'ST-1').record.planned, true);
 });
 
