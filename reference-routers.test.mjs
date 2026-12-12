@@ -11,7 +11,7 @@
 // does not.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -351,4 +351,14 @@ test('each review arm reads at most the bound in reference bytes, and only its o
     if (total > ARM_BOUND) over.push(`${arm}: ${total} B`);
   }
   assert.deepEqual(over, [], `over the ${ARM_BOUND} B bound`);
+});
+
+test('the adjudicated gate\'s Fix it records a fix to an uncommitted record with fix_file naming it, and attempts no commit (BL-49)', () => {
+  const text = readFileSync(join(REPO, 'cadence-core', 'references', 'triage-gate-adjudicated.md'), 'utf8');
+  const fixes = text.split('\n').filter((l) => l.includes('"Fix it - '));
+  assert.equal(fixes.length, 2);
+  for (const l of fixes) assert.match(l, /or with the fixed record when that record is not committed/);
+  const flat = text.replace(/\s+/g, ' ');
+  assert.match(flat, /`planning\.commit_docs` false and `\.planning\/` ignored there is no commit to make/);
+  assert.match(flat, /recorded with `fix_file` naming that record, and no commit is attempted/);
 });
