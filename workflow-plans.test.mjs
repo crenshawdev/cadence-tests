@@ -272,7 +272,7 @@ test('the brief check sits after check_size and before check_census and check_ga
   assert.ok(checkAt('check_brief') < checkAt('check_census'));
   assert.ok(checkAt('check_brief') < checkAt('check_gate'));
   assert.ok(indexIn(SPAWN_MD, 'plan-spawn.md', 'spawn_planner') < indexIn(SPAWN_MD, 'plan-spawn.md', 'handle_return'));
-  assert.ok(indexIn(PLAN_MD, 'plan.md', 'spawn_planner') < indexIn(PLAN_MD, 'plan.md', 'check_size'));
+  assert.ok(indexIn(PLAN_MD, 'plan.md', 'prep') < indexIn(PLAN_MD, 'plan.md', 'check_size'));
 });
 
 test('the brief check makes one call, with --phase and --plan and no --out-dir, once per plan file', () => {

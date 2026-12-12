@@ -521,6 +521,10 @@ const CALLSITES = [
     why: 'value only - it flips ROADMAP and STATE rows and opens no phase directory' },
   { file: 'plan-overlap.mjs', fn: 'cmdPlanOverlap', ordinal: 1, disposition: 'tree-aware',
     why: 'lists the phase directory plans and echoes phase: <value>' },
+  { file: 'plan-run.mjs', fn: 'cmdPlanPrep', ordinal: 1, disposition: 'tree-aware',
+    why: 'reads the phase directory plans and the ROADMAP entry and echoes phase: <raw>' },
+  { file: 'plan-run.mjs', fn: 'cmdPlanStep', ordinal: 1, disposition: 'tree-aware',
+    why: 'reads and commits the phase directory plans and echoes phase: <raw>' },
   { file: 'plan-size.mjs', fn: 'cmdPlanSize', ordinal: 1, disposition: 'tree-aware',
     why: 'lists the phase directory plans and echoes phase: <value>' },
   { file: 'records-dir.mjs', fn: 'cmdRecordsDir', ordinal: 1, disposition: 'tree-aware',
@@ -608,10 +612,10 @@ test('census: every phase-guard call and direct phase-argument parse under plann
     'CALLSITES names a callsite the walk no longer finds - delete the row if the callsite is gone,'
     + ' or re-key it if its enclosing function was renamed.');
 
-  // CADENCE-CENSUS: phase-spelling-callsites | asserts: 29 phase-guard calls and direct phase-argument parses under cadence-core/bin/planning/, 17 of them tree-aware, 4 unconditional and 8 exempt
-  assert.equal(found.length, 29, `callsite count moved: ${found.length}`);
+  // CADENCE-CENSUS: phase-spelling-callsites | asserts: 31 phase-guard calls and direct phase-argument parses under cadence-core/bin/planning/, 19 of them tree-aware, 4 unconditional and 8 exempt
+  assert.equal(found.length, 31, `callsite count moved: ${found.length}`);
   const by = (d) => CALLSITES.filter((c) => c.disposition === d).length;
-  assert.equal(by('tree-aware'), 17);
+  assert.equal(by('tree-aware'), 19);
   assert.equal(by('unconditional'), 4);
   assert.equal(by('exempt'), 8);
 });

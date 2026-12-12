@@ -77,12 +77,13 @@ function mapsOutside(text) {
   return [...text.matchAll(WHOLE_MAP)].filter((m) => !at || m.index < at.start || m.index >= at.end);
 }
 
-test('parse reads the switch in its one config.mjs get, which adds a key and no call', () => {
-  const parse = PLAN_MD.slice(PLAN_MD.indexOf('<step name="parse">'), PLAN_MD.indexOf('</step>', PLAN_MD.indexOf('<step name="parse">')));
-  const get = parse.match(/config\.mjs" get \\\n((?:  .*\n)+)```/);
-  assert.ok(get, 'parse has no wrapped config.mjs get');
-  assert.match(get[1], /\bplanning\.code_map\b/);
-  assert.equal((parse.match(/config\.mjs" get/g) || []).length, 1);
+test('plan-prep reads the switch in its one config read, and plan.md makes no config call of its own', () => {
+  assert.equal((PLAN_MD.match(/config\.mjs" get/g) || []).length, 0);
+  const src = readFileSync(join(ROOT, 'cadence-core', 'bin', 'planning', 'plan-run.mjs'), 'utf8');
+  const keys = src.match(/const KEYS = \[([\s\S]*?)\];/);
+  assert.ok(keys, 'plan-run.mjs has no KEYS list');
+  assert.match(keys[1], /'planning\.code_map'/);
+  assert.equal((src.match(/config\(root, KEYS\)/g) || []).length, 2, 'one read in the prep and one in the step');
 });
 
 test('the stretch holds the scan, then the line with both counts, then the block, and a failed scan leaves the block out', () => {

@@ -88,6 +88,10 @@
 //                        scratch-file redirect.
 //   context.md  9 -> 8   Cadence stopped recording per-agent figures, so the analyzer's `trace close` is gone (-1).
 //   plan-spawn.md 5 -> 4 and plan-checks.md 6 -> 5: the planner's and the checker's `trace close` are gone (-1 each).
+//   plan.md     8 -> 4   the chain moved into the plan-phase workflow: `plan-prep` at prep makes the config read, the
+//                        `test-policy check` and `plan-size` in code (-3 +1), and `plan-step --step commit` makes the
+//                        seed, the cursor and the committed count in code (-3 +1). plan-spawn.md and plan-checks.md keep
+//                        their counts: they state what those two calls and the workflow run.
 //
 // The plan this file was written under - v3.3.0 phase 4's `PLAN-2`, task 6, at
 // `.planning/_archive-v3.3.0/4/PLAN-2.md` - stated 5 for `context.md`. That
@@ -138,12 +142,11 @@ const CENSUS = [
   },
   {
     file: join('cadence-core', 'workflows', 'plan.md'),
-    calls: 8,
-    note: 'status, the batched config.mjs get and `test-policy check` at parse, plan-size at parse (4), '
-      + '`cite-count --point committed` at count_committed (5), seed-reqs and `cursor set` at commit (7), and the '
-      + '`clear-point.mjs` mark after the report (8). The planner\'s five sit in plan-spawn.md and the checks\' six in '
-      + 'plan-checks.md. A ninth means a call came back - most likely a restated count or a restated census call, '
-      + 'or a `trace append` beside the seam\'s own in-code outcome event.',
+    calls: 4,
+    note: 'status at parse (1), `plan-prep` at prep (2), `plan-step --step commit` at commit, made by hand only after '
+      + 'a review-gate hand-back (3), and the `clear-point.mjs` mark after the report (4). The rest run inside the '
+      + 'plan-phase workflow. A fifth means a call came back - most likely a restated count, seed or cursor call '
+      + 'beside the commit step that makes them in code.',
   },
   {
     file: join('cadence-core', 'workflows', 'plan-spawn.md'),
