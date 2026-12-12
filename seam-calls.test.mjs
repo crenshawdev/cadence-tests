@@ -86,6 +86,8 @@
 //   context.md  7 -> 8   the spine read in `resolve_phase` (D-17) is a NEW invocation (+1): `planning.mjs
 //                        spine-decisions --phase`, made once per run, its answer left in the transcript with no
 //                        scratch-file redirect.
+//   context.md  9 -> 8   Cadence stopped recording per-agent figures, so the analyzer's `trace close` is gone (-1).
+//   plan-spawn.md 5 -> 4 and plan-checks.md 6 -> 5: the planner's and the checker's `trace close` are gone (-1 each).
 //
 // The plan this file was written under - v3.3.0 phase 4's `PLAN-2`, task 6, at
 // `.planning/_archive-v3.3.0/4/PLAN-2.md` - stated 5 for `context.md`. That
@@ -125,11 +127,11 @@ function seamCalls(text) {
 const CENSUS = [
   {
     file: join('cadence-core', 'workflows', 'context.md'),
-    calls: 9,
-    note: 'cursor get, the batched config.mjs get, recall, trace close, '
+    calls: 8,
+    note: 'cursor get, the batched config.mjs get, recall, '
       + 'criteria-size, cursor set, plus the code map\'s `codemap scan` in analyze '
       + '(+1; its `planning.code_map` key rides the spend_gate batch) and the `spine-decisions` read in '
-      + 'resolve_phase (+1), plus the done step\'s `clear-point.mjs` mark (+1). A tenth means a call came back - most '
+      + 'resolve_phase (+1), plus the done step\'s `clear-point.mjs` mark (+1). A ninth means a call came back - most '
       + 'likely a second config.mjs get at the commit step, which is the '
       + 'round-trip task 4 removed by folding planning.commit_docs into the '
       + 'spend_gate batch.',
@@ -145,18 +147,18 @@ const CENSUS = [
   },
   {
     file: join('cadence-core', 'workflows', 'plan-spawn.md'),
-    calls: 5,
+    calls: 4,
     note: 'the planner\'s `route.mjs resolve`, the phase input\'s `brief --role phase`, `recall` and the '
-      + 'code map\'s `codemap scan` at spawn_planner (4), plus the planner\'s `trace close` at handle_return (5). '
-      + 'A sixth means a call came back - most likely a second resolve, a second scan, a restated compose, or a '
+      + 'code map\'s `codemap scan` at spawn_planner (4). '
+      + 'A fifth means a call came back - most likely a second resolve, a second scan, a restated compose, or a '
       + 'restated count in a recall block that the count steps in plan.md only reference.',
   },
   {
     file: join('cadence-core', 'workflows', 'plan-checks.md'),
-    calls: 6,
+    calls: 5,
     note: 'plan-size at check_size (1), `brief` at check_brief (2), `lease-check --plan-time` at check_census (3), '
-      + '`cite-count --point planned` at count_planned (4), and the checker\'s `route.mjs resolve` and `trace close` '
-      + 'at check_gate (6). A seventh means a call came back - most likely a second resolve, a restated compose, or a '
+      + '`cite-count --point planned` at count_planned (4), and the checker\'s `route.mjs resolve` '
+      + 'at check_gate (5). A sixth means a call came back - most likely a second resolve, a restated compose, or a '
       + 'restated count in a step that only references count_planned and count_committed.',
   },
 ];

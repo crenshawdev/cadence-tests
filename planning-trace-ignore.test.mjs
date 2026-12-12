@@ -16,9 +16,8 @@ import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLANNING, run, isEntryFile, scratch, stampState } from './planning.test.mjs';
 import {
-  READS_CLAIM_FILE, READS_EVICT_TEMP_FILE, READS_FILE, READS_ROTATE_TEMP_FILE, MAX_READS_BYTES,
-  ROTATED_READS_FILE, appendRead, readsPath, rotateReads, rotatedReadsPath,
-} from '../cadence-core/bin/lib/read-trace.mjs';
+  READS_CLAIM_FILE, READS_EVICT_TEMP_FILE, READS_FILE, READS_ROTATE_TEMP_FILE, ROTATED_READS_FILE,
+} from '../cadence-core/bin/lib/trace.mjs';
 import {
   ROTATED_TRACE_FILE, ROTATION_CLAIM_FILE, TRACE_FILE, appendEvent, rotateTrace, rotatedTracePath, tracePath,
 } from '../cadence-core/bin/lib/trace.mjs';
@@ -274,16 +273,16 @@ test('trace ignore: the sibling rule names the file the writer actually creates'
 
 test('trace ignore: the reads rules name the files the writer actually produces', (t) => {
   const r = traceIgnore(ignoreRoot(t));
-  assert.equal(r.reads_lines[0], readsPath('.planning'));
-  assert.equal(r.reads_lines[1], rotatedReadsPath('.planning'));
+  assert.equal(r.reads_lines[0], logPath(READS_FILE));
+  assert.equal(r.reads_lines[1], logPath(ROTATED_READS_FILE));
   assert.equal(r.reads_lines[2], logPath(READS_CLAIM_FILE));
   // The three paths a killed rotation strands - the stamps beside the sidecar,
   // the fresh record that never reached its rename, and the generation it
   // evicted - each carry a pid and a random suffix, so these three and only
   // these three are patterns.
   assert.equal(r.reads_lines[3], `${r.reads_lines[2]}.*`);
-  assert.equal(r.reads_lines[4], `${readsPath('.planning')}.rotate.*`);
-  assert.equal(r.reads_lines[5], `${rotatedReadsPath('.planning')}.evict.*`);
+  assert.equal(r.reads_lines[4], `${logPath(READS_ROTATE_TEMP_FILE)}.*`);
+  assert.equal(r.reads_lines[5], `${logPath(READS_EVICT_TEMP_FILE)}.*`);
   assert.equal(r.reads_lines.length, 6);
 });
 
@@ -311,7 +310,7 @@ test('records folder: a fresh one ignores every log file a rotation can leave, a
   }
 });
 
-test('records folder: git status shows no log after an append and a forced rotation of each', (t) => {
+test('records folder: git status shows no log after an append and a forced rotation', (t) => {
   const root = ignoreRoot(t);
   const planning = join(root, '.planning');
   writeFileSync(join(planning, 'STATE.md'), 'state\n');
@@ -320,19 +319,14 @@ test('records folder: git status shows no log after an append and a forced rotat
   execFileSync('git', ['add', '--', '.planning/STATE.md', '.planning/records/state.json'], { cwd: root });
   execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd: root });
   assert.equal(appendEvent(planning, { phase: 1, family: 'lifecycle', event: 'phase_start', sha: 'abc1234' }).written, true);
-  assert.equal(appendRead(planning, { ts: '2026-08-14T00:00:00.000Z', tool: 'Read', target: '/a' }).written, true);
   // pad both past what a rotation keeps, then rotate them, so every generation and sidecar exists
   writeFileSync(tracePath(planning), `${readFileSync(tracePath(planning), 'utf8')}${'x'.repeat(2000)}\n`);
-  writeFileSync(readsPath(planning), `${readFileSync(readsPath(planning), 'utf8')}${'x'.repeat(2000)}\n`);
   assert.equal(rotateTrace(planning, 0).rotated, true);
-  assert.equal(rotateReads(planning, 0).rotated, true);
   assert.equal(existsSync(rotatedTracePath(planning)), true);
-  assert.equal(existsSync(rotatedReadsPath(planning)), true);
   const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'],
     { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
   // the only thing left to commit is the ignore file itself
   assert.deepEqual(status, [`?? ${logPath('.gitignore')}`]);
-  assert.ok(MAX_READS_BYTES > 0);
 });
 
 test('trace ignore: a symlinked records folder is refused and nothing is written through it', (t) => {

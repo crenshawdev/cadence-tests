@@ -61,7 +61,7 @@ const LAUNCH = section('## 1. Launch one wave');
 
 test('the launch reads plan-overlap before the first resolve and before the launch', () => {
   const overlap = REF.indexOf('planning.mjs" plan-overlap');
-  const resolve = REF.indexOf('--bracket-plan');
+  const resolve = REF.indexOf('route.mjs" resolve --role cad-executor');
   const launch = REF.indexOf('cadence:execute-wave');
   assert.ok(overlap > 0 && overlap < resolve && resolve < launch, 'plan-overlap, then resolve, then launch');
   assert.match(LAUNCH, /Ask `plan-overlap` again, never from a list held since `choose_path`/);
@@ -74,8 +74,9 @@ test('the launch picks its wave in choose_path\'s order: filter every wave, drop
   assert.match(LAUNCH, /When none remain there is nothing to launch: go to the after-the-last-wave step in "Then"/);
 });
 
-test('the launch resolves each plan on its own with the bracket-read the stretch states, and falls back to the script path', () => {
-  assert.match(LAUNCH, /--role cad-executor --attempt 1 --phase <N> --plan <k> --bracket-plan <k> --bracket-read "CLAUDE\.md,<the brief path>"/);
+test('the launch resolves each plan on its own, opens no record, and falls back to the script path', () => {
+  assert.match(LAUNCH, /--role cad-executor --attempt 1 --phase <N> --plan <k> ```/);
+  assert.doesNotMatch(REF, /--bracket-read|--bracket-plan|trace close|--event escalation/);
   assert.match(LAUNCH, /because the risk floor differs by plan/);
   assert.match(LAUNCH, /If the name does not resolve, launch it with `scriptPath` set to `\$\{CLAUDE_PLUGIN_ROOT\}\/workflows\/execute-wave\.js`/);
   assert.match(LAUNCH, /"batch_size": <parallelization\.max_concurrent_agents>/);
@@ -97,10 +98,8 @@ test('the prompt\'s workflow mode line is the one worktree-executor.md writes, b
   assert.equal(ours[1], theirs);
 });
 
-test('a refused launch closes each opened bracket as an escalation and goes to today\'s path', () => {
-  assert.match(LAUNCH, /A launch the host refuses closes each plan's opened bracket as an `escalation`, one call per plan, since no notice will come/);
-  assert.match(LAUNCH, /--event escalation --plan <k> --role cad-executor/);
-  assert.match(LAUNCH, /run the rest of the phase on today's sequential path/);
+test('a refused launch prints one line and goes to today\'s path', () => {
+  assert.match(LAUNCH, /A launch the host refuses: print one line, and run the rest of the phase on today's sequential path/);
 });
 
 test('cad-execute allows the wave script and its workflow step reads the reference by its full path', () => {
@@ -139,12 +138,10 @@ test('choose_path still makes one plan-overlap call', () => {
 
 const NOTICE = section('## 2. On the notice');
 
-test('the notice runs workflow-run with the wave\'s plan list and writes no close for any wave executor', () => {
-  assert.match(NOTICE, /workflow-run --phase <N> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's plan numbers, comma-separated, as 1,2,3>/);
-  assert.match(NOTICE, /and no `trace close` is written for any plan\. `--plans` is how it knows the wave when the run file cannot say/);
-  assert.match(NOTICE, /as a `checkpoint` under its own plan number that says why, with the notice's totals on the first of them/);
-  assert.match(NOTICE, /It writes no `<run id>-notice` bracket for a wave/);
-  assert.doesNotMatch(NOTICE, /trace close --plan <k>/);
+test('the notice runs workflow-run with the wave\'s plan list and bills nothing', () => {
+  assert.match(NOTICE, /workflow-run --phase <N> --run-file <the run file> --out-dir <the scratch directory> --plans <the wave's plan numbers, comma-separated, as 1,2,3>/);
+  assert.match(NOTICE, /`--plans` is how it knows the wave when the run file cannot say/);
+  assert.doesNotMatch(NOTICE, /trace close|--notice-tokens|--payload-ref/);
   assert.match(NOTICE, /Relay each plan's outcome with its position line\. For each entry of `restarted`, name that plan's agent as restarted by the host/);
 });
 
@@ -174,12 +171,11 @@ test('the suite runs after every wider wave, every plan\'s run or skip comes bef
 test('phase_diff fires once after the last wave with a line when it is off, and a one-plan wave follows execute_sequential', () => {
   assert.match(NOTICE, /After the last wave, fire `phase_diff` once, as step 6 of `execute-parallel\.md` states\. When its gate is `off` and a wave ran wider than 1, print one line saying the interaction of the merged plans went unreviewed/);
   assert.match(NOTICE, /### A wave of one plan It ran in the normal tree, so nothing merges/);
-  assert.match(NOTICE, /The plan's range is its pre-plan HEAD to HEAD\. The risk sequence, the cursor write and the `diff` fire are `execute_sequential`'s/);
+  assert.match(NOTICE, /The plan's range is its pre-plan HEAD to HEAD, recorded as `execute\.md`'s "The plan's range" states\. The risk sequence, the cursor write and the `diff` fire are `execute_sequential`'s/);
 });
 
-test('execute.md\'s writers guardrail names workflow-run, and execute-parallel.md names this reference as its second reader', () => {
-  const guard = flat(EXEC.slice(EXEC.indexOf('<guardrails>')));
-  assert.match(guard, /THREE writers[^]*for a wave's executors `workflow-run`'s close/);
+test('execute.md records each plan\'s range, and execute-parallel.md names this reference as its second reader', () => {
+  assert.match(flat(EXEC), /planning\.mjs" plan-range --phase <N> --plan <k> --first \{pre-plan HEAD\} --last HEAD/);
   assert.match(flat(readFileSync(join(REPO, 'cadence-core', 'references', 'execute-parallel.md'), 'utf8')), /and a second time by `references\/execute-workflow\.md`/);
   assert.match(flat(EXEC), /ALL worktree ceremony exists inside `choose_path`'s parallel and workflow paths, and nowhere else/);
 });

@@ -134,7 +134,7 @@ test('task-record: no planning root means nothing is created and written:false s
 
 test('treeless run: every seam /cad-task calls answers written:false, and nothing is created', (t) => {
   // RSK-11. The mechanical half of "a treeless task can finish honestly": the
-  // FOUR seams `workflows/task.md` calls on a repository with no `.planning/`,
+  // seams `workflows/task.md` calls on a repository with no `.planning/`,
   // in the order that workflow calls them, each answering `ok:true` with
   // `written: false` and the ABSENT-ROOT reason. That reason is the whole
   // discriminator the workflow's completion rule rests on - report done on this
@@ -154,15 +154,9 @@ test('treeless run: every seam /cad-task calls answers written:false, and nothin
   // row would prove nothing.
   const noGlobal = { CADENCE_GLOBAL_CONFIG: join(root, 'no-global.json') };
   const run = (args) => runIn(root, args, dir, noGlobal);
-  const readSet = join(root, 'read-set.txt');
-  writeFileSync(readSet, 'alpha.txt,beta.txt');
-
-  // 1. The `bracket` step: the phase-0 anchor and the dispatch that opens it.
+  // 1. The phase-0 anchor.
   const start = run(['trace', 'append', '--phase', '0', '--family', 'lifecycle',
     '--event', 'phase_start', '--sha', `${shas[0]}-1234-5678`]);
-  const dispatch = run(['trace', 'append', '--phase', '0', '--family', 'lifecycle',
-    '--event', 'dispatch', '--plan', 'treeless-task', '--role', 'cad-task',
-    '--read-file', readSet]);
   // 2. The `risk_check` step's skip arm, for a run that landed no commits.
   const skip = run(['trace', 'append', '--phase', '0', '--family', 'outcome',
     '--event', 'risk_check_skipped', '--plan', 'treeless-task', '--sha', shas[0]]);
@@ -171,14 +165,11 @@ test('treeless run: every seam /cad-task calls answers written:false, and nothin
   const bare = run(['risk-check', 'run', '--phase', '0', '--base', shas[0], '--head', 'HEAD']);
   const scoped = run(['risk-check', 'run', '--phase', '0', '--base', shas[0],
     '--head', 'HEAD', '--surfaces', 'auth']);
-  // 4. The `record` step, and 5. the `done` step's one close.
+  // 4. The `record` step.
   const record = run(['task-record', '--slug', 'treeless-task', '--base', shas[0],
     '--head', 'HEAD', '--text', 'What this treeless task shipped.']);
-  const close = run(['trace', 'close', '--phase', '0', '--plan', 'treeless-task',
-    '--role', 'cad-task', '--agent-id', 'agent-1']);
 
-  for (const [name, r] of [['phase_start', start], ['dispatch', dispatch],
-    ['risk_check_skipped', skip], ['close', close]]) {
+  for (const [name, r] of [['phase_start', start], ['risk_check_skipped', skip]]) {
     assert.equal(r.ok, true, `trace ${name} is not ok:true on a treeless repo`);
     assert.equal(r.written, false, `trace ${name} claims it wrote to an absent planning root`);
     assert.equal(r.reason, 'ENOENT', `trace ${name} names something other than the absent root`);

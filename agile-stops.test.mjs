@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { markAgile, readState, statePath } from '../cadence-core/bin/lib/project-state.mjs';
-import { appendRead } from '../cadence-core/bin/lib/read-trace.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE = join(HERE, '..', 'cadence-core');
@@ -74,7 +73,7 @@ test('/cad-new-project and /cad-adopt run the check in their first stop, before 
 });
 
 test('each old command opens its process with the probe and the stop, before it can read or write anything', () => {
-  for (const name of ['audit', 'context', 'coverage', 'execute', 'health', 'milestone', 'pause', 'phase', 'plan', 'progress', 'report', 'suggest', 'undo', 'verify']) {
+  for (const name of ['audit', 'context', 'coverage', 'execute', 'health', 'milestone', 'pause', 'phase', 'plan', 'progress', 'undo', 'verify']) {
     const process = readFileSync(join(HERE, '..', 'skills', `cad-${name}`, 'SKILL.md'), 'utf8').split('<process>')[1].replace(/\s+/g, ' ');
     assert.ok(process.startsWith(` Before anything else, run the read-only probe, which asks which path the project is on: \`\`\` node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" ${CHECK} \`\`\` `
       + 'On reason `agile-path`, stop with this line and nothing after it: "This project is on the agile path, where this command doesn\'t run." '
@@ -108,8 +107,6 @@ test('an agile project whose marker is gone or unreadable is neither stamped nor
         assert.match(r.hint, /\/cad-agile/);
       }
     }
-    // the hooks write past the gate, and a marker they can't read is no stamp
-    assert.equal(appendRead(dir, { ts: '2026-01-01T00:00:00.000Z', tool: 'Read', target: '/a' }).written, false, name);
     assert.deepEqual(tree(dir), before, name);
   }
 });

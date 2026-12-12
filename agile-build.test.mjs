@@ -176,10 +176,10 @@ test('a second start from the release branch switches to the sprint\'s branch an
 const planStep = () => step('plan') + step('plan-write') + step('plan-brief');
 const PLAN = '## Tasks\n\n### Task 1: the first piece\n- **Files:** a.mjs\n- **Action:** make it\n- **Verify:** `node --test`\n\n### Task 2: the second piece\n- **Files:** a.mjs\n- **Action:** use it\n- **Verify:** `node --test`\n';
 
-test('the story input is composed before the planner is resolved, and the resolve and the prompt both name it', () => {
+test('the story input is composed before the planner is resolved, and the prompt names it', () => {
   const s = step('plan');
   assert.ok(s.indexOf('--role story') < s.indexOf('--role cad-planner'), 'the input is composed after the resolve');
-  assert.match(s, /--bracket-read "<the story input path>"/);
+  assert.doesNotMatch(s, /--bracket-read|trace close/);
   assert.match(s, /\{the story input, by its absolute path\}/);
   // the plan's step is in build-plan.md now, so the order is the core's: scratch holds the Read that leads to it
   assert.ok(coreAt('step name="scratch"') < coreAt(READ('build-plan.md')) && coreAt(READ('build-plan.md')) < coreAt('step name="wave-mode"'));
@@ -352,7 +352,7 @@ test('the plan fire and the diff fire each name review-triggers.md and take thei
   assert.ok(planAt('step name="plan-check"') < planAt('step name="plan-review"') && coreAt(READ('build-plan.md')) < coreAt('step name="build"'));
   assert.ok(coreAt('step name="build"') < coreAt(READ('build-review.md')) && coreAt(READ('build-review.md')) < coreAt(READ('build-check.md')));
   assert.match(p, /Its artifact paths\s+are the story's file, whose `plan` field is the plan under review, and the story\s+input/);
-  assert.match(p, /ride the fire's `--read` bracket list/);
+  assert.match(p, /the payload names both/);
   assert.match(d, /`advisory` fires\s+and the run goes on to the check/);
   assert.match(d, /runs through `review-panel` where that file's step 4 sends it/);
 });
@@ -441,7 +441,7 @@ test('the fix round, the reviews after a wave\'s merges and the unfinished arm e
   const nine = step('diff-review');
   assert.match(nine, /Every place in the build's six files that sends a story to this review sends it only when the\s+key isn't `phase_end`: the\s+build's dispatch, a continuation's, the fix round, the reviews after a wave's merges\s+and the unfinished arm/);
   assert.match(step('fix'), /The `diff` review below is step 9b's, so it is sent only when\s+`review\.triggers\.diff\.when` isn't `phase_end`, and at `phase_end` the risk step alone\s+comes before the move/);
-  assert.match(step('after-merge'), /each story's `diff` review is\s+step 9b's, sent only when `review\.triggers\.diff\.when` isn't `phase_end`, with its\s+pair as the refs/);
+  assert.match(step('after-merge'), /each story's `diff` review is\s+step 9b's, sent only when `review\.triggers\.diff\.when` isn't `phase_end`, with its\s+range's two ends as the refs/);
   const u = UNFINISHED();
   assert.match(u, /step 5's settings call, which reads `review\.triggers\.diff\.when` for this arm as it does\s+for a build, so step 9b's rule holds for a story a stopped run left/);
   assert.match(u, /with no `diff` review\s+at `phase_end`/);
@@ -711,6 +711,52 @@ test('a build closed and then replayed keeps its closed range in the record, sti
   assert.equal(status(kept.first, kept.last).ok, false, 'the recorded range read as settled with no run');
 });
 
+test('an in-progress story\'s closed range owes its record: the sprint-wide status refuses until the range is run and its fire settled', (t) => {
+  const { dir, wave, story, base, commit } = risky(t, 'off');
+  const scope = ['--sprint', wave.sprint_file, '--story', story.file];
+  const head = commit(1);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', story.id, '--last', 'HEAD').ok, true);
+  const key = `agile/stories/${story.id}.json`;
+  const missing = planningCli(dir, 'risk-check', 'status', '--sprint', wave.sprint_file);
+  assert.equal(missing.reason, 'risk-record-missing', JSON.stringify(missing));
+  assert.deepEqual(missing.missing, [key]);
+  assert.match(missing.hint, new RegExp(`risk-check run --sprint ${wave.sprint_file} --story <file> --base <ref> --head <ref>`));
+  assert.doesNotMatch(missing.hint, /--phase|--plan/);
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope, '--base', base, '--head', head).ok, true);
+  assert.equal(planningCli(dir, 'risk-check', 'status', '--sprint', wave.sprint_file).reason, 'risk-fire-missing');
+  assert.equal(planningCli(dir, 'trace', 'append', ...scope, '--family', 'outcome', '--event', 'gate_pass', '--trigger', 'risk_surface',
+    '--base', base, '--sha', head, '--survivors', '0', '--downgraded', '0', '--refuted', '0').ok, true);
+  const passed = planningCli(dir, 'risk-check', 'status', '--sprint', wave.sprint_file);
+  assert.equal(passed.ok, true, JSON.stringify(passed));
+  assert.deepEqual(passed.plans.map((p) => [p.plan, p.state]), [[key, 'recorded']]);
+});
+
+test('a wave-mate\'s closed range with no record refuses another story\'s named status while open owes nothing, and a move to review doesn\'t clear it', (t) => {
+  const { dir, wave, story, base, commit } = risky(t, 'off');
+  const mate = wave.stories[1];
+  const scope = ['--sprint', wave.sprint_file, '--story', story.file];
+  const head = commit(1);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', story.id, '--last', 'HEAD').ok, true);
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope, '--base', base, '--head', head).ok, true);
+  assert.equal(planningCli(dir, 'trace', 'append', ...scope, '--family', 'outcome', '--event', 'gate_pass', '--trigger', 'risk_surface',
+    '--base', base, '--sha', head, '--survivors', '0', '--downgraded', '0', '--refuted', '0').ok, true);
+  const named = () => planningCli(dir, 'risk-check', 'status', ...scope, '--base', base, '--head', head);
+  assert.equal(named().ok, true, JSON.stringify(named()));
+  assert.equal(agileCli(dir, 'story', 'move', '--id', mate.id, '--to', 'in-progress').ok, true);
+  assert.equal(agileCli(dir, 'story', 'range', '--id', mate.id, '--start').ok, true);
+  writeFileSync(join(dirname(dir), 'mate.mjs'), 'export const mate = 1;\n');
+  git(dir, 'add', '--', 'mate.mjs');
+  git(dir, 'commit', '-q', '-m', `feat(1-${mate.id}): the mate`);
+  assert.equal(named().ok, true, 'an open range owes nothing yet');
+  assert.equal(agileCli(dir, 'story', 'range', '--id', mate.id, '--last', 'HEAD').ok, true);
+  const refused = named();
+  assert.equal(refused.reason, 'risk-record-missing', JSON.stringify(refused));
+  assert.deepEqual(refused.missing, [`agile/stories/${mate.id}.json`]);
+  // a move to review with the mate's status skipped proves nothing: it still owes
+  assert.equal(agileCli(dir, 'story', 'move', '--id', mate.id, '--to', 'review').ok, true);
+  assert.equal(named().reason, 'risk-record-missing', 'a story in review still owes its range');
+});
+
 /** The project of the opening, with the sprint building and HEAD on the sprint's branch; the wave's answer. */
 function building(t) {
   const dir = project(t);
@@ -730,7 +776,7 @@ test('the plan step\'s calls in order leave the plan in the story, sized and bri
   assert.equal(input.ok, true, JSON.stringify(input));
   assert.equal(input.path, join(scratchDir, 'ST-1-story-input.md'));
   assert.ok(existsSync(input.path));
-  const resolved = spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve', '--role', 'cad-planner', '--attempt', '1', '--sprint', wave.sprint_file, '--story', story.file, '--bracket-read', input.path, '--planning-root', dir, '--file', join(dir, 'config.json')], { encoding: 'utf8', env: agileEnv(dir) });
+  const resolved = spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve', '--role', 'cad-planner', '--attempt', '1', '--sprint', wave.sprint_file, '--story', story.file, '--planning-root', dir, '--file', join(dir, 'config.json')], { encoding: 'utf8', env: agileEnv(dir) });
   assert.equal(JSON.parse(resolved.stdout).ok, true, resolved.stdout);
 
   const edited = agileCli(dir, 'story', 'edit', '--id', story.id, '--payload', payloadFile(dir, { plan: PLAN }));
@@ -761,7 +807,7 @@ test('the move to in-progress and the start come before the executor is resolved
     assert.ok(i >= 0, `build step 9 never says: ${text}`);
     return i;
   };
-  const order = [at('--to in-progress'), at("Make the range rule's start"), at('Compose the executor\'s brief'), at('--role cad-executor'), at("Close the bracket, then the range rule's close"), at('--to review')];
+  const order = [at('--to in-progress'), at("Make the range rule's start"), at('Compose the executor\'s brief'), at('--role cad-executor'), at("Make the range rule's close"), at('--to review')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(step('build'), /story range --id <story> --start/);
   assert.match(step('build'), /story range --id <story> --last HEAD/);
@@ -875,11 +921,10 @@ test('the check step comes after the move to review and before the next story is
   const s = step('check');
   assert.match(s, /checked before the next story of the wave is\s+planned/);
   assert.ok(s.indexOf('--role verifier') < s.indexOf('--role cad-verifier'), 'the input is composed after the resolve');
-  assert.match(s, /--bracket-read "<the verifier input path>"/);
+  assert.doesNotMatch(s, /--bracket-read|trace close/);
   assert.match(s, /When its `range` holds an entry, `built` is HEAD,\s+read with `git rev-parse HEAD` just before the verifier is dispatched, and an\s+empty string when `range` holds none/);
   assert.match(s, /the one file it writes, `<the scratch directory>\/<story>-result\.json`, which is never under `\.planning\/`/);
   assert.match(s, /"A testing policy is active\." and the suite command: `config\.mjs get workflow\.test_command`/);
-  assert.match(s, /trace close --sprint <the sprint file> --story <the story's file> --role cad-verifier .*--detail-file <path>/);
   assert.match(s, /Every story is checked: the resolve's `verify` answer and `workflow\.verifier` belong to the old path's deep\s+pass and are not read here/);
 });
 
@@ -887,7 +932,7 @@ test('the verifier\'s file goes to the result call as written, no move follows a
   const s = step('check');
   assert.match(s, /hand that file to the result call as it was\s+written, nothing retyped/);
   assert.match(s, /story result --id <story> --payload <the verifier's file>/);
-  assert.ok(s.indexOf('story result') > s.indexOf('trace close'));
+  assert.ok(s.indexOf('story result') > s.indexOf('--role cad-verifier'));
   assert.doesNotMatch(s, /story move/);
   assert.equal([...BUILD.matchAll(/--to done/g)].length, 0);
   assert.match(s, /The run makes no move after a check/);
@@ -1293,10 +1338,10 @@ test('the launch is execute-workflow.md section 1 with each story keyed by its f
   for (const literal of ['the scratch directory', '`Transcript dir`', '`Run ID`', 'pre-wave HEAD', 'brief path']) assert.ok(s.includes(literal), literal);
 });
 
-test('a refused launch closes each bracket as an escalation and builds the wave in the main tree from the range rule\'s start, with no second plan step and no second move', () => {
+test('a refused launch builds the wave in the main tree from the range rule\'s start, with no second plan step and no second move', () => {
   const s = step('launch');
-  assert.match(s, /A launch the host refuses\*\* closes each story's opened bracket as an `escalation`,\s+one call per story/);
-  assert.match(s, /trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor/);
+  assert.match(s, /A launch the host refuses\*\*: print one line, and build the wave one at a time in the main tree/);
+  assert.doesNotMatch(s, /--event escalation/);
   assert.match(s, /already planned and already `in-progress`, so steps 6 to 8c and step 9's move aren't\s+made again: each starts at step 9's item 2, the range rule's start form/);
 });
 
@@ -1304,7 +1349,7 @@ test('a refused launch closes each bracket as an escalation and builds the wave 
 
 test('the notice runs workflow-run with the sprint and the wave\'s story paths, and a story settles only on PLAN COMPLETE', () => {
   const s = step('notice');
-  assert.match(s, /workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's story keys, comma-separated>/);
+  assert.match(s, /workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --plans <the wave's story keys, comma-separated>/);
   assert.match(s, /`--plans` names each story by its file's path from the planning root/);
   assert.match(s, /follow its section 2/);
   assert.match(s, /A story whose digest reads\s+`PLAN COMPLETE` settled and goes on to step 5d/);
@@ -1452,16 +1497,16 @@ test('a wave of two builds in worktrees, merges one at a time with each range re
 
 const AFTER = () => step('after-merge');
 
-test('the suite, the risk sequence, the diff review and the check come after the merges, in the main tree, each story over the pair of HEADs its merge recorded', () => {
+test('the suite, the risk sequence, the diff review and the check come after the merges, in the main tree, each story over the range step 5d recorded', () => {
   const s = AFTER();
   assert.ok(TEXT['build-wave.md'].indexOf('step name="merge"') < TEXT['build-wave.md'].indexOf('step name="after-merge"'));
   assert.match(s, /After the merges, the stories that merged get their suite, their reviews and\s+their check, in the main tree on the sprint's branch/);
   assert.match(s, /Every\s+`agile\.mjs` call here runs in the main tree/);
-  assert.match(s, /A story's own range in this step is the\s+HEAD before its merge and the HEAD its merge produced, the pair step 5d kept/);
+  assert.match(s, /A story's own range in this step is the\s+one step 5d recorded, the pre-wave HEAD to its branch's tip, so its risk record, its\s+review and its status name the two ends its range holds/);
   assert.match(s, /\*\*The suite\*\* runs once after the wave's merges/);
   assert.match(s, /config\.mjs" get workflow\.test_command/);
-  assert.match(s, /with the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as\s+`--base` and the HEAD its merge produced as `--head`/);
-  assert.match(s, /each story's `diff` review is\s+step 9b's[^]*with its pair as\s+the refs/);
+  assert.match(s, /with\s+the pre-wave HEAD as `--sha`, and otherwise the run with the range's `first` as\s+`--base` and its `last` as `--head`/);
+  assert.match(s, /each story's `diff` review is\s+step 9b's[^]*with its\s+range's two ends as the refs/);
 });
 
 test('every merged story\'s skip or run comes before any fire, and each status comes after the fires and before that story\'s check', () => {
@@ -1472,7 +1517,7 @@ test('every merged story\'s skip or run comes before any fire, and each status c
   };
   const order = [at('**The suite**'), at('**The runs come first.**'), at('**Then the fires.**'), at('**Then each story\'s `risk-check status`**'), at('**Then the check**')];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
-  assert.match(s, /For every story of this step, in the wave's order, step 9a's skip\s+or `risk-check run` over its pair/);
+  assert.match(s, /For every story of this step, in the wave's order, step 9a's skip\s+or `risk-check run` over its range/);
   assert.match(s, /which is why every run comes first/);
 });
 
@@ -1513,7 +1558,7 @@ test('a conflict leaves its story in-progress and the next run records its range
   assert.match(s, /git merge-base --is-ancestor '<branch>' HEAD/);
   assert.match(s, /git rev-list --first-parent --ancestry-path --reverse '<branch>\.\.HEAD'/);
   assert.match(s, /git merge-base '<branch>' '<that first parent>'/);
-  assert.match(s, /take the story through step 5e by that pair before any other story of the answer\s+is planned or built/);
+  assert.match(s, /take the story through step 5e by the range it recorded before any other story of the answer\s+is planned or built/);
   assert.match(s, /git rev-parse -q --verify MERGE_HEAD/);
   assert.match(step('scratch'), /an `unfinished` answer, which step 5f takes/);
 });
@@ -1929,9 +1974,35 @@ test('a build that stopped ends in its own story\'s range and no other\'s, a mer
   assert.deepEqual(picks('ST-2'), [c3, c5]);
   const added = after.record.range.at(-1).last;
   assert.equal(added, c5);
-  const status = () => planningCli(dir, 'risk-check', 'status', ...scope('ST-2'), '--base', before[0].last, '--head', c5);
+  const opened = after.record.range.at(-1).first;
+  // the two wave-mates still in-progress owe their own closed ranges first, and ST-2's earlier range is owed in review too
+  for (const [id, first, last] of [['ST-1', t1, c2], ['ST-3', base, c4], ['ST-2', before[0].first, before[0].last]]) {
+    assert.equal(planningCli(dir, 'risk-check', 'run', ...scope(id), '--base', first, '--head', last).ok, true, id);
+  }
+  const status = () => planningCli(dir, 'risk-check', 'status', ...scope('ST-2'), '--base', opened, '--head', c5);
   assert.equal(status().ok, false, JSON.stringify(status()));
-  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', before[0].last, '--head', c5).ok, true);
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-2'), '--base', opened, '--head', c5).ok, true);
+  assert.equal(status().ok, true, JSON.stringify(status()));
+});
+
+test('a wave story merged with --no-ff is cleared by a risk record over the range step 5d recorded, never by its merge pair', (t) => {
+  const { dir, root, scope } = resumed(t, ['a.mjs']);
+  const tipNow = () => git(dir, 'rev-parse', 'HEAD');
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  const preWave = tipNow();
+  git(dir, 'switch', '-q', '-c', 'cadence/sprint-1-ST-1');
+  writeFileSync(join(root, 'a.mjs'), 'export const one = 1;\n');
+  git(dir, 'add', '--', 'a.mjs');
+  git(dir, 'commit', '-q', '-m', 'feat(1-ST-1): a.mjs');
+  const tip = tipNow();
+  git(dir, 'switch', '-q', 'cadence/sprint-1');
+  git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'cadence/sprint-1-ST-1');
+  const merge = tipNow();
+  assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-1', '--first', preWave, '--last', tip).ok, true);
+  const status = () => planningCli(dir, 'risk-check', 'status', ...scope('ST-1'), '--base', preWave, '--head', tip);
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-1'), '--base', preWave, '--head', merge).ok, true);
+  assert.equal(status().ok, false, 'a record over the merge pair answered the recorded range');
+  assert.equal(planningCli(dir, 'risk-check', 'run', ...scope('ST-1'), '--base', preWave, '--head', tip).ok, true);
   assert.equal(status().ok, true, JSON.stringify(status()));
 });
 

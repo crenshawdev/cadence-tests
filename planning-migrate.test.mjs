@@ -416,7 +416,7 @@ test('a call from a linked worktree aimed at the main tree never converts; a --w
 
 test('no hook script reaches the conversion', () => {
   const bin = join(import.meta.dirname, '..', 'cadence-core', 'bin');
-  for (const f of ['read-trace.mjs', 'subagent-trace.mjs', 'git-guard.mjs']) {
+  for (const f of ['git-guard.mjs']) {
     assert.doesNotMatch(readFileSync(join(bin, f), 'utf8'), /migrate\.mjs/, f);
   }
 });

@@ -1338,12 +1338,9 @@ test('D-04: the recount does NOT widen to deferred/<N>/, which keeps its stated 
 function reAnchoredFire(t) {
   const { repo, dir, base, head } = deferralRepo(t);
   const anchor = head.slice(0, 7);
-  // The executor bracket is what registers the row `status --phase <N>` answers
-  // for, and it rides the window that was current when the plan ran.
-  const bracket = ['--phase', '1', '--family', 'lifecycle', '--plan', '1',
-    '--role', 'cad-executor'];
-  plRun(repo, dir, ['trace', 'append', ...bracket, '--event', 'dispatch']);
-  plRun(repo, dir, ['trace', 'append', ...bracket, '--event', 'return']);
+  // The plan's recorded range is what registers the row `status --phase <N>` answers for.
+  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
+  assert.equal(plRun(repo, dir, ['plan-range', '--phase', '1', '--plan', '1', '--first', base, '--last', head]).recorded, true);
   const recorded = plRun(repo, dir, ['risk-check', 'run', '--phase', '1', '--plan', '1',
     '--base', base, '--head', head]);
   assert.equal(recorded.ok, true, JSON.stringify(recorded));
@@ -1376,21 +1373,6 @@ test('D-01: a receipt naming the earlier window settles the fire that ran in it'
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.equal(after._exit, 0);
   assert.equal(after.plans[0].state, 'recorded');
-});
-
-test('D-01: the IDENTICAL receipt without --anchor leaves that range unfired', (t) => {
-  // The falsifier for the row above. The only difference is the flag: the
-  // receipt names the same trigger, the same plan and both the same range ends,
-  // and it settles nothing because it is stamped with the window the run moved
-  // ON to. Drop `--anchor` from the seam and the row above answers like this.
-  const { repo, dir, base, head } = reAnchoredFire(t);
-  const receipt = plRun(repo, dir, anchoredReceipt(base, head));
-  assert.equal(receipt.ok, true, JSON.stringify(receipt));
-
-  const after = plRun(repo, dir, ['risk-check', 'status', '--phase', '1']);
-  assert.equal(after.ok, false, JSON.stringify(after));
-  assert.equal(after.reason, 'risk-fire-missing');
-  assert.equal(after.plans[0].state, 'unfired');
 });
 
 // --- D-03: the authorization id LABELS a pair, it never widens a settle -------
@@ -1434,10 +1416,10 @@ function twoFiredRanges(t) {
 
   plRun(repo, dir, ['trace', 'append', '--phase', '1',
     '--family', 'lifecycle', '--event', 'phase_start', '--sha', c3.slice(0, 7)]);
-  const bracket = ['--phase', '1', '--family', 'lifecycle', '--plan', '1',
-    '--role', 'cad-executor'];
-  plRun(repo, dir, ['trace', 'append', ...bracket, '--event', 'dispatch']);
-  plRun(repo, dir, ['trace', 'append', ...bracket, '--event', 'return']);
+  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
+  for (const [base, head] of [[b0, c1], [c2, c3]]) {
+    assert.equal(plRun(repo, dir, ['plan-range', '--phase', '1', '--plan', '1', '--first', base, '--last', head]).recorded, true);
+  }
   for (const [base, head] of [[b0, c1], [c2, c3]]) {
     const rec = plRun(repo, dir, ['risk-check', 'run', '--phase', '1', '--plan', '1',
       '--base', base, '--head', head]);
@@ -1472,7 +1454,7 @@ test('D-03: one authorization id does NOT let a receipt settle a second range', 
   const still = plRun(repo, dir, ['risk-check', 'status', '--phase', '1']);
   assert.equal(still.ok, false, JSON.stringify(still));
   assert.equal(still.reason, 'risk-fire-missing');
-  assert.equal(still.plans[0].state, 'unfired');
+  assert.deepEqual(still.plans.map((p) => p.state), ['recorded', 'unfired']);
 
   // The only thing that clears it is a receipt naming the second range's OWN
   // base and head. The id is carried there too - it is the same authorization -
@@ -1482,7 +1464,7 @@ test('D-03: one authorization id does NOT let a receipt settle a second range', 
   const after = plRun(repo, dir, ['risk-check', 'status', '--phase', '1']);
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.equal(after._exit, 0);
-  assert.equal(after.plans[0].state, 'recorded');
+  assert.deepEqual(after.plans.map((p) => p.state), ['recorded', 'recorded']);
 });
 
 // --- adjudication --repo: a story's fire over an ignored nested clone's range ------------

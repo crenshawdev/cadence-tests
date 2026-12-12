@@ -348,7 +348,6 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`workflow.research` `workflow.plan_check` `workflow.verifier` `workflow.skip_discuss`\n' +
     '`workflow.inline_plan_threshold` `workflow.test_command`\n' +
     '`workflow.lint_command` `workflow.max_plan_tasks` `workflow.max_plan_bytes` `workflow.config_menu` `planning.code_map`\n' +
-    '`workflow.max_dispatch_tokens`\n' +
     '`parallelization.enabled` `parallelization.max_concurrent_agents`\n' +
     '`parallelization.min_plans_for_parallel` `parallelization.use_worktrees`\n' +
     '`git.protected_branches` `git.on_protected` `git.integration_branch`\n' +
@@ -1643,7 +1642,7 @@ test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) =>
 });
 
 // CADENCE-CENSUS: self-verify-merge-layers | asserts: twenty-two mergeLayers callsites over sixteen files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is TWENTY-TWO callsites over SIXTEEN files, each in an arm', () => {
+test('check 12: the live tree is NINETEEN callsites over FIFTEEN files, each in an arm', () => {
   // The count is taken here INDEPENDENTLY of the rule (a plain line scan), so a
   // miscount in either direction fails rather than passing quietly, and a
   // new callsite cannot be added without choosing an arm.
@@ -1661,7 +1660,7 @@ test('check 12: the live tree is TWENTY-TWO callsites over SIXTEEN files, each i
   // files. Then planning/phase-entry.mjs read workflow.skip_discuss for the
   // cursor an add writes: twenty-one reads over fifteen files. Then agile.mjs
   // read which setup questions are answered: twenty-two over sixteen. Then a start needed no setup, and it left: twenty-one
-  // over fifteen. Then setup came back as a read-only call, one helper in agile.mjs: twenty-two over sixteen. The title moves
+  // over fifteen. Then setup came back as a read-only call, one helper in agile.mjs: twenty-two over sixteen. Then the per-agent record left, taking `trace suggest`'s and `trace window`'s reads and review-provider.mjs's trace-event read: nineteen over fifteen. The title moves
   // with census-registry.mjs, which quotes it verbatim.
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
@@ -1695,8 +1694,8 @@ test('check 12: the live tree is TWENTY-TWO callsites over SIXTEEN files, each i
       }
     }
   }
-  assert.equal(total, 22, `callsites: ${files.join(', ')}`);
-  assert.equal(files.length, 16, files.join(', '));
+  assert.equal(total, 19, `callsites: ${files.join(', ')}`);
+  assert.equal(files.length, 15, files.join(', '));
   // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
   const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');
   assert.deepEqual(files.map((f) => f.split('\\').join('/')).filter((f) => !row?.subjects.includes(f)), [],
@@ -2440,8 +2439,8 @@ test('check 19: a registered caller-derived site reports the inline form', (t) =
   // Synthetic prose at a REGISTERED path: the row is the shipped one, so this
   // proves the register the CLI reads is the register the module ships - not a
   // fixture's own copy of it.
-  assertRegisteredInline(t, 'cadence-core/workflows/verify-deep.md',
-    'close the bracket with --detail "<what failed>" when it failed\n', 'text-transport-inline');
+  assertRegisteredInline(t, 'cadence-core/workflows/verify-walk.md',
+    'record the failure with --reason "<why>"\n', 'text-transport-inline');
 });
 
 test('check 19: prose that merely names a flag stays green through the CLI', (t) => {

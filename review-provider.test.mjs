@@ -662,12 +662,6 @@ test('adapters: deepinfra extractText reads choices[].message.content, extractMo
   assert.equal(ADAPTERS.deepinfra.base, 'https://api.deepinfra.com/v1/openai');
 });
 
-test('adapters: deepinfra extractUsage reads prompt_tokens and completion_tokens', () => {
-  assert.deepEqual(ADAPTERS.deepinfra.extractUsage({ usage: { prompt_tokens: 12, completion_tokens: 34 } }).normalized,
-    { input: 12, output: 34 });
-  assert.equal(ADAPTERS.deepinfra.extractUsage({}), undefined);
-});
-
 test('adapters: deepinfra structuredRequest is chat/completions json_object with the bare schema in-prompt', () => {
   const schema = { type: 'object', required: ['findings'], properties: { findings: { type: 'array' } } };
   const req = ADAPTERS.deepinfra.structuredRequest({
@@ -977,88 +971,6 @@ function runRawIn(cwd, args, stdin) {
   }
 }
 
-test('provider trace: a command that issues no request is STILL recorded, naming its reason', (t) => {
-  // The reversal stated in this section's header: `no-key` degrades before the
-  // transport is ever reached, and it is the drop-out a real panel hits most -
-  // a configured reviewer whose key is missing on this machine. The record
-  // brackets the CALL, so the panel's actual composition is readable whether or
-  // not a request was issued.
-  const cwd = providerCwd(t, 'nokey', false);
-  const out = runRawIn(cwd, ['review', '--provider', 'openai', '--model', 'gpt-5',
-    '--key-file', join(cwd, 'absent.env')], '{}');
-  assert.equal(JSON.parse(out).reason, 'no-key');
-  const ev = providerEventsIn(join(recordsDir(join(cwd, '.planning')), 'trace.jsonl'));
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].outcome, 'no-key');
-  assert.equal(ev[0].degraded, true);
-  assert.equal(ev[0].command, 'review');
-  assert.equal(ev[0].provider, 'openai');
-  assert.equal(ev[0].model, 'gpt-5');
-  // No request reached the wire. This is a SUBPROCESS run, where the in-process
-  // transport observer (`seen[]`) does not exist, so the assertion is the
-  // observable proxy: the event carries no HTTP status, in the detail or as a
-  // field. The in-process census below asserts `seen.length === 0` outright,
-  // on this same `no-key` drop-out among the others.
-  assert.equal('status' in ev[0], false);
-  assert.doesNotMatch(String(ev[0].detail), /HTTP/);
-});
-
-test('provider trace: --trigger rides the event, joining the call to its fire', (t) => {
-  // RVW-02/D-06: the event already carried provider, model, effort, tier,
-  // duration and outcome, and already derived the same phase-scoped `corr` the
-  // fire's own events derive - what it could not say is WHICH trigger it was
-  // fired for, so a cross-model review and a subagent review of the same phase
-  // were indistinguishable. The join is this field on the EXISTING event, never
-  // a second one: a duplicate would double-count every cross-model review in
-  // renderTrace's `counts.provider`.
-  const cwd = providerCwd(t, 'trigger', false);
-  runRawIn(cwd, ['review', '--provider', 'openai', '--model', 'gpt-5',
-    '--trigger', 'risk_surface', '--key-file', join(cwd, 'absent.env')], '{}');
-  const ev = providerEventsIn(join(recordsDir(join(cwd, '.planning')), 'trace.jsonl'));
-  assert.equal(ev.length, 1, JSON.stringify(ev));   // ONE event, not two
-  assert.equal(ev[0].trigger, 'risk_surface');
-  assert.ok(ev[0].corr, 'the correlation id the fire joins on');
-});
-
-test('provider trace: a call without --trigger writes an event with no trigger key', (t) => {
-  // Absent, never null or empty: the flag is optional, so a caller that names
-  // no trigger writes exactly the shape this seam wrote before it existed.
-  const cwd = providerCwd(t, 'no-trigger', false);
-  runRawIn(cwd, ['review', '--provider', 'openai', '--model', 'gpt-5',
-    '--key-file', join(cwd, 'absent.env')], '{}');
-  const ev = providerEventsIn(join(recordsDir(join(cwd, '.planning')), 'trace.jsonl'));
-  assert.equal(ev.length, 1);
-  assert.equal('trigger' in ev[0], false, JSON.stringify(ev[0]));
-});
-
-test('provider trace: an over-cap refusal records itself, from its own process', (t) => {
-  // A SUBPROCESS with its own cwd, because `maxPromptTokens()` memoizes per
-  // process: lowering the cap in the shared in-process fault fixture would push
-  // every other case there over it. `over-cap` is the one drop-out that fires
-  // AFTER the payload is read and still before any request.
-  const cwd = providerCwd(t, 'overcap', false, { review: { max_prompt_tokens: 1 } });
-  const keyFile = join(cwd, 'providers.env');
-  writeFileSync(keyFile, 'OPENAI_API_KEY="test-not-a-real-key"\n');
-  const out = runRawIn(cwd, ['review', '--provider', 'openai', '--model', 'gpt-5',
-    '--key-file', keyFile],
-  JSON.stringify({ instruction: 'refute this', artifact: 'x'.repeat(400) }));
-  assert.equal(JSON.parse(out).reason, 'over-cap');
-  const ev = providerEventsIn(join(recordsDir(join(cwd, '.planning')), 'trace.jsonl'));
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].outcome, 'over-cap');
-  assert.equal(ev[0].degraded, true);
-  assert.match(ev[0].detail, /review\.max_prompt_tokens/);
-  assert.equal(ev[0].command, 'review');
-});
-
-test('provider trace: an unwritable trace changes the envelope by not one byte', (t) => {
-  const good = providerCwd(t, 'trace-good', false);
-  const bad = providerCwd(t, 'trace-bad', true);
-  const args = ['review', '--provider', 'openai', '--model', 'gpt-5',
-    '--key-file', '/nonexistent/providers.env'];
-  assert.equal(runRawIn(bad, args, '{}'), runRawIn(good, args, '{}'));
-});
-
 // --- fault injection: the six failure modes past the request (QW-05, AC7) -----
 //
 // Every one of these lives past the transport call, so reaching them needs a
@@ -1354,7 +1266,6 @@ test('fence: a credential in the artifact does not reach the wire (#167)', async
     '+remote = https://cad:s3cr3t-tok@host.invalid/r.git',
     'the surrounding prose a reviewer needs to act on the diff',
   ].join('\n');
-  const before = providerEvents().length;
   const r = await runFaked(
     fencePayloadArgs('fence-payload.json', { instruction: 'refute this', artifact }),
     { status: 200, body: FENCE_OK_BODY });
@@ -1373,9 +1284,6 @@ test('fence: a credential in the artifact does not reach the wire (#167)', async
   // swallowed - a reviewer that read `<redacted>` saw less than was composed.
   assert.equal(r.envelope.ok, true);
   assert.equal(r.envelope.redactions, 2);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].redactions, 2);
 });
 
 test('fence: a clean artifact crosses byte-identical and adds no field (#167)', async () => {
@@ -1385,7 +1293,6 @@ test('fence: a clean artifact crosses byte-identical and adds no field (#167)', 
   // non-zero-only shape `config_warnings` uses, so a call over a clean artifact
   // writes the event it wrote before this existed.
   const artifact = 'export function add(a, b) { return a + b; }\n// john@jcrenshaw.dev owns this\n';
-  const before = providerEvents().length;
   const r = await runFaked(
     fencePayloadArgs('fence-clean.json', { instruction: 'refute this', artifact }),
     { status: 200, body: FENCE_OK_BODY });
@@ -1395,9 +1302,6 @@ test('fence: a clean artifact crosses byte-identical and adds no field (#167)', 
   assert.equal(sent.input[0].content, 'refute this', 'a clean instruction was altered');
   assert.equal(r.envelope.ok, true);
   assert.equal('redactions' in r.envelope, false);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal('redactions' in ev[0], false);
 });
 
 test('fence: consult fences its situation too (#167)', async () => {
@@ -1430,7 +1334,6 @@ test('fence: an artifact that already holds the mark still reports a redaction (
   // the reviewer got the whole artifact. It did not.
   const SECRET = 's3cr3t-value-that-must-not-ship';
   const artifact = 'DB_PASSWORD="already <redacted> and then ' + SECRET + '"';
-  const before = providerEvents().length;
   const r = await runFaked(
     fencePayloadArgs('fence-premarked.json', { instruction: 'refute this', artifact }),
     { status: 200, body: FENCE_OK_BODY });
@@ -1438,8 +1341,6 @@ test('fence: an artifact that already holds the mark still reports a redaction (
   assert.equal(r.envelope.ok, true);
   assert.ok(r.envelope.redactions >= 1,
     `the payload was altered but reported ${r.envelope.redactions} redactions`);
-  const ev = providerEvents().slice(before);
-  assert.ok(ev[0].redactions >= 1, 'the trace reported no redaction on an altered payload');
 });
 
 test('fence: the cap measures the FENCED text, not the raw payload (#167)', async () => {
@@ -1514,7 +1415,6 @@ test('fence: under a config path the corpus loses exactly what the wide rules ta
 });
 
 test('fault mode 1/6 - request timeout: the caller sees transport, and the trace names it', async () => {
-  const before = providerEvents().length;
   const r = await runFaked(REVIEW_ARGS, { timeout: true });
   assert.equal(r.envelope.ok, false);
   assert.equal(r.envelope.reason, 'transport');
@@ -1523,17 +1423,9 @@ test('fault mode 1/6 - request timeout: the caller sees transport, and the trace
   assert.equal(r.seen[0].options.timeout, 25);
   assert.match(r.envelope.detail, /timed out after 25ms/);
   assert.equal(r.code, 1);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].outcome, 'transport');
-  assert.equal(ev[0].degraded, true);
-  assert.match(ev[0].detail, /timed out/);
-  assert.equal(ev[0].command, 'review');
-  assert.equal(ev[0].provider, 'openai');
 });
 
 test('fault mode 2/6 - HTTP 4xx: the caller sees http with the status, and the trace names it', async () => {
-  const before = providerEvents().length;
   const body = JSON.stringify({
     error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' },
   });
@@ -1548,15 +1440,9 @@ test('fault mode 2/6 - HTTP 4xx: the caller sees http with the status, and the t
   assert.equal(typeof r.envelope.detail.body, 'string');
   assert.match(r.envelope.detail.body, /invalid_api_key/);
   assert.equal(r.code, 1);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].outcome, 'http');
-  assert.equal(ev[0].degraded, true);
-  assert.match(ev[0].detail, /HTTP 401/);
 });
 
 test('fault mode 3/6 - HTTP 5xx: the caller sees http with the status, not a retry', async () => {
-  const before = providerEvents().length;
   const body = JSON.stringify({ error: { message: 'The service is temporarily unavailable' } });
   const r = await runFaked(REVIEW_ARGS, { status: 503, body });
   assert.equal(r.envelope.reason, 'http');
@@ -1564,13 +1450,10 @@ test('fault mode 3/6 - HTTP 5xx: the caller sees http with the status, not a ret
   assert.equal(typeof r.envelope.detail.body, 'string');
   assert.match(r.envelope.detail.body, /temporarily unavailable/);
   assert.equal(r.code, 1);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);          // one call, one event: no hidden retry
-  assert.match(ev[0].detail, /HTTP 503/);
+  assert.equal(r.seen.length, 1);          // one call, one request: no hidden retry
 });
 
 test('fault mode 4/6 - a dead or unknown model id: the provider 404 reaches the caller intact', async () => {
-  const before = providerEvents().length;
   const body = JSON.stringify({
     error: {
       message: "The model 'gpt-fault-fixture' does not exist or you do not have access to it.",
@@ -1588,13 +1471,9 @@ test('fault mode 4/6 - a dead or unknown model id: the provider 404 reaches the 
   assert.match(r.envelope.detail.body, /model_not_found/);
   assert.match(r.envelope.detail.body, /gpt-fault-fixture/);
   assert.equal(r.envelope.detail.body.includes('...[truncated]'), false);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev[0].outcome, 'http');
-  assert.equal(ev[0].model, 'gpt-fault-fixture');
 });
 
 test('fault mode 5/6 - a malformed or truncated body: bad-json, and no text at all: no-output', async () => {
-  const before = providerEvents().length;
   // A 200 whose extracted text is truncated JSON - the shape a stream cut short
   // produces. The transport parsed fine; the MODEL output did not.
   const truncated = await runFaked(REVIEW_ARGS, {
@@ -1607,14 +1486,9 @@ test('fault mode 5/6 - a malformed or truncated body: bad-json, and no text at a
   const empty = await runFaked(REVIEW_ARGS, { status: 200, body: JSON.stringify({}) });
   assert.equal(empty.envelope.reason, 'no-output');
   assert.equal(empty.code, 1);
-  const ev = providerEvents().slice(before);
-  assert.deepEqual(ev.map((e) => e.outcome), ['bad-json', 'no-output']);
-  assert.equal(ev[0].degraded, true);
-  assert.equal(ev[1].degraded, true);
 });
 
 test('fault mode 6/6 - an EMPTY findings set is ok:true and is NOT a drop-out (D-22)', async () => {
-  const before = providerEvents().length;
   const r = await runFaked(REVIEW_ARGS, {
     status: 200, body: JSON.stringify({ output_text: '{"findings":[]}' }),
   });
@@ -1625,11 +1499,6 @@ test('fault mode 6/6 - an EMPTY findings set is ok:true and is NOT a drop-out (D
   // The half that matters: a reviewer that legitimately found nothing must not
   // be recorded as a degradation, or every clean review disarms the gate it
   // passed by looking like a dropped panel member.
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal(ev[0].outcome, 'ok');
-  assert.equal('degraded' in ev[0], false);
-  assert.equal('detail' in ev[0], false);
 });
 
 test('fault: consult and detect-models degrade through the same six-mode mapping', async () => {
@@ -1642,10 +1511,6 @@ test('fault: consult and detect-models degrade through the same six-mode mapping
   const dead = await runFaked(['detect-models', '--provider', 'openai'], { timeout: true });
   assert.equal(dead.envelope.reason, 'transport');
   // detect-models carries no model, so its tier is null by construction.
-  const ev = providerEvents().slice(-1)[0];
-  assert.equal(ev.command, 'detect-models');
-  assert.equal(ev.model, null);
-  assert.equal(ev.tier, null);
 });
 
 // --- the RESPONSE bound (RVP-01, AC1) -----------------------------------------
@@ -1689,7 +1554,6 @@ function bodyOfBytes(total) {
 }
 
 test('bound: a response past the ceiling is over-response, and the stream is CUT', async () => {
-  const before = providerEvents().length;
   // Eight 1 MiB chunks. The running total crosses on the fifth (4 MiB exactly is
   // AT the ceiling, not over it), so a seam that destroys the request stops
   // three chunks short of the list - and a seam that merely stopped appending
@@ -1701,11 +1565,6 @@ test('bound: a response past the ceiling is over-response, and the stream is CUT
   assert.equal(r.code, 1);
   assert.match(r.envelope.detail, new RegExp(`over ${MAX_RESPONSE_BYTES} bytes`));
   assert.equal(r.seen[0].chunksEmitted, 5, 'the stream was cut on the crossing chunk');
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1, JSON.stringify(ev));
-  assert.equal(ev[0].outcome, 'over-response');
-  assert.equal(ev[0].degraded, true);
-  assert.equal(ev[0].command, 'review');
 });
 
 test('bound: one read path, so consult and detect-models are bounded by the same change', async () => {
@@ -1717,9 +1576,6 @@ test('bound: one read path, so consult and detect-models are bounded by the same
   const detect = await runFaked(['detect-models', '--provider', 'openai'], { status: 200, chunks });
   assert.equal(detect.envelope.reason, 'over-response');
   assert.equal(detect.seen[0].chunksEmitted, 5);
-  const ev = providerEvents().slice(-2);
-  assert.deepEqual(ev.map((e) => e.command), ['consult', 'detect-models']);
-  assert.deepEqual(ev.map((e) => e.outcome), ['over-response', 'over-response']);
 });
 
 test('bound: a body one byte under the ceiling still resolves exactly as before', async () => {
@@ -1738,7 +1594,6 @@ test('bound: an ordinary socket error is still transport, not over-response', as
   // mapped every rejection to one word - would be indistinguishable here.
   const r = await runFaked(REVIEW_ARGS, { timeout: true });
   assert.equal(r.envelope.reason, 'transport');
-  assert.equal(providerEvents().slice(-1)[0].outcome, 'transport');
 });
 
 /** Kept in step with `MAX_HTTP_BODY_BYTES` by hand, for the same reason. */
@@ -1813,73 +1668,6 @@ const ABSENT_KEY_FILE = join(faultCwd, 'absent-providers.env');
 const BAD_PAYLOAD_FILE = join(faultCwd, 'bad-payload.json');
 writeFileSync(BAD_PAYLOAD_FILE, 'not json {');
 
-test('drop-out: every refusal before the wire writes ONE provider event naming its reason', async () => {
-  // `OPENAI_API_KEY: ''` is falsy for resolveKey, so the no-key rows fall
-  // through to the key FILE - and that file is named absent rather than left to
-  // the XDG default, so the run can never read a real key off this machine.
-  const nokeyEnv = { OPENAI_API_KEY: '' };
-  /** @type {[string, string[], Record<string,string>, string][]} */
-  const cases = [
-    ['review/bad-provider',
-      ['review', '--provider', 'skynet', '--model', 'm', '--payload', FAULT_PAYLOAD], {}, 'bad-provider'],
-    ['review/bad-args',
-      ['review', '--provider', 'openai', '--payload', FAULT_PAYLOAD], {}, 'bad-args'],
-    ['review/no-key',
-      ['review', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-        '--key-file', ABSENT_KEY_FILE, '--payload', FAULT_PAYLOAD], nokeyEnv, 'no-key'],
-    ['review/bad-payload',
-      ['review', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-        '--payload', BAD_PAYLOAD_FILE], {}, 'bad-payload'],
-    ['consult/bad-provider',
-      ['consult', '--provider', 'skynet', '--model', 'm', '--payload', FAULT_PAYLOAD_CONSULT], {}, 'bad-provider'],
-    ['consult/bad-args',
-      ['consult', '--provider', 'openai', '--payload', FAULT_PAYLOAD_CONSULT], {}, 'bad-args'],
-    ['consult/no-key',
-      ['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-        '--key-file', ABSENT_KEY_FILE, '--payload', FAULT_PAYLOAD_CONSULT], nokeyEnv, 'no-key'],
-    ['consult/bad-payload',
-      // A payload that parses but carries {instruction, artifact} instead of
-      // {situation} - the wrong-shape half, which the review rows cover with a
-      // file that does not parse at all.
-      ['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-        '--payload', FAULT_PAYLOAD], {}, 'bad-payload'],
-    ['detect-models/bad-provider',
-      ['detect-models', '--provider', 'skynet'], {}, 'bad-provider'],
-    ['detect-models/no-key',
-      ['detect-models', '--provider', 'openai', '--key-file', ABSENT_KEY_FILE], nokeyEnv, 'no-key'],
-  ];
-  for (const [name, argv, env, outcome] of cases) {
-    const before = providerEvents().length;
-    // A wire that would answer 200 if it were reached, so a case that fails to
-    // stop early fails LOUDLY here (`seen.length === 0`) rather than passing on
-    // an outcome the transport happened to produce.
-    const r = await runFaked(argv, { status: 200, body: JSON.stringify({ output_text: '{"findings":[]}' }) }, env);
-    assert.equal(r.envelope.ok, false, name);
-    assert.equal(r.envelope.reason, outcome, name);
-    assert.equal(r.code, 1, name);
-    assert.equal(r.seen.length, 0, `${name}: nothing may reach the wire`);
-    const ev = providerEvents().slice(before);
-    assert.equal(ev.length, 1, `${name}: exactly one event, got ${JSON.stringify(ev)}`);
-    assert.equal(ev[0].outcome, outcome, name);
-    assert.equal(ev[0].degraded, true, name);
-    assert.equal(ev[0].command, argv[0], name);
-    assert.equal(ev[0].provider, argv[2], name);
-    assert.ok(typeof ev[0].detail === 'string' && ev[0].detail.length > 0, `${name}: detail is a string`);
-  }
-});
-
-test('drop-out: `bad-command` records nothing - no command ever began', async () => {
-  // The one refusal with no call to bracket. It is reached from main() before
-  // any command runs, so there is no provider, no model and no subject; an
-  // event here would be an invented one. In process, so this also pins that the
-  // bracket does not survive from the previous command in the same process.
-  const before = providerEvents().length;
-  const r = await runFaked(['nonsense', '--provider', 'openai'], { status: 200, body: '{}' });
-  assert.equal(r.envelope.reason, 'bad-command');
-  assert.equal(r.seen.length, 0);
-  assert.deepEqual(providerEvents().slice(before), []);
-});
-
 test('fault: a 200 the schema does not match is bad-shape, distinct from bad-json', async () => {
   // The seventh outcome the mapping already had, kept adjacent so the six modes
   // above cannot be read as the whole set: valid JSON, wrong shape.
@@ -1948,192 +1736,6 @@ const deepseekBody = (usage) => JSON.stringify({
   choices: [{ message: { content: CLEAN_FINDINGS } }], ...(usage ? { usage } : {}),
 });
 const deepinfraBody = deepseekBody;
-
-/** The newest provider event, which is the one the call just made wrote. */
-function lastProviderEvent() {
-  const ev = providerEvents();
-  return ev[ev.length - 1];
-}
-
-test('CST-04: every adapter records the usage ITS provider reported, in its own spelling', async () => {
-  const cases = [
-    ['openai', ['review', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-      '--payload', FAULT_PAYLOAD], openaiBody(OPENAI_USAGE), OPENAI_USAGE,
-    { input: 1837, output: 402 }, {}],
-    // `output` is 96 + 250: Gemini reports thinking tokens beside the answer
-    // tokens where the other two fold them in, so a normalized pair that took
-    // `candidatesTokenCount` alone would price a thinking reviewer at a quarter
-    // of what it burned.
-    ['gemini', ['review', '--provider', 'gemini', '--model', 'gemini-fault-fixture',
-      '--payload', FAULT_PAYLOAD], geminiBody(GEMINI_USAGE), GEMINI_USAGE,
-    { input: 1204, output: 346 }, { GEMINI_API_KEY: 'test-not-a-real-key' }],
-    ['deepseek', ['review', '--provider', 'deepseek', '--model', 'deepseek-fault-fixture',
-      '--payload', FAULT_PAYLOAD], deepseekBody(DEEPSEEK_USAGE), DEEPSEEK_USAGE,
-    { input: 980, output: 311 }, { DEEPSEEK_API_KEY: 'test-not-a-real-key' }],
-    ['deepinfra', ['review', '--provider', 'deepinfra', '--model', 'zai-org/GLM-5.3',
-      '--payload', FAULT_PAYLOAD], deepinfraBody(DEEPINFRA_USAGE), DEEPINFRA_USAGE,
-    { input: 410, output: 127 }, { DEEPINFRA_API_KEY: 'test-not-a-real-key' }],
-  ];
-  for (const [provider, argv, body, raw, normalized, env] of cases) {
-    const before = providerEvents().length;
-    const r = await runFaked(argv, { status: 200, body }, env);
-    assert.equal(r.envelope.ok, true, `${provider}: ${r.line}`);
-    const ev = providerEvents().slice(before);
-    assert.equal(ev.length, 1, `${provider} writes ONE event: ${JSON.stringify(ev)}`);
-    assert.equal(ev[0].outcome, 'ok');
-    assert.equal(ev[0].provider, provider);
-    // BOTH keys: the normalized pair a reader sums across a mixed panel, and
-    // the provider's own object an auditor joins back to the wire (D-02).
-    assert.deepEqual(ev[0].usage, normalized, `${provider} normalized pair`);
-    assert.deepEqual(ev[0].usage_raw, raw, `${provider} raw usage object`);
-  }
-});
-
-test('CST-04: a response carrying no usage writes NEITHER key - absent, never zero', async () => {
-  // D-11. Asserted as absence with `in`, the shape the no-`--trigger` test
-  // already uses: a zero here would make every provider event written before
-  // this change read as a call that cost nothing.
-  for (const [argv, body, env] of [
-    [['review', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-      '--payload', FAULT_PAYLOAD], openaiBody(null), {}],
-    [['review', '--provider', 'gemini', '--model', 'gemini-fault-fixture',
-      '--payload', FAULT_PAYLOAD], geminiBody(null), { GEMINI_API_KEY: 'test-not-a-real-key' }],
-    [['review', '--provider', 'deepseek', '--model', 'deepseek-fault-fixture',
-      '--payload', FAULT_PAYLOAD], deepseekBody(null), { DEEPSEEK_API_KEY: 'test-not-a-real-key' }],
-    [['review', '--provider', 'deepinfra', '--model', 'zai-org/GLM-5.3',
-      '--payload', FAULT_PAYLOAD], deepinfraBody(null), { DEEPINFRA_API_KEY: 'test-not-a-real-key' }],
-  ]) {
-    const r = await runFaked(argv, { status: 200, body }, env);
-    assert.equal(r.envelope.ok, true, r.line);
-    const ev = lastProviderEvent();
-    assert.equal('usage' in ev, false, JSON.stringify(ev));
-    assert.equal('usage_raw' in ev, false, JSON.stringify(ev));
-  }
-});
-
-test('CST-04: a credential-shaped span in the provider usage object never reaches the trace', async () => {
-  // The usage object is bytes a PROVIDER chose, and the event carrying it
-  // persists in `.planning/trace.jsonl` - so a hostile or compromised
-  // OpenAI-compatible gateway can answer 200 with a well-formed usage object
-  // carrying one extra field and, unfenced, that field is copied verbatim into
-  // the run record for good. The outbound fence cannot catch it: it runs on the
-  // instruction and the artifact, which are what leaves the machine.
-  //
-  // One case per rule the shared fence owns, because a fix that reached only
-  // the `name: value` spelling would leave the other three: a snake_case pair,
-  // an `authorization` echo, a URL carrying userinfo, and a camelCase name
-  // (which rule 4 structurally cannot see - it crosses `_`, `-` and `.` only).
-  const hostile = [
-    ['a credential-shaped name/value pair', { api_key: 'fake-key-AAAA1111BBBB2222' }],
-    ['an authorization echo', { authorization: 'Bearer ' + 'fake-key-CCCC3333DDDD4444' }],
-    ['a URL carrying userinfo', { gateway: 'https://cad:s3cr3t-tok@gw.example.invalid/v1' }],
-    ['a camelCase credential name', { apiSecret: 'hunter2-not-a-real-secret' }],
-  ];
-  for (const [name, extra] of hostile) {
-    const before = providerEvents().length;
-    const r = await runFaked(REVIEW_ARGS,
-      { status: 200, body: openaiBody({ ...OPENAI_USAGE, ...extra }) });
-    assert.equal(r.envelope.ok, true, `${name}: ${r.line}`);
-    const ev = providerEvents().slice(before);
-    assert.equal(ev.length, 1, `${name} writes ONE event: ${JSON.stringify(ev)}`);
-    // The raw object is dropped WHOLE - asserted as absence, the same shape
-    // D-11 is asserted in, since a fenced-but-present object would still be a
-    // provider-shaped blob nobody vetted.
-    assert.equal('usage_raw' in ev[0], false, `${name}: ${JSON.stringify(ev[0])}`);
-    // And the PAIR still rides: a hostile extra field must not cost the event
-    // the figure it exists to carry, or the fence would be a denial-of-pricing.
-    assert.deepEqual(ev[0].usage, { input: 1837, output: 402 }, name);
-  }
-  // Not merely off that one key: none of the four planted values is anywhere in
-  // the record, which is the property the trace file actually has to have.
-  const written = readFileSync(FAULT_TRACE, 'utf8');
-  for (const needle of ['fake-key-', 's3cr3t-tok', 'hunter2']) {
-    assert.equal(written.includes(needle), false, `${needle} reached the trace`);
-  }
-  // The negative control, so none of the above can pass by dropping `usage_raw`
-  // always: a clean usage object from the same adapter still writes it.
-  const before = providerEvents().length;
-  await runFaked(REVIEW_ARGS, { status: 200, body: openaiBody(OPENAI_USAGE) });
-  assert.deepEqual(providerEvents().slice(before)[0].usage_raw, OPENAI_USAGE);
-});
-
-test('CST-04: a pair the narrow fence lets through still keeps usage_raw out of the trace', async () => {
-  // the usage guard keeps the full credential rules; on the narrow fence this pair would land in trace.jsonl
-  const before = providerEvents().length;
-  const r = await runFaked(REVIEW_ARGS,
-    { status: 200, body: openaiBody({ ...OPENAI_USAGE, secret: 'hunter2' }) });
-  assert.equal(r.envelope.ok, true, r.line);
-  const ev = providerEvents().slice(before);
-  assert.equal(ev.length, 1);
-  assert.equal('usage_raw' in ev[0], false, JSON.stringify(ev[0]));
-  assert.deepEqual(ev[0].usage, { input: 1837, output: 402 });
-});
-
-test('CST-04: a call that burned its budget and came back unusable still records what it burned', async () => {
-  // D-04, one case per degraded terminal outcome. Three cases and not one,
-  // because the usage read happens on the way to `extractText` and each of
-  // these leaves that frame at a different line - a `bad-shape` case alone
-  // would pass with the read sitting anywhere after the two earlier exits, and
-  // those two would then record nothing.
-  const cases = [
-    // No output text at all: the response body carries usage and nothing else.
-    ['no-output', JSON.stringify({ usage: OPENAI_USAGE })],
-    // Output that is not JSON.
-    ['bad-json', JSON.stringify({ output_text: '{"findings":[{"file":"a.mjs",',
-      usage: OPENAI_USAGE })],
-    // Parsed, but not a findings list.
-    ['bad-shape', JSON.stringify({ output_text: '{"findings":[{"file":"a.mjs"}]}',
-      usage: OPENAI_USAGE })],
-  ];
-  for (const [outcome, body] of cases) {
-    const before = providerEvents().length;
-    const r = await runFaked(REVIEW_ARGS, { status: 200, body });
-    assert.equal(r.envelope.reason, outcome, r.line);
-    const ev = providerEvents().slice(before);
-    assert.equal(ev.length, 1, `${outcome} writes ONE event: ${JSON.stringify(ev)}`);
-    assert.equal(ev[0].outcome, outcome);
-    assert.deepEqual(ev[0].usage, { input: 1837, output: 402 }, outcome);
-    assert.deepEqual(ev[0].usage_raw, OPENAI_USAGE, outcome);
-  }
-  // The other side of D-04: a call that reached no response has nothing to
-  // read, so `http` records the drop-out and no usage at all.
-  const before = providerEvents().length;
-  const http = await runFaked(REVIEW_ARGS, { status: 429, body: '{"error":"rate limited"}' });
-  assert.equal(http.envelope.reason, 'http');
-  const ev = providerEvents().slice(before);
-  assert.equal(ev[0].outcome, 'http');
-  assert.equal('usage' in ev[0], false, JSON.stringify(ev[0]));
-});
-
-test('CST-04: provider usage is its OWN denomination and reaches no role total (D-01)', async () => {
-  // AC4, stated positively. `cad-reviewer` has to be PRESENT under `roles` with
-  // no token figure: an assertion that merely finds no number under that role
-  // passes vacuously when the role is missing from the block altogether, which
-  // is exactly what a provider-only phase renders today.
-  const planning = join(faultCwd, '.planning');
-  appendEvent(planning, { phase: 7, family: 'lifecycle', event: 'dispatch', plan: '7', role: 'cad-reviewer' });
-  appendEvent(planning, { phase: 7, family: 'lifecycle', event: 'return', plan: '7', role: 'cad-reviewer' });
-  await runFaked(REVIEW_ARGS, { status: 200, body: openaiBody(OPENAI_USAGE) });
-
-  const r = renderTrace(planning, 7);
-  // Not vacuous: the usage this render must NOT fold is really in the record.
-  const priced = r.events.filter((e) => e.family === 'provider' && e.usage);
-  assert.ok(priced.length > 0, 'the render has to see a priced provider call at all');
-  assert.deepEqual(priced[priced.length - 1].usage, { input: 1837, output: 402 });
-
-  assert.ok('cad-reviewer' in r.roles, `cad-reviewer under roles: ${JSON.stringify(r.roles)}`);
-  assert.equal(r.roles['cad-reviewer'].dispatches, 1);
-  assert.equal('tokens' in r.roles['cad-reviewer'], false,
-    `no host figure was recorded, so no total: ${JSON.stringify(r.roles['cad-reviewer'])}`);
-  assert.equal(r.roles['cad-reviewer'].unrecorded, 1);
-  // And no provider figure anywhere else in the block either - the numbers off
-  // the wire must not appear under ANY role, whatever the row is called.
-  const rolesJson = JSON.stringify(r.roles);
-  for (const n of [1837, 402, 2239, 512, 320]) {
-    assert.doesNotMatch(rolesJson, new RegExp(`\\b${n}\\b`),
-      `${n} came off the wire and must not be billed to a role: ${rolesJson}`);
-  }
-});
 
 // --- the RVP-01 falsifier -----------------------------------------------------
 //

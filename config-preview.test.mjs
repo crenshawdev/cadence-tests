@@ -98,9 +98,8 @@ test('a preview leaves every file, trace.jsonl included, byte-identical', () => 
   const r = preview(f, 'review.triggers.diff.gate=adjudicated', 'workflow.test_command=x', 'roles.cad-planner.effort=low');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(hashes(f), before);
-  // the negative control: a call that does record changes the trace, so the hash compare can fail
-  execFileSync(process.execPath, [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve', '--role', 'cad-reviewer',
-    '--file', f.repoFile], { encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: f.g }, cwd: f.root });
+  // the negative control: a call that does write changes a file, so the hash compare can fail
+  writeFileSync(join(recordsDir(join(f.root, '.planning')), 'trace.jsonl'), '{"keep":2}\n');
   assert.notDeepEqual(hashes(f), before);
 });
 

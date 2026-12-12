@@ -154,7 +154,6 @@ test('inline_plan reads the reference for the task fields only and carries no bl
 
 // --- /cad-plan: the planner's phase input ---------------------------------------------------------------------
 
-const REVISION_READ = '`--bracket-read ".planning/ROADMAP.md,.planning/REQUIREMENTS.md,.planning/PROJECT.md,.planning/phases/{N}/CONTEXT.md"`.';
 const PLANNER_STRETCH = (() => { const at = plannerStretchOf(SPAWN_MD); return at ? SPAWN_MD.slice(at.start, at.end) : ''; })();
 const plannerFlat = PLANNER_STRETCH.replace(/\s+/g, ' ');
 
@@ -170,22 +169,17 @@ test('the planner stretch sits in spawn_planner outside the prompt fence and com
   assert.match(plannerFlat, /before the resolve above goes out/);
 });
 
-test('the planner stretch\'s bracket value is the composed path, gaps adds its files, and it names no phase document', () => {
-  const m = /`--bracket-read` value is `([^`]*)`/.exec(plannerFlat);
-  assert.ok(m, 'the flag is not in backticks with its value apart');
-  assert.equal(m[1], '<the phase input path>');
-  assert.match(plannerFlat, /In gaps mode it is that path plus `\.planning\/phases\/\{N\}\/UAT\.md` and the existing PLAN\* and SUMMARY\* files/);
-  assert.doesNotMatch(PLANNER_STRETCH, /--bracket-read\s/, 'a flag followed by whitespace is a second open to the trace census');
+test('the planner stretch opens no record and names no phase document', () => {
+  assert.doesNotMatch(SPAWN_MD, /--bracket-read|trace close/);
   assert.doesNotMatch(PLANNER_STRETCH, /ROADMAP\.md|REQUIREMENTS\.md|PROJECT\.md|CONTEXT\.md/);
   assert.match(plannerFlat, /names that file by its absolute path and keeps the gaps line and the source-files line/);
   assert.match(plannerFlat, /\*\*A refused or unreadable answer\.\*\* Print one line with what it names, and dispatch with the four document lines the prompt below lists/);
 });
 
-test('plan-revision.md step 1 keeps its read-set and names the planner stretch\'s path', () => {
+test('plan-revision.md opens and closes no record around its two re-dispatches', () => {
   const rev = readFileSync(join(ROOT, 'cadence-core', 'references', 'plan-revision.md'), 'utf8');
-  const step1 = rev.slice(rev.indexOf('\n1. '), rev.indexOf('\n2. '));
-  assert.ok(step1.includes(REVISION_READ), 'step 1\'s --bracket-read read-set changed');
-  assert.match(step1.replace(/\s+/g, ' '), /With the phase input composed, that resolve's `--bracket-read` value is `<the phase input path>` `spawn_planner`'s stretch kept/);
+  assert.match(rev, /on an `--attempt 2` resolve/);
+  assert.doesNotMatch(rev, /--bracket-read|trace close|--detail-file/);
 });
 
 // --- /cad-plan: the checker's phase input ---------------------------------------------------------------------
@@ -193,15 +187,12 @@ test('plan-revision.md step 1 keeps its read-set and names the planner stretch\'
 const CHECKER_STRETCH = (() => { const at = checkerStretchOf(CHECKS_MD); return at ? CHECKS_MD.slice(at.start, at.end) : ''; })();
 const checkerFlat = CHECKER_STRETCH.replace(/\s+/g, ' ');
 
-test('the checker stretch sits in check_gate before its prompt, brackets the plans plus the composed path and names no whole document', () => {
+test('the checker stretch sits in check_gate before its prompt, opens no record and names no whole document', () => {
   const at = checkerStretchOf(CHECKS_MD);
   assert.ok(at, 'no checker stretch in plan-checks.md');
   assert.ok(CHECKS_MD.indexOf('<step name="check_gate">') < at.start);
   assert.ok(at.end < CHECKS_MD.indexOf('<verification_context>'));
-  const m = /`--bracket-read` value is `([^`]*)`/.exec(checkerFlat);
-  assert.ok(m, 'the flag is not in backticks with its value apart');
-  assert.equal(m[1], '.planning/phases/{N}/PLAN*.md,<the phase input path>');
-  assert.doesNotMatch(CHECKER_STRETCH, /--bracket-read\s/, 'a flag followed by whitespace is a second open to the trace census');
+  assert.doesNotMatch(CHECKS_MD, /--bracket-read|trace close/);
   assert.doesNotMatch(CHECKER_STRETCH, /ROADMAP\.md|REQUIREMENTS\.md|CONTEXT\.md/);
   assert.doesNotMatch(CHECKER_STRETCH, /node "/, 'the compose call is spawn_planner\'s, referenced and never spelled again');
   assert.match(checkerFlat, /Name the phase input `spawn_planner`'s stretch composed/);
@@ -218,7 +209,7 @@ test('the review stretch names the phase input in place of the three artifacts, 
   assert.ok(REVIEW_MD.indexOf('<step name="review">') < at.start);
   assert.match(reviewFlat, /The payload is the PLAN file\(s\) plus the phase input in place of the three artifacts/);
   assert.match(reviewFlat, /Name the phase input `spawn_planner`'s stretch composed/);
-  assert.match(reviewFlat, /rides the fire's `--read` bracket list in place of the three/);
+  assert.match(reviewFlat, /That path stands in place of the three, beside the PLAN file\(s\)/);
   assert.doesNotMatch(REVIEW_STRETCH, /ROADMAP\.md|REQUIREMENTS\.md|CONTEXT\.md/);
   assert.doesNotMatch(REVIEW_STRETCH, /node "/, 'the compose call is spawn_planner\'s, referenced and never spelled again');
 });
@@ -366,12 +357,8 @@ test('the stretch names no PROJECT.md or CONTEXT.md, reads CLAUDE.md alone, and 
   assert.match(stretchFlat, /even from a worktree/);
 });
 
-test('the stretch\'s bracket value is CLAUDE.md plus the brief path and nothing else, the flag given apart from it', () => {
-  const m = /`--bracket-read` value is `([^`]*)`/.exec(stretchFlat);
-  assert.ok(m, 'the flag is not in backticks with its value apart');
-  assert.equal(m[1], 'CLAUDE.md,<the brief path>');
-  assert.doesNotMatch(STRETCH, /--bracket-read\s/, 'a flag followed by whitespace is a second open to the trace census');
-  assert.match(stretchFlat, /carries its own value on its own `dispatch` event, so no member's bracket names another's brief/);
+test('the stretch opens no record for an executor', () => {
+  assert.doesNotMatch(STRETCH, /--bracket-read|--bracket-plan|trace close/);
 });
 
 test('the stretch composes before each plan\'s dispatch with --out-dir, a batch composes first, and the transcript never gets the brief', () => {
@@ -401,7 +388,6 @@ test('the stretch hands the fix pass the brief, the findings path and its two in
   const fix = stretchFlat.slice(at);
   assert.match(fix, /^A `risk_surface` fix pass names that same brief file in place of the plan file/);
   assert.match(fix, /the findings file's path, the instruction to fix the blocker and high findings only, and the instruction to append its fix row to the plan's report rather than rotate it/);
-  assert.match(fix, /Its resolve carries the \*\*Bracket\*\* value above/);
   assert.match(fix, /amended `PLAN-<k>\.md`'s `files:`[^.]*runs the \*\*Compose\*\* call again into the same scratch directory before that dispatch/);
   assert.match(fix, /the lease the brief shows is the one `lease-check` reads/);
 });
@@ -415,10 +401,10 @@ test('the executor contract reads what its dispatch names, with no read list tha
   assert.match(line, /Project CLAUDE\.md directives are hard constraints/);
 });
 
-test('the parallel reference still reuses this prompt and keeps its per-worker bracket', () => {
+test('the parallel reference still reuses this prompt and records each merged plan\'s range', () => {
   const par = readFileSync(join(ROOT, 'cadence-core', 'references', 'execute-parallel.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(par, /Same prompt as sequential except/);
-  assert.match(par, /per worker/);
+  assert.match(par, /planning\.mjs" plan-range --phase <N> --plan <k> --first \{pre-merge HEAD\} --last \{post-merge HEAD\}/);
 });
 
 test('through the real seams brief --out-dir writes the file its answer names', () => {
@@ -450,7 +436,7 @@ const DEEP = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'verify-deep.m
 const DEEP_OPEN = 'The verifier reads one composed input';
 const DEEP_STRETCH = (() => {
   const start = DEEP.indexOf(DEEP_OPEN);
-  return start === -1 ? '' : DEEP.slice(start, DEEP.indexOf('\n\nClose the bracket HERE', start));
+  return start === -1 ? '' : DEEP.slice(start, DEEP.indexOf('\n\nA failed, empty, or timed-out dispatch then goes', start));
 })();
 const deepFlat = DEEP_STRETCH.replace(/\s+/g, ' ');
 
@@ -462,11 +448,8 @@ test('the deep stretch sits in dispatch and composes the verifier input', () => 
   assert.match(deepFlat, /mktemp -d "\$\{TMPDIR:-\/tmp\}\/cad-XXXXXX"/);
 });
 
-test('the deep stretch\'s bracket value is the composed path and it names no PLAN, SUMMARY, ROADMAP or UAT path', () => {
-  const m = /`--bracket-read` value is `([^`]*)`/.exec(deepFlat);
-  assert.ok(m, 'the flag is not in backticks with its value apart');
-  assert.equal(m[1], '<the verifier input path>');
-  assert.doesNotMatch(DEEP_STRETCH, /--bracket-read\s/, 'a flag followed by whitespace is a second open to the trace census');
+test('the deep stretch opens no record and names no PLAN, SUMMARY, ROADMAP or UAT path', () => {
+  assert.doesNotMatch(DEEP, /--bracket-read|trace close/);
   assert.doesNotMatch(DEEP_STRETCH, /\.planning\/|PLAN[^\s,]*\.md|SUMMARY[^\s,]*\.md|ROADMAP\.md|UAT\.md/);
   assert.match(deepFlat, /that file by its absolute path in place of the document paths and the UAT items it already carries, and the findings path above/);
   assert.match(deepFlat, /\*\*A refused or unreadable answer\.\*\* Print one line with what it names, and dispatch with the document paths and the UAT items/);

@@ -604,14 +604,14 @@ test('lease-check: a staged path that is not valid UTF-8 is refused BY NAME, nev
 
 test('lease-check: a staged census FILE is refused by a reason of its own, and leaves a record', (t) => {
   const { repo, dir } = leaseRepo({ files: ['a.txt'], cadence: true }, t);
-  stage(repo, 'tests/trace.test.mjs');
+  stage(repo, 'tests/arg-contract.test.mjs');
 
   const r = leaseCheck(repo, dir, ['--phase', '1', '--plan', '1']);
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'undeclared-census-files');
   assert.notEqual(r.reason, 'undeclared-files');
-  assert.deepEqual(r.undeclared, ['tests/trace.test.mjs']);
-  assert.deepEqual(r.census_files, ['tests/trace.test.mjs']);
+  assert.deepEqual(r.undeclared, ['tests/arg-contract.test.mjs']);
+  assert.deepEqual(r.census_files, ['tests/arg-contract.test.mjs']);
   assert.equal(r.trace.written, true, JSON.stringify(r.trace));
   assert.equal(r._exit, 1);
 
@@ -620,7 +620,7 @@ test('lease-check: a staged census FILE is refused by a reason of its own, and l
   const ev = JSON.parse(lines[0]);
   assert.equal(ev.family, 'outcome');
   assert.equal(ev.event, 'census_undeclared');
-  assert.deepEqual(ev.censuses, ['trace-refusal-sentences']);
+  assert.deepEqual(ev.censuses, ['arg-contract-flag-entries']);
   // The halves, each asserted absent from the other side.
   assert.equal(r.censuses, undefined, 'the census identity belongs to the record');
   assert.equal(ev.undeclared, undefined, 'the offending file list belongs to the envelope');
@@ -753,7 +753,7 @@ const PHASE5_LEASE = [
 // names the first two of them and does not say ONLY those two: the others
 // follow from registry rows whose subjects that lease also covers -
 // `planning-detail-sites`, whose subject pair is the same `planning.mjs` +
-// `planning/` union the `trace-refusal-sentences` row carries, and
+// `planning/` union, and
 // `phase-spelling-callsites`, whose single subject `cadence-core/bin/planning/`
 // that lease declares outright. Asserted as a SET, so an extra name and a
 // missing one both redden - which is how a newly registered census reaches this
@@ -762,7 +762,6 @@ const PHASE5_AT_RISK = [
   'tests/phase-spelling.test.mjs',
   'tests/planning-lease-check.test.mjs',
   'tests/self-verify.test.mjs',
-  'tests/trace.test.mjs',
 ];
 
 const missingFiles = (r) => (r.censuses_at_risk || []).map((c) => c.missing).sort();

@@ -82,79 +82,6 @@ const READBACKS = [
     ],
   },
   {
-    surface: 'cadence-core/workflows/progress.md',
-    cases: [
-      {
-        name: 'a render truncated mid-object', reason: 'scratch-unreadable',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"counts":{"routing":1');
-          return [join(d, 'render.json')];
-        },
-      },
-      {
-        name: 'a well-formed render missing the fields the step prints', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"counts":{},"roles":{},"unpaired":[]}');
-          return [join(d, 'render.json')];
-        },
-      },
-      {
-        name: 'a render that parses to literal null', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), 'null');
-          return [join(d, 'render.json')];
-        },
-      },
-      {
-        name: 'a render whose printed fields are present but null', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"counts":null,"roles":null,"unpaired":null,"capped":null}');
-          return [join(d, 'render.json')];
-        },
-      },
-    ],
-  },
-  {
-    // The split site: argv is the DIRECTORY read_record echoed and the token it
-    // echoed beside it, so every fixture must carry a matching run token or the
-    // stale arm would answer before the arm under test.
-    surface: 'cadence-core/workflows/report.md',
-    cases: [
-      {
-        name: 'a record truncated mid-object', reason: 'scratch-unreadable',
-        setup: (d) => {
-          writeFileSync(join(d, 'run-token'), 'tok-1');
-          writeFileSync(join(d, 'render.json'), '{"brackets":[{"role":"cad-exec');
-          return [d, 'tok-1'];
-        },
-      },
-      {
-        name: 'a well-formed record with no brackets array', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'run-token'), 'tok-1');
-          writeFileSync(join(d, 'render.json'), '{}');
-          return [d, 'tok-1'];
-        },
-      },
-      {
-        name: 'a record that parses to literal null', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'run-token'), 'tok-1');
-          writeFileSync(join(d, 'render.json'), 'null');
-          return [d, 'tok-1'];
-        },
-      },
-      {
-        name: 'a brackets array holding a non-object entry', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'run-token'), 'tok-1');
-          writeFileSync(join(d, 'render.json'), '{"brackets":[42]}');
-          return [d, 'tok-1'];
-        },
-      },
-    ],
-  },
-  {
     // The composer reads TEXT, not JSON, so its two refusals are both
     // `scratch-unreadable`: a file it cannot open, and an artifact that is
     // EMPTY - which is what a failed or colliding redirect leaves behind, and
@@ -225,13 +152,13 @@ const READBACKS = [
   },
 ];
 
-test('the six prose surfaces ship exactly one read-back script each', () => {
+test('the four prose surfaces ship exactly one read-back script each', () => {
   // Pinned the way bulk-output.test.mjs pins its row count: a site that loses
   // its read-back turns this file RED rather than quietly shrinking the set
   // the assertions below prove.
   const counts = READBACKS.map((r) => scriptsIn(r.surface).length);
-  assert.deepEqual(counts, [1, 1, 1, 1, 1, 1], JSON.stringify(counts));
-  assert.equal(counts.reduce((a, b) => a + b, 0), 6);
+  assert.deepEqual(counts, [1, 1, 1, 1], JSON.stringify(counts));
+  assert.equal(counts.reduce((a, b) => a + b, 0), 4);
 });
 
 for (const { surface, cases } of READBACKS) {
@@ -245,7 +172,7 @@ for (const { surface, cases } of READBACKS) {
         assert.notEqual(run.status, 0, `exited 0: ${run.stdout}${run.stderr}`);
         assert.ok(run.stderr.includes(c.reason),
           `stderr must name ${c.reason}, got: ${run.stderr}`);
-        // Not merely "no answer": the progress site PRINTED `{}` as a clean
+        // Not merely "no answer": a site that printed `{}` read as a clean
         // successful answer, which is the shape this assertion exists for.
         assert.equal(run.stdout.trim(), '', `stdout must be empty, got: ${run.stdout}`);
         assert.doesNotMatch(run.stdout, /\{\}/);
@@ -257,23 +184,21 @@ for (const { surface, cases } of READBACKS) {
 }
 
 test('a read-back that lost its guard fails this file, naming its surface', () => {
-  // The negative control: strip the guard out of the shipped script the way a
-  // prose edit would, and the same fixture that refuses above now answers.
-  const [script] = scriptsIn('cadence-core/workflows/progress.md');
-  const unguarded = script.replace(
-    /let r;try\{r=JSON\.parse\(([^)]*\))\)\}catch\(e\)\{[^}]*\}/,
-    'const r=JSON.parse($1);',
-  ).replace(/const miss=[^;]*;if\(miss\.length\)\{[^}]*\}/, '');
-  assert.notEqual(unguarded, script, 'the strip must actually change the script');
+  // The negative control: strip one guard out of the shipped script the way a
+  // prose edit would, and a fixture the guarded form refuses now answers.
+  const [script] = scriptsIn('cadence-core/references/triage-gate-blocking.md');
+  const at = script.indexOf('if(!r.outcomes.every(');
+  assert.notEqual(at, -1, 'the script holds the entry guard this control strips');
+  const unguarded = script.slice(0, at) + script.slice(script.indexOf('}', at) + 1);
   const dir = mkdtempSync(join(tmpdir(), 'cad-readback-control-'));
   try {
-    writeFileSync(join(dir, 'render.json'), '{}');
-    const run = spawnSync(process.execPath, ['-e', unguarded, join(dir, 'render.json')],
-      { encoding: 'utf8' });
+    writeFileSync(join(dir, 'render.json'), '{"corr":"x","outcomes":[1]}');
+    const guarded = spawnSync(process.execPath, ['-e', script, join(dir, 'render.json'), 'diff', '1'], { encoding: 'utf8' });
+    assert.notEqual(guarded.status, 0, 'the guarded form refuses a non-object entry');
+    const run = spawnSync(process.execPath, ['-e', unguarded, join(dir, 'render.json'), 'diff', '1'], { encoding: 'utf8' });
     assert.equal(run.status, 0, 'the unguarded form answers instead of refusing');
-    // The exact defect: four `undefined` fields stringify to `{}`, which reads
-    // as a clean, empty, SUCCESSFUL answer. The guarded form refuses this file.
-    assert.equal(run.stdout.trim(), '{}');
+    // The defect: a malformed record reads as zero re-arms, a clean answer.
+    assert.equal(run.stdout.trim(), '0');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

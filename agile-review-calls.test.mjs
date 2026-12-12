@@ -571,10 +571,10 @@ test('build.md fires the diff review for a clone\'s entry over the clone\'s own 
   const file = (name) => ({ build: 'build.md', 'diff-review': 'build-review.md', unfinished: 'build-unfinished.md' })[name];
   const step = (name) => prose('workflows', file(name)).match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
   const nine = step('diff-review');
-  // 1: the reference every path passes is the clone's diff as text, never the refs object, and it is the inline --read value too
+  // 1: the reference every path passes is the clone's diff as text, never the refs object, and the inline payload names it too
   assert.match(nine, /never passes the\s+bare refs object `\{base_ref, head_ref\}`/);
   assert.match(nine, /The reference is the text\s+`git -C <dir> diff <first>\.\.<last>`/);
-  assert.match(nine, /the value of the inline bracket's\s+`--read`/);
+  assert.match(nine, /the reference the inline payload\s+names/);
   // 2: the discriminator is spelled in the clone and the settle carries --repo
   assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short=16` prints it/);
   assert.match(nine, /The settle is written with `--repo <dir>`/);

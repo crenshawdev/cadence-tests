@@ -100,7 +100,7 @@ const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired
 // `planning.workflow_plans`, `workflow.use_workflows`, `workflow.multi_workflow` and `workflow.execute_workflows`, left
 // the schema when each one's on path became the only path. Their rows joined this map in the same commit and share one
 // builder, so a config that still sets one meets a message saying what runs now and both `config.mjs unset` commands.
-const RETIRED_KEYS_SHA256 = '777402a5ef0e35860bb505ec06e6be633e1a2d6e58129c12d90b02eb2215c219';
+const RETIRED_KEYS_SHA256 = '53f99cabe850a0ccad1009b86be4ef6b84f3908190ad862a9a0d7122cb3a5bdf';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key

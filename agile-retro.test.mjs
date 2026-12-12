@@ -209,62 +209,7 @@ const ROUTE = join(dirname(PLANNING), 'route.mjs');
 const call = (w, script, ...args) => JSON.parse(spawnSync('node', [script, ...args], { cwd: w.root, encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
 const SPRINT_2 = '.planning/agile/sprints/2/sprint.json';
 const STORY_1 = '.planning/agile/stories/ST-1.json';
-/** One executor dispatch for ST-1 of the sprint file given, opened by the router's resolve and closed with the tokens given (none when `tokens` is null). */
-function dispatched(w, sprint, tokens) {
-  const opened = call(w, ROUTE, 'resolve', '--role', 'cad-executor', '--sprint', sprint, '--story', STORY_1, '--bracket-read', 'CLAUDE.md');
-  assert.equal(opened.ok, true, JSON.stringify(opened));
-  const closed = call(w, PLANNING, 'trace', 'close', '--sprint', sprint, '--story', STORY_1, '--role', 'cad-executor', ...(tokens === null ? [] : ['--tokens', String(tokens)]));
-  assert.equal(closed.ok, true, JSON.stringify(closed));
-}
-/** A second sprint's file, which a dispatch can be filed under. */
-function secondSprint(w) {
-  mkdirSync(dirname(join(w.root, SPRINT_2)), { recursive: true });
-  writeFileSync(join(w.root, SPRINT_2), '{}\n');
-}
 const traceFile = (w) => join(w.dir, 'records', 'trace.jsonl');
-
-test('an executor dispatch made through resolve and trace close shows its role with 1 dispatch and 1200 tokens, and a dispatch under another sprint\'s file is not counted', (t) => {
-  const w = world(t);
-  secondSprint(w);
-  dispatched(w, SPRINT, 1200);
-  dispatched(w, SPRINT_2, 800);
-  const run = seen(w.dir, 1).evidence.run_record;
-  assert.deepEqual(run, { present: true, capped: false, rotated: false, cut: false, roles: { 'cad-executor': { dispatches: 1, tokens: 1200 } } });
-});
-
-test('a close that carries no --tokens shows the dispatch with its tokens unrecorded and no token figure', (t) => {
-  const w = world(t);
-  dispatched(w, SPRINT, null);
-  const row = seen(w.dir, 1).evidence.run_record.roles['cad-executor'];
-  assert.deepEqual(row, { dispatches: 1, unrecorded: 1 });
-});
-
-test('with no run record file the Evidence says the record is absent and holds no role row and no figure', (t) => {
-  const w = world(t);
-  assert.equal(existsSync(traceFile(w)), false);
-  const run = seen(w.dir, 1).evidence.run_record;
-  assert.deepEqual(run, { present: false, capped: false, rotated: false, cut: false, roles: {} });
-});
-
-test('a cycle boundary after the sprint\'s dispatch says the record was cut and the dispatch before it is not shown as a figure', (t) => {
-  const w = world(t);
-  dispatched(w, SPRINT, 1200);
-  // the writer milestone close and a new phase's entry use for the marker
-  assert.ok(appendEvent(w.dir, { family: 'lifecycle', event: CYCLE }).written);
-  const run = seen(w.dir, 1).evidence.run_record;
-  assert.deepEqual([run.present, run.cut, run.roles], [true, true, {}]);
-});
-
-test('a record holding a rotation marker reads as rotated, and one at the size bound as capped', (t) => {
-  const w = world(t);
-  dispatched(w, SPRINT, 1200);
-  appendFileSync(traceFile(w), `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', family: 'lifecycle', event: ROTATION_EVENT })}\n`);
-  let run = seen(w.dir, 1).evidence.run_record;
-  assert.deepEqual([run.rotated, run.capped, run.cut, run.roles['cad-executor'].dispatches], [true, false, false, 1]);
-  appendFileSync(traceFile(w), `${' '.repeat(MAX_TRACE_BYTES)}\n`);
-  run = seen(w.dir, 1).evidence.run_record;
-  assert.deepEqual([run.capped, run.roles['cad-executor'].dispatches], [true, 1]);
-});
 
 // --- sprint retro-write (D-18): retro.json and one backlog item for each Change next line, in one journaled write ---
 
@@ -428,15 +373,17 @@ test('once written, the read answers the stored record and renders it under the 
   assert.deepEqual(readdirSync(sprintFolder(dir)).filter((f) => f.endsWith('.md')), []);
 });
 
-test('the Evidence shown is the stored copy: with the run record removed after the write the read\'s Evidence still equals the stored one', (t) => {
+test('a retrospective written now stores no run-record figures, and an older stored copy carrying them still reads', (t) => {
   const dir = acceptedSprint(t, true);
-  const w = { dir, root: dirname(dir) };
-  dispatched(w, SPRINT, 1200);
   assert.equal(write(dir, 1, WORDS).ok, true);
-  const stored = JSON.parse(bytes(sprintRetroFile(agileDir(dir), 1))).evidence;
-  assert.deepEqual(stored.run_record.roles, { 'cad-executor': { dispatches: 1, tokens: 1200 } });
-  rmSync(traceFile(w));
-  assert.deepEqual(seen(dir, 1).record.evidence, stored);
+  const file = sprintRetroFile(agileDir(dir), 1);
+  const stored = JSON.parse(bytes(file));
+  assert.equal('run_record' in stored.evidence, false);
+  stored.evidence.run_record = { present: true, capped: false, rotated: false, cut: false, roles: { 'cad-executor': { dispatches: 1, tokens: 1200 } } };
+  writeFileSync(file, `${JSON.stringify(stored, null, 2)}\n`);
+  const got = seen(dir, 1);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.record.evidence, stored.evidence);
 });
 
 test('a retro.json that is not a retrospective of the sprint is refused naming the file, never answered as no file', (t) => {

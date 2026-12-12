@@ -353,18 +353,11 @@ test('trace append: --phase 1.10 refuses against a tree holding phases/1.1/, app
   assert.equal(existsSync(join(recordsDir(dir), 'trace.jsonl')), false);
 });
 
-test('trace close: the same body, so it refuses on the same tree', (t) => {
-  const dir = tree(['1', '1.1', '1.10'], t);
-  const r = seam(['trace', 'close', '--phase', '1.10', '--role', 'executor'], dir);
-  assertRefused(r, '1.10', '1.1');
-  assert.ok(r.detail.startsWith('trace close --phase'), r.detail);
-});
-
 // --- the three exemptions, asserted rather than assumed ---------------------
 //
 // A wire at any of these would be a REGRESSION, so each gets an arm that goes
 // red if one is added. `capture` resolves no `phases/<N>/` path at all (D-08);
-// `trace render`, `suggest` and `window` scope a `.planning/trace.jsonl`
+// `trace render` scopes a `.planning/trace.jsonl`
 // filter and resolve no directory either.
 
 test('capture: --phase 1.10 still writes the tag (phase 1.10) on a tree holding phases/1.1/', (t) => {
@@ -540,10 +533,12 @@ const CALLSITES = [
   { file: 'risk-carry.mjs', fn: 'cmdRiskCarry', ordinal: 1, disposition: 'tree-aware',
     why: 'copies the phase directory\'s risk_surface review and adjudication records out to'
       + ' risk-carry/<N>/ and echoes phase: <value> over them' },
+  { file: 'plan-range.mjs', fn: 'cmdPlanRange', ordinal: 1, disposition: 'tree-aware',
+    why: 'writes the plan range into that phase\'s records folder by the caller\'s spelling' },
   { file: 'risk-check.mjs', fn: 'cmdRiskCheckRun', ordinal: 1, disposition: 'exempt',
     why: 'the raw spelling scopes a .planning/trace.jsonl filter through renderTrace and reaches no path' },
   { file: 'risk-check.mjs', fn: 'cmdRiskCheckStatus', ordinal: 1, disposition: 'exempt',
-    why: 'the raw spelling scopes a .planning/trace.jsonl filter through renderTrace and reaches no path' },
+    why: 'the raw spelling scopes a .planning/trace.jsonl filter, and the ranges file it reads is that phase\'s by the same spelling' },
   { file: 'seed-reqs.mjs', fn: 'cmdSeedReqs', ordinal: 1, disposition: 'unconditional',
     why: 'a WRITE face: the traceability rows it seeds carry the phase, so a lossy spelling is refused'
       + ' whatever is on disk (D-07)' },
@@ -551,19 +546,12 @@ const CALLSITES = [
     why: 'reads that phase\'s Spine decisions out of ROADMAP.md by the caller\'s spelling' },
   { file: 'testing-policy.mjs', fn: 'cmdCiStatus', ordinal: 1, disposition: 'tree-aware',
     why: 'reads and rewrites the phase UAT.md to record the commit' },
-  { file: 'trace.mjs', fn: 'checkpointPlanTasks', ordinal: 1, disposition: 'exempt',
-    why: 'the phase comes off a RECORD line, not off a flag - there is no caller to send back to a'
-      + ' different spelling' },
   { file: 'trace.mjs', fn: 'cmdTrace', ordinal: 1, disposition: 'tree-aware',
-    why: 'the append/close body: its raw spelling reaches recountReceipt and then recordForFire' },
+    why: 'the append body: its raw spelling reaches recountReceipt and then recordForFire' },
   { file: 'trace.mjs', fn: 'cmdTrace', ordinal: 2, disposition: 'exempt',
-    why: 'the suggest arm scopes a .planning/trace.jsonl filter and resolves no phases/<N>/ path' },
-  { file: 'trace.mjs', fn: 'cmdTrace', ordinal: 3, disposition: 'exempt',
     why: 'the render arm scopes a .planning/trace.jsonl filter and resolves no phases/<N>/ path' },
-  { file: 'trace.mjs', fn: 'cmdTrace', ordinal: 4, disposition: 'exempt',
-    why: 'the window arm scopes a .planning/trace.jsonl filter and resolves no phases/<N>/ path' },
   { file: 'workflow-run.mjs', fn: 'cmdWorkflowRun', ordinal: 1, disposition: 'exempt',
-    why: 'the phase scopes the run record the brackets join and names no phases/<N>/ path; it writes into the --out-dir it is given' },
+    why: 'the phase only names the run it answers for and no phases/<N>/ path; it writes into the --out-dir it is given' },
   { file: 'uat.mjs', fn: 'cmdUat', ordinal: 1, disposition: 'tree-aware',
     why: 'reads the phase UAT.md and echoes phase: <value>' },
 ];
@@ -620,12 +608,12 @@ test('census: every phase-guard call and direct phase-argument parse under plann
     'CALLSITES names a callsite the walk no longer finds - delete the row if the callsite is gone,'
     + ' or re-key it if its enclosing function was renamed.');
 
-  // CADENCE-CENSUS: phase-spelling-callsites | asserts: 31 phase-guard calls and direct phase-argument parses under cadence-core/bin/planning/, 16 of them tree-aware, 4 unconditional and 11 exempt
-  assert.equal(found.length, 31, `callsite count moved: ${found.length}`);
+  // CADENCE-CENSUS: phase-spelling-callsites | asserts: 29 phase-guard calls and direct phase-argument parses under cadence-core/bin/planning/, 17 of them tree-aware, 4 unconditional and 8 exempt
+  assert.equal(found.length, 29, `callsite count moved: ${found.length}`);
   const by = (d) => CALLSITES.filter((c) => c.disposition === d).length;
-  assert.equal(by('tree-aware'), 16);
+  assert.equal(by('tree-aware'), 17);
   assert.equal(by('unconditional'), 4);
-  assert.equal(by('exempt'), 11);
+  assert.equal(by('exempt'), 8);
 });
 
 test('census: every path-resolving callsite actually calls its check', () => {

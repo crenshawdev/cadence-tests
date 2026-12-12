@@ -14,6 +14,7 @@
 // deliberate second copy of that file's - narrower, and built for this question.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ensureRoadmap } from './planning.test.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -181,7 +182,7 @@ test('risk-check run: a fix-pass key is RECORDED, where it answered bad-args', (
   assert.ok(records[0].matches.includes('secrets'), JSON.stringify(records[0]));
 });
 
-test('risk-check status: a 1-fix bracket is satisfiable - record, then fire receipt', (t) => {
+test('risk-check status: a 1-fix range is satisfiable - record, then fire receipt', (t) => {
   // The whole RSK-03 loop, end to end: the gate refuses, the run it names is
   // accepted, the gate still refuses for the FIRE, and the receipt settles it.
   // Before this, step 2 answered `bad-args` and there was no exit but an
@@ -189,8 +190,11 @@ test('risk-check status: a 1-fix bracket is satisfiable - record, then fire rece
   const { repo, dir } = riskRepo(t);
   const base = commitFile(repo, 'README.md', 'start\n');
   const head = commitFile(repo, 'src/auth.js', CREDENTIAL_LINE);
-  mkdirSync(recordsDir(dir), { recursive: true });
-  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${bracket('1-fix').join('\n')}\n`);
+  // the fix pass recorded its own range under its own key, as plan-range writes it
+  mkdirSync(join(dir, 'phases', '3', 'records'), { recursive: true });
+  writeFileSync(join(dir, 'phases', '3', 'records', 'ranges.json'),
+    `${JSON.stringify({ ranges: [{ plan: '1-fix', first: base, last: head }] })}\n`);
+  ensureRoadmap(dir);
 
   const before = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
   assert.equal(before.ok, false, JSON.stringify(before));
@@ -214,38 +218,6 @@ test('risk-check status: a 1-fix bracket is satisfiable - record, then fire rece
   assert.equal(settled.ok, true, JSON.stringify(settled));
   assert.equal(settled.plans.length, 1);
   assert.equal(settled.plans[0].plan, '1-fix');
-});
-
-test('risk-check status: a bracketed key the grammar REFUSES is malformed, not missing', (t) => {
-  // The one bounded exception to "status does not narrow" (D-01), and the
-  // opposite of the exclusion arm that decision rejected: `risk-check run`
-  // could never write a record for `1-fix ` either, so demanding one leaves a
-  // blocking gate with no exit but an override. It is REPORTED rather than
-  // dropped, which is what made the exclusion arm fail-open.
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  mkdirSync(recordsDir(dir), { recursive: true });
-  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${bracket('1-fix ').join('\n')}\n`);
-  const r = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(r.malformed, ['1-fix ']);
-  assert.equal('missing' in r, false, JSON.stringify(r));
-  assert.deepEqual(r.plans, [], 'a key no run can record is not a row awaiting one');
-});
-
-test('risk-check status: a bracket with NO plan at all is still required', (t) => {
-  // An absent key is not a malformed one: `risk-check run` with no --plan
-  // writes a record that keys to the same empty string and joins it, so the
-  // unidentified completed range stays required rather than quietly exempt.
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  mkdirSync(recordsDir(dir), { recursive: true });
-  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${bracket(undefined).join('\n')}\n`);
-  const r = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'risk-record-missing');
-  assert.deepEqual(r.missing, [null]);
-  assert.equal('malformed' in r, false, JSON.stringify(r));
 });
 
 test('every spelling in the table is accepted by BOTH faces or refused by BOTH', (t) => {
