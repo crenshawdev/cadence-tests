@@ -36,6 +36,24 @@ test('the count step states the number and asks before any line names a write, a
   assert.ok(sizes < REFINE.indexOf('backlog cut'), 'the first cut comes before the sizes ask');
 });
 
+test('the sizes ask carries the stories and their sizes in the question itself, and a line that needs paid model runs is named with its count before it (BL-42, BL-45)', () => {
+  const sizes = step('sizes');
+  const q = /- question: "([^\n]*)"/.exec(sizes);
+  assert.ok(q, 'the sizes step has no question');
+  assert.match(q[1], /one line per proposed story[^}]*its size/);
+  assert.match(q[1], /needs \{N\} model runs/);
+  const cost = flat(sizes.slice(0, sizes.indexOf('- header: "Sizes"')));
+  assert.match(cost, /`claude -p`/);
+  assert.match(cost, /how many runs/);
+});
+
+test('the write step names every field a cut story takes, the ones the code accepts (BL-43)', () => {
+  const write = flat(step('write'));
+  for (const field of ['delivers', 'acceptance', 'files', 'builds_on', 'size']) assert.match(write, new RegExp(`- \`${field}\`: `), field);
+  assert.match(write, /`requirements` may be given too/);
+  assert.match(write, /place number, counted from 1/);
+});
+
 test('every agile.mjs call in refine.md is a show, a cut, an edit, a split or a move to ready, and none names a sprint or a later status', () => {
   const calls = REFINE.split('\n').filter((l) => l.includes('agile.mjs'));
   assert.ok(calls.length >= 6, 'refine.md names too few calls to be read');
