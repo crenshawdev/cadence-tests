@@ -1,12 +1,16 @@
 // the build-wave workflow's routine path: the script's ordering and hand-backs, the three agile.mjs calls it runs and main's wave-state read
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+
+// every temp folder a test here makes, removed once the file is done
+const made = [];
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = readFileSync(join(ROOT, 'workflows', 'build-wave.js'), 'utf8');
@@ -122,6 +126,7 @@ test('build-wave: a blocked verifier hands its story back with its own blocked l
 test('untrackedOutside: a host worktree under .claude/worktrees/ is not a loose file, and anything else outside the planning folder still refuses', async () => {
   const { untrackedOutside } = await import('../cadence-core/bin/lib/agile-git.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'cadwt-'));
+  made.push(dir);
   const g = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(dir, 'a.txt'), 'a\n');
@@ -223,7 +228,7 @@ function project(t, { plans = true } = {}) {
   assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
   return dir;
 }
-const scratchOut = () => mkdtempSync(join(tmpdir(), 'cadwave-'));
+const scratchOut = () => { const d = mkdtempSync(join(tmpdir(), 'cadwave-')); made.push(d); return d; };
 const setConfig = (dir, edit) => { const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')); edit(cfg); writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg)); };
 const cli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), ...args], { cwd: dirname(dir), encoding: 'utf8', env: agileEnv(dir) }).stdout);
 
@@ -241,6 +246,8 @@ function branchWith(dir, story, from, file, body) {
 test('wave-prep: a planned two-story wave moves both in-progress and answers the args, each prompt in worktree mode from the pre-wave HEAD', (t) => {
   const dir = project(t);
   const got = cli(dir, 'sprint', 'wave-prep', '--id', '1', '--main-root', dirname(dir));
+  // the prep's scratch outlives the call for the workflow, so the test owns removing it
+  if (got.args?.scratch) made.push(got.args.scratch);
   assert.equal(got.side_by_side, true, JSON.stringify(got));
   assert.equal(got.pre, git(dir, 'rev-parse', 'HEAD'));
   assert.deepEqual(got.args.stories.map((s) => s.story), ['ST-1', 'ST-2']);
