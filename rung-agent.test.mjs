@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {
   agentFileText, rungBody, rungBodyIssue, rungEffortIssue, rungPrefixIssues, RUNG_FILES, rungFile,
   effortEnumIssues, ROLES_PREFIX, ROLES_EFFORT_SUFFIX,
-  RUNG_ORDER, roleOfAgent, rungOfAgent,
+  RUNG_ORDER,
 } from '../cadence-core/bin/lib/rung-agent.mjs';
 import { isPlainObject } from '../cadence-core/bin/lib/text-util.mjs';
 import { dataRuleIssues } from '../cadence-core/bin/lib/data-rule.mjs';
@@ -514,21 +514,6 @@ test('roles.<role>.model is not held to the effort rules - it has no enum', () =
 
 // --- the reverse lookups: an agent type back to its role and rung -------------
 
-test('roleOfAgent and rungOfAgent answer every stem', () => {
-  for (const role of Object.keys(RUNG_FILES)) {
-    for (const [rung, stem] of Object.entries(RUNG_FILES[role].rungs)) {
-      for (const spelling of [stem, `cadence:${stem}`]) {
-        assert.equal(roleOfAgent(spelling), role, spelling);
-        assert.equal(rungOfAgent(spelling), rung, spelling);
-      }
-    }
-  }
-  for (const other of ['fork', 'general-purpose', 'coordinator', '', 42]) {
-    assert.equal(roleOfAgent(other), null, String(other));
-    assert.equal(rungOfAgent(other), null, String(other));
-  }
-});
-
 // --- agentFileText: the one render of a table-named agent file ---------------
 // The expected grant is typed here, not read back off RUNG_FILES, so a table
 // edit that widens or narrows a role fails this row instead of agreeing with itself.
@@ -538,7 +523,8 @@ const NO_WRITES = ['Write', 'Edit', 'MultiEdit'];
 const GRANTS = {
   'cad-executor': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: [],
     color: 'yellow', gloss: 'plan task execution' },
-  'cad-planner': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: [],
+  'cad-planner': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL',
+    'mcp__plugin_context7_context7__*', 'mcp__context7__*'], denied: [],
     color: 'green', gloss: 'phase plan authoring' },
   'cad-verifier': { tools: ['Read', 'Write', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: ['Edit', 'MultiEdit'],
     color: 'green', gloss: 'phase and story verification' },
@@ -695,6 +681,10 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 // It was re-pinned again when the commit protocol went per repository: stage with `git -C` in the repository that holds
 // each file, lease-check once from the root, commit in each repository with staged files - a deliberate change, made with
 // the story.
+// The reviewer contract was re-pinned when Cadence stopped recording per-agent figures: an advisory reviewer writes its
+// findings file and no longer closes its own record - a deliberate change.
+// The verifier contract was re-pinned when its untracked-file block stopped counting the host's worktrees under
+// .claude/worktrees/, which a wave's kept worktree had tripped - a deliberate change.
 // The verifier's five agent files were re-pinned when their description came to name stories beside phases, since the
 // verifier checks a story against its acceptance lines and only a phase goal-backward - a deliberate change.
 
@@ -714,11 +704,11 @@ const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-plan-checker-medium.md': '6688e05b3bc0de570d794748c714a91698130de826a8bdcc84a91ec7f985b6a3',
   'agents/cad-plan-checker-xhigh.md': 'f994669ee0dde131ac42a12951ac8575a77315b9582c9ad47884d4640276cb8e',
   'agents/cad-plan-checker.md': '237694816aa49ab5ccc479649c4acfd3219c330d20e85cb2c38ceb28c695c28c',
-  'agents/cad-planner-low.md': '450c8b6ac0a2c740b5361c6ce9ec573780b29a6f9e8b3aa194dffe427d477a40',
-  'agents/cad-planner-max.md': '96666a7c4a332494446f14affd372122a02977a7adce8b98c3551e743e0abf23',
-  'agents/cad-planner-medium.md': 'f2be4289937ecd49a37d80972fe96ddd6b03f98898681f4e949f8e40ddf4acba',
-  'agents/cad-planner-xhigh.md': '50aefaa0c467fa7fff53a57dbd12782257307c57ddb7598a91643e24e05b1419',
-  'agents/cad-planner.md': 'a1f04909636f68582b668e35f7660b7d992587984e418b703a9bd01b9240bf37',
+  'agents/cad-planner-low.md': '253594341769364e35517095b36c047927f9c390e4416eee91888dca5f4942fb',
+  'agents/cad-planner-max.md': '029bd9e4bb4ecaa67c6f44d5b12a712f814c267e72bb0c5efb072ffa4e30f022',
+  'agents/cad-planner-medium.md': '95bf4f77ebf8855e0f3b5bc28fac67ca974ae3a6bcfbd367d9197ab36a003234',
+  'agents/cad-planner-xhigh.md': 'c5a1e575baaa5c03190674ced1c4b84127effdea4c0cb4b17cc6be068f40b866',
+  'agents/cad-planner.md': '4354b45e7143cbba49eb77e469595ec36e3055a9cf82ff508bcc4dc36dc05bff',
   'agents/cad-reviewer-low.md': 'b4c2ad91262f1809650a53bf3fbe73ee0d2dc61148c38d6e1348166c88e5a634',
   'agents/cad-reviewer-max.md': '0585fc2b7eab9f407f60389158fb6d0b771d25e31c4e632af3dc0defa5fe43fa',
   'agents/cad-reviewer-medium.md': 'cc462849ea2369d9dcab6194774b1a10626912605579ce2d6f99ca0a492407a3',
@@ -734,9 +724,9 @@ const CONTRACT_SURFACE_DIGESTS = {
   'skills/cad-assumptions-analyzer-contract/SKILL.md': 'd566cf8317ac5e82627ee3fb3f1023279cc8225067489abfd903ea0ab6001515',
   'skills/cad-executor-contract/SKILL.md': '5e25940f3ef4a50d5ac54235361ee5a08c2fc0adcee1cae38ba259c4a9387031',
   'skills/cad-plan-checker-contract/SKILL.md': '8c67ae0b8e978becee3f52937068e098fc74f33a05f0f0a8030bb23d11cc526b',
-  'skills/cad-planner-contract/SKILL.md': '42bccee59fb6c96aa20f1898f6bf4d22c4c014cd421459577d8afd945519944d',
-  'skills/cad-reviewer-contract/SKILL.md': '08a769e7b9d078f7888fa4696a23140ecd1083048690c5718fc9c3df9b04aad6',
-  'skills/cad-verifier-contract/SKILL.md': '9e3efe327f7eac97c33b9de802cb1231ae2a1b2f429878bdc49d3568a1907103',
+  'skills/cad-planner-contract/SKILL.md': '06b593a1d46992ae94e4ae115685dd30872c3803d4bc2a071ce0f4767cb7eec9',
+  'skills/cad-reviewer-contract/SKILL.md': '5cf6082095f1691ac5ff0f3e66f819b3f8824506757242e870a4db86ead5cd66',
+  'skills/cad-verifier-contract/SKILL.md': '33e3af57b02848c2cac2f511235f642c7f02dc4f14cdd36f9be40544dcd63105',
 };
 
 test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {

@@ -52,9 +52,9 @@ test('the register pins its row count', () => {
   // and no others. Adding a site without deciding whether it owes the file
   // transport is exactly the drift the register exists against, so the number
   // moves in the commit that adds the row and never on its own.
-  // 22 and 3 file rows since the agile-build row left with that workflow (Phase 1, D-14)
-  assert.equal(BULK_OUTPUT.length, 22);
-  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 7);
+  // 22 and 3 file rows since the agile-build row left with that workflow (Phase 1, D-14); 20 since report.md and progress.md's trace render reads left with the per-agent record
+  assert.equal(BULK_OUTPUT.length, 20);
+  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 5);
   assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'file').length, 3);
 });
 

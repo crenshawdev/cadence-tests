@@ -137,7 +137,7 @@ test('switch journey: a landed old-path project is checked, switched, committed 
   const intake = (folder) => {
     const block = blocksOf(stepOf(workflow('agile-epic.md'), 'add'))[0];
     assert.match(block, /--brief '<folder>'/);
-    return objects(sh(root, block.replace("'<folder>'", `'${folder}'`)).stdout)[0];
+    return objects(sh(root, block.replace("'<folder>'", `'${folder}'`).replace('<at>', 'bottom')).stdout)[0];
   };
   const own = join(designs, 'own');
   cpSync(join(HERE, 'fixtures', 'seldon-design'), own, { recursive: true });

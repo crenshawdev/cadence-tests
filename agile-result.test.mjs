@@ -344,32 +344,20 @@ test('the verifier contract has the verifier confirm built is an ancestor of HEA
   assert.doesNotMatch(CONTRACT, /when they differ/);
 });
 
-test('the verifier contract blocks on a tracked change outside .planning/ before ruling a line, whether or not built was given', () => {
-  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain --untracked-files=no` shows a tracked change outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
+test('the verifier contract blocks on a changed tracked file outside .planning/ the build\'s snapshot does not hold, before ruling a line, whether or not built was given', () => {
+  assert.match(CONTRACT, /whether or not `built` was given, run `node "\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/bin\/agile\.mjs" story tree-check --id <story>`/);
+  assert.match(CONTRACT, /that the story's build did not find there when it started: `tracked`, a changed tracked file, and `untracked`, an unignored untracked one/);
+  assert.match(CONTRACT, /When either is non-empty, or the call answers `ok:false`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
   assert.match(CONTRACT, /blocked: tracked changes outside \.planning\/: <paths>/);
-  assert.ok(CONTRACT.indexOf('--untracked-files=no') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
+  assert.equal([...CONTRACT.matchAll(/blocked: untracked files outside \.planning\/: <paths>/g)].length, 1);
+  assert.match(CONTRACT, /run no `agile\.mjs` call but `story tree-check`/);
+  assert.ok(CONTRACT.indexOf('story tree-check --id') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
 });
 
-test('the verifier contract blocks on an untracked file outside .planning/ ahead of ruling a line, and the command it names lists an unignored one and not an ignored one', (t) => {
-  assert.match(CONTRACT, /whether or not `built` was given: when `git status --porcelain --untracked-files=all` lists an untracked path \(a `\?\?` entry\) outside `\.planning\/`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
-  assert.equal([...CONTRACT.matchAll(/blocked: untracked files outside \.planning\/: <paths>/g)].length, 1);
-  assert.doesNotMatch(CONTRACT, /git status --porcelain --ignored/);
-  assert.ok(CONTRACT.indexOf('git status --porcelain --untracked-files=all` lists an untracked') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
-  assert.ok(CONTRACT.includes('--untracked-files=no'));
-  const dir = scratch('cad-untracked-', t);
-  git(join(dir, 'x'), 'init', '-q', '-b', 'main');
-  writeFileSync(join(dir, '.gitignore'), 'ignored.mjs\n');
-  git(join(dir, 'x'), 'add', '.gitignore');
-  git(join(dir, 'x'), 'commit', '-q', '-m', 'root');
-  writeFileSync(join(dir, 'loose.mjs'), 'x\n');
-  writeFileSync(join(dir, 'ignored.mjs'), 'x\n');
-  const listed = git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=all');
-  assert.match(listed, /^\?\? loose\.mjs$/m);
-  assert.doesNotMatch(listed, /ignored\.mjs/);
-  // a repository that sets status.showUntrackedFiles=no hides it from a plain porcelain status, and the flag overrides that
-  assert.equal(git(join(dir, 'x'), '-c', 'status.showUntrackedFiles=no', 'status', '--porcelain'), '');
-  assert.match(git(join(dir, 'x'), '-c', 'status.showUntrackedFiles=no', 'status', '--porcelain', '--untracked-files=all'), /^\?\? loose\.mjs$/m);
-  assert.equal(git(join(dir, 'x'), 'status', '--porcelain', '--untracked-files=no'), '');
+test('the verifier contract leaves .claude/worktrees/ out of the clean-tree rule, and build-check says so too', () => {
+  assert.match(CONTRACT, /outside `\.planning\/` and `\.claude\/worktrees\/`/);
+  const check = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build-check.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(check, /runs `agile\.mjs story tree-check`: no tracked file outside `\.planning\/` is modified and no untracked, unignored file sits outside it, a host worktree under `\.claude\/worktrees\/` aside, unless the snapshot the story's move to `in-progress` took holds it unchanged/);
 });
 
 test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {

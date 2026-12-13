@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addItem, backlogProblem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
-import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { addItem, backlogProblem, captureItem, combineBacklogs, moveEntry, nextItemId, readBacklog, writeBacklog } from '../cadence-core/bin/lib/agile-backlog.mjs';
+import { agileDir, backlogFile, oldCaptureFile, pendingFile, sprintFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, agileCli as cli, answerSetup, agileEnv as envFor, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
 
 const NEW = { name: 'a thing', epic: '', done_when: ['it works'] };
@@ -209,8 +209,15 @@ test('a backlog add moves the old capture file into the backlog as items in file
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.record.id, 'BL-4');
   assert.deepEqual(names(dir), [['BL-1', 'fix the door'], ['BL-2', 'a seed idea'], ['BL-3', 'a note to keep'], ['BL-4', 'the new one']]);
-  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [], ...NO_DESIGN });
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'fix the door', epic: '', done_when: [], ...NO_DESIGN, outcome: 'fix the door' });
   assert.equal(existsSync(old), false);
+});
+
+test('an old capture moved in is named by its first sentence, the (backlog) tag off, with the whole capture as its outcome (BL-47)', (t) => {
+  const dir = started(t);
+  writeFileSync(oldCaptureFile(agileDir(dir)), '## Todos\n\n- [ ] (backlog) Retry the upload. It drops on a flaky link, so back off and try three times.\n');
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record, { id: 'BL-1', name: 'Retry the upload', epic: '', done_when: [], ...NO_DESIGN,
+    outcome: 'Retry the upload. It drops on a flaky link, so back off and try three times.' });
 });
 
 test('backlog drop takes one item out of the order, keeps its record and never hands its ID out again', (t) => {
@@ -742,4 +749,77 @@ test('combine: a counter the sprint\'s item needs and can\'t get refuses with no
   assert.deepEqual([r.ok, r.reason, r.backlog], [false, 'counter-exhausted', undefined]);
   const spared = combineBacklogs(baseTwo, release, grown(baseTwo, [item('BL-3', 'sprint')]));
   assert.equal(spared.ok, true);
+});
+
+test('captureItem names a todo by its first sentence, tag off, cut at a word near 100 characters, and keeps the whole text as the outcome', () => {
+  assert.deepEqual(captureItem('(backlog) Fix the clock. It drifts.'), { name: 'Fix the clock', outcome: 'Fix the clock. It drifts.' });
+  assert.deepEqual(captureItem('(Backlog)  read v1.2 notes first? then more'), { name: 'read v1.2 notes first?', outcome: 'read v1.2 notes first? then more' });
+  assert.deepEqual(captureItem('no sentence end here'), { name: 'no sentence end here', outcome: 'no sentence end here' });
+  assert.deepEqual(captureItem('(backlog)'), { name: '(backlog)', outcome: '(backlog)' });
+  const long = 'word '.repeat(40).trim();
+  const { name, outcome } = captureItem(long);
+  assert.equal(outcome, long);
+  assert.equal(name, `${'word '.repeat(20).trim()}…`);
+});
+
+const edit = (dir, id, body) => cli(dir, 'backlog', 'edit', '--id', id, '--payload', payload(dir, body));
+/** A sprint file holding copies of done-when lines, as sprint planning writes it. */
+const sprintWith = (dir, n, done_when, status = 'planned') => {
+  const file = sprintFile(agileDir(dir), n);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ number: n, epic: '', stories: [], status, review: '', branch: '', done_when }, null, 2)}\n`);
+  return file;
+};
+const sprintLines = (file) => JSON.parse(readFileSync(file, 'utf8')).done_when;
+
+test('backlog edit rewrites an item\'s done-when lines and the copy in every sprint file that holds them, and leaves the rest (BL-46)', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one', done_when: ['old a', 'old b'] }).ok, true);
+  assert.equal(add(dir, { name: 'two', done_when: ['two works'] }).ok, true);
+  const holds = sprintWith(dir, 1, [{ item: 'BL-1', lines: ['old a', 'old b'] }, { item: 'BL-2', lines: ['two works'] }]);
+  const other = sprintWith(dir, 2, [{ item: 'BL-2', lines: ['two works'] }]);
+  const otherBefore = readFileSync(other, 'utf8');
+  const r = edit(dir, 'BL-1', { done_when: ['new a'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.sprints, [1]);
+  assert.deepEqual(r.record.done_when, ['new a']);
+  assert.deepEqual(cli(dir, 'backlog', 'show').record[0].record.done_when, ['new a']);
+  assert.deepEqual(sprintLines(holds), [{ item: 'BL-1', lines: ['new a'] }, { item: 'BL-2', lines: ['two works'] }]);
+  assert.equal(readFileSync(other, 'utf8'), otherBefore);
+  // emptied, the sprint's copy goes, as planning makes none for an item with no lines
+  assert.equal(edit(dir, 'BL-1', { done_when: [] }).ok, true);
+  assert.deepEqual(sprintLines(holds), [{ item: 'BL-2', lines: ['two works'] }]);
+  assert.equal(existsSync(pendingFile(agileDir(dir))), false);
+});
+
+test('backlog edit refuses a story, an unknown item and a payload with other fields or bad lines, and writes nothing', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one', done_when: ['a'] }).ok, true);
+  const holds = sprintWith(dir, 1, [{ item: 'BL-1', lines: ['a'] }]);
+  const before = [bytes(dir), readFileSync(holds, 'utf8')];
+  for (const [id, body, reason] of [['ST-1', { done_when: ['x'] }, 'bad-id'], ['BL-9', { done_when: ['x'] }, 'not-listed'], ['BL-1', { done_when: ['x'], name: 'y' }, 'invalid'],
+    ['BL-1', { done_when: 'x' }, 'invalid'], ['BL-1', {}, 'invalid']]) {
+    const r = edit(dir, id, body);
+    assert.equal(r.ok, false, `${id} ${JSON.stringify(body)}`);
+    assert.equal(r.reason, reason, r.detail);
+  }
+  assert.deepEqual([bytes(dir), readFileSync(holds, 'utf8')], before);
+});
+
+test('backlog edit leaves a closed sprint\'s copy as it was judged and rewrites every open sprint\'s, whatever its status (BL-46)', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one', done_when: ['old'] }).ok, true);
+  const copy = [{ item: 'BL-1', lines: ['old'] }];
+  const closed = sprintWith(dir, 1, copy, 'closed');
+  const closedBefore = readFileSync(closed, 'utf8');
+  const open = ['building', 'in-review', 'planned'].map((status, i) => sprintWith(dir, i + 2, copy, status));
+  const r = edit(dir, 'BL-1', { done_when: ['new'] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.sprints, [2, 3, 4]);
+  assert.equal(readFileSync(closed, 'utf8'), closedBefore);
+  for (const file of open) assert.deepEqual(sprintLines(file), [{ item: 'BL-1', lines: ['new'] }]);
+  // emptied, only the open copies go
+  assert.equal(edit(dir, 'BL-1', { done_when: [] }).ok, true);
+  assert.equal(readFileSync(closed, 'utf8'), closedBefore);
+  for (const file of open) assert.deepEqual(sprintLines(file), []);
 });

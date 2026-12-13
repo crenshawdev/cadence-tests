@@ -408,14 +408,8 @@ function regionText(text, label, where) {
 }
 
 test('the analyzer spend gate precedes the resolve, and four surfaces state two questions', () => {
-  // The defect this pins. `analyze` folds its bracket onto a `route.mjs
-  // resolve` carrying `--bracket-read`, and that resolve writes the lifecycle
-  // DISPATCH half unconditionally - before any Task spawn, before any answer.
-  // So "before the spawn" is not far enough: a gate anywhere below that line
-  // leaves an unpaired bracket on every phase that skips the analyzer, which
-  // renders as a worker that never came back and inverts the record-health
-  // signal /cad-report reads. Position is the fact, and it is not visible in
-  // any single sentence - only in the order of two.
+  // The gate must open above `analyze`, so a phase that skips the analyzer
+  // never enters the step that resolves and dispatches it.
   const context = doc('cadence-core', 'workflows', 'context.md');
   const skill = doc('skills', 'cad-context', 'SKILL.md');
 
@@ -441,10 +435,6 @@ test('the analyzer spend gate precedes the resolve, and four surfaces state two 
   assert.ok(gate < at('<step name="analyze">'),
     `context.md opens the ${gateStep} step BELOW <step name="analyze">, so the phase is asked `
     + 'whether to buy a pass it has already entered');
-  assert.ok(gate < at('--bracket-read'),
-    `context.md opens the ${gateStep} step BELOW the --bracket-read resolve, which writes the `
-    + 'lifecycle dispatch half unconditionally - every skipped phase would then report an '
-    + 'unpaired bracket, a dispatch event with no worker');
 
   // The second fact: this workflow asks TWO questions now, and every surface
   // that describes the asking says so. A surface still promising "exactly one"
@@ -1846,127 +1836,6 @@ test('RSK-07: all four surfaces state the SEVERITY-GATED meaning of `survived`',
   }
 });
 
-// --- MSR-01: the close-half turn rule is stated ONCE, in the spawn seam ------
-//
-// `--turns` is dead the moment its ONE statement stops naming it: nothing in
-// the tree can make a coordinator read a tool-call count off a subagent return
-// except this paragraph, and the checks that exist around it are all blind to
-// its content. self-verify's flag lint only refuses a flag the CONTRACTS row
-// does not list, the weight budget only counts bytes, and the producer census
-// in trace.test.mjs reads the ten CLOSE COMMAND lines rather than the rule they
-// point at - so deleting the rule while leaving the flags in place is green
-// everywhere else. Read by its NAMED anchor (the paragraph's bolded opening),
-// never by the shape of the sentences around it, so a rewrap that changed no
-// fact stays green.
-
-test('MSR-01: the spawn seam\'s close-half rule states the turn count, its omission and its own counter', () => {
-  const text = doc('cadence-core', 'references', 'seam-spawn-agent.md');
-  const start = text.indexOf('**The bracket rides the resolve.**');
-  assert.ok(start >= 0, 'seam-spawn-agent.md has no `The bracket rides the resolve.` paragraph');
-  // To the end of the paragraph: the ONE statement is a single block, and a
-  // rule that drifted into a paragraph of its own is exactly what this refuses.
-  const end = text.indexOf('\n\n', start);
-  assert.ok(end > start, 'the bracket paragraph never ends');
-  const para = text.slice(start, end).replace(/\s+/g, ' ');
-
-  // 1. The count is CARRIED, with the same provenance `--tokens` has.
-  assert.match(para, /`--turns <the tool-call count on that same return>`/,
-    'the close-half rule no longer tells a caller to carry the tool-call count');
-  // 2. ...and OMITTED when the return carries none, never sent as zero.
-  assert.match(para, /OMIT `--turns`[\s\S]*?never `--turns 0`/,
-    'the close-half rule no longer states that an absent turn count is omitted rather than 0');
-  // 3. ...and a turn-figureless return renders under a counter of its OWN.
-  assert.match(para, /`turns_unrecorded`, distinct from the token `unrecorded`/,
-    'the close-half rule no longer states that turns have an unrecorded counter of their own');
-
-  // ...and it is still ONE statement. A second paragraph restating any of the
-  // three is how a rule starts disagreeing with itself across two sites.
-  assert.equal((text.match(/ONE statement/g) || []).length, 1,
-    'seam-spawn-agent.md now holds more than one `ONE statement` marker - the rule was copied, not extended');
-});
-
-// --- MSR-02: the report's spend line and the seam make ONE claim ------------
-//
-// WATCHED FAILING AT 4b1d659, the tip of this plan's unpatched tree. Observed
-// there, with this file copied into that checkout's `cadence-core/bin/`:
-//
-//   $ node --test tests/prose-agreement.test.mjs
-//   x MSR-02: report.md names the seam's three excluded sources where it prints the spend figure
-//     ^ the case was RENAMED in v3.7.10 when the list went three to two; the
-//       recipe and the assertion that fails are unchanged, so a re-watch prints
-//       the same failure under the current name.
-//     AssertionError [ERR_ASSERTION]: report.md's spend line does not name `the
-//     orchestrator's own turns`, so it presents a worker-return token sum as the
-//     run's cost. Got: Tokens on subagent returns (the host's own per-dispatch
-//     figure, not a measured cost): <total recorded; top role and its share;
-//     unrecorded dispatch count>
-//   i pass 25
-//   i fail 1
-//
-// The recipe uses the GUARDED-READ arm below rather than copying this phase's
-// `lib/trace-suggest.mjs` into the old checkout, and it has to: the export is
-// absent there, a named import would die at module link, and the recorded FAIL
-// would then prove only that a new helper does not exist yet. With the guard,
-// the old tree reaches the assertion and fails on the CLAIM - the exact
-// sentence unpatched `/cad-report` composes.
-//
-// To re-watch: `git worktree add --detach <tmp> 4b1d659`, copy this file into
-// `<tmp>/cadence-core/bin/`, run `node --test tests/prose-agreement.test.mjs`
-// from `<tmp>`, then `git worktree remove <tmp>`.
-//
-// This is the half of MSR-02 that lives in prose nothing executes.
-// `workflows/report.md` has no executor at all - moving the caveat into the
-// seam envelope was rejected for exactly that reason, because the file would
-// still be relaying a sentence no check reads. So the sentence is read here,
-// and the names are IMPORTED from `lib/trace-suggest.mjs` rather than
-// restated: the subject of this check is that the seam and the prose claim the
-// same thing, and a literal copy in this file would assert nothing about
-// agreement - it would go green on the day the two lists diverged.
-//
-// The import is a NAMESPACE import for the same reason the seam-half check
-// uses one: a named import would die at module link against an unpatched
-// checkout, and a FAIL that only proves a new export does not exist yet says
-// nothing about whether unpatched `/cad-report` makes the wrong cost claim.
-//
-// Both sites are asserted by their NAMED anchors - the shape block's spend line
-// and the `What that token line EXCLUDES` rule - never by the shape of the
-// sentences around them, so a rewrap that changed no fact stays green.
-import * as traceSuggestModule from '../cadence-core/bin/lib/trace-suggest.mjs';
-
-const REPORT_EXCLUDES = Array.isArray(traceSuggestModule.SPEND_EXCLUDES)
-  ? traceSuggestModule.SPEND_EXCLUDES
-  : ["the orchestrator's own turns", 'figureless returns'];
-
-test('MSR-02: report.md names every excluded source the seam exports, where it prints the spend figure', () => {
-  const text = doc('cadence-core', 'workflows', 'report.md');
-  assert.equal(REPORT_EXCLUDES.length, 2,
-    'the exported exclusion list is no longer the two sources the caveat is written about');
-
-  // 1. The shape block's own spend line - the point at which the figure is
-  //    PRINTED. A caveat further down the file is a caveat a reader can compose
-  //    the line without.
-  const lineStart = text.indexOf('Tokens on subagent returns (');
-  assert.ok(lineStart >= 0, 'report.md has no `Tokens on subagent returns (` line');
-  const spendLine = text.slice(lineStart, text.indexOf('\n', lineStart));
-  for (const name of REPORT_EXCLUDES) {
-    assert.ok(spendLine.includes(name),
-      `report.md's spend line does not name \`${name}\`, so it presents a `
-      + `worker-return token sum as the run's cost. Got: ${spendLine}`);
-  }
-
-  // 2. The rule that states them, read from its named anchor to the next
-  //    top-level bullet.
-  const ruleStart = text.indexOf('- What that token line EXCLUDES');
-  assert.ok(ruleStart >= 0, 'report.md has no `What that token line EXCLUDES` rule');
-  const next = text.indexOf('\n- ', ruleStart + 1);
-  const rule = text.slice(ruleStart, next > ruleStart ? next : text.length);
-  for (const name of REPORT_EXCLUDES) {
-    assert.ok(rule.includes(name),
-      `report.md's EXCLUDES rule does not name \`${name}\` - the prose and the `
-      + 'seam are claiming different things about one figure');
-  }
-});
-
 // --- TRN-02: the bulk-output rule, stated once, and the sites that obey it ---
 //
 // WATCHED FAILING AT 86cd45d, the tip of this plan's unpatched tree. Observed
@@ -2068,8 +1937,6 @@ test('TRN-02: the bulk-output rule is stated once, and every converted site perf
   //    sentence ABOUT what the render reports is never mistaken for a call.
   for (const surface of [
     ['cadence-core', 'references', 'triage-gate-blocking.md'],
-    ['cadence-core', 'workflows', 'progress.md'],
-    ['cadence-core', 'workflows', 'report.md'],
   ]) {
     const where = surface.join('/');
     const calls = doc(...surface).split('\n')
@@ -2163,62 +2030,6 @@ test('PLN-01: the max_plan_tasks decision is stated whole in the schema purpose'
     `the schema purpose argues for ${schema.landed} and its own default is ${key.default}`);
 });
 
-// --- SGT-01: the suggest seam's unset-layer defaults, against the schema -----
-//
-// `planning/trace.mjs`'s `SUGGEST_KEY_DEFAULTS` is what `/cad-suggest` prints as a
-// key's `current` when no config layer holds one, and it is a hand-copied
-// mirror of `config.schema.json` by decision (D-15: the schema is not parsed at
-// runtime, the duplication `DISPATCH_WINDOW_DEFAULTS` and `route.mjs`'s
-// `DEFAULTS` already accept). Copied numbers drift, and this drift is silent at
-// the worst possible place: the user reads a `current` off `/cad-suggest`, sets
-// a value against it, and `/cad-config` shows a different row.
-//
-// The subject is AGREEMENT, never presence: both sides are EXTRACTED - one out
-// of the trace command module's own source bytes, one out of the schema's `default`
-// fields - and compared, the same shape the PLN-01 arm above uses. Scoped to
-// the keys the literal carries; `DISPATCH_WINDOW_DEFAULTS` is a separate map
-// with its own row set and is not widened onto here.
-
-/**
- * The `SUGGEST_KEY_DEFAULTS` literal, read out of a source file's bytes as
- * key -> value. A line the grammar does not fit is SKIPPED rather than guessed
- * at, so the comparison below fails on a missing key by name.
- */
-function suggestKeyDefaults(text) {
-  const block = text.match(/const SUGGEST_KEY_DEFAULTS = Object\.freeze\(\{\n([\s\S]*?)\n\}\);/);
-  assert.ok(block, 'planning/trace.mjs carries no SUGGEST_KEY_DEFAULTS literal to compare');
-  /** @type {Record<string, any>} */
-  const out = {};
-  for (const line of block[1].split('\n')) {
-    const m = /^\s*'([\w.]+)':\s*(.+?),\s*$/.exec(line);
-    if (m) out[m[1]] = JSON.parse(m[2].replace(/'/g, '"'));
-  }
-  return out;
-}
-
-test("SGT-01: the suggest seam's unset-layer defaults are config.schema.json's own", () => {
-  // The literal is single-use for the `suggest` arm, so phase 4 moved it into the
-  // trace command module with the handler that reads it. The extraction follows
-  // the bytes: it still parses the literal out of source and still deep-equals it
-  // against config.schema.json's own `default` fields, key by key.
-  const literal = suggestKeyDefaults(doc('cadence-core', 'bin', 'planning', 'trace.mjs'));
-  assert.ok(Object.keys(literal).length >= 2,
-    `SUGGEST_KEY_DEFAULTS extracted ${Object.keys(literal).length} keys - the literal's `
-    + 'shape moved out from under this extraction, so it is checking nothing');
-  const keys = JSON.parse(doc('cadence-core', 'config.schema.json')).keys;
-  /** @type {Record<string, any>} */
-  const schema = {};
-  for (const k of Object.keys(literal)) {
-    assert.ok(keys[k], `SUGGEST_KEY_DEFAULTS names ${k}, which config.schema.json does not define`);
-    schema[k] = keys[k].default;
-  }
-  assert.deepEqual(literal, schema,
-    "planning/trace.mjs's SUGGEST_KEY_DEFAULTS and config.schema.json's defaults disagree - one "
-    + 'was edited alone, so /cad-suggest prints a `current` for an unset key that the row '
-    + '/cad-config shows contradicts');
-});
-
-
 // --- REL-01: the tag flag is read at one site, and its words name that site --
 //
 // WATCHED FAILING AT c78cbdb, the tip of this plan's unpatched tree. Observed
@@ -2292,75 +2103,6 @@ test('REL-01: git.create_tag is read at one prose site, and its purpose names th
     `git.create_tag's schema purpose - "${purpose}" - still names the milestone close, `
     + `which stopped reading the key: the cut is ${moment}'s, on the pulled base after the `
     + 'merge confirms');
-});
-
-// --- AC6: /cad-report's Gates line is rendered, not narrated ------------------
-//
-// The three clauses AC6 asks for live in ONE workflow file and nothing else can
-// hold them: the Gates line is prose the model executes, so a revert of any
-// clause is invisible to every other check here - self-verify's flag lint sees
-// no flag, the weight budget sees only bytes, and no seam is invoked by the
-// line at all. The Refuted clause is pinned in the same test because the
-// decision that made this edit safe was that the two lines have different
-// sources (D-10): gate findings for one, SUMMARY deviations that corrected a
-// D-NN for the other, and folding the record into the second is the edit this
-// row exists to catch.
-//
-// Read by NAMED ANCHOR - each line's own `Gates:` / `Refuted:` opening and the
-// rules bullet's own subject - never by the shape of the sentences around it,
-// so a rewrap that changed no fact stays green.
-
-test('AC6: report.md renders its Gates line from the record, states the unrecorded arm, and leaves Refuted on SUMMARY', () => {
-  const text = doc('cadence-core', 'workflows', 'report.md');
-  const where = 'cadence-core/workflows/report.md';
-  const line = (label) => {
-    const found = text.split('\n').find((l) => l.startsWith(`${label}:`));
-    assert.ok(found, `${where}: the composed shape no longer carries a ${label} line`);
-    return found;
-  };
-
-  // 1. THE RECORD IS AN ARTIFACT THE STEP OPENS. The `REVIEW-*.md` glob beside
-  //    it cannot match a `.json` sibling, so without this entry the Gates line
-  //    below asks for a file the step never opened.
-  assert.match(text, /\.planning\/phases\/<N>\/records\/ADJUDICATION-\*\.json/,
-    `${where}: read_record's scoped-artifact list no longer opens the adjudication record`);
-
-  // 2. THE GATES LINE COUNTS, and compares against the event's own figures.
-  const gates = line('Gates');
-  assert.match(gates, /ADJUDICATION/,
-    `${where}: the Gates line no longer names the record: ${gates}`);
-  assert.match(gates, /COUNTED/,
-    `${where}: the Gates line stopped saying the rulings are COUNTED, so it is back to `
-    + `narrating a figure nothing recomputes: ${gates}`);
-  for (const flag of ['survivors', 'downgraded', 'refuted']) {
-    assert.ok(gates.includes(flag),
-      `${where}: the Gates line no longer compares the count against the event's ${flag}: ${gates}`);
-  }
-
-  // 3. THE UNRECORDED ARM, which is what stops a phase predating the format
-  //    being synthesized into a record it never had.
-  assert.match(gates, /unrecorded/,
-    `${where}: the Gates line no longer reads a fire with no record as unrecorded: ${gates}`);
-  const rule = sentenceAround(text, 'A fire with NO record', where);
-  assert.match(rule, /unrecorded/, `${where}: ${rule}`);
-  assert.match(sentenceAround(text, 'Synthesize no entry', where), /recomputed|recompute/,
-    `${where}: the no-synthesis rule stopped saying a count that cannot be recomputed is not `
-    + 'narrated, which is the whole of what "unrecorded" buys');
-
-  // 4. A DISAGREEMENT IS NAMED. Silently preferring one side would launder the
-  //    exact defect the two-artifact comparison exists to surface.
-  assert.match(sentenceAround(text, 'DISAGREEMENT', where), /NAMED/,
-    `${where}: a record disagreeing with its trace event is no longer NAMED`);
-
-  // 5. THE REFUTED LINE IS UNTOUCHED, and still sourced from SUMMARY.
-  const refuted = line('Refuted');
-  assert.match(refuted, /SUMMARY deviations/,
-    `${where}: the Refuted line stopped reading SUMMARY deviations: ${refuted}`);
-  assert.match(refuted, /D-NN/,
-    `${where}: the Refuted line stopped naming the decision a deviation corrected: ${refuted}`);
-  assert.doesNotMatch(refuted, /ADJUDICATION|survivors/,
-    `${where}: the Refuted line acquired gate findings - it consumes SUMMARY deviations that `
-    + `corrected a D-NN and nothing else (D-10): ${refuted}`);
 });
 
 // --- IVW-01: what `recommended` CONTAINS, read off the prose and off the lib --
@@ -2821,143 +2563,6 @@ for (const [name, markers] of [
   });
 }
 
-
-// --- RDX-01: the in-dispatch figure, its coverage and its exclusions, in prose
-//
-// Modelled on MSR-02 above, which is this repo's one mechanism for pinning a
-// workflow's prose to a seam: `workflows/report.md` and `workflows/suggest.md`
-// have no executor, so a claim written into them is a claim no check reads
-// unless a check like this one reads it.
-//
-// A WHOLE-FILE grep cannot serve here and is deliberately not used:
-// `grep -c coordinator cadence-core/workflows/report.md` already returns 12 on
-// the pre-change tree, so a file-wide search passes whether the clause below is
-// ever written or not. Both sites are sliced by their NAMED anchors - the shape
-// block's Reading line and the reading RULE that follows it, and suggest.md's
-// `present` step - so a rewrap that changed no fact stays green while a deleted
-// clause reddens.
-//
-// FALSIFIED IN BOTH DIRECTIONS before it shipped: each asserted clause was
-// deleted from its file in turn, this test watched to fail naming that clause,
-// and the clause restored and watched to pass. An arm never seen to fail is the
-// same unfalsifiable check one layer up.
-
-test('RDX-01: report.md prints the in-dispatch figure with its coverage, its exclusion and the null rule', () => {
-  const text = doc('cadence-core', 'workflows', 'report.md');
-
-  // 1. The shape block's Reading LINE - the point at which the figure is
-  //    PRINTED. A rule further down is a rule a reader can compose the line
-  //    without.
-  const lineStart = text.indexOf('Reading (whole `.planning/records/reads.jsonl`');
-  assert.ok(lineStart >= 0, 'report.md has no Reading line');
-  const readingLine = text.slice(lineStart, text.indexOf('\n', lineStart));
-  for (const token of ['inDispatch.roles', 'inDispatch.coverage', 'inDispatch.coordinatorFiles']) {
-    assert.ok(readingLine.includes(token),
-      `report.md's Reading line does not print \`${token}\`, so the per-role figure `
-      + `either never reaches the report or reaches it without its limits. Got: ${readingLine}`);
-  }
-
-  // 2. The rule block, read from its named anchor to the next TOP-LEVEL bullet,
-  //    so the sub-bullets under it are inside the slice and the next rule is
-  //    not.
-  const ruleStart = text.indexOf('- The reading line prices `.planning/records/reads.jsonl`');
-  assert.ok(ruleStart >= 0, 'report.md has no reading-line rule');
-  const next = text.indexOf('\n- ', ruleStart + 1);
-  // Whitespace-FLATTENED before matching, so a rewrap that changed no fact
-  // stays green while a deleted clause reddens - the only distinction this
-  // arm exists to make.
-  const rule = text.slice(ruleStart, next > ruleStart ? next : text.length).replace(/\s+/g, ' ');
-
-  // The `coordinator` exclusion, and its REASON - the two are separate claims
-  // and the reason is the half that stops it reading as an arbitrary filter.
-  assert.ok(rule.includes('coordinatorFiles'),
-    'the reading rule never names the coordinator reads the figure excluded');
-  assert.ok(/no worker bracket by construction/.test(rule),
-    'the reading rule states the coordinator exclusion without its reason, so it reads as '
-    + 'an arbitrary filter rather than a limit of the measurement');
-  // The COVERAGE the ratio was computed over, without which the figure reads as
-  // a total over the whole record.
-  assert.ok(rule.includes('inDispatch.coverage'),
-    'the reading rule never names the coverage the in-dispatch ratio was computed over');
-  assert.ok(/denominator the ratio was actually computed over/.test(rule),
-    'the reading rule names `coverage` without saying what it is the denominator of');
-  // The NULL rule, which is the live case: every record written before the
-  // `files` field existed folds to a null ratio.
-  assert.ok(/NULL `ratio`/.test(rule),
-    'the reading rule has no disposition for a `calls > 0` return with a null in-dispatch ratio');
-  assert.ok(/never narrate the null as `0`/.test(rule),
-    'the reading rule does not forbid rendering a null ratio as 0 - the reading that says '
-    + 'the worker opened each file exactly once');
-  // TRC-10: the SPAN claim. The record is cut at its size bound now, so the
-  // three figures span the live record rather than the project's whole history,
-  // and the composer is told which key says a cut happened on this run.
-  assert.equal(rule.includes('span every dispatch the project ever recorded'), false,
-    'the reading rule still claims the three figures span every dispatch the project ever '
-    + 'recorded - the size-bound cut moves the older generation to a sibling this report '
-    + 'never reads');
-  assert.ok(rule.includes('still in the LIVE record'),
-    'the reading rule does not scope the three figures to the live record');
-  assert.ok(/cut at its size bound/.test(rule),
-    'the reading rule names nothing that shortens the record, so a composer reading it '
-    + 'cannot tell why a figure dropped between two runs');
-  assert.ok(rule.includes('`reads.rotated`'),
-    'the reading rule points at no key for whether the record was cut on this run');
-
-  // 3. The transport figure the growth of that response invalidated. It is a
-  //    MEASUREMENT, so it carries the date it was taken.
-  const measured = text.indexOf('`reads --join` measures');
-  const transport = measured >= 0 ? text.slice(measured, measured + 120) : '(the sentence is gone)';
-  assert.ok(/`reads --join` measures 2,494 B/.test(text),
-    `report.md still states a stale \`reads --join\` size. Got: ${transport}`);
-});
-
-test('TRC-10: suggest.md\'s scope step names what shortens the reads record', () => {
-  // The step reports the SCOPE of both records it read. It said of the reads
-  // record only that no close prunes it, which read as "nothing shortens this
-  // file" while nothing did - true for four cycles and false the moment the
-  // size-bound cut shipped. The close clause stays (a close still prunes
-  // nothing); what it can no longer do is stand alone.
-  const text = doc('cadence-core', 'workflows', 'suggest.md');
-  const scope = stepBody(text, 'scope', 'suggest.md').replace(/\s+/g, ' ');
-
-  assert.ok(scope.includes('nothing prunes it at a close either'),
-    'suggest.md no longer carries the reads-record scope sentence this rule corrects');
-  // The un-caveated form, verbatim: the close clause running straight into the
-  // phase-scoping clause with nothing about the cut between them.
-  assert.equal(scope.includes('at a close either, and it carries NO phase scoping'), false,
-    'suggest.md\'s scope step still presents the reads record as one nothing ever shortens');
-  assert.ok(/one thing that ever shortens it is the same cut at its size bound/.test(scope),
-    'suggest.md\'s scope step names no cut, so a user is told the reads figures span a '
-    + 'history the record no longer holds');
-  assert.ok(scope.includes('`reads.rotated` reports'),
-    'suggest.md\'s scope step points at no key for whether the record was cut on this run');
-});
-
-test('RDX-01: suggest.md qualifies its no-tweak line to CONFIG KEYS and states the info exception', () => {
-  const text = doc('cadence-core', 'workflows', 'suggest.md');
-  const present = stepBody(text, 'present', 'suggest.md').replace(/\s+/g, ' ');
-
-  // Heading one's no-tweak line. Without the qualifier, `/cad-suggest` prints
-  // "the record supports no tweak in this scope" directly above a receipt
-  // reporting a file opened 29 times inside one dispatch.
-  assert.ok(present.includes('the record supports no tweak in this scope'),
-    'suggest.md no longer carries the no-tweak line this rule qualifies');
-  assert.ok(/no CONFIG KEY this record prices/.test(present),
-    'suggest.md\'s no-tweak line makes an unqualified claim about the run rather than a '
-    + 'claim about config keys, so it contradicts the receipt printed below it');
-  assert.ok(/points at the receipts/.test(present),
-    'suggest.md\'s no-tweak line does not send the reader to the receipts when one names '
-    + 'a remedy that is not a key');
-
-  // Heading two's stated exception to "an `info` asks for nothing".
-  assert.ok(present.includes('An `info` asks for nothing'),
-    'suggest.md no longer carries the info-asks-for-nothing line this exception attaches to');
-  assert.ok(/ONE stated exception/.test(present),
-    'suggest.md states no exception, so an in-dispatch receipt reaches the user as a ratio '
-    + 'with no remedy beside it');
-  assert.ok(/relay the remedy its `evidence` names/.test(present),
-    'suggest.md does not tell the composer to relay the remedy the evidence names');
-});
 
 // --- REL/D-07: every verdict code the pure core can return reaches both docs -
 
@@ -3561,15 +3166,14 @@ test('PHS-03: task.md classifies before it guards, with one guard step', () => {
     + 'ever reaching a commit';
   const scope = task.indexOf('<step name="scope">');
   const guard = task.indexOf('<step name="git_guard">');
-  const bracket = task.indexOf('<step name="bracket">');
-  assert.ok(scope > -1 && guard > -1 && bracket > -1, 'task.md is missing one of the three steps');
+  const start = task.indexOf('<step name="start">');
+  assert.ok(scope > -1 && guard > -1 && start > -1, 'task.md is missing one of the three steps');
   assert.ok(scope < guard, regressed);
-  // Before `bracket`, not after: the guard's `ask` arm has an Abort option, and
-  // an abort taken past an open bracket strands a dispatch event with nothing
-  // to close it - which is the same reason `bracket` excludes the too-big arm.
-  assert.ok(guard < bracket,
-    'PHS-03: task.md opens its trace bracket BEFORE the guard, so a guard abort leaves a '
-    + 'dispatch event unpaired');
+  // Before `start`, not after: the guard's `ask` arm has an Abort option, and
+  // an abort taken past the anchor leaves a run started that never ran.
+  assert.ok(guard < start,
+    'PHS-03: task.md writes its anchor BEFORE the guard, so a guard abort leaves a run '
+    + 'started that never ran');
   assert.equal(task.indexOf('<step name="git_guard">', guard + 1), -1,
     'PHS-03: task.md carries a second git_guard step - one rail stated twice in one file '
     + 'is two statements that drift');
@@ -3606,73 +3210,6 @@ test('PHS-03: the phase-sized arm names both doors where there is no planning tr
   assert.match(treeless, /\/cad-adopt/, regressed);
   assert.match(treeless, /\/cad-new-project/, regressed);
   assert.doesNotMatch(treeless, /\/cad-phase add/, regressed);
-});
-
-// --- TRC-13: report.md prints what RAN beside what was DISPATCHED -----------
-//
-// Modelled on MSR-02 and RDX-01 above, which are this repo's one mechanism for
-// pinning a workflow's prose to a record: `workflows/report.md` has no
-// executor, so a claim written into it is a claim no check reads unless a check
-// like this one reads it. AC4 of this phase has no other falsifiable check
-// short of a live run against a minted disagreement.
-//
-// A WHOLE-FILE grep cannot serve: `rung` and `effort` both already appear
-// elsewhere in the file, so a file-wide search passes whether the column and
-// its rule are written or not. Both sites are sliced by their NAMED anchors -
-// the shape block's Dispatches line and the `TWO EFFORTS` rule - so a rewrap
-// that changed no fact stays green while a deleted clause reddens.
-
-test('TRC-13: report.md prints ran beside rung, off the bracket row, and names the disagreement', () => {
-  const text = doc('cadence-core', 'workflows', 'report.md');
-
-  // 1. The shape block's Dispatches LINE - the point at which the columns are
-  //    PRINTED. A rule further down is a rule a reader can compose the table
-  //    without.
-  const lineStart = text.indexOf('Dispatches: <table:');
-  assert.ok(lineStart >= 0, 'report.md has no Dispatches table line');
-  const line = text.slice(lineStart, text.indexOf('\n', lineStart));
-  assert.ok(/role \| rung \| ran \|/.test(line),
-    `report.md's Dispatches table has no \`ran\` column beside \`rung\`, so what a dispatch `
-    + `actually ran at never reaches the report. Got: ${line}`);
-  assert.ok(line.includes('`effort` key'),
-    "report.md's Dispatches line does not read the ran column off the bracket row's own "
-    + '`effort` key, so the one value the record holds is not the one the report prints');
-  assert.equal(line.includes('rung from routing resolves'), false,
-    "report.md's Dispatches line still sources the rung from routing resolves - the default "
-    + '`trace render` envelope carries no routing event at all, so that source is unfillable');
-  assert.ok(line.includes('unrecorded'),
-    "report.md's Dispatches line has no disposition for a row carrying no observed effort");
-
-  // 2. The rule, read from its named anchor to the next TOP-LEVEL bullet.
-  //    Whitespace-FLATTENED before matching, so a rewrap that changed no fact
-  //    stays green while a deleted clause reddens.
-  const ruleStart = text.indexOf('- TWO EFFORTS');
-  assert.ok(ruleStart >= 0, 'report.md has no TWO EFFORTS rule beside its TWO CLOCKS one');
-  const next = text.indexOf('\n- ', ruleStart + 1);
-  const rule = text.slice(ruleStart, next > ruleStart ? next : text.length).replace(/\s+/g, ' ');
-
-  // The two SOURCES, and that both are the row's own keys. This is the half
-  // that stops a composer going looking for a routing event that is not in the
-  // envelope it was handed.
-  assert.ok(/`rung` key/.test(rule) && /`effort` key/.test(rule),
-    'the TWO EFFORTS rule does not name the two bracket-row keys the columns are read off');
-  assert.ok(/no routing event at all/.test(rule),
-    'the TWO EFFORTS rule does not say the render carries no routing event, so a composer '
-    + 'is left to source the routed rung from a resolve the envelope never carries');
-  // The ABSENT arm, and its reason - the reason is the half that stops
-  // `unrecorded` reading as an arbitrary spelling of agreement.
-  assert.ok(/NEVER shown as agreeing/.test(rule),
-    'the TWO EFFORTS rule permits a row with no observed effort to be reported as agreeing, '
-    + 'which is the one claim an absent observation cannot support');
-  assert.ok(/different claims, and only one of them is a\s*measurement/.test(rule),
-    'the TWO EFFORTS rule states the `unrecorded` arm without the grounds the TWO CLOCKS '
-    + 'rule beside it states, so it reads as a formatting preference');
-  // The DISAGREEMENT, on the row and nowhere else.
-  assert.ok(/ON that row/.test(rule),
-    'the TWO EFFORTS rule does not put the disagreement on the row that disagrees');
-  assert.ok(/no summary line/.test(rule),
-    'the TWO EFFORTS rule does not forbid a separate summary line, which is the shape that '
-    + 'reports a count without naming which dispatch it was');
 });
 
 // --- RSK-10: every risk-check invocation names a scope git can resolve -------

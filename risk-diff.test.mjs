@@ -941,13 +941,36 @@ const FROZEN_PHASE_1 = [
   '{"corr":"1-ae5ca09","phase":"1","ts":"2026-08-15T18:45:06.939Z","family":"lifecycle","event":"return","plan":"1","role":"cad-executor","tokens":136898}',
 ];
 
+/** The two ends of the range a fixture owes for a plan, as full ids, so a record matches without a git read. */
+const ID_A = 'a'.repeat(40);
+const ID_B = 'b'.repeat(40);
+
+/**
+ * The phase ranges file a fixture's plans owe, written where `plan-range` writes it. A fixture's frozen trace says
+ * which plans ran by their executor's closes, and each such plan owes the one range ID_A..ID_B, so the frozen bytes
+ * keep naming the plans the gate holds to a record.
+ * @param {string} dir @param {string[]} lines @param {{plan: string, first: string, last: string}[]} [owed]
+ */
+function oweRanges(dir, lines, owed) {
+  // read by pattern, not parsed: the census below holds this file to matching nothing the detector reads
+  const closes = lines.filter((l) => l.includes('"family":"lifecycle"') && l.includes('"role":"cad-executor"')
+    && /"event":"(return|checkpoint)"/.test(l));
+  const ran = [...new Set(closes.map((l) => (/"plan":"([^"]+)"/.exec(l) || [])[1]).filter(Boolean))];
+  const ranges = owed ?? ran.map((plan) => ({ plan, first: ID_A, last: ID_B }));
+  if (!ranges.length) return;
+  mkdirSync(join(dir, 'phases', '1', 'records'), { recursive: true });
+  writeFileSync(join(dir, 'phases', '1', 'records', 'ranges.json'), `${JSON.stringify({ ranges }, null, 2)}\n`);
+  ensureRoadmap(dir);
+}
+
 /** A `.planning` fixture holding the given trace lines. No git repo: `status`
- * reads the record and nothing else. */
-function traceFixture(t, lines) {
+ * reads the record and the phase's ranges file and nothing else. */
+function traceFixture(t, lines, owed) {
   const dir = join(temp(t, 'cad-risk-status-'), '.planning');
   mkdirSync(dir, { recursive: true });
   mkdirSync(recordsDir(dir), { recursive: true });
   writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${lines.join('\n')}\n`);
+  oweRanges(dir, lines, owed);
   return dir;
 }
 
@@ -957,7 +980,7 @@ function traceFixture(t, lines) {
  * `checked:false` line is on disk whenever a git read failed. */
 const recordLine = (plan, base, head, extra = {}) => JSON.stringify({
   corr: '1-ae5ca09', phase: '1', ts: '2026-08-15T18:46:00.000Z',
-  family: 'outcome', event: 'risk_check', plan, base, head,
+  family: 'outcome', event: 'risk_check', plan, base, head, base_id: ID_A, head_id: ID_B,
   checked: true, categories: ['secrets'], matches: [], inconclusive: false,
   ...extra,
 });
@@ -972,7 +995,7 @@ const recordLine = (plan, base, head, extra = {}) => JSON.stringify({
  */
 const receiptLine = (event, plan, extra = {}) => JSON.stringify({
   corr: '1-ae5ca09', phase: '1', ts: '2026-08-15T18:47:00.000Z',
-  family: 'outcome', event, plan, trigger: 'risk_surface',
+  family: 'outcome', event, plan, trigger: 'risk_surface', base: ID_A, sha: ID_B,
   ...extra,
 });
 
@@ -1039,7 +1062,7 @@ test('risk-check status: appending the plan-1 record makes the identical call pa
   // it reads as "no identity", which is a row no staged ask can match.
   assert.deepEqual(r.plans[0].records,
     [{
-      base: 'ae5ca09', head: 'HEAD', base_id: null, head_id: null, staged: false, index_id: null,
+      base: 'ae5ca09', head: 'HEAD', base_id: ID_A, head_id: ID_B, staged: false, index_id: null,
       checked: true, inconclusive: false, matches: [], empty: false,
     }]);
 });
@@ -1058,7 +1081,7 @@ test('risk-check status: an EMPTY committed range is `recorded`, not `risk-recor
   assert.equal(run.ok, true, JSON.stringify(run));
   assert.equal(run.empty, true, JSON.stringify(run));
 
-  const r = riskStatus(dir, ['--phase', '1'], repo);
+  const r = riskStatus(dir, ['--phase', '1', '--plan', '1', '--base', 'HEAD', '--head', 'HEAD'], repo);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r._exit, 0);
   assert.equal(r.plans.length, 1, JSON.stringify(r.plans));
@@ -1094,7 +1117,7 @@ test('risk-check status: a checkpoint AND a return for one plan report it once, 
   const r = riskStatus(dir, ['--phase', '1']);
   assert.equal(r.plans.length, 1, JSON.stringify(r.plans));
   assert.equal(r.plans[0].plan, '1');
-  assert.equal(r.plans[0].completed, 1, 'the checkpoint was counted as a completed range');
+  assert.equal(r.plans[0].state, 'recorded');
 });
 
 test('risk-check status: a record from an earlier, narrower range is STALE, not satisfaction', (t) => {
@@ -1424,7 +1447,7 @@ function cloneStoryProject(t) {
   assert.equal(markAgile(made.dir).ok, true);
   mkdirSync(join(made.dir, 'agile', 'sprints', '1'), { recursive: true });
   mkdirSync(join(made.dir, 'agile', 'stories'), { recursive: true });
-  writeFileSync(join(made.repo, FIRE_SPRINT), '{}\n');
+  writeFileSync(join(made.repo, FIRE_SPRINT), `${JSON.stringify({ number: 1, epic: '', stories: [], status: 'building', review: '' })}\n`);
   writeFileSync(join(made.repo, FIRE_STORY), '{}\n');
   return made;
 }
@@ -1585,29 +1608,6 @@ test('risk-check status: an EARLIER invocation of the same cycle is still requir
   assert.deepEqual(r.missing, ['1']);
   const late = r.plans.find((/** @type {any} */ p) => p.plan === '2');
   assert.equal(late.state, 'recorded', JSON.stringify(late));
-  // Each row names the invocation it belongs to, so a reader can see WHICH run
-  // left the range unchecked rather than only that some run did.
-  assert.equal(r.plans.find((/** @type {any} */ p) => p.plan === '1').run, '1-ae5ca09');
-});
-
-test('risk-check status: a signed-off cycle stops being required, an unsigned one does not', (t) => {
-  // The bound, stated as the pair it is. The ONLY difference between this row
-  // and the one above is the phase's own `uat_verdict` `complete` sitting
-  // between the two invocations: with it, invocation 1 belongs to a cycle that
-  // was already answered for and is not re-litigated; without it, invocation 1
-  // is this cycle and stays required.
-  const signoff =
-    '{"corr":"1-ae5ca09","phase":"1","ts":"2026-08-15T18:58:40.563Z","family":"outcome","event":"uat_verdict","detail":"complete"}';
-  const dir = traceFixture(t, [
-    ...FROZEN_PHASE_1, signoff,
-    ...SECOND_INVOCATION,
-    recordLine('2', 'bbbbbbb', 'HEAD', { corr: '1-bbbbbbb', ts: '2026-08-15T19:11:00.000Z' }),
-  ]);
-  const r = riskStatus(dir, ['--phase', '1']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r._exit, 0);
-  assert.equal(r.plans.length, 1, JSON.stringify(r.plans));
-  assert.equal(r.plans[0].plan, '2');
 });
 
 test('risk-check status: a PARTIAL verdict is not a bound', (t) => {
@@ -1641,45 +1641,6 @@ test('risk-check status: an UNREADABLE sign-off is not a bound', (t) => {
   assert.deepEqual(r.missing, ['1']);
 });
 
-test('risk-check status: a return the bound cannot PLACE is still required', (t) => {
-  // A completed range carrying no readable timestamp cannot be shown to belong
-  // to a closed cycle, so it stays required. Dropping it instead would let any
-  // writer exempt a range by omitting one field.
-  const signoff =
-    '{"corr":"1-ae5ca09","phase":"1","ts":"2026-08-15T18:58:40.563Z","family":"outcome","event":"uat_verdict","detail":"complete"}';
-  // The dispatch half is undated too: a bracket the record cannot place at
-  // EITHER end is the case, and renderTrace pairs a return to its dispatch, so
-  // a lone return is no bracket at all and would prove nothing.
-  const undated = [
-    '{"corr":"1-bbbbbbb","phase":"1","family":"lifecycle","event":"dispatch","plan":"2","role":"cad-executor","read":[".planning/phases/1/PLAN-2.md"]}',
-    '{"corr":"1-bbbbbbb","phase":"1","family":"lifecycle","event":"return","plan":"2","role":"cad-executor","tokens":40000}',
-  ];
-  const dir = traceFixture(t, [...FROZEN_PHASE_1, signoff, ...undated]);
-  const r = riskStatus(dir, ['--phase', '1']);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.deepEqual(r.missing, ['2']);
-});
-
-test('risk-check status: a PREVIOUS cycle\'s completed range does not hold this run open', (t) => {
-  // The whole file, as a real project's record actually reads: an old cycle's
-  // phase 1 sitting above this run's phase 1. Scanning every bracket the file
-  // holds demanded a record for the v3.4.x cycle's plan 2, which nothing can
-  // supply, so the gate refused every time on any project with more than one
-  // milestone of history - the check that exists to stop "not run" passing as
-  // "ran clean" never passing at all.
-  const dir = traceFixture(t, [...PRIOR_CYCLE_PHASE_1, PRIOR_CYCLE_SIGNOFF,
-    ...FROZEN_PHASE_1, recordLine('1', 'ae5ca09', 'HEAD')]);
-  const r = riskStatus(dir, ['--phase', '1']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r._exit, 0);
-  // One row, and it is THIS run's plan 1. The prior cycle's plan 2 is not a row
-  // at all - not a row that passed, which would be the same forgeable gate
-  // wearing a green result.
-  assert.equal(r.plans.length, 1, JSON.stringify(r.plans));
-  assert.equal(r.plans[0].plan, '1');
-  assert.equal(r.plans[0].state, 'recorded');
-});
-
 test('risk-check status: scoping to this run is not a blanket pass - the CURRENT corr still refuses', (t) => {
   // The same two bracket lines, re-stamped under this run's id and nothing
   // else changed, so the correlation id is the only thing between the row
@@ -1695,12 +1656,10 @@ test('risk-check status: scoping to this run is not a blanket pass - the CURRENT
 });
 
 test('risk-check status: a record left under a PREVIOUS cycle does not satisfy this run', (t) => {
-  // The other half of the same scoping, and the reason both scans take it: with
-  // the brackets scoped and the records not, a plan-1 record from any earlier
-  // cycle would clear this run's plan 1 - an unsatisfiable gate traded for a
-  // forgeable one.
-  const stale = recordLine('1', 'ae5ca09', 'HEAD').replaceAll('1-ae5ca09', '1-3a24ad9');
-  const dir = traceFixture(t, [...PRIOR_CYCLE_PHASE_1, PRIOR_CYCLE_SIGNOFF, stale, ...FROZEN_PHASE_1]);
+  // The records are scoped to the cycle: a plan-1 record written before the last
+  // sign-off would otherwise clear this run's plan 1 - a forgeable gate.
+  const stale = recordLine('1', 'ae5ca09', 'HEAD', { corr: '1-3a24ad9', ts: '2026-08-14T19:30:00.000Z' });
+  const dir = traceFixture(t, [...PRIOR_CYCLE_PHASE_1, PRIOR_CYCLE_SIGNOFF, stale, ...FROZEN_PHASE_1], [{ plan: '1', first: ID_A, last: ID_B }]);
   const r = riskStatus(dir, ['--phase', '1']);
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'risk-record-missing');
@@ -1773,19 +1732,6 @@ for (const name of RECEIPTS) {
     assert.equal(r.plans[0].state, 'unfired');
   });
 }
-
-test('risk-check status: a receipt under a PREVIOUS cycle\'s corr clears nothing', (t) => {
-  // The same scoping both other scans take, and for the same reason: a receipt
-  // left under an earlier cycle's id would clear this run's matched range, and
-  // `.planning/trace.jsonl` is append-only for the life of the project.
-  const dir = traceFixture(t, [...FROZEN_PHASE_1,
-    recordLine('1', 'ae5ca09', 'HEAD', { matches: ['secrets'] }),
-    receiptLine('adjudication', '1', { corr: '1-3a24ad9' })]);
-  const r = riskStatus(dir, ['--phase', '1']);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r._exit, 1);
-  assert.equal(r.plans[0].state, 'unfired');
-});
 
 test('risk-check status: a range the detector CLEARED needs no receipt at all', (t) => {
   // The over-refusal rail. A clean range never obliged anyone to fire the
@@ -1875,7 +1821,7 @@ test('risk-check status: an explicit user OVERRIDE written through the seam clea
   writeFileSync(reasonFile, 'the secrets hit is a fixture key in a test file; accepted\n');
   const appended = parseJson(execFileSync('node', [PLANNING, '--dir', dir,
     'trace', 'append', '--phase', '1', '--family', 'outcome', '--event', 'override',
-    '--plan', '1', '--trigger', 'risk_surface',
+    '--plan', '1', '--trigger', 'risk_surface', '--base', ID_A, '--sha', ID_B,
     '--survivors', '1', '--downgraded', '0', '--refuted', '0',
     '--detail-file', reasonFile],
   { encoding: 'utf8' }));
@@ -1971,6 +1917,7 @@ test('risk-check status: the PHASE-WIDE arm needs a receipt per fired range too'
   const first = recordLine('1', a, b, { base_id: a, head_id: b, matches: ['secrets'] });
   const widened = recordLine('1', a, c, { base_id: a, head_id: c, matches: ['secrets'] });
   const fired = receiptLine('gate_pass', '1', { sha: b, base: a });
+  oweRanges(dir, [], [{ plan: '1', first: a, last: c }]);
 
   mkdirSync(recordsDir(dir), { recursive: true });
   writeFileSync(join(recordsDir(dir), 'trace.jsonl'),
@@ -2001,13 +1948,15 @@ test('risk-check status: the NAMED arm holds the plan\'s other fired ranges to a
     recordLine('1', a, c, { base_id: a, head_id: c, matches: ['secrets'] }),
     receiptLine('gate_pass', '1', { sha: c, base: a })];
   const named = ['--phase', '1', '--plan', '1', '--base', a, '--head', c];
+  // each dispatch recorded its own range: the build's a..b and the fix's b..c
+  oweRanges(dir, [], [{ plan: '1', first: a, last: b }, { plan: '1', first: b, last: c }]);
 
   mkdirSync(recordsDir(dir), { recursive: true });
   writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${lines.join('\n')}\n`);
   const orphan = riskStatus(dir, named, repo);
   assert.equal(orphan.ok, false, JSON.stringify(orphan));
-  assert.equal(orphan.plans[0].state, 'unfired');
-  assert.equal(riskStatus(dir, ['--phase', '1'], repo).plans[0].state, 'unfired', 'the two arms agree');
+  assert.deepEqual(orphan.plans.map((p) => p.state), ['recorded', 'unfired', 'recorded']);
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).reason, 'risk-fire-missing', 'the two arms agree');
 
   writeFileSync(join(recordsDir(dir), 'trace.jsonl'),
     `${[...lines, receiptLine('gate_pass', '1', { sha: c, base: b })].join('\n')}\n`);
@@ -2547,19 +2496,9 @@ test('risk-check status: a skipped EARLIER plan does not refuse a LATER plan\'s 
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r._exit, 0);
   assert.equal(r.missing, undefined);
-  const one = r.plans.find((/** @type {any} */ p) => p.plan === '1');
-  const two = r.plans.find((/** @type {any} */ p) => p.plan === '2');
-  // A skip is its OWN state, never `recorded`: a reader can still tell a range
-  // nobody had to read from one the detector read and cleared.
-  assert.equal(one.state, 'skipped', JSON.stringify(one));
-  assert.equal(two.state, 'recorded', JSON.stringify(two));
-  assert.equal(two.skips, undefined, 'a row with no skip keeps the shape it had');
-  // And the phase-wide arm agrees; it prints plan 1's skips and records, which a --plan 2 ask drops (D-05).
-  const w = riskStatus(dir, ['--phase', '1'], repo);
-  assert.equal(w.ok, true, JSON.stringify(w));
-  const wideOne = w.plans.find((/** @type {any} */ p) => p.plan === '1');
-  assert.deepEqual(wideOne.skips, [a]);
-  assert.deepEqual(wideOne.records, []);
+  // a plan that landed nothing records no range, so it owes nothing and holds no later plan
+  assert.deepEqual(r.plans.map((/** @type {any} */ p) => [p.plan, p.state]), [['2', 'recorded']]);
+  assert.equal(r.plans[0].skips, undefined, 'a row with no skip keeps the shape it had');
 });
 
 /** A third completed plan under FROZEN_PHASE_1's anchor, for the narrowed --plan print. */
@@ -2575,6 +2514,7 @@ function threePlanRecord(t, { record3 = true } = {}) {
   const b = commitFile(repo, 'docs/one.md', 'one\n');
   const c = commitFile(repo, 'docs/two.md', 'two\n');
   const d = commitFile(repo, 'docs/three.md', 'three\n');
+  oweRanges(dir, [], [['1', a, b], ['2', b, c], ['3', c, d]].map(([plan, first, last]) => ({ plan, first, last })));
   const ranges = [['1', a, b], ['2', b, c], ...(record3 ? [['3', c, d]] : [])];
   for (const [plan, base, head] of ranges) {
     const run = riskCheck(repo, dir, ['run', '--phase', '1', '--plan', plan, '--base', base, '--head', head]);
@@ -2583,14 +2523,14 @@ function threePlanRecord(t, { record3 = true } = {}) {
   return { repo, dir, b, c };
 }
 
-/** Plan 2's row whole, the others down to plan, run and state - D-05's narrowed print. */
+/** Plan 2's row whole, the others down to plan and state - D-05's narrowed print. */
 function assertNarrowed(/** @type {any} */ r) {
   const two = r.plans.find((/** @type {any} */ p) => p.plan === '2');
   assert.ok(Array.isArray(two.records) && two.records.length === 1, JSON.stringify(two));
   assert.ok('wanted' in two, JSON.stringify(two));
   for (const plan of ['1', '3']) {
     const row = r.plans.find((/** @type {any} */ p) => p.plan === plan);
-    assert.deepEqual(Object.keys(row).sort(), ['plan', 'run', 'state'], JSON.stringify(row));
+    assert.deepEqual(Object.keys(row).sort(), ['plan', 'state'], JSON.stringify(row));
   }
 }
 
@@ -2660,4 +2600,78 @@ test('risk-check status: a record outranks a skip for the same plan', (t) => {
   const r = riskStatus(dir, ['--phase', '1']);
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.plans[0].state, 'unchecked');
+});
+
+// --- the old path's plan ranges: what `plan-range` records and the gate owes ---------
+
+/** `planning.mjs plan-range` inside a repo, answered as its JSON line. */
+function planRange(repo, dir, args) {
+  ensureRoadmap(dir);
+  let stdout;
+  try {
+    stdout = execFileSync('node', [PLANNING, '--dir', dir, 'plan-range', ...args],
+      { encoding: 'utf8', cwd: repo, env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL } });
+  } catch (e) { stdout = e.stdout; }
+  return parseJson(stdout);
+}
+
+test('plan-range records a plan\'s range as full ids, once, and owes nothing for a range with no commit', (t) => {
+  const { repo, dir } = riskRepo(t);
+  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
+  const a = commitFile(repo, 'README.md', 'start\n');
+  const b = commitFile(repo, 'docs/one.md', 'one\n');
+  // read as text: the census below holds this file to matching nothing the detector reads
+  const ranges = () => readFileSync(join(dir, 'phases', '1', 'records', 'ranges.json'), 'utf8');
+  const first = planRange(repo, dir, ['--phase', '1', '--plan', '1', '--first', a.slice(0, 7), '--last', 'HEAD']);
+  assert.deepEqual([first.ok, first.recorded, first.first, first.last], [true, true, a, b], JSON.stringify(first));
+  assert.match(ranges(), new RegExp(`"plan": "1",\\s+"first": "${a}",\\s+"last": "${b}",\\s+"at": "\\d{4}-\\d\\d-\\d\\dT[^"]+Z"`));
+  assert.equal(planRange(repo, dir, ['--phase', '1', '--plan', '1', '--first', a, '--last', b]).why, 'already');
+  const empty = planRange(repo, dir, ['--phase', '1', '--plan', '2', '--first', 'HEAD', '--last', 'HEAD']);
+  assert.deepEqual([empty.ok, empty.recorded, empty.why], [true, false, 'empty']);
+  assert.equal(ranges().split('"plan"').length - 1, 1);
+  assert.equal(planRange(repo, dir, ['--phase', '7', '--plan', '1', '--first', a, '--last', b]).reason, 'bad-args');
+});
+
+test('risk-check status owes a recorded plan range until its record is written, and a sign-off, not SUMMARY.md, ends what the phase owes', (t) => {
+  const { repo, dir } = riskRepo(t);
+  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
+  const a = commitFile(repo, 'README.md', 'start\n');
+  const b = commitFile(repo, 'docs/one.md', 'one\n');
+  assert.equal(planRange(repo, dir, ['--phase', '1', '--plan', '1', '--first', a, '--last', b]).recorded, true);
+  const owed = riskStatus(dir, ['--phase', '1'], repo);
+  assert.deepEqual([owed.ok, owed.reason, owed.missing], [false, 'risk-record-missing', ['1']], JSON.stringify(owed));
+  assert.deepEqual([owed.plans[0].base, owed.plans[0].head], [a, b]);
+  // a later plan's own named status is held by the wave-mate's range too
+  const c = commitFile(repo, 'docs/two.md', 'two\n');
+  assert.equal(riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '2', '--base', b, '--head', c]).ok, true);
+  assert.equal(riskStatus(dir, ['--phase', '1', '--plan', '2', '--base', b, '--head', c], repo).reason, 'risk-record-missing');
+  // the range's ends are on disk, so the missing record can always be run
+  assert.equal(riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '1', '--base', a, '--head', b]).ok, true);
+  assert.equal(riskStatus(dir, ['--phase', '1', '--plan', '2', '--base', b, '--head', c], repo).ok, true);
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
+  // a fresh record file, as on a second machine: the range is owed again, and SUMMARY.md doesn't end that
+  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), '');
+  writeFileSync(join(dir, 'phases', '1', 'SUMMARY.md'), '# Summary\n');
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, false);
+  // the phase's sign-off does: a range written before it is the last cycle's
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'),
+    `${JSON.stringify({ corr: '1-x', phase: '1', ts: new Date(Date.now() + 1000).toISOString(), family: 'outcome', event: 'uat_verdict', detail: 'complete' })}\n`);
+  assert.equal(riskStatus(dir, ['--phase', '1'], repo).ok, true);
+});
+
+test('a gap plan run after SUMMARY.md owes its range, and its wave-mate\'s missing record holds the other\'s status', (t) => {
+  const { repo, dir } = riskRepo(t);
+  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
+  writeFileSync(join(dir, 'phases', '1', 'SUMMARY.md'), '# Summary\n');
+  const a = commitFile(repo, 'README.md', 'start\n');
+  const b = commitFile(repo, 'docs/four.md', 'four\n');
+  const c = commitFile(repo, 'docs/five.md', 'five\n');
+  assert.equal(planRange(repo, dir, ['--phase', '1', '--plan', '4', '--first', a, '--last', b]).recorded, true);
+  assert.equal(planRange(repo, dir, ['--phase', '1', '--plan', '5', '--first', b, '--last', c]).recorded, true);
+  assert.equal(riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '5', '--base', b, '--head', c]).ok, true);
+  // plan 4's run was skipped: plan 5's own status refuses on it, SUMMARY.md or not
+  const held = riskStatus(dir, ['--phase', '1', '--plan', '5', '--base', b, '--head', c], repo);
+  assert.deepEqual([held.ok, held.reason], [false, 'risk-record-missing'], JSON.stringify(held));
+  assert.equal(riskCheck(repo, dir, ['run', '--phase', '1', '--plan', '4', '--base', a, '--head', b]).ok, true);
+  assert.equal(riskStatus(dir, ['--phase', '1', '--plan', '5', '--base', b, '--head', c], repo).ok, true);
 });

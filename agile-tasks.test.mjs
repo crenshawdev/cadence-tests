@@ -109,21 +109,10 @@ test('a task\'s review and rulings land beside its plan, and a receipt is counte
   assert.deepEqual(readdirSync(dir).sort(), top);
 });
 
-test('an on-demand review opens no run on an agile project, so a task in flight beside it keeps its bracket', (t) => {
-  const { root } = taskRun(t);
+test('an on-demand review opens no run on an agile project', () => {
   for (const path of [['cadence-core', 'workflows', 'decision-review.md'], ['cadence-core', 'workflows', 'minimalism-review.md'], ['skills', 'cad-plan-review', 'SKILL.md']]) {
     assert.equal(readFileSync(join(HERE, '..', ...path), 'utf8').includes('phase_start'), false, path.at(-1));
   }
-  const trace = (...args) => planning(root, 'trace', ...args);
-  const open = (plan, role) => trace('append', '--phase', '0', '--family', 'lifecycle', '--event', 'dispatch', '--plan', plan, '--role', role, '--read', 'ladder.txt');
-  const close = (plan, role) => trace('close', '--phase', '0', '--plan', plan, '--role', role);
-  trace('append', '--phase', '0', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'abc1234-one');
-  open('lend-ladder', 'cad-task');
-  for (const step of [open, open, close, close]) assert.equal(step('cad-reviewer', 'cad-reviewer').written, true);
-  close('lend-ladder', 'cad-task');
-  const seen = trace('render', '--phase', '0');
-  assert.deepEqual([seen.unpaired, seen.brackets.map((b) => [b.corr, b.role])],
-    [[], [['0-abc1234-one', 'cad-reviewer'], ['0-abc1234-one', 'cad-reviewer'], ['0-abc1234-one', 'cad-task']]]);
 });
 
 test('each debug fix opens its own run before its risk check, so one session can\'t spend another\'s re-arm', () => {
@@ -318,7 +307,7 @@ test('the collision ask is one block with an option for an agent and one for the
   const agent = flat(ship.slice(ship.indexOf('An agent: note')));
   assert.match(agent, /^An agent: note .*run the `risk_check` step's own sequence over the range from that tip to HEAD/);
   assert.match(agent, /write `\.planning\/tasks\/\{slug\}\/PLAN-2\.md`, beside any PLAN\.md this run wrote/);
-  assert.match(agent, /Dispatch `cad-executor` with that plan through the spawn-agent seam, resolved with `--role cad-executor` and bracketed under worker key `2`/);
+  assert.match(agent, /Dispatch `cad-executor` with that plan through the spawn-agent seam, resolved with `--role cad-executor` under worker key `2`/);
   assert.match(agent, /a FAIL there goes to a continuation `cad-executor` with `PLAN-2\.md`, under the same key/);
   assert.match(flat(ship), /print `git switch '<the release branch>'` and `git merge '<main>'`/);
   assert.match(flat(ship), /run `git rev-parse -q --verify MERGE_HEAD`: a sha means its merge is still open, so run `git merge --abort`, say the collision is unresolved, print the two commands below and skip the review/);

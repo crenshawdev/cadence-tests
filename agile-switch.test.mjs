@@ -702,6 +702,17 @@ test('a start copies the open work: captures become backlog items, requirements 
   assert.equal(existsSync(switchListFile(dir)), false);
 });
 
+test('a switched todo is named by its first sentence with the (backlog) tag off, and its whole text, tag off, is the outcome', (t) => {
+  const dir = carryProject(t);
+  const long = `(backlog) ${'Make the archive walk skip every link it meets on the way down '.repeat(2).trim()} and say so. More after.`;
+  put(dir, 'CAPTURE.md', `# Capture\n\n## Todos\n- [ ] (backlog) Fix the flaky clock. It drifts when the host sleeps.\n- [ ] ${long}\n`);
+  assert.equal(start(dir).ok, true);
+  const got = run(dir, ['backlog', 'show']).record.map((e) => [e.record.name, e.record.outcome]);
+  assert.deepEqual(got[0], ['Fix the flaky clock', 'Fix the flaky clock. It drifts when the host sleeps.']);
+  assert.equal(got[1][1], long.replace('(backlog) ', ''));
+  assert.ok(got[1][0].length <= 101 && got[1][0].endsWith('…') && long.includes(got[1][0].slice(0, -1)), got[1][0]);
+});
+
 test('a start stopped after its moves, with the journal down and none, some or all of its writes applied, is finished by the next with each item once', (t) => {
   const clean = carryProject(t);
   const listed = check(clean).switch.archive;

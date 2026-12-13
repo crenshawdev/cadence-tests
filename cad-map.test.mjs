@@ -117,20 +117,21 @@ test('a refused compose, zero items, a refused launch and a launch never issued 
 
 // --- the notice --------------------------------------------------------------
 
-test('codemap write carries --launch-file and the notice\'s totals', () => {
-  assert.match(MAP, /codemap write --run-file <run file> --launch-file <the launch file status printed> \[--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>\]/);
+test('codemap write carries --launch-file and no notice totals', () => {
+  assert.match(MAP, /codemap write --run-file <run file> --launch-file <the launch file status printed>\s*```/);
+  assert.doesNotMatch(MAP, /--notice-tokens|billed/);
 });
 
 test('the end names what was written, each refused module, each dead reader, and that only those rebuild', () => {
   assert.match(MAP, /Print `written`, each `refused` module with the reason it names, each `dead` reader, and each `missing` module/);
   assert.match(MAP, /stay stale and that `\/cad-map` again rebuilds only them/);
-  assert.match(MAP, /A refusal of the call is named in one line\. One carrying `brackets` has billed its agents, and a `bad-args` one has billed nothing/);
+  assert.match(MAP, /A refusal of the call is named in one line\./);
 });
 
 test('a bad-args refusal is corrected and the same call run again before the run stops', () => {
-  const i = MAP.indexOf('A `bad-args` refusal has billed and written nothing');
+  const i = MAP.indexOf('A `bad-args` refusal has written nothing');
   assert.ok(i > 0, 'the bad-args arm is not stated');
-  assert.match(MAP, /A `bad-args` refusal has billed and written nothing and the run file is still good, so correct the flag it names and run the same call again before you stop/);
+  assert.match(MAP, /A `bad-args` refusal has written nothing and the run file is still good, so correct the flag it names and run the same call again before you stop/);
 });
 
 test('a partial view of the launch file is read whole, or the run stops and never launches from it', () => {

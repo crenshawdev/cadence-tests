@@ -670,7 +670,7 @@ test('usage degradation: missing --role and unknown subcommand', () => {
   // The whole SYNOPSIS, because with no role there is no call to describe and
   // the refusal is the help. A role present-but-valueless gets the specific
   // sentence instead, pinned in the row below.
-  assert.match(bare(['resolve']).detail, /\[--bracket-read <csv>/);
+  assert.match(bare(['resolve']).detail, /\[--planning-root <dir>\]/);
 });
 
 test('ARG-06: a flag-shaped value is refused BY NAME, never swallowed as the value', () => {
@@ -693,8 +693,6 @@ test('ARG-06: a flag-shaped value is refused BY NAME, never swallowed as the val
     [['resolve', '--role', ''], '--role'],
     [['resolve', '--file', '--role', 'cad-planner'], '--file'],
     [['resolve', '--role', 'cad-planner', '--attempt', '--file', 'x.json'], '--attempt'],
-    [['resolve', '--role', 'cad-planner', '--bracket-read', '--bracket-plan', 'p'], '--bracket-read'],
-    [['resolve', '--role', 'cad-planner', '--bracket-plan'], '--bracket-plan'],
   ];
   for (const [args, flag] of cases) {
     const where = args.join(' ');
@@ -1382,50 +1380,6 @@ function resolveRaw(file, extra = []) {
 const traceLines = (planning) => readFileSync(join(recordsDir(planning), 'trace.jsonl'), 'utf8')
   .split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-test('a resolve records ONE routing event carrying the decision, not the text', (t) => {
-  const planning = traceRoot(t, 'trace-write', false);
-  const r = resolve('cad-executor', join(planning, 'config.json'), ['--phase', '4']);
-  assert.equal(r.ok, true);
-  const events = traceLines(planning);
-  assert.equal(events.length, 1);
-  const e = events[0];
-  assert.equal(e.family, 'routing');
-  assert.equal(e.event, 'resolve');
-  assert.equal(e.corr, '4');            // no phase_start anchor: the phase alone
-  // The caller's own SPELLING, not `Number(opts.phase)` (D-02): normalizing it
-  // put `1.1` and `1.10` under one trace key and one correlation id.
-  assert.equal(e.phase, '4');
-  assert.equal(e.role, 'cad-executor');
-  // `model_source` took the place `stakes` held on this event (D-05): the field
-  // that names WHAT decided the dispatch. Both halves are asserted, because a
-  // record that re-grew `stakes` would satisfy the positive on its own.
-  assert.equal('stakes' in e, false, JSON.stringify(e));
-  assert.equal(e.model_source, r.model_source);
-  assert.equal(e.agent, r.agent);
-  assert.equal(e.model, r.model);
-  assert.equal(e.effort, r.effort);
-  assert.equal(e.escalated, false);
-  assert.equal(e.pinned, false);
-  assert.equal(e.attempt, 1);
-  assert.equal('floor_surfaces' in e, false);
-  // The COUNT, never the strings: the envelope carries the text and a second
-  // copy of it in the record would drift from the one the caller relays.
-  assert.equal(e.warning_count, 0);
-  assert.equal('warnings' in e, false);
-});
-
-test('an unwritable trace changes the resolve envelope by not one byte', (t) => {
-  const good = traceRoot(t, 'trace-good', false);
-  const bad = traceRoot(t, 'trace-bad', true);
-  const goodOut = resolveRaw(join(good, 'config.json'), ['--phase', '4']);
-  const badOut = resolveRaw(join(bad, 'config.json'), ['--phase', '4']);
-  assert.equal(badOut, goodOut);
-  assert.equal(JSON.parse(badOut).ok, true);
-  // ...and the writable one really did record, so the comparison is not two
-  // runs that both wrote nothing.
-  assert.equal(traceLines(good).length, 1);
-});
-
 test('a planning root that is not a directory resolves clean and records nothing', (t) => {
   // The other unwritable shape: `.planning` is a REGULAR FILE, so every fs call
   // under it fails ENOTDIR. The config layer is unreadable there too, which is
@@ -1449,13 +1403,6 @@ test('no phase and no cursor records nothing rather than an unjoinable line', (t
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
 });
 
-test('the cursor supplies the phase when --phase is absent', (t) => {
-  const planning = traceRoot(t, 'trace-cursor', false);
-  stateCursor(planning, { phase: 2, status: 'planned', next: '/cad-execute 2', updated: '2026-01-01' });
-  assert.equal(resolve('cad-executor', join(planning, 'config.json')).ok, true);
-  assert.equal(traceLines(planning)[0].phase, 2);
-});
-
 test('CER-01: a malformed --phase is REFUSED and routes nothing, reversing the warn arm', (t) => {
   // THE REVERSAL, and why. This flag declared `warn` on the reasoning that a
   // `usage` refusal would route the phase LOWER than its own risk baseline -
@@ -1473,103 +1420,28 @@ test('CER-01: a malformed --phase is REFUSED and routes nothing, reversing the w
     assert.equal(r.reason, 'usage', `${bad.join(' ')}: ${JSON.stringify(r)}`);
     assert.match(r.detail, /--phase/, bad.join(' '));
   }
-  // Routes NOTHING: four refusals, and not one line in the trace. A refusal at
-  // argument shape happens before any phase is in hand to key an event to.
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
 
   // The control on both sides: a well-formed --phase resolves clean and silent...
   const good = resolve('cad-executor', cfgPath, ['--phase', '3']);
   assert.equal(good.ok, true);
   assert.equal('warnings' in good, false, JSON.stringify(good));
-  // ...and an ABSENT --phase still falls to the STATE cursor, unchanged. The
-  // declared row is a VALUE door: a flag nobody passed reaches no rule.
-  const plain = resolve('cad-executor', cfgPath);
-  assert.equal(plain.ok, true);
-  assert.equal(traceLines(planning).filter((e) => e.family === 'routing').pop().phase, 2);
+  // ...and an ABSENT --phase still falls to the STATE cursor. The declared row
+  // is a VALUE door: a flag nobody passed reaches no rule.
+  assert.equal(resolve('cad-executor', cfgPath).ok, true);
 });
 
-// --- the dispatch bracket riding resolve (--bracket-read / --bracket-plan) ----
+// --- an unwritable trace changes nothing a resolve answers -------------------
 
-test('--bracket-read writes the lifecycle dispatch event beside the routing event', (t) => {
-  const planning = traceRoot(t, 'bracket-basic', false);
-  const r = resolve('cad-executor', join(planning, 'config.json'),
-    ['--phase', '3', '--bracket-read', 'CLAUDE.md, .planning/PROJECT.md,']);
-  assert.equal(r.ok, true);
-  const events = traceLines(planning);
-  const dispatch = events.find((e) => e.family === 'lifecycle');
-  assert.ok(dispatch, JSON.stringify(events));
-  assert.equal(dispatch.event, 'dispatch');
-  assert.equal(dispatch.plan, 'cad-executor');   // worker key defaults to the role
-  assert.equal(dispatch.role, 'cad-executor');
-  assert.equal(dispatch.phase, '3');  // the caller's SPELLING, like trace append
-  // The csv is split and trimmed like `trace append --read`, empties dropped.
-  assert.deepEqual(dispatch.read, ['CLAUDE.md', '.planning/PROJECT.md']);
-  // The routing event still rides the same resolve, after the bracket.
-  assert.equal(events.filter((e) => e.family === 'routing').length, 1);
-});
-
-test('--bracket-plan overrides the worker key without touching the role', (t) => {
-  const planning = traceRoot(t, 'bracket-plan', false);
-  resolve('cad-executor', join(planning, 'config.json'),
-    ['--phase', '3', '--bracket-read', 'PLAN-2.md', '--bracket-plan', '2']);
-  const dispatch = traceLines(planning).find((e) => e.family === 'lifecycle');
-  assert.equal(dispatch.plan, '2');
-  assert.equal(dispatch.role, 'cad-executor');
-});
-
-test('a degraded resolve still writes the bracket - the caller dispatches on every arm', (t) => {
-  const planning = traceRoot(t, 'bracket-degraded', false);
-  const r = resolve('cad-nonesuch', join(planning, 'config.json'),
-    ['--phase', '3', '--bracket-read', 'PLAN.md']);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'unknown-role');
-  const dispatch = traceLines(planning).find((e) => e.family === 'lifecycle');
-  assert.ok(dispatch);
-  assert.equal(dispatch.role, 'cad-nonesuch');
-});
-
-test('no --bracket-read means no lifecycle event - the switch is the flag', (t) => {
-  const planning = traceRoot(t, 'bracket-off', false);
-  resolve('cad-executor', join(planning, 'config.json'), ['--phase', '3']);
-  const events = traceLines(planning);
-  assert.equal(events.filter((e) => e.family === 'lifecycle').length, 0);
-  assert.equal(events.filter((e) => e.family === 'routing').length, 1);
-});
-
-test('an unwritable trace leaves the bracketed envelope byte-identical', (t) => {
+test('an unwritable trace leaves the envelope byte-identical', (t) => {
   const broken = traceRoot(t, 'bracket-broken', true);
   const clean = traceRoot(t, 'bracket-clean', false);
-  const flags = ['--phase', '3', '--bracket-read', 'PLAN.md'];
+  const flags = ['--phase', '3'];
   const a = resolveRaw(join(broken, 'config.json'), flags);
   const b = resolveRaw(join(clean, 'config.json'), flags);
   assert.equal(a, b);
 });
 
-test('a valueless --bracket-read is refused, not recorded as an empty read-set', (t) => {
-  const planning = traceRoot(t, 'bracket-bare', false);
-  const r = resolve('cad-executor', join(planning, 'config.json'),
-    ['--phase', '3', '--bracket-read']);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'usage');
-  assert.match(r.detail, /--bracket-read/);
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
-});
-
 // --- the preview's two flags: --no-record and --planning-root -----------------
-
-test('--no-record leaves trace.jsonl alone with --phase and --bracket-read, and the same call without it appends', (t) => {
-  const planning = traceRoot(t, 'no-record', false);
-  const flags = ['--phase', '3', '--bracket-read', 'PLAN.md'];
-  const quiet = resolve('cad-executor', join(planning, 'config.json'), [...flags, '--no-record']);
-  assert.equal(quiet.ok, true);
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
-  // the negative control: the identical call minus the flag writes its two rows
-  resolve('cad-executor', join(planning, 'config.json'), flags);
-  assert.equal(traceLines(planning).length, 2);
-  const before = readFileSync(join(recordsDir(planning), 'trace.jsonl'), 'utf8');
-  resolve('cad-executor', join(planning, 'config.json'), [...flags, '--no-record']);
-  assert.equal(readFileSync(join(recordsDir(planning), 'trace.jsonl'), 'utf8'), before);
-});
 
 test('--planning-root reads the floor off the real tree while --file names a scratch config', (t) => {
   const answered = { review: { triggers: { risk_surface: { surfaces: ['auth'] } } } };
@@ -2188,21 +2060,6 @@ test('--plan: a bare flag and a bad value are both REFUSED', (t) => {
   }
 });
 
-test('--plan: it is NOT --bracket-plan, which still keys the trace alone', (t) => {
-  // `--bracket-plan` is the trace WORKER key and is the ROLE NAME for every
-  // non-executor dispatch, so reading it as a floor key would make a
-  // phase-scoped role indistinguishable from a plan key naming no file.
-  const fx = mixedPhase(t);
-  // stamped so the bracket can land; the floor reads the plan files either way
-  assert.equal(writeState(fx.planning, { cycleOpen: false, cursor: null, phases: [], requirements: [] }).ok, true);
-  const r = resolve('cad-executor', fx.file,
-    ['--phase', '3', '--bracket-read', 'PLAN-1.md', '--bracket-plan', '1']);
-  // The floor still took the phase UNION, so the risky sibling raised it.
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  const dispatch = traceLines(fx.planning).find((e) => e.family === 'lifecycle');
-  assert.equal(dispatch.plan, '1');
-});
-
 // --- lowering below the computed floor takes a named waiver (AC4) ------------
 //
 // The ONE way to route below the floor, and it is a NEW key inside
@@ -2480,17 +2337,6 @@ test('agent_type: roles.cad-reviewer.effort high names the bare base reviewer, p
   assert.equal(r.agent_type, `${SHIPPED_NAME}:cad-reviewer`);
 });
 
-test('agent_type: the routing event keeps the bare agent and carries no agent_type', (t) => {
-  const planning = traceRoot(t, 'agent-type', false);
-  const r = routeWith(['resolve', '--role', 'cad-executor', '--file',
-    join(planning, 'config.json'), '--phase', '4']);
-  assert.equal(r.ok, true);
-  const events = traceLines(planning);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].agent, r.agent);
-  assert.equal('agent_type' in events[0], false);
-});
-
 // --- agent-type: the prefixed name with no routing behind it (MOD-04) ---------
 
 test('agent-type: the shipped manifest prefixes the stem, with an empty reason', () => {
@@ -2533,5 +2379,17 @@ test('agent-type: writes no routing record, even run beside a planning root', (t
   const planning = traceRoot(t, 'agent-type-cmd', false);
   const r = routeWith(['agent-type', '--stem', 'cad-reviewer'], { cwd: dirname(planning) });
   assert.equal(r.ok, true);
+  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
+});
+
+test('a resolve writes nothing to the run record, and the removed record flags read as nothing', (t) => {
+  const planning = traceRoot(t, 'trace-none', false);
+  const cfgPath = join(planning, 'config.json');
+  assert.equal(resolve('cad-executor', cfgPath, ['--phase', '3']).ok, true);
+  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
+  for (const flag of ['--bracket-read', '--bracket-plan', '--no-record']) {
+    const r = resolve('cad-executor', cfgPath, ['--phase', '3', flag, 'x']);
+    assert.equal(r.ok, true, `${flag} is not a resolve flag, so it reads as nothing: ${JSON.stringify(r)}`);
+  }
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
 });

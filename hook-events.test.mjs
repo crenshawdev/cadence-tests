@@ -56,21 +56,19 @@ test('the shipped register covers the shipped hooks.json - the tree agrees with 
 });
 
 test('an unregistered event is reported by name; the registered ones beside it are not', (t) => {
-  const issues = hookEventIssues(root(t, hooks('PreToolUse', 'SubagentStopped', 'PostToolUse')));
+  const issues = hookEventIssues(root(t, hooks('PreToolUse', 'SubagentStopped')));
   assert.equal(issues.length, 1, JSON.stringify(issues));
   assert.equal(issues[0].kind, CODES.unregistered);
   assert.equal(issues[0].file, HOOKS_FILE);
   assert.match(issues[0].detail, /`SubagentStopped`/);
 });
 
-test('SubagentStop is registered TODAY, so a rename of it is what the check catches', (t) => {
-  // The row this phase adds. Its absence would leave the trace bracket's close
-  // half unwatched, which is the failure this check was built for.
-  assert.ok(HOOK_EVENTS.some((r) => r.event === 'SubagentStop'));
-  assert.deepEqual(hookEventIssues(root(t, hooks('SubagentStop'))), []);
-  const renamed = hookEventIssues(root(t, hooks('SubagentStop2')));
+test('PreToolUse is registered TODAY, so a rename of it is what the check catches', (t) => {
+  assert.ok(HOOK_EVENTS.some((r) => r.event === 'PreToolUse'));
+  assert.deepEqual(hookEventIssues(root(t, hooks('PreToolUse'))), []);
+  const renamed = hookEventIssues(root(t, hooks('PreToolUse2')));
   assert.equal(renamed.length, 1);
-  assert.match(renamed[0].detail, /SubagentStop2/);
+  assert.match(renamed[0].detail, /PreToolUse2/);
 });
 
 test('ONE DIRECTION: a register row no hooks.json carries is not a problem', (t) => {

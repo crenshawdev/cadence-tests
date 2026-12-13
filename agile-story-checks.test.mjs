@@ -80,19 +80,6 @@ test("a second story's status does not find the first story's record", (t) => {
   assert.deepEqual(other.plans.map((p) => [p.plan, p.state]), [[`agile/s1/t-2.md`, 'missing']]);
 });
 
-test("a sprint-scoped status that finds a story's return with no record names the sprint and story flags", (t) => {
-  const { root } = repo(t, true);
-  const args = ['--sprint', SPRINT, '--story', STORY, '--role', 'cad-executor'];
-  planning(root, 'trace', 'append', ...args, '--family', 'lifecycle', '--event', 'dispatch');
-  assert.equal(planning(root, 'trace', 'close', ...args).written, true);
-  const r = planning(root, 'risk-check', 'status', '--sprint', SPRINT);
-  assert.equal(r.reason, 'risk-record-missing', JSON.stringify(r));
-  assert.deepEqual(r.missing, [STORY_REL]);
-  assert.match(r.hint, new RegExp(`risk-check run --sprint ${SPRINT} --story <file> --base <ref> --head <ref>`));
-  assert.match(r.hint, new RegExp(`trace append --sprint ${SPRINT} --story <file> .*risk_check_skipped`));
-  assert.doesNotMatch(r.hint, /--phase|--plan/);
-});
-
 test('a refused scope appends nothing, one sentence each', (t) => {
   const { root, dir, base, head } = repo(t, true);
   const scope = ['--base', base, '--head', head];

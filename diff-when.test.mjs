@@ -81,7 +81,7 @@ test('execute_sequential skips the per-plan fire under phase_end and fires once 
 
 test('execute-parallel.md: step 5 skips the per-plan diff fires and step 6 states phase_diff-else-diff, never both', () => {
   const five = slice(PARALLEL, '\n5. After all batches', '\n6. Fire the `phase_diff` trigger');
-  const six = slice(PARALLEL, '\n6. Fire the `phase_diff` trigger', '\nThe lifecycle bracket');
+  const six = slice(PARALLEL, '\n6. Fire the `phase_diff` trigger', '\nCheckpoints on this path');
   assert.match(five, /`phase_end`.* none of these per-plan `diff` fires is made/);
   assert.match(six, /`phase_end`, one review of `PHASE_BASE\.\.HEAD` fires here/);
   assert.match(six, /oldest `phase_start`\s+anchor as `execute_sequential` states it: `phase_diff` when its gate is not `off`, else `diff` with the same refs, never both/);

@@ -612,7 +612,7 @@ test('review-panel: its real return, with a local voice and a provider voice, pl
   const planning = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
   const call = (...a) => JSON.parse(execFileSync('node', [planning, '--dir', join(repo, '.planning'), ...a], { encoding: 'utf8', cwd: repo }));
 
-  const seam = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'), '--payload-ref', `${base}..${head}`);
+  const seam = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'));
   assert.equal(seam.ok, true, JSON.stringify(seam));
   // the finding its checker left out is in no count until answered, and the dropped voice is named
   assert.deepEqual(seam.counts, { raised: 5, survived: 2, downgraded: 0, refuted: 2, unruled: 1 });
@@ -630,7 +630,7 @@ test('review-panel: its real return, with a local voice and a provider voice, pl
   const answers = join(repo, 'answers.json');
   const texts = Object.fromEntries(SIX.map((k) => [k, `${k} text`]));
   writeFileSync(answers, JSON.stringify({ answers: [{ voice: 'openai', index: 0, ruling: 'survived', ...texts }] }));
-  const ruled = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'), '--payload-ref', `${base}..${head}`, '--answers-file', answers);
+  const ruled = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'), '--answers-file', answers);
   assert.deepEqual(ruled.counts, { raised: 5, survived: 3, downgraded: 0, refuted: 2, unruled: 0 });
   assert.equal(ruled.ready, true, ruled.not_ready);
   const adj = adjudicate(ruled.payload);
@@ -643,7 +643,7 @@ test('review-panel: its real return, with a local voice and a provider voice, pl
 });
 
 // The split's four voices must reach the record as four, each on the model its own agent row names.
-test('review-panel: its real return for a three-plan fire passes workflow-run, bills four reviewer brackets and records four voices, the cross-plan one on its own model', async (t) => {
+test('review-panel: its real return for a three-plan fire passes workflow-run and records four voices, the cross-plan one on its own model', async (t) => {
   const mild = (voice, n) => ({ file: 'f.js', line: 1, severity: 'medium', claim: `${voice} claim ${n}`, failure_scenario: `${voice} claim ${n} breaks` });
   const raised = Object.fromEntries(SPLIT.map((v, i) => [`reviewer ${v}`, Array.from({ length: i < 3 ? 1 : 2 }, (_, n) => mild(v, n))]));
   const h = host((label, prompt) => (label.startsWith('reviewer') ? { findings: raised[label] } : batch(prompt, () => verdict('proved', { severity: 'medium' }))));
@@ -678,12 +678,10 @@ test('review-panel: its real return for a three-plan fire passes workflow-run, b
   const planning = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
   const call = (...a) => JSON.parse(execFileSync('node', [planning, '--dir', join(repo, '.planning'), ...a], { encoding: 'utf8', cwd: repo }));
 
-  const seam = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'), '--payload-ref', `${base}..${head}`);
+  const seam = call('workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'));
   assert.equal(seam.ok, true, JSON.stringify(seam));
   assert.deepEqual(seam.voices, SPLIT);
   assert.equal(seam.ready, true, seam.not_ready);
-  const events = call('trace', 'render', '--phase', '1', '--events').events.filter((e) => e.family === 'lifecycle' && e.event === 'dispatch');
-  assert.deepEqual(events.filter((e) => e.role === 'cad-reviewer').map((e) => e.reviewer).sort(), [...SPLIT].sort(), 'one reviewer bracket per voice');
 
   const adj = call('adjudication', '--phase', '1', '--trigger', 'plan', '--discriminator', 'plan-1', '--base', base, '--head', head, '--payload', seam.payload);
   assert.equal(adj.ok, true, JSON.stringify(adj));
@@ -735,7 +733,7 @@ test('review-panel: a blocking risk_surface run with a proved blocker holds the 
   assert.equal(ran.ok, true, JSON.stringify(ran));
   assert.ok(ran.matches.length > 0, 'the detector matched the range, so the trigger fires');
 
-  const seamArgs = ['workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch'), '--payload-ref', `${base}..${head}`];
+  const seamArgs = ['workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', join(repo, 'scratch')];
   const held = call(...seamArgs);
   assert.equal(held.ok, true, JSON.stringify(held));
   assert.equal(held.ready, false, 'a proved blocker with no fix holds the record back');
@@ -939,7 +937,7 @@ test('code-map: its schema is the entry schema the seam judges against', async (
 
 // Drift between the script's return and `codemap write` would refuse every live run, so the real return goes through the seam.
 // The fake reader answers from the item file it is handed, the way a real one does, with absolute paths and only the symbols listed there.
-test('code-map: its real return writes the map through codemap write and bills one cad-mapper bracket per agent, and a refresh starts one reader', async (t) => {
+test('code-map: its real return writes the map through codemap write, and a refresh starts one reader', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'cad-wfs-map-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -996,14 +994,9 @@ test('code-map: its real return writes the map through codemap write and bills o
   assert.equal(h1.calls.length, 3);
   const w1 = cli('codemap', 'write', '--run-file', runOf(h1.calls, out1, 'wf_one'), '--launch-file', first.status.launch.file);
   assert.deepEqual([w1.ok, w1.launch_check, w1.written, w1.refused], [true, 'ran', 3, 0], JSON.stringify(w1));
-  assert.equal(w1.brackets.written, 3);
   const built = cli('codemap', 'status');
   assert.deepEqual([built.built, built.stale, built.unbuilt], [3, 0, 0]);
   for (const name of ['m1', 'm2', 'm3']) assert.ok(existsSync(join(repo, '.planning', 'records', 'codemap', entryFile(name))), `${name} has an entry file`);
-  const billed = cli('trace', 'render', '--phase', '0');
-  assert.equal(billed.brackets.length, 3);
-  assert.deepEqual(billed.brackets.map((b) => b.role), ['cad-mapper', 'cad-mapper', 'cad-mapper']);
-  assert.deepEqual(billed.brackets.map((b) => [b.tokens, b.turns]).sort(), [[1000, 10], [2000, 11], [3000, 12]]);
 
   // one edit, and the refresh starts one reader whose item says how to read the change
   writeFileSync(join(repo, 'm2', 'main.js'), 'export function gamma() {\n  function inner() { return 1; }\n  return inner;\n}\n');
@@ -1129,7 +1122,7 @@ test('execute-wave: its digest schema asks only for the status line and types ev
 });
 
 // Drift between the script's return and workflow-run would refuse every live wave, so the real return goes through the seam.
-test('execute-wave: its real return, placed in a run file with one row per call, passes workflow-run with both outcomes and closes under plans 1 and 2', async (t) => {
+test('execute-wave: its real return, placed in a run file with one row per call, passes workflow-run with both outcomes', async (t) => {
   const cp = { status: 'PLAN PARTIAL', tasks: '1 of 2', commits: 'abc1234', deviations: '0', open_items: '0', checkpoint: 'decision', current_task: '2 - x', need: 'a call' };
   const h = host((label) => (label === 'plan 2' ? cp : done()));
   const out = JSON.parse(JSON.stringify(await runScript(WAVE, h, WAVE_ARGS)));
@@ -1142,10 +1135,8 @@ test('execute-wave: its real return, placed in a run file with one row per call,
   writeFileSync(join(repo, 'run.json'), JSON.stringify({ runId: 'wf_wave', status: 'completed', result: out, workflowProgress: rows }));
   const planning = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
   const call = (...a) => JSON.parse(execFileSync('node', [planning, '--dir', join(repo, '.planning'), ...a], { encoding: 'utf8', cwd: repo }));
-  const seam = call('workflow-run', '--phase', '1', '--run-file', join(repo, 'run.json'), '--out-dir', join(repo, 'scratch'), '--payload-ref', 'abc1234..def5678');
+  const seam = call('workflow-run', '--phase', '1', '--run-file', join(repo, 'run.json'), '--out-dir', join(repo, 'scratch'));
   assert.equal(seam.ok, true, JSON.stringify(seam));
   assert.deepEqual(seam.plans.map((p) => [p.plan, p.digest.status]), [[1, 'PLAN COMPLETE'], [2, 'PLAN PARTIAL']]);
   assert.deepEqual(seam.restarted, []);
-  const closes = call('trace', 'render', '--phase', '1', '--events').events.filter((e) => e.family === 'lifecycle');
-  assert.deepEqual(closes.map((e) => [e.plan, e.role, e.event, e.tokens]), [['1', 'cad-executor', 'return', 500], ['2', 'cad-executor', 'checkpoint', 1000]]);
 });

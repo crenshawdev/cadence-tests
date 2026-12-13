@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { waveShapeWhy } from '../cadence-core/bin/lib/agile-wave-run.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 
@@ -71,6 +72,17 @@ test('a story with a file under an ignored nested clone reads main_tree true, an
   const got = wave(dir);
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(got.stories.map((s) => [s.id, s.main_tree]), [['ST-1', true], ['ST-3', false]]);
+});
+
+test('a story whose plan sets main_tree: true reads main_tree true, and its wave keeps out of worktrees', (t) => {
+  const dir = world(t, [['a.mjs'], ['b.mjs'], ['c.mjs']]);
+  const plan = (text) => agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { plan: text }));
+  assert.equal(plan('---\nfiles: [a.mjs]\nmain_tree: false\n---\n\n## Tasks\n').ok, true);
+  assert.deepEqual(wave(dir).stories.map((s) => [s.id, s.main_tree]), [['ST-1', false], ['ST-3', false]]);
+  assert.equal(plan('---\nfiles: [a.mjs]\nmain_tree: true\n---\n\n## Tasks\n').ok, true);
+  const got = wave(dir);
+  assert.deepEqual(got.stories.map((s) => [s.id, s.main_tree]), [['ST-1', true], ['ST-3', false]]);
+  assert.match(waveShapeWhy(got.stories.map((s) => ({ ...s, status: 'ready' }))), /plan sets main_tree/);
 });
 
 test("build.md step 5a keeps a wave out of worktrees when a story's main_tree is true", () => {

@@ -268,6 +268,5 @@ test('cycle marker: two cycles\' phase 1 through real adds and a close, and trac
   assert.equal(markers(dir), 2, 'the first add and the close; the second add found the close already the boundary');
   const r = run(['trace', 'render', '--phase', '1'], dir, undefined, NO_GLOBAL);
   assert.equal(r.corr, '1-bbb2222');
-  assert.deepEqual(r.counts, { routing: 0, provider: 0, lifecycle: 3, outcome: 0 });
-  assert.deepEqual(r.roles, { 'cad-planner': { dispatches: 1, tokens: 10 } });
+  assert.deepEqual(r.counts, { lifecycle: 3, outcome: 0 }, 'the first cycle\'s three events are not counted');
 });

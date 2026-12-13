@@ -759,7 +759,7 @@ test("the agent's arm writes one task on the landing branch, dispatches cad-exec
   assert.equal((raw.match(/^### Task /gm) ?? []).length, 1);
   assert.match(s, /On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order with `git cherry-pick -x`, pick by pick/);
   assert.match(s, /each pick of step 7's start answer, taking its `accepted` entries in the answer's order/);
-  assert.match(s, /Resolve the executor with the sprint alone.*`--plan` is refused beside `--sprint`/);
+  assert.match(s, /Resolve the executor with the sprint alone/);
   assert.match(raw, /route\.mjs" resolve --role cad-executor --sprint <the sprint's file>\n/);
   assert.match(s, /"Landing-collision dispatch: sprint <N>, no story\."/);
   assert.match(s, /the report path `<the scratch directory>\/landing-report\.md`/);

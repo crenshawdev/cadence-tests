@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { markAgile, statePath } from '../cadence-core/bin/lib/project-state.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { appendRead } from '../cadence-core/bin/lib/read-trace.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
@@ -45,8 +44,6 @@ test('every shared call runs on an agile project, the run is recorded, and the m
   /** @type {[string[], (r: any) => void][]} */
   const calls = [
     [trace('append', '--phase', '0', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'abc1234-1'), (r) => assert.equal(r.written, true)],
-    [trace('append', '--phase', '0', '--family', 'lifecycle', '--event', 'dispatch', '--plan', 'one', '--role', 'cad-task'), (r) => assert.equal(r.written, true)],
-    [trace('close', '--phase', '0', '--plan', 'one', '--role', 'cad-task'), (r) => assert.equal(r.written, true)],
     [['risk-check', 'run', '--phase', '0', '--base', base, '--head', head], (r) => {
       assert.equal(r.trace.written, true);
       assert.deepEqual(r.categories, ['auth', 'secrets']);
@@ -62,11 +59,9 @@ test('every shared call runs on an agile project, the run is recorded, and the m
     [['codemap', 'scan'], (r) => assert.ok(r.files > 0)],
     [['codemap', 'status'], (r) => assert.ok(r.modules > 0)],
     [['codemap', 'slice', '--files', 'src/login.mjs'], (r) => assert.equal(r.ok, true)],
-    // a run file that isn't there is refused by the handler, after it billed the run
-    [['codemap', 'write', '--run-file', missing, '--notice-tokens', '5'], (r) => assert.deepEqual([r.reason, r.brackets.written], ['run-unreadable', 1])],
+    // a run file that isn't there is refused by the handler
+    [['codemap', 'write', '--run-file', missing], (r) => assert.equal(r.reason, 'run-unreadable')],
     [['recall', 'login'], (r) => assert.deepEqual([r.ok, r.total], [true, 0])],
-    [trace('suggest'), (r) => assert.equal(r.ok, true)],
-    [trace('window'), (r) => assert.equal(r.ok, true)],
   ];
   for (const [args, holds] of calls) {
     const r = call(root, 'planning.mjs', ...args);
@@ -74,16 +69,12 @@ test('every shared call runs on an agile project, the run is recorded, and the m
     holds(r);
     assert.equal(readFileSync(statePath(dir), 'utf8'), marker, args.join(' '));
   }
-  // what writes past the gate: the router's own event and the read hook's record
   assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-mapper', '--attempt', '1', '--phase', '0').ok, true);
-  assert.equal(appendRead(dir, { ts: '2026-01-01T00:00:00.000Z', tool: 'Read', target: '/a' }).written, true);
 
   const seen = call(root, 'planning.mjs', 'trace', 'render', '--events').events.map((e) => `${e.family}/${e.event}`);
-  for (const event of ['lifecycle/phase_start', 'lifecycle/dispatch', 'lifecycle/return', 'outcome/risk_check', 'routing/resolve']) {
+  for (const event of ['lifecycle/phase_start', 'outcome/risk_check']) {
     assert.ok(seen.includes(event), event);
   }
-  const { brackets } = call(root, 'planning.mjs', 'trace', 'render', '--phase', '0');
-  assert.deepEqual(brackets.map((b) => b.role), ['cad-task', 'cad-mapper']);
   assert.equal(readFileSync(statePath(dir), 'utf8'), marker);
   assert.equal(git(root, 'status', '--porcelain', '--', '.planning'), '');
 });
