@@ -19,6 +19,8 @@ const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args],
 const ps = (story, from = 'plan') => ({ story, from, planner: { agent_type: 'cadence:cad-planner', model: 'opus', prompt_file: `/tmp/cad-x/${story}-planner-prompt.md` } });
 const ARGS = { sprint: 1, root: '/p', plugin_root: '/plug', scratch: '/tmp/cad-x', plan_check: true, batch_size: 2, stories: [ps('ST-1'), ps('ST-2')] };
 const COMPLETE = { marker: '## PLANNING COMPLETE', tasks: 2, files_to_add: '' };
+// the planner contract's marker for a revision, the fold included
+const REVISED = { marker: '## REVISION COMPLETE', tasks: 2, files_to_add: '' };
 const PASSED = { marker: '## VERIFICATION PASSED', blockers: 0, warnings: 0, report: '## VERIFICATION PASSED' };
 const BLOCKED = { marker: '## ISSUES FOUND', blockers: 1, warnings: 0, report: '## ISSUES FOUND\nBLOCKER: task 2 verifies nothing' };
 const WRITTEN = { ok: true, tasks: 2, max_tasks: 10, over_tasks: false, bytes: 100, max_bytes: 1000, over_bytes: false, brief_ok: true };
@@ -58,8 +60,8 @@ function host(over = {}) {
     if (what === 'plan') return pick(s, 'plan', COMPLETE);
     if (what === 'check') return pick(s, 'check-agent', PASSED);
     if (what === 're-check') return pick(s, 'recheck-agent', PASSED);
-    if (what === 'revise') return pick(s, 'revise-agent', COMPLETE);
-    if (what === 'fold') return pick(s, 'fold-agent', COMPLETE);
+    if (what === 'revise') return pick(s, 'revise-agent', REVISED);
+    if (what === 'fold') return pick(s, 'fold-agent', REVISED);
     if (what === 'reviewer') return 'done';
     throw new Error(`no answer for ${label}`);
   };
@@ -202,7 +204,7 @@ test('plan-wave: an empty or unmarked checker or re-check return hands back as c
 
 test('plan-wave: WARNINGs alone are folded by the planner and written again with no re-check, and its notes reach the warnings', async () => {
   const warned = { marker: '## ISSUES FOUND', blockers: 0, warnings: 2, report: '## ISSUES FOUND\nWARNING: a\nWARNING: b' };
-  const h = host({ 'ST-1': { 'check-agent': warned, 'fold-agent': { ...COMPLETE, notes: 'left b: out of scope' } } });
+  const h = host({ 'ST-1': { 'check-agent': warned, 'fold-agent': { ...REVISED, notes: 'left b: out of scope' } } });
   const out = await run(h, one('plan'));
   assert.equal(out.stories[0].state, 'planned');
   assert.deepEqual(steps(h, 'ST-1'), ['write', 'check', 'fold', 'write', 'review']);
