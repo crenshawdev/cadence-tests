@@ -16,7 +16,7 @@ import {
 } from '../cadence-core/bin/lib/agile-records.mjs';
 import {
   appliedOutside, changedOnlyUnder, commitsPast, deleteBranchAt, dirtyOutside, ensureReleaseBranch, ignoreLandingFiles, makeBranch, makeFixBranch, makeTag,
-  mergeBaseOf, moveBranch, newestChange, pathsOutside, rangeLine, rangeSubjects, readBranch, readCommit, readMain, untrackedOutside,
+  mergeBaseOf, deleteLocalBranch, newestChange, pathsOutside, rangeLine, rangeSubjects, readBranch, readCommit, readMain, untrackedOutside,
 } from '../cadence-core/bin/lib/agile-git.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
@@ -197,8 +197,8 @@ test('with no release branch yet a landing start and a release say so, and a ran
   assert.equal(cli(REPO_DIR, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').reason, 'no-release-branch');
   assert.equal(cli(REPO_DIR, 'story', 'range', '--id', 'ST-1', '--start', '--repo', 'nope').reason, 'bad-repo');
   // a release is written on the release branch and merged from it, so neither runs from main
-  assert.equal(cli(REPO_DIR, 'release', 'write', '--version', '1.0.0').reason, 'wrong-branch');
-  assert.equal(cli(REPO_DIR, 'release', 'merge', '--version', '1.0.0').reason, 'no-release-branch');
+  assert.equal(cli(REPO_DIR, 'release', 'write', '--version', 'v5.0').reason, 'wrong-branch');
+  assert.equal(cli(REPO_DIR, 'release', 'merge', '--version', 'v5.0').reason, 'no-release-branch');
 });
 
 test('a merge-back refuses a sprint record that doesn\'t read, not as a missing one', () => {
@@ -224,7 +224,7 @@ test('the move to in-progress still moves the story when its tree snapshot can\'
 });
 
 test('a landing with nothing to land has no settled pick, and a suite call with no landing names the start', () => {
-  write(landingFile(agileDir(REPO_DIR), 1), { sprint: 1, release_branch: 'release/5.0', landing_branch: '', landing_base: '', sprint_branch: 'cadence/sprint-1',
+  write(landingFile(agileDir(REPO_DIR), 1), { sprint: 1, release_branch: 'release/v5.0', landing_branch: '', landing_base: '', sprint_branch: 'cadence/sprint-1',
     sprint_tip: REPO_FIRST, going_back: ['ST-1'], accepted: [], picked_tip: '', passed: '' });
   assert.equal(cli(REPO_DIR, 'sprint', 'landing-pick', '--id', '1', '--settled').reason, 'nothing-to-land');
   const none = cli(REPO_DIR, 'sprint', 'landing-suite', '--id', '2');
@@ -310,7 +310,7 @@ test('two branches that captured one item under the same number from no backlog 
 test('a landing file that holds its fields at odds is refused, and no step runs on it', () => {
   const agile = join(ROOT, 'landings', 'agile');
   const sha = (c) => c.repeat(40);
-  const good = (n) => ({ sprint: n, release_branch: 'release/5.0', landing_branch: `cadence/sprint-${n}-landing`, landing_base: sha('a'), sprint_branch: `cadence/sprint-${n}`,
+  const good = (n) => ({ sprint: n, release_branch: 'release/v5.0', landing_branch: `cadence/sprint-${n}-landing`, landing_base: sha('a'), sprint_branch: `cadence/sprint-${n}`,
     sprint_tip: sha('b'), going_back: ['ST-2'], accepted: [{ story: 'ST-1', picks: [sha('c')] }], picked_tip: sha('d'), passed: sha('d') });
   const odd = [
     [(r) => ({ ...r, landing_base: '' }), /a landing branch and the commit it was made at together/],
@@ -347,12 +347,12 @@ test('a branch is made once at the commit asked, and a name git can\'t take is r
   assert.equal(readMain(G, 'bad..name', 'start from').reason, 'no-main');
 });
 
-test('a branch moves only from the commit it was read at, and never while it is checked out', () => {
-  assert.equal(moveBranch(G, 'main', A, B).reason, 'branch-checked-out');
-  assert.equal(makeBranch(G, 'to-move', A).created, true);
-  assert.deepEqual(moveBranch(G, 'to-move', A, B), { ok: true });
-  assert.equal(readBranch(G, 'to-move').sha, B);
-  assert.equal(moveBranch(G, 'to-move', A, B).reason, 'git-failed');
+test('a branch is deleted only at the commit it was read at, and never while it is checked out', () => {
+  assert.equal(deleteLocalBranch(G, 'main', A).reason, 'branch-checked-out');
+  assert.equal(makeBranch(G, 'to-delete', A).created, true);
+  assert.equal(deleteLocalBranch(G, 'to-delete', B).reason, 'git-failed');
+  assert.deepEqual(deleteLocalBranch(G, 'to-delete', A), { ok: true });
+  assert.equal(readBranch(G, 'to-delete').sha, null);
 });
 
 test('a tag is never moved, and its message file never stays behind', () => {

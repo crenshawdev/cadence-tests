@@ -646,7 +646,7 @@ function heldBack(t, close = true) {
     const got = cli(dir, ...args);
     assert.equal(got.ok, true, `${args.join(' ')}: ${JSON.stringify(got)}`);
   }
-  git('switch', '-q', 'release/5.0');
+  git('switch', '-q', 'release/v5.0');
   assert.equal(cli(dir, 'sprint', 'landing-finish', '--id', '1').ok, true);
   if (close) {
     mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });

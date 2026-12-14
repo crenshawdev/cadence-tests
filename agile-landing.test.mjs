@@ -12,7 +12,7 @@ import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile,
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
-const REL = 'release/5.0';
+const REL = 'release/v5.0';
 const LAND = 'cadence/sprint-1-landing';
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const sha = (root, ref) => git(root, 'rev-parse', ref);
@@ -1363,7 +1363,7 @@ test('a record both branches changed stops the finish with the file listed and n
   const r = finish(dir, env);
   assert.deepEqual([r.ok, r.reason, r.files], [false, 'records-collision', [ST9]]);
   assert.match(r.detail, /cadence\/sprint-1/);
-  assert.match(r.detail, /release\/5\.0/);
+  assert.match(r.detail, /release\/v5\.0/);
   assert.match(r.hint, /git revert/);
   assert.doesNotMatch(r.hint, /put it on/);
   assert.equal(sha(root, REL), before);

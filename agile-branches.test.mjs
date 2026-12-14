@@ -37,31 +37,31 @@ test('the release branch is made at main without a checkout, and a second call r
   const dir = repoProject(t);
   const root = tip(dir, 'main');
   const first = agileCli(dir, 'release-branch');
-  assert.deepEqual(first, { ok: true, branch: 'release/5.0', from: 'main', created: true, on_branch: false, warnings: [] });
-  assert.equal(tip(dir, 'release/5.0'), root);
+  assert.deepEqual(first, { ok: true, branch: 'release/v5.0', version: 'v5.0', from: 'main', created: true, on_branch: false, warnings: [] });
+  assert.equal(tip(dir, 'release/v5.0'), root);
   assert.equal(head(dir), 'main');
   commit(dir, 'main moves on');
   const second = agileCli(dir, 'release-branch');
   assert.equal(second.ok, true);
-  assert.deepEqual([second.branch, second.created], ['release/5.0', false]);
-  assert.equal(tip(dir, 'release/5.0'), root);
+  assert.deepEqual([second.branch, second.created], ['release/v5.0', false]);
+  assert.equal(tip(dir, 'release/v5.0'), root);
   assert.notEqual(tip(dir, 'main'), root);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   assert.equal(agileCli(dir, 'release-branch').on_branch, true);
 });
 
-test('an unanswered name is refused whatever integration_branch and auto_branch hold, and an answered one is made under both', (t) => {
+test('with no release open the call asks for --version whatever integration_branch and auto_branch hold, and an answered one is made under both', (t) => {
   for (const keys of [{}, { integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
     const dir = repoProject(t, { release_branch_name: undefined, ...keys });
     const before = heads(dir);
     const r = agileCli(dir, 'release-branch');
-    assert.equal(r.ok, false, JSON.stringify(keys));
-    assert.ok(r.reason && r.detail && /cad-agile/.test(r.hint), JSON.stringify(r));
+    assert.deepEqual([r.ok, r.reason], [false, 'release-version-unanswered'], JSON.stringify(keys));
+    assert.match(r.hint, /--version/);
     assert.equal(heads(dir), before);
   }
   for (const keys of [{ integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
     const dir = repoProject(t, keys);
-    assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true], JSON.stringify(keys));
+    assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/v5.0') === tip(dir, 'main')], [true, true], JSON.stringify(keys));
   }
 });
 
@@ -89,13 +89,47 @@ test('a release branch name that is protected, at any place in the list, or one 
     const r = agileCli(dir, 'release-branch');
     assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
     assert.match(r.detail, why);
-    assert.match(r.hint, /cad-agile/);
+    assert.match(r.hint, /cad-next/);
     assert.equal(heads(dir), before);
-    assert.ok(agileCli(dir, 'setup').open.includes('release_branch'), JSON.stringify(keys));
   }
-  const near = repoProject(t, { release_branch_name: 'cadence/5.0' });
-  assert.deepEqual([agileCli(near, 'release-branch').ok, tip(near, 'cadence/5.0') === tip(near, 'main')], [true, true]);
-  assert.deepEqual(agileCli(near, 'setup').open, []);
+  const old = repoProject(t, { release_branch_name: 'cadence/5.0' });
+  const before = heads(old);
+  const r = agileCli(old, 'release-branch');
+  assert.deepEqual([r.ok, r.reason], [false, 'release-branch-old-name'], JSON.stringify(r));
+  assert.match(r.hint, /cad-next/);
+  assert.equal(heads(old), before);
+});
+
+test('with no release open, --version makes release/<version> from main and records its name; a bad or tagged version makes nothing', (t) => {
+  const dir = repoProject(t, { release_branch_name: undefined });
+  const cfg = join(dir, 'config.json');
+  const before = heads(dir);
+  for (const bad of ['1.2.0', 'v', 'vx.1', 'v1..2', '-v1']) {
+    const r = agileCli(dir, 'release-branch', '--version', bad);
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-version'], bad);
+  }
+  git(dir, 'tag', '-a', '-m', 'old', 'v1.0.0');
+  const taken = agileCli(dir, 'release-branch', '--version', 'v1.0.0');
+  assert.deepEqual([taken.ok, taken.reason, taken.version], [false, 'release-branch-released', 'v1.0.0'], JSON.stringify(taken));
+  assert.equal(heads(dir), before);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, undefined);
+  const made = agileCli(dir, 'release-branch', '--version', 'v1.1.0');
+  assert.deepEqual([made.ok, made.branch, made.version, made.created], [true, 'release/v1.1.0', 'v1.1.0', true], JSON.stringify(made));
+  assert.equal(tip(dir, 'release/v1.1.0'), tip(dir, 'main'));
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, 'release/v1.1.0');
+  assert.deepEqual([agileCli(dir, 'release-branch').branch, agileCli(dir, 'release-branch', '--version', 'v1.1.0').ok], ['release/v1.1.0', true]);
+  const other = agileCli(dir, 'release-branch', '--version', 'v1.2.0');
+  assert.deepEqual([other.ok, other.reason], [false, 'release-open'], JSON.stringify(other));
+});
+
+test('a release branch whose version is already tagged is a finished release and is never made again', (t) => {
+  const dir = repoProject(t);
+  git(dir, 'tag', '-a', '-m', 'released', 'v5.0');
+  const before = heads(dir);
+  const r = agileCli(dir, 'release-branch');
+  assert.deepEqual([r.ok, r.reason, r.version, r.branch], [false, 'release-branch-released', 'v5.0', 'release/v5.0'], JSON.stringify(r));
+  assert.match(r.hint, /cad-release/);
+  assert.equal(heads(dir), before);
 });
 
 test('a new release branch is refused while HEAD tracks the agile records and main does not, and made once main holds them', (t) => {
@@ -110,22 +144,22 @@ test('a new release branch is refused while HEAD tracks the agile records and ma
   assert.equal(heads(dir), before);
   git(dir, 'switch', '-q', 'main');
   git(dir, 'merge', '-q', '--ff-only', 'feature');
-  assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/5.0') === tip(dir, 'main')], [true, true]);
+  assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/v5.0') === tip(dir, 'main')], [true, true]);
 });
 
 test('an existing release branch that lacks the agile records HEAD tracks is refused and left where it is, and reused once the setup is merged into it', (t) => {
   const dir = repoProject(t);
-  git(dir, 'branch', 'release/5.0');
-  const old = tip(dir, 'release/5.0');
+  git(dir, 'branch', 'release/v5.0');
+  const old = tip(dir, 'release/v5.0');
   git(dir, 'add', '-f', '--', basename(dir));
   git(dir, 'commit', '-q', '-m', 'agile setup');
   const before = heads(dir);
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.reason], [false, 'setup-not-on-branch'], JSON.stringify(r));
-  assert.match(r.hint, /merge the agile setup into release\/5\.0/);
-  assert.equal(tip(dir, 'release/5.0'), old);
+  assert.match(r.hint, /merge the agile setup into release\/v5\.0/);
+  assert.equal(tip(dir, 'release/v5.0'), old);
   assert.equal(heads(dir), before);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   git(dir, 'merge', '-q', '--no-edit', 'main');
   git(dir, 'switch', '-q', 'main');
   const again = agileCli(dir, 'release-branch');
@@ -134,7 +168,7 @@ test('an existing release branch that lacks the agile records HEAD tracks is ref
 
 test('a branch that is already there is reused even when git.protected_branches names no main', (t) => {
   const dir = repoProject(t, { protected_branches: [] });
-  git(dir, 'branch', 'release/5.0');
+  git(dir, 'branch', 'release/v5.0');
   assert.deepEqual([agileCli(dir, 'release-branch').ok, agileCli(dir, 'release-branch').created], [true, false]);
 });
 
@@ -160,7 +194,7 @@ const run = (dir) => new Promise((resolve) => {
 test('two calls started together both answer the branch, and it exists once', async (t) => {
   const dir = repoProject(t);
   const [a, b] = await Promise.all([run(dir), run(dir)]);
-  assert.deepEqual([a.ok, a.branch, b.ok, b.branch], [true, 'release/5.0', true, 'release/5.0'], JSON.stringify([a, b]));
+  assert.deepEqual([a.ok, a.branch, b.ok, b.branch], [true, 'release/v5.0', true, 'release/v5.0'], JSON.stringify([a, b]));
   assert.equal([a.created, b.created].filter(Boolean).length, 1);
   assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads/release').split('\n').length, 1);
 });
@@ -184,9 +218,9 @@ function commitOn(dir, branch, msg) {
 test('a sprint\'s branch is made at the release branch\'s commit and recorded, HEAD stays, and the branch can be switched to', (t) => {
   const dir = sprintProject(t);
   const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
-  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/5.0', created: true, on_branch: false, warnings: [] });
+  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/v5.0', created: true, on_branch: false, warnings: [] });
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
-  assert.equal(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  assert.equal(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/v5.0'));
   assert.equal(head(dir), 'main');
   git(dir, 'switch', '-q', 'cadence/sprint-1');
   assert.equal(head(dir), 'cadence/sprint-1');
@@ -205,7 +239,7 @@ test('a second call answers the same branch and moves and writes nothing', (t) =
 
 test('a branch of the sprint\'s name already at the release branch\'s commit is recorded, and no second branch is made', (t) => {
   const dir = sprintProject(t);
-  git(dir, 'branch', 'cadence/sprint-1', 'release/5.0');
+  git(dir, 'branch', 'cadence/sprint-1', 'release/v5.0');
   const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
   assert.deepEqual([r.ok, r.branch, r.created], [true, 'cadence/sprint-1', false], JSON.stringify(r));
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
@@ -214,12 +248,12 @@ test('a branch of the sprint\'s name already at the release branch\'s commit is 
 
 test('the sprint branch call refuses and writes nothing: no release branch, a closed sprint, no record, a deleted recorded branch, a branch with its own commit, a branch behind', (t) => {
   const cases = [
-    ['no release branch', (dir) => git(dir, 'branch', '-D', 'release/5.0'), 'no-release-branch'],
+    ['no release branch', (dir) => git(dir, 'branch', '-D', 'release/v5.0'), 'no-release-branch'],
     ['a closed sprint', (dir) => writeFileSync(sprintFile(join(dir, 'agile'), 1), sprintBytes(dir).replace('"planned"', '"closed"')), 'sprint-status'],
     ['no sprint record', () => {}, 'no-record', '9'],
     ['a recorded branch that was deleted', (dir) => { agileCli(dir, 'sprint', 'branch', '--id', '1'); git(dir, 'branch', '-D', 'cadence/sprint-1'); }, 'branch-gone'],
-    ['a branch with its own commit', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'cadence/sprint-1', 'not ours'); }, 'branch-taken'],
-    ['a branch one commit behind the release branch', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/5.0'); commitOn(dir, 'release/5.0', 'release moved'); }, 'branch-taken'],
+    ['a branch with its own commit', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/v5.0'); commitOn(dir, 'cadence/sprint-1', 'not ours'); }, 'branch-taken'],
+    ['a branch one commit behind the release branch', (dir) => { git(dir, 'branch', 'cadence/sprint-1', 'release/v5.0'); commitOn(dir, 'release/v5.0', 'release moved'); }, 'branch-taken'],
   ];
   for (const [name, arrange, reason, id = '1'] of cases) {
     const dir = sprintProject(t);
@@ -242,7 +276,7 @@ test('the sprint branch call refuses and writes nothing: no release branch, a cl
 function trackedProject(t) {
   const dir = repoProject(t);
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   assert.equal(agileCli(dir, 'epic', 'add', '--payload', payloadFile(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
   git(dir, 'add', '-f', '--', join(dir, 'agile'));
@@ -257,7 +291,7 @@ function firstBuild(dir) {
   git(dir, 'add', '--', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 building');
   commit(dir, 'one story built');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
 }
 const trackedClean = (dir) => git(dir, 'status', '--porcelain', '--untracked-files=no');
 
@@ -267,7 +301,7 @@ test('the sprint\'s own branch is recognised from the release branch, writes not
   assert.deepEqual([agileCli(dir, 'sprint', 'show', '--id', '1').record.status, agileCli(dir, 'sprint', 'show', '--id', '1').record.branch], ['planned', '']);
   const bytes = sprintBytes(dir);
   const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
-  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/5.0', created: false, on_branch: false, warnings: [] });
+  assert.deepEqual(r, { ok: true, sprint: 1, branch: 'cadence/sprint-1', release_branch: 'release/v5.0', created: false, on_branch: false, warnings: [] });
   assert.equal(trackedClean(dir), '');
   assert.equal(sprintBytes(dir), bytes);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
@@ -299,7 +333,7 @@ test('a branch of the sprint\'s name whose own copy of the record names no branc
     assert.equal(sprintBytes(dir).includes('cadence/elsewhere'), name === 'another branch');
     git(dir, 'add', '--', join(dir, 'agile'));
     commit(dir, 'its own commit');
-    git(dir, 'switch', '-q', 'release/5.0');
+    git(dir, 'switch', '-q', 'release/v5.0');
     const [bytes, refs] = [sprintBytes(dir), git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')];
     const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
     assert.deepEqual([r.ok, r.reason], [false, 'branch-taken'], `${name}: ${JSON.stringify(r)}`);
@@ -317,7 +351,7 @@ test('the sprint\'s own branch is recognised from its own checkout when only the
   commit(dir, 'release moves on');
   git(dir, 'switch', '-q', 'cadence/sprint-1');
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, '');
-  assert.notEqual(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/5.0'));
+  assert.notEqual(tip(dir, 'cadence/sprint-1'), tip(dir, 'release/v5.0'));
   const r = agileCli(dir, 'sprint', 'branch', '--id', '1');
   assert.deepEqual([r.ok, r.branch, r.created, r.on_branch], [true, 'cadence/sprint-1', false, true], JSON.stringify(r));
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
@@ -344,9 +378,9 @@ test('the call git-guard.md names, then its switch, puts HEAD on a release branc
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.on_branch], [true, false], JSON.stringify(r));
   git(dir, 'switch', '-q', r.branch);
-  assert.equal(head(dir), 'release/5.0');
-  assert.equal(tip(dir, 'release/5.0'), tip(dir, 'main'));
-  assert.notEqual(tip(dir, 'release/5.0'), tip(dir, 'staging'));
+  assert.equal(head(dir), 'release/v5.0');
+  assert.equal(tip(dir, 'release/v5.0'), tip(dir, 'main'));
+  assert.notEqual(tip(dir, 'release/v5.0'), tip(dir, 'staging'));
 });
 
 test('git-guard.md\'s agile switch carries --no-overwrite-ignore and says why', () => {
@@ -359,14 +393,14 @@ test('git switch --no-overwrite-ignore is refused over an ignored local file the
   writeFileSync(join(top, '.gitignore'), 'local.cfg\n');
   git(dir, 'add', '--', '.gitignore');
   git(dir, 'commit', '-q', '-m', 'ignore local.cfg');
-  git(dir, 'switch', '-q', '-c', 'release/5.0');
+  git(dir, 'switch', '-q', '-c', 'release/v5.0');
   writeFileSync(join(top, 'local.cfg'), 'tracked there\n');
   git(dir, 'add', '-f', '--', 'local.cfg');
   git(dir, 'commit', '-q', '-m', 'track local.cfg');
   git(dir, 'switch', '-q', 'main');
   writeFileSync(join(top, 'local.cfg'), 'mine\n');
-  assert.throws(() => git(dir, 'switch', '-q', '--no-overwrite-ignore', 'release/5.0'));
+  assert.throws(() => git(dir, 'switch', '-q', '--no-overwrite-ignore', 'release/v5.0'));
   assert.equal([head(dir), readFileSync(join(top, 'local.cfg'), 'utf8')].join('|'), 'main|mine\n');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   assert.equal(readFileSync(join(top, 'local.cfg'), 'utf8'), 'tracked there\n');
 });

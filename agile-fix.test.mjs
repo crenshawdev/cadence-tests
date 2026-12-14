@@ -36,7 +36,7 @@ function project(t, { release_branch_name } = {}) {
   save(dir, { 'f1.txt': lines('base') }, 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, release_branch_name !== null);
   if (release_branch_name === null) return dir;
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   save(dir, { 'r1.txt': 'one' }, 'release one');
   save(dir, { 'r2.txt': 'two' }, 'release two');
   return dir;
@@ -47,8 +47,8 @@ test('a fix\'s branch is made at main\'s commit, not the release branch\'s, and 
   const r = agileCli(dir, 'fix-branch', '--slug', 'login-timeout');
   assert.deepEqual([r.ok, r.branch, r.from], [true, 'cadence/fix-login-timeout', 'main'], JSON.stringify(r));
   assert.equal(tip(dir, 'cadence/fix-login-timeout'), tip(dir, 'main'));
-  assert.notEqual(tip(dir, 'cadence/fix-login-timeout'), tip(dir, 'release/5.0'));
-  assert.equal(head(dir), 'release/5.0');
+  assert.notEqual(tip(dir, 'cadence/fix-login-timeout'), tip(dir, 'release/v5.0'));
+  assert.equal(head(dir), 'release/v5.0');
 });
 
 test('a second call with the same slug refuses, and the branch stays where it was', (t) => {
@@ -56,7 +56,7 @@ test('a second call with the same slug refuses, and the branch stays where it wa
   assert.equal(agileCli(dir, 'fix-branch', '--slug', 'login-timeout').ok, true);
   git(dir, 'switch', '-q', 'cadence/fix-login-timeout');
   save(dir, { 'fix.txt': 'fix' }, 'the fix');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   const at = tip(dir, 'cadence/fix-login-timeout');
   const r = agileCli(dir, 'fix-branch', '--slug', 'login-timeout');
   assert.deepEqual([r.ok, r.reason], [false, 'branch-taken']);
@@ -80,7 +80,7 @@ test('a fix branch main already holds is refused with agile.mjs pull-in as what 
   }
   git(dir, 'switch', '-q', 'main');
   git(dir, 'merge', '--no-ff', '-q', '-m', 'fix: merge the merged one', 'cadence/fix-merged');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   assert.match(refused('merged'), /agile\.mjs pull-in/);
   assert.match(refused('merged'), /delete the branch cadence\/fix-merged/);
   for (const slug of ['unmerged', 'empty']) {
@@ -100,11 +100,14 @@ test('a slug that is not lowercase letters and digits with single dashes is refu
   }
 });
 
-test('the fix-branch call refuses with no release branch name answered and on an old-path project', (t) => {
+test('with no release open the fix-branch call still makes the fix from main and the pull-in merges nothing; an old-path project is refused', (t) => {
   const bare = project(t, { release_branch_name: null });
+  const made = agileCli(bare, 'fix-branch', '--slug', 'x');
+  assert.deepEqual([made.ok, made.branch, made.from], [true, 'cadence/fix-x', 'main'], JSON.stringify(made));
+  assert.equal(tip(bare, 'cadence/fix-x'), tip(bare, 'main'));
   const before = heads(bare);
-  const r = agileCli(bare, 'fix-branch', '--slug', 'x');
-  assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unanswered']);
+  const pulled = agileCli(bare, 'pull-in');
+  assert.deepEqual([pulled.ok, pulled.branch, pulled.merged], [true, null, false], JSON.stringify(pulled));
   assert.equal(heads(bare), before);
   const old = answerSetup(join(scratch('cad-fix-old-', t), '.planning'));
   git(old, 'init', '-q', '-b', 'main');
@@ -119,30 +122,30 @@ function fixedMain(dir, files) {
   save(dir, files, 'the fix');
   git(dir, 'switch', '-q', 'main');
   git(dir, 'merge', '-q', '--no-ff', '-m', 'merge the fix', 'cadence/fix-login-timeout');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
 }
 
 test('the pull-in merges main, with its fix, into the release branch, and a second call has nothing to merge', (t) => {
   const dir = project(t);
   fixedMain(dir, { 'fix.txt': 'fix' });
   const r = agileCli(dir, 'pull-in');
-  assert.deepEqual([r.ok, r.merged, r.branch, r.from], [true, true, 'release/5.0', 'main'], JSON.stringify(r));
-  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'cadence/fix-login-timeout'), 'release/5.0');
-  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'main'), 'release/5.0');
-  const at = tip(dir, 'release/5.0');
+  assert.deepEqual([r.ok, r.merged, r.branch, r.from], [true, true, 'release/v5.0', 'main'], JSON.stringify(r));
+  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'cadence/fix-login-timeout'), 'release/v5.0');
+  git(dir, 'merge-base', '--is-ancestor', tip(dir, 'main'), 'release/v5.0');
+  const at = tip(dir, 'release/v5.0');
   const again = agileCli(dir, 'pull-in');
   assert.deepEqual([again.ok, again.merged], [true, false]);
-  assert.equal(tip(dir, 'release/5.0'), at);
+  assert.equal(tip(dir, 'release/v5.0'), at);
 });
 
 test('the pull-in answers a collision with exactly the conflicted path and leaves the release branch as it was', (t) => {
   const dir = project(t);
   save(dir, { 'f1.txt': lines('sprint work') }, 'sprint work on the same lines');
   fixedMain(dir, { 'f1.txt': lines('fix'), 'fix.txt': 'second file' });
-  const before = tip(dir, 'release/5.0');
+  const before = tip(dir, 'release/v5.0');
   const r = agileCli(dir, 'pull-in');
   assert.deepEqual([r.ok, r.reason, r.files], [false, 'collision', ['f1.txt']], JSON.stringify(r));
-  assert.equal(tip(dir, 'release/5.0'), before);
+  assert.equal(tip(dir, 'release/v5.0'), before);
   assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
   assert.equal(existsSync(join(dirname(dir), '.git', 'MERGE_HEAD')), false);
   assert.equal(existsSync(join(dirname(dir), 'fix.txt')), false);
@@ -154,9 +157,9 @@ test('the pull-in refuses and merges nothing with the release branch gone, and w
   git(dir, 'switch', '-q', 'main');
   const away = agileCli(dir, 'pull-in');
   assert.deepEqual([away.ok, away.reason], [false, 'wrong-branch']);
-  assert.match(away.hint, /git switch release\/5\.0/);
+  assert.match(away.hint, /git switch release\/v5\.0/);
   const before = tip(dir, 'main');
-  git(dir, 'branch', '-q', '-D', 'release/5.0');
+  git(dir, 'branch', '-q', '-D', 'release/v5.0');
   const gone = agileCli(dir, 'pull-in');
   assert.deepEqual([gone.ok, gone.reason], [false, 'no-release-branch']);
   assert.equal(tip(dir, 'main'), before);
@@ -200,7 +203,7 @@ test('the arm\'s calls and git lines, in order, put the fix in main and main in 
   const dir = project(t);
   const run = urgentFix(dir);
   assert.equal(run.stopped, null);
-  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, tip(dir, 'main'), 'release/5.0'), head(dir)], [true, true, 'release/5.0']);
+  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, tip(dir, 'main'), 'release/v5.0'), head(dir)], [true, true, 'release/v5.0']);
   assert.equal(run.pull.ok, true, JSON.stringify(run.pull));
 });
 
@@ -209,7 +212,7 @@ test('with the merge into main refused, the pull-in still brings main\'s earlier
   fixedMain(dir, { 'earlier.txt': 'earlier' });
   const run = urgentFix(dir, { merge: false });
   assert.deepEqual([run.pull.ok, run.pull.merged], [true, true], JSON.stringify(run.pull));
-  assert.deepEqual([has(dir, tip(dir, 'main'), 'release/5.0'), has(dir, tip(dir, run.fix.branch), 'main'), head(dir)], [true, false, 'release/5.0']);
+  assert.deepEqual([has(dir, tip(dir, 'main'), 'release/v5.0'), has(dir, tip(dir, run.fix.branch), 'main'), head(dir)], [true, false, 'release/v5.0']);
 });
 
 test('with the merge into main stopped by a conflict, the abort leaves no merge on main and the arm\'s later lines run to the end', (t) => {
@@ -229,7 +232,7 @@ test('with the merge into main stopped by a conflict, the abort leaves no merge 
   assert.equal(run.stopped, 'f1.txt');
   assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false);
   assert.equal(tip(dir, 'main'), main);
-  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, main, 'release/5.0'), head(dir)], [false, true, 'release/5.0']);
+  assert.deepEqual([has(dir, tip(dir, run.fix.branch), 'main'), has(dir, main, 'release/v5.0'), head(dir)], [false, true, 'release/v5.0']);
 });
 
 test('the command docs say /cad-task on an agile project is the urgent-fix flow task.md runs, and that it pushes nothing', () => {

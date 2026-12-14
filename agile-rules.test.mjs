@@ -158,7 +158,7 @@ function ruled(t) {
   assert.equal(planned(dir, 'ST-2'), 2);
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '2').ok, true);
   move(dir, 'sprint', 2, 'building');
-  const base = git(root, 'rev-parse', 'release/5.0');
+  const base = git(root, 'rev-parse', 'release/v5.0');
   git(root, 'switch', '-q', 'cadence/sprint-2');
   const made = [];
   for (const name of ['one', 'two']) {
@@ -167,7 +167,7 @@ function ruled(t) {
     git(root, 'commit', '-q', '-m', name);
     made.push(git(root, 'rev-parse', 'HEAD'));
   }
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   move(dir, 'story', 'ST-2', 'in-progress');
   const ranged = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', made[1]);
   assert.equal(ranged.ok, true, JSON.stringify(ranged));
@@ -273,13 +273,13 @@ function sentBack(t, { settled = false } = {}) {
   assert.equal(planned(dir, 'ST-2', 'ST-3'), 2);
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '2').ok, true);
   move(dir, 'sprint', 2, 'building');
-  const base = git(root, 'rev-parse', 'release/5.0');
+  const base = git(root, 'rev-parse', 'release/v5.0');
   git(root, 'switch', '-q', 'cadence/sprint-2');
   writeFileSync(join(root, 'one.txt'), 'one\n');
   git(root, 'add', 'one.txt');
   git(root, 'commit', '-q', '-m', 'one');
   const original = git(root, 'rev-parse', 'HEAD');
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   writeFileSync(join(root, 'moved.txt'), 'moved\n');
   git(root, 'add', 'moved.txt');
   git(root, 'commit', '-q', '-m', 'the release branch moves on');
@@ -300,14 +300,14 @@ function sentBack(t, { settled = false } = {}) {
   const picked = settled ? landing(dir, 'pick', '--settled') : landing(dir, 'pick');
   assert.equal(picked.ok, true, JSON.stringify(picked));
   assert.equal(landing(dir, 'suite').ok, true);
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   const finished = landing(dir, 'finish');
   assert.equal(finished.ok, true, JSON.stringify(finished));
   git(root, 'add', '--', '.planning/agile/');
   git(root, 'commit', '-q', '-m', 'docs: send sprint 2 back', '--', '.planning/agile/');
   const done = retroWrite(dir, 2, words({ line: 'rule a', repeats: { sprint: 1, lesson: 1 } }, 'rule b'));
   assert.equal(done.ok, true, JSON.stringify(done));
-  return { ...w, original, copy: picked.tip, merge: git(root, 'rev-parse', 'release/5.0') };
+  return { ...w, original, copy: picked.tip, merge: git(root, 'rev-parse', 'release/v5.0') };
 }
 
 test('the release branch\'s copy of a landed story\'s commit is promoted, and the landing\'s merge commit, which is no story\'s, is refused for the commit', (t) => {

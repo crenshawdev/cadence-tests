@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { agileDir, epicsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, scratch } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REL = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'release.md'), 'utf8');
@@ -42,20 +42,16 @@ test('the skill runs the trace ignore --check probe before its workflow, stops o
   assert.match(text, /send one `PushNotification`/);
 });
 
-test('the agile.mjs calls the workflow names come in order: release-branch, release gather, release write, release merge, release tag, release forward', () => {
+test('the agile.mjs calls the workflow names come in order: release-branch, release gather, release write, release merge, release tag, release close', () => {
   const calls = callLines().map((c) => c.call);
-  assert.deepEqual(calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release forward']);
+  assert.deepEqual(calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release close']);
 });
 
-test('the version question sits after the gather and before release write, takes no options, and the file holds no version text to suggest', () => {
-  const gather = REL.indexOf('agile.mjs" release gather');
-  const ask = REL.indexOf('<step name="version">');
-  const write = REL.indexOf('agile.mjs" release write');
-  assert.ok(gather > 0 && gather < ask && ask < write, 'the version is asked outside the gather-to-write window');
+test('the version is the release branch\'s: step 1 holds it, the version step asks nothing, and the file holds no version text to suggest', () => {
+  assert.match(flat(step('branch')), /Hold that `branch` as the release branch's name and the answer's `version` as the release's version/);
   const version = flat(step('version'));
-  assert.match(version, /in plain prose with no options/);
-  assert.match(version, /Suggest none, and derive none from a tag, a manifest or an earlier release/);
-  assert.match(version, /When it holds a single quote or a space, or no text at all, say that is refused, make no call, and ask again/);
+  assert.match(version, /Ask nothing: the version was named when the release branch was made, and a release ships under its branch's version only/);
+  assert.doesNotMatch(version, /\?/);
   assert.doesNotMatch(REL, /\b\d+\.\d+(\.\d+)?\b/);
   assert.doesNotMatch(REL, /agile\.mjs" release [a-z]+ --version [^'\s]/);
   assert.equal(REL.split('\n').filter((l) => /--version/.test(l) && l.includes('agile.mjs"')).every((l) => l.includes("--version '<version>'")), true);
@@ -81,14 +77,14 @@ test('an empty gather ends the run without a question', () => {
   assert.match(flat(step('gather')), /When `epics` lists no story, say nothing has been accepted since the last release and end, having asked nothing/);
 });
 
-test('the gather step sends an unfinished release to the resume, names merge, tag and forward as its next call and asks for no version', () => {
+test('the gather step sends an unfinished release to the resume, names merge, tag and close as its next call and asks for no version', () => {
   const gather = flat(step('gather'));
   assert.match(gather, /When the answer's `unfinished` isn't null, an earlier run wrote a release and stopped/);
-  for (const next of ['merge', 'tag', 'forward']) assert.match(gather, new RegExp(`\`${next}\``));
+  for (const next of ['merge', 'tag', 'close']) assert.match(gather, new RegExp(`\`${next}\``));
   assert.match(gather, /ask for no version, go to the `resume` step/);
   assert.match(flat(step('resume')), /ask for no version: it is the unfinished one's/);
   assert.match(flat(step('resume')), /Gather and write nothing new/);
-  assert.ok(REL.indexOf('<step name="resume">') > REL.indexOf('<step name="forward">'));
+  assert.ok(REL.indexOf('<step name="resume">') > REL.indexOf('<step name="close">'));
 });
 
 test('on the resume path the commit comes before the switch to main and the switch before the first call, the switch names unfinished.main and the count is unfinished.stories', () => {
@@ -96,7 +92,7 @@ test('on the resume path the commit comes before the switch to main and the swit
   const at = (re) => { const m = re.exec(resume); assert.ok(m, `resume has no ${re}`); return m.index; };
   const commit = at(/Make step 6 again with that version/);
   const toMain = at(/Switch to the branch `unfinished\.main` names, single-quoted, as step 7 does, never a name of your own/);
-  const first = at(/Go on from the call `next` names: for `merge`, step 8, step 9 and step 10; for `tag`, step 9 and step 10; for `forward`, step 10/);
+  const first = at(/Go on from the call `next` names: for `merge`, step 8, step 9 and step 10; for `tag`, step 9 and step 10; for `close`, step 10/);
   assert.ok(commit < toMain && toMain < first);
   assert.match(resume, /A commit with nothing to commit is no failure/);
   assert.match(resume, /its story count from `unfinished\.stories`, or from the record the re-cut wrote/);
@@ -111,15 +107,23 @@ test('release write is named on the resume path only after a release merge refus
   assert.ok(writes.length >= 1 && writes.every((i) => i > merge), 'a write is named before the refusal');
   assert.match(resume, /switch back to the release branch held from step 1 with `git switch --no-overwrite-ignore '<branch>'`, make step 5's call with the unfinished version, make step 6 again, and go on from step 7/);
   assert.match(resume, /a second `release-changed` prints `detail` and `hint` and ends/);
-  assert.doesNotMatch(flat(step('merge') + step('tag') + step('forward')), /release write|re-cut/);
+  assert.doesNotMatch(flat(step('merge') + step('tag') + step('close')), /release write|re-cut/);
 });
 
-test('the file names no git push, no epic close, no release-bump and no CHANGELOG, and no size as a time', () => {
+test('the file names no git push, no epic close, no release-bump and no CHANGELOG, and no size as a time, and the close is its only push', () => {
   for (const [what, re] of [['a push', /git\s+push/], ['an epic close', /epic close/], ['release-bump', /release-bump/], ['a CHANGELOG', /CHANGELOG/], ['a time', /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i]]) {
     assert.doesNotMatch(REL, re, `release.md names ${what}`);
     assert.doesNotMatch(SKILL, re, `the skill names ${what}`);
   }
-  assert.match(flat(step('report')), /that nothing was pushed and `\/cad-land` pushes/);
+  assert.match(flat(step('report')), /that main and the tag aren't pushed and `\/cad-land` pushes them/);
+  assert.match(flat(REL.slice(0, REL.indexOf('<process>'))), /The branch's delete on the remote is the only push/);
+});
+
+test('a finished release found at step 1 goes straight to the close, and with no release open the run ends having asked nothing', () => {
+  const branch = flat(step('branch'));
+  assert.match(branch, /On `ok:false` with reason `release-branch-released`, the version is tagged and only its close is left: hold the answer's `version`, go to step 10 with it, then step 12, and end/);
+  assert.match(branch, /On `ok:false` with reason `release-version-unanswered`, say no release is open, so there is nothing to release, and end/);
+  assert.match(flat(step('close')), /Delete the release branch on its remote and here, and clear its name/);
 });
 
 test('every agile.mjs call the file names is a row of CONTRACTS, with the flags the row declares', () => {
@@ -139,24 +143,24 @@ const PARAGRAPH = readFileSync(join(ROOT, 'README.md'), 'utf8').split('\n').find
 // docs/ is the cadence-docs clone at .github/docs-pin
 const GUIDE = readFileSync(join(ROOT, 'docs', 'guide', 'reference', 'commands.md'), 'utf8').split('\n').find((l) => l.startsWith('| `/cadence:cad-release`'));
 
-test('the /cad-release row of COMMANDS.md, the README paragraph and the guide row each say it asks for the version, name main, the tag and the release branch, say nothing is pushed and name /cad-land', () => {
+test('the /cad-release row of COMMANDS.md, the README paragraph and the guide row each name the branch\'s version, main, the tag and the branch\'s delete, say what is pushed and name /cad-land', () => {
   assert.ok(ROW, 'COMMANDS.md has no /cad-release row');
   assert.ok(PARAGRAPH, 'the README has no /cadence:cad-release paragraph');
   assert.ok(GUIDE, 'the guide has no /cadence:cad-release row');
   for (const [where, text] of [['COMMANDS.md', ROW], ['README.md', PARAGRAPH], ['the guide', GUIDE]]) {
-    assert.match(text, /asks you for the version/, where);
+    assert.match(text, /under the version its release branch was named for/, where);
     assert.match(text, /merges the release branch into main/, where);
     assert.match(text, /tags that commit/, where);
-    assert.match(text, /leaves the release branch starting from main/, where);
-    assert.match(text, /It pushes nothing, and `\/(cadence:)?cad-land` pushes/, where);
+    assert.match(text, /deletes the release branch here and on its remote/, where);
+    assert.match(text, /The remote branch's delete is its only push, and `\/(cadence:)?cad-land` pushes main and the tag/, where);
     assert.match(text, /Unfinished epics stay open/, where);
     assert.doesNotMatch(text, /merge-back|merges back|cherry-pick/i, where);
     assert.doesNotMatch(text, /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i, where);
   }
-  // what the docs promise is what the workflow does: the version is asked, the tag is made and nothing is pushed
-  assert.match(flat(step('version')), /Ask for the version once/);
+  // what the docs promise is what the workflow does: no version is asked, the tag is made and the branch is deleted
+  assert.match(flat(step('version')), /Ask nothing/);
   assert.match(REL, /agile\.mjs" release tag/);
-  assert.match(flat(step('report')), /nothing was pushed and `\/cad-land` pushes/);
+  assert.match(REL, /agile\.mjs" release close/);
 });
 
 // ---- the run: epic intake through two releases on one scratch repository with no remote ----
@@ -171,6 +175,7 @@ const ids = (record) => record.epics.flatMap((e) => e.stories.map((x) => x.id));
  */
 function world(t) {
   const dir = answerSetup(join(scratch('cad-release-run-', t), '.planning'));
+  nameRelease(dir, 'release/v1.0.0');
   const root = dirname(dir);
   const git = (...args) => gitIn(root, ...args);
   writeFileSync(join(root, 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
@@ -264,11 +269,12 @@ function finishSprint(w, n, branch) {
   git('switch', 'main');
 }
 
-/** release.md's calls for `version`, in its order: the release branch, the gather, the write, the commit, the switch to main, the merge, the tag and the move. */
+/** release.md's calls in its order: the release branch, whose version the release ships under, the gather, the write, the commit, the switch to main, the merge, the tag and the close. */
 function cutRelease(w, version) {
   const calls = [];
   const cli = (...args) => { calls.push(args.slice(0, 2).join(' ')); return ok(agileCli(w.dir, ...args)); };
   const got = cli('release-branch');
+  assert.equal(got.version, version);
   if (!got.on_branch) w.git('switch', '--no-overwrite-ignore', got.branch);
   const gathered = cli('release', 'gather');
   assert.equal(gathered.unfinished, null);
@@ -280,11 +286,11 @@ function cutRelease(w, version) {
   w.git('switch', '--no-overwrite-ignore', written.main);
   const merged = cli('release', 'merge', '--version', version);
   const tagged = cli('release', 'tag', '--version', version);
-  const forwarded = cli('release', 'forward', '--version', version);
-  return { calls, gathered, written, merged, tagged, forwarded };
+  const closed = cli('release', 'close', '--version', version);
+  return { calls, gathered, written, merged, tagged, closed };
 }
 
-test('one run from epic intake through two releases: the first ships the two finished sprints and leaves the third out, the release branch starts again from main, and the second ships the third', (t) => {
+test('one run from epic intake through two releases: the first ships the two finished sprints and leaves the third out, its branch is deleted, and the second ships the third from a branch of its own', (t) => {
   const w = world(t);
   const { dir, git } = w;
   const epicBytes = () => fileTree(epicsDir(agileDir(dir)));
@@ -301,36 +307,40 @@ test('one run from epic intake through two releases: the first ships the two fin
 
   // release 1.0.0
   const before = git('rev-parse', 'main');
-  const first = cutRelease(w, '1.0.0');
-  assert.deepEqual(first.calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release forward']);
+  const first = cutRelease(w, 'v1.0.0');
+  assert.deepEqual(first.calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release close']);
   assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'main');
   // AC1: the record lists exactly the finished sprints' done stories, main's tip is a merge commit naming the version, and the tag is annotated with the notes
-  assert.deepEqual(ids(rec('1.0.0')), doneOfFinished);
+  assert.deepEqual(ids(rec('v1.0.0')), doneOfFinished);
   assert.deepEqual(ids(first.written.record), doneOfFinished);
   const tip = git('rev-parse', 'main');
   assert.equal(git('rev-list', '--parents', '-n', '1', 'main').split(' ').length, 3);
   assert.equal(git('rev-parse', 'main^1'), before);
   assert.match(git('log', '-1', '--format=%s', 'main'), /1\.0\.0/);
-  assert.equal(git('cat-file', '-t', '1.0.0'), 'tag');
-  assert.equal(git('rev-parse', '1.0.0^{commit}'), tip);
-  const notes = ok(agileCli(dir, 'release', 'notes', '--version', '1.0.0')).text;
-  assert.equal(git('tag', '-l', '--format=%(contents)', '1.0.0').trimEnd(), notes.trimEnd());
+  assert.equal(git('cat-file', '-t', 'v1.0.0'), 'tag');
+  assert.equal(git('rev-parse', 'v1.0.0^{commit}'), tip);
+  const notes = ok(agileCli(dir, 'release', 'notes', '--version', 'v1.0.0')).text;
+  assert.equal(git('tag', '-l', '--format=%(contents)', 'v1.0.0').trimEnd(), notes.trimEnd());
   assert.equal(git('for-each-ref', 'refs/remotes'), '');
   assert.deepEqual(epicBytes(), epicsBefore);
-  // AC2: the release branch starts again from main's merge commit
-  assert.equal(git('rev-parse', w.release), tip);
+  // AC2: the release branch is gone and no release is open; the next one gets a branch of its own from main's merge commit
+  assert.equal(git('branch', '--list', w.release), '');
+  assert.equal(agileCli(dir, 'release-branch').reason, 'release-version-unanswered');
+  const next = ok(agileCli(dir, 'release-branch', '--version', 'v1.1.0'));
+  assert.deepEqual([next.branch, git('rev-parse', next.branch)], ['release/v1.1.0', tip]);
+  w.release = next.branch;
   // AC3: shipped is the first release's IDs and open is the rest of the epic's and the items' IDs; the list was not empty
   assert.deepEqual(first.gathered.requirements, { shipped: ['CAT-01', 'LOAN-01'], open: ['FINE-01', 'RET-01', 'RET-02'] });
   assert.ok(first.gathered.requirements.shipped.length > 0 && first.merged.merged === true && first.tagged.made === true);
 
   // the third sprint is finished the same way, then release 1.1.0
   finishSprint(w, 3, third);
-  const second = cutRelease(w, '1.1.0');
-  assert.deepEqual(ids(rec('1.1.0')), ['ST-3']);
-  assert.deepEqual(ids(rec('1.0.0')), doneOfFinished);
-  assert.equal(git('rev-parse', w.release), git('rev-parse', 'main'));
-  assert.equal(git('rev-parse', '1.1.0^{commit}'), git('rev-parse', 'main'));
-  assert.equal(git('rev-parse', '1.0.0^{commit}'), tip);
+  const second = cutRelease(w, 'v1.1.0');
+  assert.deepEqual(ids(rec('v1.1.0')), ['ST-3']);
+  assert.deepEqual(ids(rec('v1.0.0')), doneOfFinished);
+  assert.equal(git('branch', '--list', 'release/*'), '');
+  assert.equal(git('rev-parse', 'v1.1.0^{commit}'), git('rev-parse', 'main'));
+  assert.equal(git('rev-parse', 'v1.0.0^{commit}'), tip);
   assert.deepEqual(second.gathered.requirements, { shipped: ['CAT-01', 'LOAN-01', 'RET-01', 'RET-02'], open: ['FINE-01'] });
   assert.equal(git('for-each-ref', 'refs/remotes'), '');
   assert.deepEqual(epicBytes(), epicsBefore);

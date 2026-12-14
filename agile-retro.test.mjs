@@ -164,7 +164,7 @@ function sentBackLanded(t, { built = false } = {}) {
   move(dir, 'sprint', 1, 'in-review');
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back').ok, true);
   assert.equal(agileCli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').ok, true);
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   const finished = agileCli(dir, 'sprint', 'landing-finish', '--id', '1');
   assert.equal(finished.ok, true, JSON.stringify(finished));
   // the records commit review.md's step 6 makes, which is what finishes a sent-back review
@@ -248,7 +248,7 @@ function acceptedSprint(t, merge) {
   writeFileSync(join(root, 'b.txt'), 'b\n');
   git(root, 'add', 'b.txt');
   git(root, 'commit', '-q', '-m', 'sprint work');
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   if (merge) assert.equal(agileCli(dir, 'sprint', 'merge-back', '--id', '1').merged, true);
   return dir;
 }

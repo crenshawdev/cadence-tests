@@ -282,21 +282,21 @@ function agileFixture(t, gitConfig, release = '# Release: Tool Shed\n\n## Goal\n
 }
 
 /** The one setting an agile project's branch is named from. */
-const RB = { release_branch_name: 'release/5.0' };
+const RB = { release_branch_name: 'release/v5.0' };
 
 test('agile: on a protected base the release branch name names the branch, and only auto changes what is done about it', (t) => {
   for (const [gitConfig, action, branch] of [
-    [{}, 'ask', 'release/5.0'],
-    [{ auto_branch: 'auto' }, 'create', 'release/5.0'],
+    [{}, 'ask', 'release/v5.0'],
+    [{ auto_branch: 'auto' }, 'create', 'release/v5.0'],
     // branches are required on the agile path, so neither of these exempts it
-    [{ auto_branch: 'off' }, 'ask', 'release/5.0'],
-    [{ integration_branch: 'trunk' }, 'ask', 'release/5.0'],
-    [{ integration_branch: 'trunk', auto_branch: 'off' }, 'ask', 'release/5.0'],
-    [{ integration_branch: 'trunk', auto_branch: 'auto' }, 'create', 'release/5.0'],
+    [{ auto_branch: 'off' }, 'ask', 'release/v5.0'],
+    [{ integration_branch: 'trunk' }, 'ask', 'release/v5.0'],
+    [{ integration_branch: 'trunk', auto_branch: 'off' }, 'ask', 'release/v5.0'],
+    [{ integration_branch: 'trunk', auto_branch: 'auto' }, 'create', 'release/v5.0'],
     // the old path's name changes none of it
-    [{ integration_branch_name: 'seldon/hardin' }, 'ask', 'release/5.0'],
-    [{ auto_branch: 'auto', integration_branch_name: 'seldon/hardin' }, 'create', 'release/5.0'],
-    [{ auto_branch: 'auto', integration_branch_name: '-D' }, 'create', 'release/5.0'],
+    [{ integration_branch_name: 'seldon/hardin' }, 'ask', 'release/v5.0'],
+    [{ auto_branch: 'auto', integration_branch_name: 'seldon/hardin' }, 'create', 'release/v5.0'],
+    [{ auto_branch: 'auto', integration_branch_name: '-D' }, 'create', 'release/v5.0'],
   ]) {
     const r = decide(agileFixture(t, { ...RB, ...gitConfig }), 'main');
     assert.deepEqual([r.ok, r.action, r.branch], [true, action, branch], JSON.stringify([gitConfig, r]));
@@ -314,7 +314,7 @@ test('old path: the commit-to-main setting stays on main, and the same three val
   const agile = decide(agileFixture(t, { ...RB, ...COMMIT_TO_MAIN }), 'main');
   assert.equal(agile.ok, true, JSON.stringify(agile));
   assert.notEqual(agile.action, 'stay', JSON.stringify(agile));
-  assert.equal(agile.branch, 'release/5.0');
+  assert.equal(agile.branch, 'release/v5.0');
 });
 
 test('agile: on the branch the start was told to commit on anyway nothing is asked, and every other answer keeps its shape', (t) => {
@@ -325,9 +325,9 @@ test('agile: on the branch the start was told to commit on anyway nothing is ask
       currentBranch: 'main', reason: 'commit-here: the start was told to commit this release on main', kept: true, warnings: [] }, JSON.stringify(gitConfig));
   }
   const other = decide(agileFixture(t, RB, kept), 'master');
-  assert.deepEqual([other.action, other.branch, 'kept' in other], ['ask', 'release/5.0', false]);
+  assert.deepEqual([other.action, other.branch, 'kept' in other], ['ask', 'release/v5.0', false]);
   const plain = decide(agileFixture(t, RB), 'main');
-  assert.deepEqual([plain.action, plain.branch, 'kept' in plain], ['ask', 'release/5.0', false]);
+  assert.deepEqual([plain.action, plain.branch, 'kept' in plain], ['ask', 'release/v5.0', false]);
   const edited = decide(agileFixture(t, RB, kept.replace('anyway: main', 'anyway: main\n- Commit here anyway: dev')), 'main');
   assert.deepEqual([edited.action, 'kept' in edited], ['ask', false]);
 });
@@ -336,10 +336,10 @@ test('agile: through a linked .planning the release branch name still names the 
   const real = agileFixture(t, RB);
   const dir = tmp(t, 'cad-gb-link-');
   symlinkSync(join(real, '.planning'), join(dir, '.planning'));
-  assert.equal(decide(dir, 'main').branch, 'release/5.0');
+  assert.equal(decide(dir, 'main').branch, 'release/v5.0');
 });
 
-test('agile: no answered release branch name asks without a branch, points to /cad-agile, and names nothing else', (t) => {
+test('agile: no release branch name asks without a branch, points to /cad-next, and names nothing else', (t) => {
   const userGlobal = join(tmp(t, 'cad-gb-ug-'), 'global.json');
   writeFileSync(userGlobal, JSON.stringify({ git: RB }));
   for (const [name, release, gitConfig, globalFile] of [
@@ -355,7 +355,7 @@ test('agile: no answered release branch name asks without a branch, points to /c
     writeFileSync(join(dir, '.planning', 'ROADMAP.md'), '# Roadmap: v1.0.0\n');
     const r = decide(dir, 'main', globalFile);
     assert.deepEqual([r.action, r.branch], ['ask', null], name);
-    assert.match(r.reason, /^naming-problem: the release branch has no name yet.*\/cad-agile.*stay on the base \/ abort$/, name);
+    assert.match(r.reason, /^naming-problem: no release is open yet.*\/cad-next.*stay on the base \/ abort$/, name);
     assert.doesNotMatch(r.reason, /integration_branch_name|PROJECT|ROADMAP/, name);
   }
 });
@@ -369,7 +369,7 @@ test('agile: a release branch name that is protected or one of Cadence\'s own na
   ]) {
     const r = decide(agileFixture(t, { auto_branch: 'auto', ...gitConfig }), 'main');
     assert.deepEqual([r.action, r.branch], ['ask', null], JSON.stringify(gitConfig));
-    assert.match(r.reason, /^naming-problem: the release branch has no name yet/, JSON.stringify(gitConfig));
+    assert.match(r.reason, /^naming-problem: no release is open yet/, JSON.stringify(gitConfig));
   }
   const near = decide(agileFixture(t, { auto_branch: 'auto', release_branch_name: 'cadence/5.0' }), 'main');
   assert.deepEqual([near.action, near.branch], ['create', 'cadence/5.0']);
@@ -383,7 +383,7 @@ test('agile: a tag for the version a leftover PROJECT.md names says nothing abou
   git('commit', '--allow-empty', '-q', '-m', 'root');
   git('tag', 'v1.0.0');
   const r = decide(dir, 'main');
-  assert.deepEqual([r.action, r.branch], ['create', 'release/5.0']);
+  assert.deepEqual([r.action, r.branch], ['create', 'release/v5.0']);
 });
 
 test('tags: the repository at --dir answers with its own tag list', (t) => {
