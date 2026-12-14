@@ -203,7 +203,7 @@ function project(t, { plans = true } = {}) {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   const ids = ['a.mjs', 'b.mjs'].map((file) => {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size: 'S' }));
     assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);

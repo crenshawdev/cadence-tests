@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { AGILE_BIN, agileCli, agileEnv, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, fileTree, nameRelease, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { releaseGather } from '../cadence-core/bin/lib/agile-release.mjs';
 import { writeRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 import { agileDir, epicFile, epicsDir, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -44,15 +44,16 @@ function repoProject(t) {
   writeFileSync(join(dirname(dir), 'f1.txt'), 'base\n');
   git(dir, 'add', 'f1.txt');
   git(dir, 'commit', '-q', '-m', 'root');
+  nameRelease(dir, 'release/v1.0.0');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v1.0.0');
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { epic: 'E-02', stories: [] })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
   writeFileSync(join(dirname(dir), 'sprint.txt'), 'sprint work\n');
   git(dir, 'add', 'sprint.txt');
   git(dir, 'commit', '-q', '-m', 'sprint work');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v1.0.0');
   return dir;
 }
 
@@ -112,7 +113,7 @@ test('the stories an earlier release lists are left out, and with no record ever
   addSprint(dir, 1, ['ST-1']);
   addSprint(dir, 2, ['ST-2']);
   assert.deepEqual(ids(seen(dir)), [['', ['ST-1', 'ST-2']]]);
-  addRelease(dir, '1.0.0', [{ id: '', name: '', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: [] }] }]);
+  addRelease(dir, 'v1.0.0', [{ id: '', name: '', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: [] }] }]);
   assert.deepEqual(ids(seen(dir)), [['', ['ST-2']]]);
 });
 
@@ -120,12 +121,12 @@ test('a release folder that is no version or holds no release.json is named and 
   const dir = project(t);
   addStory(dir, 'ST-1');
   addSprint(dir, 1, ['ST-1']);
-  mkdirSync(join(releasesDir(agileDir(dir)), '1.0.0'), { recursive: true });
+  mkdirSync(join(releasesDir(agileDir(dir)), 'v1.0.0'), { recursive: true });
   mkdirSync(join(releasesDir(agileDir(dir)), '.closing-0.9'), { recursive: true });
   const got = seen(dir);
   assert.deepEqual(ids(got), [['', ['ST-1']]]);
-  assert.deepEqual(got.skipped.map((s) => s.name), ['.closing-0.9', '1.0.0']);
-  const file = releaseRecord(agileDir(dir), '1.0.0');
+  assert.deepEqual(got.skipped.map((s) => s.name), ['.closing-0.9', 'v1.0.0']);
+  const file = releaseRecord(agileDir(dir), 'v1.0.0');
   writeFileSync(file, 'not json');
   const before = fileTree(dir);
   const refused = gather(dir);
@@ -157,8 +158,8 @@ test('a release.json that is not the shape a release has is refused by the gathe
   const dir = project(t);
   addStory(dir, 'ST-1');
   addSprint(dir, 1, ['ST-1']);
-  const file = releaseRecord(agileDir(dir), '1.0.0');
-  const good = { version: '1.0.0', title: 'Release 1.0.0', cut_at: 'a'.repeat(40), epics: [] };
+  const file = releaseRecord(agileDir(dir), 'v1.0.0');
+  const good = { version: 'v1.0.0', title: 'Release v1.0.0', cut_at: 'a'.repeat(40), epics: [] };
   const wrong = { 'an extra key': { ...good, note: 'mine' }, 'a cut_at that is no full commit': { ...good, cut_at: 'abc123' }, 'epics that are no list': { ...good, epics: {} } };
   for (const [what, rec] of Object.entries(wrong)) {
     record(file, rec);
@@ -166,7 +167,7 @@ test('a release.json that is not the shape a release has is refused by the gathe
     const gathered = gather(dir);
     assert.deepEqual([gathered.ok, gathered.reason], [false, 'invalid-record'], what);
     assert.ok(gathered.detail.includes(file), `${what}: ${gathered.detail}`);
-    const read = agileCli(dir, 'release', 'notes', '--version', '1.0.0');
+    const read = agileCli(dir, 'release', 'notes', '--version', 'v1.0.0');
     assert.deepEqual([read.ok, read.reason], [false, 'invalid-record'], `${what}: notes ${JSON.stringify(read)}`);
     assert.deepEqual(fileTree(dir), before, what);
   }
@@ -176,8 +177,8 @@ test('a record that cannot be read is refused by the gather naming it, not read 
   const dir = project(t);
   addStory(dir, 'ST-1');
   addSprint(dir, 1, ['ST-1']);
-  addRelease(dir, '1.0.0', []);
-  const file = releaseRecord(agileDir(dir), '1.0.0');
+  addRelease(dir, 'v1.0.0', []);
+  const file = releaseRecord(agileDir(dir), 'v1.0.0');
   chmodSync(file, 0o000);
   let got;
   try { got = gather(dir); } finally { chmodSync(file, 0o644); }
@@ -212,18 +213,20 @@ test('a records folder, an epic, the backlog, a story no sprint lists or the req
 /** The unfinished release is read from git (D-18), so a git read that fails refuses the gather with that failure; only a project with no main has none to find. */
 test('a git read that fails while the unfinished release is looked for refuses the gather with that failure, and a project with no main has none to find', (t) => {
   const dir = project(t);
-  addRelease(dir, '1.0.0', []);
+  addRelease(dir, 'v1.0.0', []);
   const agile = agileDir(dir);
   const sha = 'a'.repeat(40);
   const failed = { ok: false, reason: 'git-failed', detail: 'git said no' };
   const own = { ok: true, own: true, merged: true, merge: sha, tag: { kind: 'annotated', commit: sha } };
-  const reads = (over = {}) => () => ({ releaseTip: sha, main: 'main', pin: (_v, cutAt) => ({ ok: true, sha: cutAt }), standing: () => own, holds: () => ({ ok: true, held: true }), ...over });
+  const reads = (over = {}) => () => ({ releaseTip: sha, main: 'main', pin: (_v, cutAt) => ({ ok: true, sha: cutAt }), standing: () => own, ...over });
   const done = releaseGather(agile, reads());
   assert.deepEqual([done.ok, done.unfinished], [true, null], JSON.stringify(done));
   assert.deepEqual(releaseGather(agile, () => failed), failed, 'the reads themselves');
   assert.deepEqual(releaseGather(agile, reads({ pin: () => failed })), failed, 'the release\'s commit');
   assert.deepEqual(releaseGather(agile, reads({ standing: () => failed })), failed, 'where it stands');
-  assert.deepEqual(releaseGather(agile, reads({ holds: () => failed })), failed, 'whether the release branch holds the tag');
+  const open = releaseGather(agile, reads({ release: 'release/v1.0.0' }));
+  assert.deepEqual([open.unfinished?.version, open.unfinished?.next], ['v1.0.0', 'close'], 'tagged with its own branch still there, only the close is left');
+  assert.equal(releaseGather(agile, reads({ release: 'release/v2.0.0' })).unfinished, null, 'another release\'s branch leaves this one finished');
   const noMain = releaseGather(agile, reads({ standing: () => ({ ok: false, reason: 'no-main', detail: 'no main' }) }));
   assert.deepEqual([noMain.ok, noMain.unfinished], [true, null], JSON.stringify(noMain));
 });
@@ -251,7 +254,7 @@ test('an ID an earlier release\'s record lists on a story is shipped, though thi
   addEpic(dir, 'E-02', 'Lending', ['LEND-07', 'LEND-08']);
   addStory(dir, 'ST-1', { epic: 'E-02', requirements: ['LEND-07'] });
   addSprint(dir, 1, ['ST-1']);
-  addRelease(dir, '1.0.0', [{ id: 'E-02', name: 'Lending', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: ['LEND-07'] }] }]);
+  addRelease(dir, 'v1.0.0', [{ id: 'E-02', name: 'Lending', stories: [{ id: 'ST-1', delivers: 'delivers ST-1', requirements: ['LEND-07'] }] }]);
   const got = seen(dir);
   assert.deepEqual(got.epics, []);
   assert.deepEqual(got.requirements, { shipped: ['LEND-07'], open: ['LEND-08'] });
@@ -284,17 +287,17 @@ const records = (dir) => Object.fromEntries(Object.entries(fileTree(agileDir(dir
 test('the write stores the stories the gather listed, the version, its title and the release branch\'s commit, and changes no other record', (t) => {
   const dir = finished(t);
   const listed = gather(dir);
-  const cut = git(dir, 'rev-parse', 'release/5.0');
+  const cut = git(dir, 'rev-parse', 'release/v1.0.0');
   const before = records(dir);
-  const got = write(dir, '1.0.0');
+  const got = write(dir, 'v1.0.0');
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.equal(got.main, 'main');
-  const stored = JSON.parse(readFileSync(releaseRecord(agileDir(dir), '1.0.0'), 'utf8'));
-  assert.deepEqual(stored, { version: '1.0.0', title: 'Release 1.0.0', cut_at: cut, epics: listed.epics });
+  const stored = JSON.parse(readFileSync(releaseRecord(agileDir(dir), 'v1.0.0'), 'utf8'));
+  assert.deepEqual(stored, { version: 'v1.0.0', title: 'Release v1.0.0', cut_at: cut, epics: listed.epics });
   assert.deepEqual(got.record, stored);
   assert.deepEqual(gather(dir).epics, []);
   assert.deepEqual(records(dir), before);
-  assert.deepEqual(readdirSync(join(releasesDir(agileDir(dir)), '1.0.0')), ['release.json']);
+  assert.deepEqual(readdirSync(join(releasesDir(agileDir(dir)), 'v1.0.0')), ['release.json']);
 });
 
 test('a version git takes as no tag is refused naming it, and no releases folder is made', (t) => {
@@ -309,50 +312,55 @@ test('a version git takes as no tag is refused naming it, and no releases folder
 
 test('a version that is already a tag, and one that is already a releases folder, are each refused naming it and left as they were', (t) => {
   const dir = finished(t);
-  git(dir, 'tag', '1.0.0');
-  const tagged = write(dir, '1.0.0');
+  git(dir, 'tag', 'v1.0.0');
+  const tagged = write(dir, 'v1.0.0');
   assert.deepEqual([tagged.ok, tagged.reason], [false, 'version-taken']);
-  assert.ok(tagged.detail.includes('1.0.0'), tagged.detail);
-  assert.equal(git(dir, 'tag', '--list'), '1.0.0');
+  assert.ok(tagged.detail.includes('v1.0.0'), tagged.detail);
+  assert.equal(git(dir, 'tag', '--list'), 'v1.0.0');
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
-  const folder = join(releasesDir(agileDir(dir)), '2.0.0');
+  const other = finished(t);
+  const folder = join(releasesDir(agileDir(other)), 'v1.0.0');
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'keep'), 'mine');
-  const taken = write(dir, '2.0.0');
+  const taken = write(other, 'v1.0.0');
   assert.deepEqual([taken.ok, taken.reason], [false, 'version-taken']);
-  assert.ok(taken.detail.includes('2.0.0'), taken.detail);
+  assert.ok(taken.detail.includes('v1.0.0'), taken.detail);
   assert.deepEqual(readdirSync(folder), ['keep']);
 });
 
 test('a version with a tag under it as a child ref is refused as taken, and nothing is written', (t) => {
   const dir = finished(t);
-  git(dir, 'tag', '1.0.0/rc1');
-  const got = write(dir, '1.0.0');
+  git(dir, 'tag', 'v1.0.0/rc1');
+  const got = write(dir, 'v1.0.0');
   assert.deepEqual([got.ok, got.reason], [false, 'version-taken']);
-  assert.ok(got.detail.includes('1.0.0'), got.detail);
+  assert.ok(got.detail.includes('v1.0.0'), got.detail);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
-  assert.equal(git(dir, 'tag', '--list'), '1.0.0/rc1');
+  assert.equal(git(dir, 'tag', '--list'), 'v1.0.0/rc1');
 });
 
 test('with HEAD on main the write is refused naming the release branch, and with nothing accepted it is refused and makes no folder', (t) => {
   const dir = finished(t);
   git(dir, 'switch', '-q', 'main');
-  const wrong = write(dir, '1.0.0');
+  const wrong = write(dir, 'v1.0.0');
   assert.deepEqual([wrong.ok, wrong.reason], [false, 'wrong-branch']);
-  assert.ok(wrong.detail.includes('release/5.0') && wrong.hint.includes('git switch release/5.0'), JSON.stringify(wrong));
+  assert.ok(wrong.detail.includes('release/v1.0.0') && wrong.hint.includes('git switch release/v1.0.0'), JSON.stringify(wrong));
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
-  git(dir, 'switch', '-q', 'release/5.0');
-  assert.equal(write(dir, '1.0.0').ok, true);
-  const again = write(dir, '1.1.0');
+  git(dir, 'switch', '-q', 'release/v1.0.0');
+  assert.equal(write(dir, 'v1.0.0').ok, true);
+  const mismatch = write(dir, 'v1.1.0');
+  assert.deepEqual([mismatch.ok, mismatch.reason], [false, 'not-the-branch-version'], 'a release ships under its own branch\'s version');
+  assert.deepEqual(readdirSync(releasesDir(agileDir(dir))), ['v1.0.0']);
+  const empty = repoProject(t);
+  const again = write(empty, 'v1.0.0');
   assert.deepEqual([again.ok, again.reason], [false, 'nothing-to-release']);
   assert.match(again.detail, /nothing has been accepted since the last release/);
-  assert.deepEqual(readdirSync(releasesDir(agileDir(dir))), ['1.0.0']);
+  assert.equal(existsSync(releasesDir(agileDir(empty))), false);
 });
 
 test('two writes started at the same moment: one answers ok and the other is refused, and the record on disk is the first\'s', async (t) => {
   const dir = finished(t);
   const run = () => new Promise((resolve) => {
-    const child = spawn('node', [AGILE_BIN, 'release', 'write', '--version', '1.0.0', '--dir', dir], { env: agileEnv(dir) });
+    const child = spawn('node', [AGILE_BIN, 'release', 'write', '--version', 'v1.0.0', '--dir', dir], { env: agileEnv(dir) });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.on('close', () => resolve(JSON.parse(out)));
@@ -360,34 +368,34 @@ test('two writes started at the same moment: one answers ok and the other is ref
   const [a, b] = await Promise.all([run(), run()]);
   assert.deepEqual([a.ok, b.ok].sort(), [false, true], JSON.stringify([a, b]));
   const winner = a.ok ? a : b;
-  assert.deepEqual(JSON.parse(readFileSync(releaseRecord(agileDir(dir), '1.0.0'), 'utf8')), winner.record);
+  assert.deepEqual(JSON.parse(readFileSync(releaseRecord(agileDir(dir), 'v1.0.0'), 'utf8')), winner.record);
 });
 
 test('a release branch that moves on, or a HEAD switched away, between the gather and the record is refused with nothing written', (t) => {
   const dir = finished(t);
-  const cut = git(dir, 'rev-parse', 'release/5.0');
-  const gitFor = () => ({ release: 'release/5.0', releaseTip: cut });
-  const reads = (over) => ({ branch: 'release/5.0', current: () => git(dir, 'branch', '--show-current'), tagged: () => ({ ok: true, exists: false }),
-    tip: () => ({ ok: true, sha: git(dir, 'rev-parse', 'release/5.0') }), ...over });
+  const cut = git(dir, 'rev-parse', 'release/v1.0.0');
+  const gitFor = () => ({ release: 'release/v1.0.0', releaseTip: cut });
+  const reads = (over) => ({ branch: 'release/v1.0.0', current: () => git(dir, 'branch', '--show-current'), tagged: () => ({ ok: true, exists: false }),
+    tip: () => ({ ok: true, sha: git(dir, 'rev-parse', 'release/v1.0.0') }), ...over });
 
-  const moved = writeRelease(agileDir(dir), '1.0.0', gitFor, reads({ tip: () => { git(dir, 'commit', '-q', '--allow-empty', '-m', 'a merge-back'); return { ok: true, sha: git(dir, 'rev-parse', 'release/5.0') }; } }));
+  const moved = writeRelease(agileDir(dir), 'v1.0.0', gitFor, reads({ tip: () => { git(dir, 'commit', '-q', '--allow-empty', '-m', 'a merge-back'); return { ok: true, sha: git(dir, 'rev-parse', 'release/v1.0.0') }; } }));
   assert.deepEqual([moved.ok, moved.reason], [false, 'release-moved'], JSON.stringify(moved));
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 
   let looks = 0;
-  const switched = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: git(dir, 'rev-parse', 'release/5.0') }), reads({ current: () => (++looks === 1 ? 'release/5.0' : 'main') }));
+  const switched = writeRelease(agileDir(dir), 'v1.0.0', () => ({ release: 'release/v1.0.0', releaseTip: git(dir, 'rev-parse', 'release/v1.0.0') }), reads({ current: () => (++looks === 1 ? 'release/v1.0.0' : 'main') }));
   assert.deepEqual([switched.ok, switched.reason], [false, 'wrong-branch'], JSON.stringify(switched));
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
 
 test('a tag that appears for the version while the gather runs is refused as taken, with nothing written', (t) => {
   const dir = finished(t);
-  const cut = git(dir, 'rev-parse', 'release/5.0');
+  const cut = git(dir, 'rev-parse', 'release/v1.0.0');
   let asked = 0;
-  const reads = { branch: 'release/5.0', current: () => 'release/5.0', tip: () => ({ ok: true, sha: cut }), tagged: () => ({ ok: true, exists: ++asked > 1 }) };
-  const got = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: cut }), reads);
+  const reads = { branch: 'release/v1.0.0', current: () => 'release/v1.0.0', tip: () => ({ ok: true, sha: cut }), tagged: () => ({ ok: true, exists: ++asked > 1 }) };
+  const got = writeRelease(agileDir(dir), 'v1.0.0', () => ({ release: 'release/v1.0.0', releaseTip: cut }), reads);
   assert.deepEqual([got.ok, got.reason], [false, 'version-taken'], JSON.stringify(got));
-  assert.ok(got.detail.includes('1.0.0'), got.detail);
+  assert.ok(got.detail.includes('v1.0.0'), got.detail);
   assert.equal(asked, 2);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 });
@@ -397,9 +405,9 @@ test('the gather asks the release branch\'s captured commit whether it holds a s
   addStory(dir, 'ST-1');
   edit(sprintFile(agileDir(dir), 1), { stories: ['ST-1'], status: 'in-review', review: 'accepted' });
   const root = dirname(dir);
-  const base = git(dir, 'rev-parse', 'release/5.0');
+  const base = git(dir, 'rev-parse', 'release/v1.0.0');
   git(dir, 'merge', '-q', '--ff-only', 'cadence/sprint-1');
-  const tip = git(dir, 'rev-parse', 'release/5.0');
+  const tip = git(dir, 'rev-parse', 'release/v1.0.0');
   assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]], 'the release branch holds the sprint, so it ships');
   // a git in front of the real one: the first rev-list runs with the release branch back at its base, and the ref is put forward again after it
   const shim = join(root, 'shim');
@@ -408,9 +416,9 @@ test('the gather asks the release branch\'s captured commit whether it holds a s
 real=$(PATH="$REAL_PATH" command -v git)
 if [ "$1" = rev-list ] && [ ! -e "$SHIM_MARK" ]; then
   : > "$SHIM_MARK"
-  "$real" update-ref refs/heads/release/5.0 "$BASE_SHA"
+  "$real" update-ref refs/heads/release/v1.0.0 "$BASE_SHA"
   "$real" "$@"; rc=$?
-  "$real" update-ref refs/heads/release/5.0 "$TIP_SHA"
+  "$real" update-ref refs/heads/release/v1.0.0 "$TIP_SHA"
   exit $rc
 fi
 exec "$real" "$@"
@@ -419,16 +427,16 @@ exec "$real" "$@"
   const env = { ...agileEnv(dir), REAL_PATH: process.env.PATH, PATH: `${shim}:${process.env.PATH}`, SHIM_MARK: join(root, 'shim-mark'), BASE_SHA: base, TIP_SHA: tip };
   const got = JSON.parse(spawnSync('node', [AGILE_BIN, 'release', 'gather', '--dir', dir], { encoding: 'utf8', env }).stdout);
   assert.equal(existsSync(env.SHIM_MARK), true, 'the shim never saw a rev-list');
-  assert.equal(git(dir, 'rev-parse', 'release/5.0'), tip);
+  assert.equal(git(dir, 'rev-parse', 'release/v1.0.0'), tip);
   assert.deepEqual(ids(got), [['', ['ST-1']]], JSON.stringify(got));
 });
 
 test('a git read that fails, or a release branch with no commit, refuses the write with that failure and makes no folder', (t) => {
   const dir = finished(t);
-  const cut = git(dir, 'rev-parse', 'release/5.0');
+  const cut = git(dir, 'rev-parse', 'release/v1.0.0');
   const failed = { ok: false, reason: 'git-failed', detail: 'git said no', hint: 'try again' };
-  const gitFor = () => ({ release: 'release/5.0', releaseTip: cut });
-  const reads = (over = {}) => ({ branch: 'release/5.0', current: () => 'release/5.0', tagged: () => ({ ok: true, exists: false }), tip: () => ({ ok: true, sha: cut }), ...over });
+  const gitFor = () => ({ release: 'release/v1.0.0', releaseTip: cut });
+  const reads = (over = {}) => ({ branch: 'release/v1.0.0', current: () => 'release/v1.0.0', tagged: () => ({ ok: true, exists: false }), tip: () => ({ ok: true, sha: cut }), ...over });
   const second = () => { let asked = 0; return () => (++asked > 1 ? failed : { ok: true, exists: false }); };
   const cases = {
     'the tag lookup': [gitFor, reads({ tagged: () => failed })],
@@ -437,10 +445,10 @@ test('a git read that fails, or a release branch with no commit, refuses the wri
     'the tag lookup after the gather': [gitFor, reads({ tagged: second() })],
   };
   for (const [what, [from, at]] of Object.entries(cases)) {
-    assert.deepEqual(writeRelease(agileDir(dir), '1.0.0', from, at), failed, what);
+    assert.deepEqual(writeRelease(agileDir(dir), 'v1.0.0', from, at), failed, what);
     assert.equal(existsSync(releasesDir(agileDir(dir))), false, what);
   }
-  const bare = writeRelease(agileDir(dir), '1.0.0', () => ({ release: 'release/5.0', releaseTip: null }), reads());
+  const bare = writeRelease(agileDir(dir), 'v1.0.0', () => ({ release: 'release/v1.0.0', releaseTip: null }), reads());
   assert.deepEqual([bare.ok, bare.reason], [false, 'no-release-branch'], JSON.stringify(bare));
   assert.match(bare.hint, /release-branch/);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
@@ -449,19 +457,19 @@ test('a git read that fails, or a release branch with no commit, refuses the wri
 test('a write whose gather cannot read the records is refused with that, and a folder already there is not called taken before the earlier releases read', (t) => {
   const dir = finished(t);
   writeFileSync(sprintFile(agileDir(dir), 2), 'not json');
-  const unread = write(dir, '1.0.0');
+  const unread = write(dir, 'v1.0.0');
   assert.deepEqual([unread.ok, unread.reason], [false, 'invalid-record'], JSON.stringify(unread));
   assert.ok(unread.detail.includes('2.json') || unread.detail.includes('sprint'), unread.detail);
   assert.equal(existsSync(releasesDir(agileDir(dir))), false);
 
   const other = finished(t);
-  const folder = join(releasesDir(agileDir(other)), '1.0.0');
+  const folder = join(releasesDir(agileDir(other)), 'v1.0.0');
   mkdirSync(folder, { recursive: true });
-  const earlier = releaseRecord(agileDir(other), '0.9.0');
+  const earlier = releaseRecord(agileDir(other), 'v0.9.0');
   mkdirSync(dirname(earlier), { recursive: true });
   writeFileSync(earlier, 'not json');
   const before = fileTree(other);
-  const held = write(other, '1.0.0');
+  const held = write(other, 'v1.0.0');
   assert.deepEqual([held.ok, held.reason], [false, 'invalid-record'], JSON.stringify(held));
   assert.ok(held.detail.includes(earlier), held.detail);
   assert.deepEqual(fileTree(other), before);
@@ -477,14 +485,14 @@ test('the notes open with the title and a blank line, list each epic once with i
   addEpic(dir, 'E-02', 'Lending', ['LEND-01', 'LEND-99']);
   addStory(dir, 'ST-9', { epic: 'E-02', status: 'ready', requirements: ['LEND-98'] });
   addSprint(dir, 3, ['ST-9'], 'building', '');
-  assert.equal(write(dir, '1.0.0').ok, true);
+  assert.equal(write(dir, 'v1.0.0').ok, true);
   const before = fileTree(dir);
-  const got = notes(dir, '1.0.0');
+  const got = notes(dir, 'v1.0.0');
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(fileTree(dir), before);
   assert.deepEqual(mdFiles(dir), []);
   const lines = got.text.split('\n');
-  assert.deepEqual([lines[0], lines[1]], ['Release 1.0.0', '']);
+  assert.deepEqual([lines[0], lines[1]], ['Release v1.0.0', '']);
   assert.equal(lines.filter((l) => l.startsWith('E-02')).length, 1);
   assert.ok(got.text.includes('E-02: Lending'), got.text);
   assert.ok(got.text.includes('- ST-1: delivers ST-1 (LEND-01)'), got.text);
@@ -495,11 +503,11 @@ test('the notes open with the title and a blank line, list each epic once with i
 
 test('the notes come from the record alone: a story edited afterwards leaves them as they were', (t) => {
   const dir = finished(t);
-  assert.equal(write(dir, '1.0.0').ok, true);
-  const first = notes(dir, '1.0.0').text;
+  assert.equal(write(dir, 'v1.0.0').ok, true);
+  const first = notes(dir, 'v1.0.0').text;
   const edited = agileCli(dir, 'story', 'edit', '--id', 'ST-1', '--payload', payloadFile(dir, { delivers: 'something else entirely' }));
   assert.equal(JSON.parse(readFileSync(storyRecord(agileDir(dir), 'ST-1'), 'utf8')).delivers, 'something else entirely', JSON.stringify(edited));
-  assert.equal(notes(dir, '1.0.0').text, first);
+  assert.equal(notes(dir, 'v1.0.0').text, first);
 });
 
 test('notes for a version with no record, and for one that is no tag name, are refused naming it', (t) => {

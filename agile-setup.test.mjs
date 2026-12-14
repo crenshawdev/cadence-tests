@@ -10,7 +10,7 @@ import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
-const ORDER = ['reviewers', 'forge', 'surfaces', 'release_branch', 'git_identity', 'testing'];
+const ORDER = ['reviewers', 'forge', 'surfaces', 'git_identity', 'testing'];
 const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
 
 /** Git settings given through the environment, since the repository's own config is what a test is checking. @param {[string, string][]} pairs */
@@ -45,12 +45,12 @@ function answered(dir, edit = () => {}) {
   answerSetup(dir);
   const file = join(dir, 'config.json');
   const config = JSON.parse(readFileSync(file, 'utf8'));
-  config.git.release_branch_name = 'release/5.0';
+  config.git.release_branch_name = 'release/v5.0';
   edit(config);
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
 }
 
-test('a project with nothing answered lists all six questions in asking order and writes nothing', (t) => {
+test('a project with nothing answered lists all five questions in asking order and writes nothing', (t) => {
   const { root, dir } = project(t);
   const before = tree(root);
   const r = setup(dir);
@@ -83,13 +83,6 @@ test('each question left open alone is the only one listed', (t) => {
     ['reviewers', (c) => { delete c.review.reviewers; }, true],
     ['forge', (c) => { delete c.git.forge_repo; }, true],
     ['surfaces', (c) => { c.review.triggers.risk_surface.surfaces = []; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = null; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = '-x'; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = 'main'; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = 'develop'; c.git.protected_branches = ['main', 'develop']; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = 'cadence/sprint-1'; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = 'cadence/fix-login'; }, true],
-    ['release_branch', (c) => { c.git.release_branch_name = 'cadence'; }, true],
     ['git_identity', () => {}, false],
     ['testing', (c) => { delete c.testing; }, true],
   ];
@@ -102,9 +95,9 @@ test('each question left open alone is the only one listed', (t) => {
   }
 });
 
-test('a name under cadence/ that takes neither of Cadence\'s prefixes still answers the release branch question', (t) => {
+test('no release branch name is a setup question: the next release\'s version is asked when its branch is made', (t) => {
   const { root, dir } = project(t);
-  answered(dir, (c) => { c.git.release_branch_name = 'cadence/5.0'; });
+  answered(dir, (c) => { delete c.git.release_branch_name; });
   who(root);
   assert.deepEqual(setup(dir).open, []);
 });
@@ -154,7 +147,8 @@ test('records committed into a planning folder git ignores is an open question, 
 
 test('every question is asked, in the order the setup call lists them, before the first line that writes', () => {
   assert.ok(askStep.length > 0 && writeStep.length > 0, 'both steps are there');
-  const at = ['**reviewers.**', '**forge.**', '**surfaces.**', '**release branch.**', '**git identity.**', '**records.**', '**testing.**'].map((p) => askStep.indexOf(p));
+  const at = ['**reviewers.**', '**forge.**', '**surfaces.**', '**git identity.**', '**records.**', '**testing.**'].map((p) => askStep.indexOf(p));
+  assert.ok(!WORKFLOW.includes('release_branch_name') && !askStep.includes('**release branch.**'), 'setup asks nothing about the release branch');
   assert.ok(at.every((n) => n >= 0), `each part is in the ask step: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'the parts follow D-22\'s order');
   for (const w of WRITES) assert.ok(!askStep.includes(w), `the ask step never names ${w}`);
@@ -188,7 +182,7 @@ test('the empty config line gives a new project a config that set accepts, and l
     assert.equal(JSON.parse(started.stdout).ok, true, started.stdout);
     return root;
   };
-  const set = (root) => JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.release_branch_name=release/5.0'], { encoding: 'utf8', env, cwd: root }).stdout);
+  const set = (root) => JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.release_branch_name=release/v5.0'], { encoding: 'utf8', env, cwd: root }).stdout);
   const without = fresh();
   assert.deepEqual([set(without).ok, set(without).reason], [false, 'read'], 'without the line, set refuses a project with no config');
   const root = fresh();
@@ -200,7 +194,7 @@ test('the empty config line gives a new project a config that set accepts, and l
   assert.equal(readFileSync(join(kept, '.planning', 'config.json'), 'utf8'), '{"a":1}\n');
 });
 
-test('the reviewers question has no way to leave the answer unwritten, and the release branch is checked', () => {
+test('the reviewers question has no way to leave the answer unwritten', () => {
   const reviewers = askStep.slice(askStep.indexOf('**reviewers.**'), askStep.indexOf('**forge.**'));
   const none = reviewers.slice(reviewers.indexOf('When none answered'));
   assert.match(none, /\n  - "Claude alone"/);
@@ -209,6 +203,4 @@ test('the reviewers question has no way to leave the answer unwritten, and the r
   const options = reviewers.split('\n').filter((l) => /^\s{2,}- "/.test(l));
   assert.deepEqual(options.map((l) => l.match(/"([^"]+)"/)[1]), ['{provider}', 'Claude alone', 'Claude alone']);
   assert.match(reviewers, /\["claude-subagent", \.\.\.the providers chosen\]/);
-  const branch = askStep.slice(askStep.indexOf('**release branch.**'), askStep.indexOf('**git identity.**'));
-  assert.match(branch, /config\.mjs" check 'git\.release_branch_name=<name>'/);
 });

@@ -106,7 +106,7 @@ test('the calls the workflow names, run in its order on the release branch, plan
   const dir = answerSetup(join(scratch('cad-sprint-planning-', t), '.planning'));
   const root = dirname(dir);
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: ENV(dir) }).trim();
-  git('init', '-q', '-b', 'release/5.0');
+  git('init', '-q', '-b', 'release/v5.0');
   git('config', '--local', 'user.name', 'A');
   git('config', '--local', 'user.email', 'a@b.c');
   git('commit', '--allow-empty', '-q', '-m', 'root');
@@ -147,6 +147,6 @@ test('the calls the workflow names, run in its order on the release branch, plan
   const files = git('show', '--name-only', '--format=', 'HEAD').split('\n');
   assert.ok(files.every((f) => f === '.planning/agile/backlog.json' || f.startsWith('.planning/agile/sprints/1/')), files.join(', '));
   assert.ok(files.includes('.planning/agile/backlog.json'));
-  assert.equal(git('branch', '--list', '--format=%(refname:short)'), 'release/5.0');
+  assert.equal(git('branch', '--list', '--format=%(refname:short)'), 'release/v5.0');
   for (const id of pick) assert.equal(cli(dir, 'story', 'show', '--id', id).record.status, 'ready');
 });

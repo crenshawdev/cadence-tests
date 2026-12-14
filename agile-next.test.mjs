@@ -141,9 +141,10 @@ test('the skill includes the workflow, and a failing write or move sends the run
 
 test('next.md makes the read-only step call and, inside the refinement arm and before refine.md is read, the release-branch call, names no write call, and acts on the answer\'s step', () => {
   const calls = NEXT.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 2, calls.join('\n'));
+  assert.equal(calls.length, 3, calls.join('\n'));
   assert.match(calls[0], /agile\.mjs" step$/);
   assert.match(calls[1], /agile\.mjs" release-branch$/);
+  assert.match(calls[2], /agile\.mjs" release-branch --version '<version>'$/);
   const refinement = NEXT.indexOf('- `refinement`:');
   const sprintArm = NEXT.indexOf('- `sprint-planning`');
   assert.ok(refinement > 0 && refinement < NEXT.indexOf('release-branch') && NEXT.indexOf('release-branch') < NEXT.indexOf('refine.md') && NEXT.indexOf('refine.md') < sprintArm,
@@ -152,9 +153,12 @@ test('next.md makes the read-only step call and, inside the refinement arm and b
   assert.match(flat(NEXT), /Act on the answer's `step`, never on your own reading of the records/);
 });
 
-test('the refinement arm prints detail and hint and ends on ok:false, and switches only when the answer says HEAD is not on the branch', () => {
+test('the refinement arm asks for the next version when no release is open, prints detail and hint and ends on any other ok:false, and switches only when the answer says HEAD is not on the branch', () => {
   const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
-  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(arm, /On `ok:false` with reason `release-version-unanswered`, no release is open: ask once, in plain prose with no options/);
+  assert.match(arm, /"What version is the next release\? Type v then the number, such as v1\.2\.0\." Suggest none/);
+  assert.match(arm, /an answer with reason `bad-version` or `release-branch-released`, is refused: say its `detail` and ask again/);
+  assert.match(arm, /On any other `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
   assert.match(arm, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'`/);
   assert.match(arm, /ignored local file the branch tracks/);
   assert.match(arm, /if git refuses, print what git said and end/);
@@ -226,8 +230,9 @@ test('the sprint-planning arm makes the release-branch step ahead of the line th
   const arm = planningArm();
   assert.ok(arm.indexOf('release-branch') > -1 && arm.indexOf('release-branch') < arm.indexOf('sprint-planning.md'));
   assert.match(arm, /switch only when the answer's `on_branch` is false/);
-  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
-  assert.match(arm, /switch only when the answer's `on_branch` is false, with `--no-overwrite-ignore` as it does/);
+  assert.match(arm, /asking for the version as it does when no release is open/);
+  assert.match(arm, /On any other `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(arm, /switch only\s+when the answer's `on_branch` is false, with `--no-overwrite-ignore` as it\s+does/);
   assert.match(arm, /If git refuses the switch, print what git said and end/);
   assert.match(arm, /After a switch, run the `step` call again, and when its `step` isn't `sprint-planning`, act on that step's arm and stop there, with no second release-branch call\. Then Read/);
   assert.equal([...NEXT.matchAll(/sprint-planning\.md/g)].length, 1);
@@ -277,7 +282,7 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
   assert.equal(cli(dir, 'step').step, 'refinement');
   const release = cli(dir, 'release-branch');
-  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/v5.0', false]);
   git('switch', release.branch);
   assert.equal(cli(dir, 'step').step, 'refinement');
   const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
@@ -286,9 +291,9 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   assert.equal(cli(dir, 'story', 'move', '--id', cut.record[0].id, '--to', 'ready').ok, true);
   git('add', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
   git('commit', '-q', '-m', 'docs: refine the backlog', '--', '.planning/agile/backlog.json', '.planning/agile/stories/');
-  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/5.0');
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/v5.0');
   assert.equal(git('rev-parse', 'main'), main);
-  assert.equal(git('rev-parse', 'release/5.0~1'), main);
+  assert.equal(git('rev-parse', 'release/v5.0~1'), main);
   assert.equal(cli(dir, 'release-branch').on_branch, true);
 });
 
@@ -305,7 +310,7 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
   assert.equal(cli(dir, 'step').step, 'sprint-planning');
   const release = cli(dir, 'release-branch');
-  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/v5.0', false]);
   git('switch', release.branch);
   assert.equal(cli(dir, 'step').step, 'sprint-planning');
   // sprint-planning.md's calls and commit
@@ -317,7 +322,7 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   assert.deepEqual([sprint.ok, sprint.record.number], [true, 1]);
   git('add', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
   git('commit', '-q', '-m', 'docs: plan sprint 1', '--', '.planning/agile/backlog.json', '.planning/agile/sprints/1/');
-  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/5.0');
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/v5.0');
   assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');
   assert.equal(git('rev-parse', 'main'), main);
   assert.equal(cli(dir, 'step').step, 'build');
@@ -338,7 +343,7 @@ test('the calls next.md, refine.md and sprint-planning.md name, run in order fro
   // refinement
   assert.equal(cli(dir, 'step').step, 'refinement');
   const release = cli(dir, 'release-branch');
-  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/5.0', false]);
+  assert.deepEqual([release.ok, release.branch, release.on_branch], [true, 'release/v5.0', false]);
   git('switch', release.branch);
   const half = (name) => ({ delivers: name, acceptance: [`${name} works`], files: [`${name}.mjs`], size: 'S', builds_on: [] });
   const shown = cli(dir, 'backlog', 'show').record.map((e) => e.id);
@@ -367,7 +372,7 @@ test('the calls next.md, refine.md and sprint-planning.md name, run in order fro
   assert.equal(planned.status, 'planned');
   assert.deepEqual(planned.done_when, shown.map((item, i) => ({ item, lines: items[i].done_when })));
   assert.deepEqual(cli(dir, 'backlog', 'show').record.filter((e) => listed.includes(e.id)), []);
-  assert.deepEqual(git('branch', '--list', '--format=%(refname:short)').split('\n').sort(), ['main', 'release/5.0']);
+  assert.deepEqual(git('branch', '--list', '--format=%(refname:short)').split('\n').sort(), ['main', 'release/v5.0']);
   assert.equal(planned.branch, '');
   for (const id of listed) assert.notEqual(cli(dir, 'story', 'show', '--id', id).record.status, 'in-progress');
   assert.equal(git('log', '-1', '--format=%s'), 'docs: plan sprint 1');

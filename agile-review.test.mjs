@@ -234,7 +234,7 @@ function inReview(t, { tracked, release = () => {} }) {
     writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
   }
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: 'one', acceptance: ['one works'], files: ['one.mjs'], builds_on: [], epic: '', size: 'S' }));
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready').ok, true);
@@ -274,10 +274,10 @@ test('records not tracked: the release branch holds the story\'s commit after me
   const w = inReview(t, { tracked: false });
   assert.equal(configGet(w.root, 'planning.commit_docs'), false);
   const got = accept(w);
-  assert.deepEqual([got.ok, got.merged, got.release_branch], [true, true, 'release/5.0'], JSON.stringify(got));
-  assert.equal(git(w.root, 'branch', '--show-current'), 'release/5.0');
-  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
-  assert.equal(git(w.root, 'rev-parse', 'release/5.0'), got.commit);
+  assert.deepEqual([got.ok, got.merged, got.release_branch], [true, true, 'release/v5.0'], JSON.stringify(got));
+  assert.equal(git(w.root, 'branch', '--show-current'), 'release/v5.0');
+  assert.equal(git(w.root, 'show', 'release/v5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(w.root, 'rev-parse', 'release/v5.0'), got.commit);
 });
 
 test('records tracked: the release branch holds the story\'s commit, its copy of the sprint\'s record reads in-review and accepted, and the next step is the retrospective', (t) => {
@@ -285,10 +285,10 @@ test('records tracked: the release branch holds the story\'s commit, its copy of
   assert.notEqual(configGet(w.root, 'planning.commit_docs'), false);
   const got = accept(w);
   assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
-  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(w.root, 'show', 'release/v5.0:one.mjs'), 'export const one = 1;');
   const mine = JSON.parse(readFileSync(sprintFile(agileDir(w.dir), 1), 'utf8'));
   assert.deepEqual([mine.status, mine.review], ['in-review', 'accepted']);
-  assert.deepEqual(JSON.parse(git(w.root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json')), mine);
+  assert.deepEqual(JSON.parse(git(w.root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json')), mine);
   const next = agileCli(w.dir, 'step');
   assert.equal(next.ok, true, JSON.stringify(next));
   assert.equal(next.step, 'retrospective', JSON.stringify(next));
@@ -301,7 +301,7 @@ test('a second run of the accept arm, with the outcome already committed, reache
   git(w.root, 'commit', '-q', '-m', 'docs: review sprint 1', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
   const got = accept(w);
   assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
-  assert.equal(git(w.root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(w.root, 'show', 'release/v5.0:one.mjs'), 'export const one = 1;');
 });
 
 test('a collision answers collision with that file and the release branch does not move', (t) => {
@@ -309,10 +309,10 @@ test('a collision answers collision with that file and the release branch does n
   writeFileSync(join(w.root, 'f1.txt'), 'one\nsprint\nthree\n');
   git(w.root, 'add', '--', 'f1.txt');
   git(w.root, 'commit', '-q', '-m', 'sprint edit');
-  const before = git(w.root, 'rev-parse', 'release/5.0');
+  const before = git(w.root, 'rev-parse', 'release/v5.0');
   const got = accept(w);
   assert.deepEqual([got.ok, got.reason, got.files], [false, 'collision', ['f1.txt']], JSON.stringify(got));
-  assert.equal(git(w.root, 'rev-parse', 'release/5.0'), before);
+  assert.equal(git(w.root, 'rev-parse', 'release/v5.0'), before);
 });
 
 // --- the sprint's own diff review (D-11): step 2a, between the move and the read ---
@@ -466,14 +466,14 @@ function twoCommits(t) {
   const file = join(dir, 'config.json');
   writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   for (let n = 0; n < 2; n += 1) {
     assert.equal(agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `s${n}`, acceptance: ['works'], files: [`s${n}.mjs`], builds_on: [], epic: '', size: 'S' })).ok, true);
     assert.equal(agileCli(dir, 'story', 'move', '--id', `ST-${n + 1}`, '--to', 'ready').ok, true);
   }
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ['ST-1', 'ST-2'] })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
-  const madeAt = git(root, 'rev-parse', 'release/5.0');
+  const madeAt = git(root, 'rev-parse', 'release/v5.0');
   // the release branch moves on after the sprint's branch was made, so a base read off the release tip would be wrong
   writeFileSync(join(root, 'f1.txt'), 'one\nrelease\nthree\n');
   save('release edit');
@@ -499,7 +499,7 @@ test("the merge-base the step's git line prints is the commit the sprint's branc
   const w = twoCommits(t);
   const r = rangeOf(w);
   assert.equal(r.base, w.madeAt);
-  assert.notEqual(r.base, git(w.root, 'rev-parse', 'release/5.0'));
+  assert.notEqual(r.base, git(w.root, 'rev-parse', 'release/v5.0'));
   assert.equal(git(w.root, 'rev-list', '--count', `${r.base}..${r.head}`), '2');
   const home = join(w.dir, 'agile', SPRINT_HOME);
   const file = `ADJUDICATION-diff-${r.name}.json`;
@@ -627,7 +627,7 @@ function sprintInReview(t, { tracked, clash = false, held = true, independent = 
     writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
   }
   must(agileCli(dir, 'release-branch'));
-  git(root, 'switch', '-q', 'release/5.0');
+  git(root, 'switch', '-q', 'release/v5.0');
   const ids = held ? [1, 2, 3, 4] : [1, 2, 3];
   for (const n of ids) {
     must(agileCli(dir, 'story', 'add', '--payload', payload({ delivers: `s${n}`, acceptance: ['works'], files: [`s${n}.mjs`], builds_on: n === 2 && !independent ? ['ST-1'] : [], epic: '', size: 'S' })));
@@ -697,8 +697,8 @@ function landed(w) {
   const order = readJson(join(dir, 'agile', 'backlog.json')).order;
   const story = (n) => readJson(join(dir, 'agile', 'stories', `ST-${n}.json`));
   return {
-    files: git(root, 'ls-tree', '-r', '--name-only', 'release/5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)),
-    subjects: git(root, 'log', '--format=%s', 'release/5.0').split('\n').filter((m) => m.startsWith('feat:')),
+    files: git(root, 'ls-tree', '-r', '--name-only', 'release/v5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)),
+    subjects: git(root, 'log', '--format=%s', 'release/v5.0').split('\n').filter((m) => m.startsWith('feat:')),
     order, statuses: [1, 2, 3, 4].map((n) => story(n).status), held: story(4).held,
     branches: git(root, 'branch', '--list', 'cadence/sprint-1'),
   };
@@ -712,7 +712,7 @@ for (const tracked of [true, false]) {
     assert.deepEqual(got.start.going_back, ['ST-1', 'ST-2', 'ST-4']);
     assert.deepEqual(got.start.accepted.map((a) => a.story), ['ST-3']);
     assert.deepEqual([got.finish.merged, got.finish.sprint_branch_deleted], [true, true]);
-    assert.equal(git(w.root, 'branch', '--show-current'), 'release/5.0');
+    assert.equal(git(w.root, 'branch', '--show-current'), 'release/v5.0');
     const now = landed(w);
     assert.deepEqual(now.files, ['s3.mjs']);
     assert.deepEqual(now.subjects, ['feat: story 3']);
@@ -723,7 +723,7 @@ for (const tracked of [true, false]) {
     assert.equal(now.branches, '');
     if (tracked) {
       assert.equal(git(w.root, 'status', '--porcelain'), '');
-      const there = JSON.parse(git(w.root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'));
+      const there = JSON.parse(git(w.root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json'));
       assert.deepEqual([there.status, there.review], ['in-review', 'sent-back']);
     }
     const next = agileCli(w.dir, 'step');
@@ -883,7 +883,7 @@ test("an agent that leaves a later pick open: the abort, the line back to the ba
   });
   assert.deepEqual([got.pick.ok, got.suite.ok, got.finish.ok], [true, true, true]);
   assert.deepEqual(landed(w).files, ['s1.mjs', 's2.mjs', 's3.mjs']);
-  assert.equal(git(root, 'show', 'release/5.0:s3.mjs'), settled.trim());
+  assert.equal(git(root, 'show', 'release/v5.0:s3.mjs'), settled.trim());
 });
 
 test("the executor's contract skips the lease check on a landing-collision dispatch beside the /cad-task one, names a sprint and no story, and has the report at the path the dispatch names", () => {
@@ -911,7 +911,7 @@ test('a collided pick settled by the agent goes on to the settled pick, the suit
   });
   assert.deepEqual([got.collision.reason, got.collision.files], ['collision', ['s3.mjs']]);
   assert.deepEqual([got.pick.ok, got.suite.ok, got.finish.ok], [true, true, true]);
-  assert.equal(git(w.root, 'show', 'release/5.0:s3.mjs'), settled.trim());
+  assert.equal(git(w.root, 'show', 'release/v5.0:s3.mjs'), settled.trim());
   assert.deepEqual(landed(w).subjects, ['feat: story 3']);
   assert.deepEqual([...landed(w).order.slice(0, 3)].sort(), ['ST-1', 'ST-2', 'ST-4']);
 });
@@ -1142,10 +1142,10 @@ test('a collided accept is settled through catch-up as the file orders it: the m
   assert.equal(spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'MERGE_HEAD']).status, 1);
   assert.equal(resumed.committed, false);
   assert.deepEqual([resumed.got.ok, resumed.got.merged], [true, true], JSON.stringify(resumed.got));
-  const names = JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/backlog.json')).items.map((i) => [i.id, i.name]);
+  const names = JSON.parse(git(root, 'show', 'release/v5.0:.planning/agile/backlog.json')).items.map((i) => [i.id, i.name]);
   assert.deepEqual(names, [['BL-1', 'captured on the release'], ['BL-2', 'captured on the sprint']]);
-  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
-  assert.equal(git(root, 'show', 'release/5.0:f1.txt'), 'one\nsettled\nthree');
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
+  assert.equal(git(root, 'show', 'release/v5.0:f1.txt'), 'one\nsettled\nthree');
   assert.equal(agileCli(dir, 'step').step, 'retrospective');
 });
 
@@ -1178,7 +1178,7 @@ test('a merge that stopped on a collision is made by the next review run once th
   assert.equal(agileCli(dir, 'step').step, 'review');
   // the user settles it: the release branch into the sprint's branch, the file as they want it, committed
   git(root, 'switch', 'cadence/sprint-1');
-  assert.notEqual(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'merge', 'release/5.0'], { encoding: 'utf8' }).status, 0);
+  assert.notEqual(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'merge', 'release/v5.0'], { encoding: 'utf8' }).status, 0);
   writeFileSync(join(root, 'f1.txt'), 'one\nsettled\nthree\n');
   git(root, 'add', '--', 'f1.txt');
   git(root, 'commit', '-q', '-m', 'settle the collision');
@@ -1186,9 +1186,9 @@ test('a merge that stopped on a collision is made by the next review run once th
   const { committed, got } = resume(w);
   assert.equal(committed, false);
   assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
-  assert.equal(git(root, 'show', 'release/5.0:one.mjs'), 'export const one = 1;');
-  assert.equal(git(root, 'show', 'release/5.0:f1.txt'), 'one\nsettled\nthree');
-  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
+  assert.equal(git(root, 'show', 'release/v5.0:one.mjs'), 'export const one = 1;');
+  assert.equal(git(root, 'show', 'release/v5.0:f1.txt'), 'one\nsettled\nthree');
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(git(root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json'))[k]), ['in-review', 'accepted']);
   assert.equal(agileCli(dir, 'step').step, 'retrospective');
   assert.equal(agileCli(dir, 'sprint', 'standing', '--id', '1').standing, 'finished');
 });
@@ -1203,7 +1203,7 @@ test('a run stopped before the records commit is taken up again: the commit is m
   const { committed, got } = resume(w);
   assert.equal(committed, true);
   assert.deepEqual([got.ok, got.merged], [true, true], JSON.stringify(got));
-  assert.equal(JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json')).review, 'accepted');
+  assert.equal(JSON.parse(git(root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json')).review, 'accepted');
   assert.equal(agileCli(dir, 'step').step, 'retrospective');
 });
 
@@ -1332,7 +1332,7 @@ function endsAsALandingDoes(w) {
   assert.deepEqual(now.statuses, ['ready', 'ready', 'done', 'ready']);
   assert.equal(now.branches, '');
   assert.equal(git(root, 'status', '--porcelain'), '');
-  const there = JSON.parse(git(root, 'show', 'release/5.0:.planning/agile/sprints/1/sprint.json'));
+  const there = JSON.parse(git(root, 'show', 'release/v5.0:.planning/agile/sprints/1/sprint.json'));
   assert.deepEqual([there.status, there.review], ['in-review', 'sent-back']);
   assert.equal(agileCli(w.dir, 'step').step, 'retrospective');
   assert.equal(git(root, 'log', '-1', '--format=%s'), 'docs: send sprint 1 back');
@@ -1363,7 +1363,7 @@ test('a landing whose pick collided and was settled by hand is finished by the n
   }), /the run stopped here/);
   assert.equal(agileCli(w.dir, 'step').step, 'review');
   assert.deepEqual(resumeBack(w, 'ST-1,ST-4'), ['landing-pick-settled', 'landing-suite', 'landing-finish', 'records-commit']);
-  assert.equal(git(root, 'show', 'release/5.0:s3.mjs'), "export const s = 'settled';");
+  assert.equal(git(root, 'show', 'release/v5.0:s3.mjs'), "export const s = 'settled';");
   endsAsALandingDoes(w);
 });
 
@@ -1384,7 +1384,7 @@ test('a run that stopped after the finish and before the records commit is taken
   assert.deepEqual(git(w.root, 'status', '--porcelain').split('\n').map((l) => l.replace(/^\s*\S+\s+/, '')).filter((p) => !p.startsWith('.planning/agile/')), []);
   assert.equal(git(w.root, 'branch', '--list', 'cadence/sprint-1'), '');
   assert.equal(agileCli(w.dir, 'step').step, 'review');
-  const before = git(w.root, 'rev-parse', 'release/5.0');
+  const before = git(w.root, 'rev-parse', 'release/v5.0');
   assert.deepEqual(resumeBack(w, 'ST-1,ST-4'), ['records-commit']);
   assert.equal(git(w.root, 'rev-parse', 'HEAD~1'), before);
   endsAsALandingDoes(w);
@@ -1540,8 +1540,8 @@ test('a landing whose suite keeps failing is dropped, the review asks both choic
   git(root, 'switch', second.release_branch);
   run.ok('finish', run.call('sprint', 'landing-finish', '--id', '1'));
   run.commit('docs: send sprint 1 back', '.planning/agile/');
-  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
-  assert.deepEqual(git(root, 'log', '--format=%s', 'release/5.0').split('\n').filter((m) => m.startsWith('feat:')), ['feat: story 3']);
+  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/v5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
+  assert.deepEqual(git(root, 'log', '--format=%s', 'release/v5.0').split('\n').filter((m) => m.startsWith('feat:')), ['feat: story 3']);
   const order = readJson(join(w.dir, 'agile', 'backlog.json')).order;
   assert.deepEqual([...order.slice(0, 2)].sort(), ['ST-1', 'ST-2']);
   assert.deepEqual([1, 2, 3].map((n) => readJson(join(w.dir, 'agile', 'stories', `ST-${n}.json`)).status), ['ready', 'ready', 'done']);
@@ -1589,8 +1589,8 @@ test('a finish that collides because the release branch moved is dropped and sta
   git(root, 'switch', again.release_branch);
   run.ok('finish', run.call('sprint', 'landing-finish', '--id', '1'));
   run.commit('docs: send sprint 1 back', '.planning/agile/');
-  assert.equal(git(root, 'show', 'release/5.0:s3.mjs'), "export const s = 'settled';");
-  assert.equal(git(root, 'log', '--format=%s', 'release/5.0').split('\n').includes('release changes story 3'), true);
+  assert.equal(git(root, 'show', 'release/v5.0:s3.mjs'), "export const s = 'settled';");
+  assert.equal(git(root, 'log', '--format=%s', 'release/v5.0').split('\n').includes('release changes story 3'), true);
   const order = readJson(join(w.dir, 'agile', 'backlog.json')).order;
   assert.deepEqual([...order.slice(0, 3)].sort(), ['ST-1', 'ST-2', 'ST-4']);
   assert.deepEqual([1, 2, 3, 4].map((n) => readJson(join(w.dir, 'agile', 'stories', `ST-${n}.json`)).status), ['ready', 'ready', 'done', 'ready']);
@@ -1624,8 +1624,8 @@ test('a finish refused release-moved for a commit that touches nothing of the la
   git(root, 'switch', again.release_branch);
   run.ok('finish', run.call('sprint', 'landing-finish', '--id', '1'));
   run.commit('docs: send sprint 1 back', '.planning/agile/');
-  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
-  assert.equal(git(root, 'show', 'release/5.0:other.txt'), 'the release branch moved');
+  assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'release/v5.0').split('\n').filter((f) => /^s\d\.mjs$/.test(f)), ['s3.mjs']);
+  assert.equal(git(root, 'show', 'release/v5.0:other.txt'), 'the release branch moved');
   assert.equal(run.status(), 'retrospective');
 });
 

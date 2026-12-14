@@ -208,7 +208,7 @@ function heldBack(t, lists) {
   assert.equal(sprintMove(dir, 1, 'in-review').ok, true);
   assert.equal(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back').ok, true);
   assert.equal(cli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').ok, true);
-  git('switch', '-q', 'release/5.0');
+  git('switch', '-q', 'release/v5.0');
   const finished = cli(dir, 'sprint', 'landing-finish', '--id', '1');
   assert.equal(finished.ok, true, JSON.stringify(finished));
   mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
@@ -287,7 +287,7 @@ test('an accepted sprint the release branch does not hold answers review, and th
   assert.equal(pass(dir, story).ok, true);
   move(dir, 'sprint', 1, 'in-review');
   assert.equal(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'accepted').ok, true);
-  const release = 'release/5.0';
+  const release = 'release/v5.0';
   git('switch', '-q', 'cadence/sprint-1');
   writeFileSync(join(root, 'b.txt'), 'b\n');
   git('add', 'b.txt');
@@ -311,7 +311,7 @@ test('with the records committed, a sent-back outcome the user cleared with a fi
   git('commit', '-q', '-m', 'root');
   git('branch', '-M', 'main');
   assert.equal(cli(dir, 'release-branch').ok, true);
-  git('switch', '-q', 'release/5.0');
+  git('switch', '-q', 'release/v5.0');
   item(dir, 'only');
   const story = readyStory(dir, 'BL-1');
   assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [story] })).ok, true);

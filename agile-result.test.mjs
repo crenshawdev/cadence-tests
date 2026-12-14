@@ -176,7 +176,7 @@ function merged(t, { hand = false, sub = false } = {}) {
     git(dir, 'commit', '-q', '-m', 'sdk submodule');
   }
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   for (const file of ['a.mjs', 'b.mjs']) {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: LINES, files: [file], builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));

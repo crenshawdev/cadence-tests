@@ -123,7 +123,7 @@ function project(t) {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   const ids = ['a.mjs', 'b.mjs'].map((file) => {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
@@ -138,7 +138,7 @@ function project(t) {
 
 test('the opening makes the branch, switches, takes the wave and moves the sprint to building, and leaves the release branch where it was', (t) => {
   const dir = project(t);
-  const release = tip(dir, 'release/5.0');
+  const release = tip(dir, 'release/v5.0');
   const branch = agileCli(dir, 'sprint', 'branch', '--id', '1');
   assert.deepEqual([branch.ok, branch.branch, branch.created, branch.on_branch], [true, 'cadence/sprint-1', true, false], JSON.stringify(branch));
   git(dir, 'switch', '-q', branch.branch);
@@ -148,7 +148,7 @@ test('the opening makes the branch, switches, takes the wave and moves the sprin
   const moved = agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building');
   assert.equal(moved.ok, true, JSON.stringify(moved));
   assert.equal(agileCli(dir, 'step').step, 'build');
-  assert.equal(tip(dir, 'release/5.0'), release);
+  assert.equal(tip(dir, 'release/v5.0'), release);
   const again = agileCli(dir, 'sprint', 'branch', '--id', '1');
   assert.deepEqual([again.ok, again.branch, again.created, again.on_branch], [true, 'cadence/sprint-1', false, true], JSON.stringify(again));
 });
@@ -160,7 +160,7 @@ test('a second start from the release branch switches to the sprint\'s branch an
   assert.equal(agileCli(dir, 'sprint', 'move', '--id', '1', '--to', 'building').ok, true);
   git(dir, 'add', '--', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 building');
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
 
   const got = agileCli(dir, 'sprint', 'branch', '--id', '1');
   assert.deepEqual([got.ok, got.branch, got.on_branch, got.hint], [true, 'cadence/sprint-1', false, undefined], JSON.stringify(got));
@@ -962,7 +962,7 @@ function checked(t) {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   const ids = ['a.mjs', 'b.mjs', 'c.mjs'].map((file) => {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it runs', 'it is exported'], files: [file], builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
@@ -1180,7 +1180,7 @@ test('the report names each outcome, a held story as held, what is next, and say
 test('the records step closes a start no dispatch followed, commits only the agile folders as the branch tip, and leaves no open range and the release branch where it was', (t) => {
   const dir = checked(t);
   const root = dirname(dir);
-  const release = tip(dir, 'release/5.0');
+  const release = tip(dir, 'release/v5.0');
   assert.equal(agileCli(dir, 'story', 'result', '--id', 'ST-1', '--payload', verdict(dir, 'ST-1', ['pass', 'pass'])).record.status, 'done');
   const doneRange = agileCli(dir, 'story', 'show', '--id', 'ST-1').record.range;
 
@@ -1206,7 +1206,7 @@ test('the records step closes a start no dispatch followed, commits only the agi
   for (const id of ['ST-1', 'ST-2', 'ST-3']) {
     assert.ok(agileCli(dir, 'story', 'show', '--id', id).record.range.every((r) => r.last), `${id} holds an open range`);
   }
-  assert.equal(tip(dir, 'release/5.0'), release);
+  assert.equal(tip(dir, 'release/v5.0'), release);
 
   // the verifier's built test on a later run: the story's last commit sits behind the records commit, and only records changed since
   const built = git(dir, 'rev-parse', 'HEAD~1');
@@ -1235,7 +1235,7 @@ function ignoredProject(t) {
   git(dir, 'add', '.gitignore');
   git(dir, 'commit', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: 'the a.mjs piece', acceptance: ['it works'], files: ['a.mjs'], builds_on: [], size: 'S' }));
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.equal(agileCli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
@@ -1381,7 +1381,7 @@ function threeStories(t) {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   for (const [file, builds] of [['a.mjs', []], ['b.mjs', []], ['c.mjs', ['ST-1']]]) {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: builds, size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
@@ -1685,7 +1685,7 @@ function resumed(t, files = ['src/key.mjs', 'b.mjs']) {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
-  git(dir, 'switch', '-q', 'release/5.0');
+  git(dir, 'switch', '-q', 'release/v5.0');
   for (const file of files) {
     const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: `the ${file} piece`, acceptance: ['it works'], files: [file], builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));

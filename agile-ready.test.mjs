@@ -223,7 +223,7 @@ function heldBack(t) {
     const got = cli(dir, ...args);
     assert.equal(got.ok, true, `${args.join(' ')}: ${JSON.stringify(got)}`);
   }
-  git('switch', '-q', 'release/5.0');
+  git('switch', '-q', 'release/v5.0');
   assert.equal(cli(dir, 'sprint', 'landing-finish', '--id', '1').ok, true);
   mkdirSync(dirname(sprintRetroFile(agileDir(dir), 1)), { recursive: true });
   writeFileSync(sprintRetroFile(agileDir(dir), 1), '# Retrospective\n\nwhat the sprint taught\n');

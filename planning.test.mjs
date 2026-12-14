@@ -128,11 +128,18 @@ export function scratch(prefix, t) {
 export function answerSetup(dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'config.json'), `${JSON.stringify({
-    git: { forge_provider: 'github', forge_repo: 'octo/toolshed', release_branch_name: 'release/5.0' },
+    git: { forge_provider: 'github', forge_repo: 'octo/toolshed', release_branch_name: 'release/v5.0' },
     review: { reviewers: ['claude-subagent'], triggers: { risk_surface: { surfaces: ['auth', 'secrets'] } } },
     testing: { scope: 'focused' },
   }, null, 2)}\n`);
   return dir;
+}
+
+/** Names the open release's branch in the planning folder's config, as release-branch --version records it. @param {string} dir @param {string} name */
+export function nameRelease(dir, name) {
+  const file = join(dir, 'config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, `${JSON.stringify({ ...cfg, git: { ...cfg.git, release_branch_name: name } }, null, 2)}\n`);
 }
 
 // The agile.mjs test harness: the agile-* siblings import these rather than each carrying a copy.

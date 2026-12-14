@@ -67,8 +67,8 @@ const FIVE = { number: 1, epic: 'E-02', stories: ['ST-1'], status: 'planned', re
 test('a sprint file written before the done_when field reads with it empty, and the read leaves the file as it was', (t) => {
   const dir = world(t);
   sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
-  const text = seedSprint(dir, { ...FIVE, branch: 'release/5.0-sprint-1' });
-  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: 'release/5.0-sprint-1', done_when: [] } });
+  const text = seedSprint(dir, { ...FIVE, branch: 'release/v5.0-sprint-1' });
+  assert.deepEqual(cli(dir, 'sprint', 'show', '--id', '1'), { ok: true, record: { ...FIVE, branch: 'release/v5.0-sprint-1', done_when: [] } });
   assert.equal(bytes(dir, 1), text);
 });
 
@@ -94,12 +94,12 @@ test('a sprint file whose branch is not a branch name or empty is refused as inv
 test('the branch name a sprint holds survives add-story and a move', (t) => {
   const dir = world(t);
   sprintAdd(dir, { epic: 'E-02', stories: ['ST-1'] });
-  seedSprint(dir, { ...FIVE, branch: 'release/5.0-sprint-1' });
+  seedSprint(dir, { ...FIVE, branch: 'release/v5.0-sprint-1' });
   const added = addStory(dir, 1, 'ST-2');
-  assert.deepEqual([added.ok, added.record.branch, added.record.stories], [true, 'release/5.0-sprint-1', ['ST-1', 'ST-2']], JSON.stringify(added));
+  assert.deepEqual([added.ok, added.record.branch, added.record.stories], [true, 'release/v5.0-sprint-1', ['ST-1', 'ST-2']], JSON.stringify(added));
   const moved = cli(dir, 'sprint', 'move', '--id', '1', '--to', 'building');
-  assert.deepEqual([moved.ok, moved.record.status, moved.record.branch], [true, 'building', 'release/5.0-sprint-1'], JSON.stringify(moved));
-  assert.equal(JSON.parse(bytes(dir, 1)).branch, 'release/5.0-sprint-1');
+  assert.deepEqual([moved.ok, moved.record.status, moved.record.branch], [true, 'building', 'release/v5.0-sprint-1'], JSON.stringify(moved));
+  assert.equal(JSON.parse(bytes(dir, 1)).branch, 'release/v5.0-sprint-1');
 });
 
 test('a story of another epic is refused naming both epics, and a standalone story is listed', (t) => {

@@ -258,14 +258,15 @@ test('a project marked by a start that died is agile, and an old-path one keeps 
   assert.equal(planning(half, 'recall', 'anything').total, 0);
 });
 
-test('task.md\'s agile arm makes the release branch, then the fix\'s, before the guard, and merges after the record, then pulls in', () => {
+test('task.md\'s agile arm makes the fix\'s branch before the guard, merges after the record, then finds the open release\'s branch and pulls in', () => {
   const at = (needle) => {
     const i = TASK.indexOf(needle);
     assert.ok(i > -1, `task.md has no ${needle}`);
     return i;
   };
-  const order = [at('agile.mjs" release-branch'), at('agile.mjs" fix-branch'), at('<step name="git_guard">'), at('<step name="record">'),
-    at('git merge --no-ff'), at('agile.mjs" pull-in'), at('<step name="done">')];
+  const order = [at('agile.mjs" fix-branch'), at('<step name="git_guard">'), at('<step name="record">'),
+    at('git merge --no-ff'), at('agile.mjs" release-branch'), at('agile.mjs" pull-in'), at('<step name="done">')];
+  assert.doesNotMatch(taskStep('agile_branch'), /release-branch/, 'a fix makes no release branch');
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the arm\'s lines are out of order');
   assert.match(taskStep('agile_branch'), /fix-branch --slug '\{slug\}'/);
   assert.match(flat(taskStep('agile_branch')), /Run `git switch --no-overwrite-ignore '<the fix's branch>'`, and if git refuses, print what git said and end/);
@@ -273,7 +274,7 @@ test('task.md\'s agile arm makes the release branch, then the fix\'s, before the
 
 test('a refused branch call ends the run with detail and hint and nothing written, and non-urgent work goes to /cad-capture', () => {
   const arm = flat(taskStep('agile_branch'));
-  assert.match(arm, /On `ok:false` from either, print `detail` and `hint`, one line each, and end, having written nothing/);
+  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having written\s+nothing/);
   assert.match(arm, /Work that isn't urgent goes to \/cad-capture/);
   assert.doesNotMatch(arm, /- header:/, 'every task here is a fix, so nothing is asked');
 });
@@ -283,7 +284,8 @@ test('a merge that is refused, declined or stopped is aborted when git stopped i
   assert.match(ship, /When the hook refuses, the user says no, or git stops the merge, say the fix is on its branch, unmerged/);
   assert.match(ship, /git diff --name-only --diff-filter=U`, run `git merge --abort` so no merge is left in progress on main/);
   assert.match(ship, /Every one of these goes on to step 2/);
-  assert.match(ship, /Pull main into the release branch whether or not step 1 merged/);
+  assert.match(ship, /Pull main into the open release's branch whether or not step 1 merged/);
+  assert.match(ship, /On `ok:false` with reason `release-version-unanswered`, no release is open: say main holds whatever step 1 merged and the next release's branch is made from it, and go on to step 3/);
   assert.match(ship, /a surviving blocking finding, or no commit, merges nothing/);
   assert.match(ship, /Nothing is pushed/);
   assert.doesNotMatch(TASK, /git push/);
