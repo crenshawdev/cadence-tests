@@ -39,38 +39,37 @@ function repo(t) {
 
 test('with HEADROOM_CLEAR_POINT unset it writes nothing and says no host asked', (t) => {
   const { root, point } = repo(t);
-  const r = run(root, ['/cadence:cad-execute 3']);
+  const r = run(root, ['/cadence:cad-task fix typo']);
   assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'off']);
   assert.equal(existsSync(point), false);
 });
 
 test('it writes the next command where the session asked', (t) => {
   const { root, point } = repo(t);
-  const r = run(root, ['/cadence:cad-execute 3'], point);
-  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-execute 3']);
-  assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next: '/cadence:cad-execute 3' });
+  const r = run(root, ['/cadence:cad-task fix typo'], point);
+  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-task fix typo']);
+  assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next: '/cadence:cad-task fix typo' });
 });
 
 test('a second mark with nothing changed is refused, and a change earns the next one', (t) => {
   const { root, point } = repo(t);
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
-  const again = run(root, ['/cadence:cad-plan 2'], point);
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
+  const again = run(root, ['/cadence:cad-next'], point);
   assert.deepEqual([again.ok, again.marked, again.reason], [true, false, 'no-progress']);
   writeFileSync(join(root, 'f.txt'), 'x\n');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'f');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true, 'a commit moves HEAD, and that is progress');
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true, 'a commit moves HEAD, and that is progress');
 });
 
-test("Cadence's own logs in .planning and the transient risk carry are not progress", (t) => {
+test("Writing Cadence logs in .planning does not count as progress", (t) => {
   const { root, point } = repo(t);
-  mkdirSync(join(root, '.planning', 'records', 'risk-carry'), { recursive: true });
+  mkdirSync(join(root, '.planning', 'records'), { recursive: true });
   writeFileSync(join(root, '.gitignore'), '.planning/\n');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
   for (const log of ['reads.jsonl', 'trace.jsonl', 'reads.1.jsonl.claim.123']) appendFileSync(join(root, '.planning', 'records', log), '{}\n');
-  writeFileSync(join(root, '.planning', 'records', 'risk-carry', 'r.json'), '{}\n');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).reason, 'no-progress', 'the hooks write these on every tool call');
+  assert.equal(run(root, ['/cadence:cad-next'], point).reason, 'no-progress', 'the hooks write these on every tool call');
 });
 
 test('a .planning in a subfolder of the repository counts, run from that subfolder', (t) => {
@@ -78,10 +77,10 @@ test('a .planning in a subfolder of the repository counts, run from that subfold
   const sub = join(root, 'app');
   mkdirSync(join(sub, '.planning'), { recursive: true });
   writeFileSync(join(root, '.gitignore'), '.planning/\n');
-  writeFileSync(join(sub, '.planning', 'STATE.md'), 'one\n');
-  assert.equal(run(sub, ['/cadence:cad-plan 2'], point).marked, true);
-  writeFileSync(join(sub, '.planning', 'STATE.md'), 'two, longer\n');
-  assert.equal(run(sub, ['/cadence:cad-plan 2'], point).marked, true);
+  writeFileSync(join(sub, '.planning', 'config.json'), 'one\n');
+  assert.equal(run(sub, ['/cadence:cad-next'], point).marked, true);
+  writeFileSync(join(sub, '.planning', 'config.json'), 'two, longer\n');
+  assert.equal(run(sub, ['/cadence:cad-next'], point).marked, true);
 });
 
 test('a mark reads no file and writes nothing into .git', (t) => {
@@ -89,7 +88,7 @@ test('a mark reads no file and writes nothing into .git', (t) => {
   writeFileSync(join(root, 'big.bin'), Buffer.alloc(4 * 1024 * 1024));
   const objects = () => git(root, 'count-objects', '-v');
   const before = objects();
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
   assert.equal(objects(), before, 'no blob was stored for the untracked file');
 });
 
@@ -101,28 +100,28 @@ test('an edit to a file already modified, and a new file in an untracked folder,
   writeFileSync(join(root, 'f'), 'two\n');
   mkdirSync(join(root, '.planning'));
   writeFileSync(join(root, '.planning', 'x'), 'x\n');
-  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-release'], point).marked, true);
   appendFileSync(join(root, 'f'), 'three\n');
-  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true, 'git status still says M f');
+  assert.equal(run(root, ['/cadence:cad-release'], point).marked, true, 'git status still says M f');
   writeFileSync(join(root, '.planning', 'y'), 'y\n');
-  assert.equal(run(root, ['/cadence:cad-verify 3'], point).marked, true, 'git status still says ?? .planning/');
+  assert.equal(run(root, ['/cadence:cad-release'], point).marked, true, 'git status still says ?? .planning/');
 });
 
 test('a change inside an ignored .planning is progress', (t) => {
   const { root, point } = repo(t);
   writeFileSync(join(root, '.gitignore'), '.planning/\n');
   mkdirSync(join(root, '.planning'));
-  writeFileSync(join(root, '.planning', 'STATE.md'), 'one\n');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
-  writeFileSync(join(root, '.planning', 'STATE.md'), 'two\n');
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
+  writeFileSync(join(root, '.planning', 'config.json'), 'one\n');
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
+  writeFileSync(join(root, '.planning', 'config.json'), 'two\n');
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
   assert.equal(git(root, 'status', '--porcelain'), '?? .gitignore', 'the real index is untouched');
 });
 
 test('a different next command on the same tree is a new safe point', (t) => {
   const { root, point } = repo(t);
-  assert.equal(run(root, ['/cadence:cad-plan 2'], point).marked, true);
-  assert.equal(run(root, ['/cadence:cad-execute 2'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-next'], point).marked, true);
+  assert.equal(run(root, ['/cadence:cad-land'], point).marked, true);
 });
 
 test('a repository with no commit still marks', (t) => {
@@ -134,7 +133,7 @@ test('a repository with no commit still marks', (t) => {
 
 test('anything but one slash command is refused', (t) => {
   const { root, point } = repo(t);
-  for (const bad of ['rm -rf /', '/a:b:c', '/x\nrm -rf /', 'cad-plan 2', ' /cad-plan 2', '/x' + ':a'.repeat(25000)]) {
+  for (const bad of ['rm -rf /', '/a:b:c', '/x\nrm -rf /', 'cad-next', ' /cad-next', '/x' + ':a'.repeat(25000)]) {
     const r = run(root, [bad], point);
     assert.deepEqual([r.ok, r.marked, r.reason], [false, false, 'usage'], bad);
   }
@@ -143,7 +142,7 @@ test('anything but one slash command is refused', (t) => {
 
 test('arguments after a tab or many spaces are taken whole', (t) => {
   const { root, point } = repo(t);
-  const next = '/cadence:cad-execute\t3' + ' '.repeat(5000) + 'x';
+  const next = '/cadence:cad-task\tfix' + ' '.repeat(5000) + 'x';
   assert.equal(run(root, [next], point).marked, true);
   assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next });
 });
@@ -152,7 +151,7 @@ test('no argument, or two, is a usage refusal', (t) => {
   const { root, point } = repo(t);
   assert.equal(run(root, [], point).reason, 'usage');
   assert.equal(run(root, ['/a', '/b'], point).reason, 'usage');
-  const both = run(root, ['/cadence:cad-plan 2', '--agile'], point);
+  const both = run(root, ['/cadence:cad-next', '--agile'], point);
   assert.deepEqual([both.ok, both.reason], [false, 'usage'], '--agile and a command are one or the other');
   assert.equal(existsSync(point), false);
 });
@@ -250,4 +249,3 @@ test('--agile with HEADROOM_CLEAR_POINT unset says no host asked', (t) => {
   assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'off']);
   assert.equal(existsSync(point), false);
 });
-

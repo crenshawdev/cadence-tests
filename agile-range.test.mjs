@@ -575,6 +575,7 @@ test('a sent-back sprint lands the project\'s commits of a story that also holds
   const got = cli(dir, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-3');
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(got.accepted, [{ story: 'ST-1', picks: [p1] }]);
+  assert.deepEqual(got.not_moved, [{ story: 'ST-1', repo: 'docs', commits: [c1] }, { story: 'ST-2', repo: 'docs', commits: [c2] }]);
 });
 
 test('a result for a story whose list ends in a clone\'s entry is for its last project entry, and a past-the-build result is not refused over another story\'s clone entry', (t) => {
@@ -714,12 +715,19 @@ test('a story file holding two open entries for one repository, or a closed entr
   assert.deepEqual(bare(stored(dir, 'ST-1').range), [{ first: c0, last: '', repo: 'docs' }]);
 });
 
-test('build.md makes the range rule\'s start and close in each clone the start answers, and ties built to an entry with no repo', () => {
-  const file = (name) => ({ build: 'build.md', check: 'build-check.md' })[name];
-  const step = (name) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', file(name)), 'utf8').match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
-  const build = step('build');
-  assert.match(build, /holds `repos`, the ignored nested clones the story's `files` reach/);
-  assert.match(build, /story range --id <story> --repo <dir> --start\n/);
-  assert.match(build, /story range --id <story> --repo <dir> --last HEAD\n/);
-  assert.match(step('check'), /`built` is HEAD when `range` holds an entry with no\s+`repo`, and the empty string otherwise/);
+test('the executor opens and closes each nested range and only a project range sets built', (t) => {
+  const build = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
+  const executor = build.match(/<step name="executor">[\s\S]*?<\/step>/)?.[0];
+  assert.match(executor, /`repos`[\s\S]*story range --id <story> --repo <dir> --start\n[\s\S]*sprint exec-prompt[\s\S]*story range --id <story> --repo <dir> --last HEAD\n/);
+
+  const { root, dir } = world(t);
+  const { clone, c0 } = withClone(root);
+  const nested = { first: c0, last: make(clone), repo: 'docs' };
+  const project = { first: sha(root), last: make(root) };
+  for (const range of [[nested], [project, nested]]) {
+    seed(dir, 'ST-1', { status: 'review', range });
+    const check = cli(dir, 'sprint', 'wave-check', '--id', '1', '--story', 'ST-1', '--out-dir', root);
+    assert.equal(check.ok, true, JSON.stringify(check));
+    assert.equal(check.built, range.includes(project) ? sha(root) : '');
+  }
 });

@@ -14,7 +14,6 @@ import {
   RUNG_ORDER,
 } from '../cadence-core/bin/lib/rung-agent.mjs';
 import { isPlainObject } from '../cadence-core/bin/lib/text-util.mjs';
-import { dataRuleIssues } from '../cadence-core/bin/lib/data-rule.mjs';
 import { FINDING_SCHEMA } from '../cadence-core/bin/review-provider.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -42,13 +41,6 @@ test('rungFile returns the UNSUFFIXED file where that is the rung it carries', (
 test('rungFile returns the suffixed file for every other rung', () => {
   assert.equal(rungFile('cad-plan-checker', 'xhigh'), 'cad-plan-checker-xhigh');
   assert.equal(rungFile('cad-planner', 'max'), 'cad-planner-max');
-});
-
-test('rungFile is not a naming convention - the analyzer inverts it', () => {
-  // The map exists BECAUSE this pair cannot be derived: the unsuffixed file is
-  // the analyzer's xhigh rung and the `-high` sibling is the lower one.
-  assert.equal(rungFile('cad-assumptions-analyzer', 'xhigh'), 'cad-assumptions-analyzer');
-  assert.equal(rungFile('cad-assumptions-analyzer', 'high'), 'cad-assumptions-analyzer-high');
 });
 
 test('a rung the role does not carry is null, never a guessed filename', () => {
@@ -93,11 +85,11 @@ test('rungFiles on an unknown role is empty, never a throw', () => {
   assert.deepEqual(rungFiles(undefined), []);
 });
 
-// CADENCE-CENSUS: rung-agent-files | asserts: RUNG_FILES names 35 file stems across the seven roles, each serving exactly one rung
-test('RUNG_FILES names 35 files across the seven roles, and is frozen', () => {
+// CADENCE-CENSUS: rung-agent-files | asserts: RUNG_FILES names 25 file stems across the five roles, each serving exactly one rung
+test('RUNG_FILES names 25 files across the five roles, and is frozen', () => {
   const stems = Object.keys(RUNG_FILES).flatMap((r) => rungFiles(r));
-  assert.equal(stems.length, 35);
-  assert.equal(new Set(stems).size, 35); // no file serves two rungs
+  assert.equal(stems.length, 25);
+  assert.equal(new Set(stems).size, 25); // no file serves two rungs
   assert.equal(Object.isFrozen(RUNG_FILES), true);
   assert.equal(Object.isFrozen(RUNG_FILES['cad-planner']), true);
   assert.equal(Object.isFrozen(RUNG_FILES['cad-planner'].rungs), true);
@@ -308,7 +300,7 @@ test('rungPrefixIssues: the SHIPPED agents/ tree carries one body per role', () 
     const fm = text.match(/^---\n([\s\S]*?)\n---/);
     bodies[e.slice(0, -3)] = fm ? text.slice(fm[0].length) : text;
   }
-  assert.equal(Object.keys(bodies).length, 35);
+  assert.equal(Object.keys(bodies).length, 25);
   assert.deepEqual(rungPrefixIssues(bodies), []);
 });
 
@@ -345,14 +337,6 @@ test('rungEffortIssue holds the UNSUFFIXED file to its own rung', () => {
   // the mismatch a filename-shaped rule would never see.
   assert.equal(rungEffortIssue('cad-plan-checker', 'low'), null);
   assert.ok(rungEffortIssue('cad-plan-checker', 'high'));
-});
-
-test('rungEffortIssue reads the map, not the suffix - the analyzer inverts', () => {
-  // The unsuffixed analyzer file is the xhigh rung and `-high` is the lower
-  // one, so a suffix-derived check would invert both of these.
-  assert.equal(rungEffortIssue('cad-assumptions-analyzer', 'xhigh'), null);
-  assert.equal(rungEffortIssue('cad-assumptions-analyzer-high', 'high'), null);
-  assert.ok(rungEffortIssue('cad-assumptions-analyzer', 'high'));
 });
 
 test('rungEffortIssue ignores a stem the map does not name', () => {
@@ -525,14 +509,11 @@ const GRANTS = {
     color: 'yellow', gloss: 'plan task execution' },
   'cad-planner': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL',
     'mcp__plugin_context7_context7__*', 'mcp__context7__*'], denied: [],
-    color: 'green', gloss: 'phase plan authoring' },
+    color: 'green', gloss: 'plan authoring' },
   'cad-verifier': { tools: ['Read', 'Write', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: ['Edit', 'MultiEdit'],
-    color: 'green', gloss: 'phase and story verification' },
+    color: 'green', gloss: 'story verification' },
   'cad-reviewer': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'red', gloss: 'adversarial artifact review' },
-  'cad-plan-checker': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'green', gloss: 'goal-backward plan gate' },
-  'cad-assumptions-analyzer': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'cyan',
-    gloss: 'codebase assumption gathering' },
-  'cad-mapper': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'cyan', gloss: 'code map reader' },
+  'cad-plan-checker': { tools: READ_ONLY_TOOLS, denied: NO_WRITES, color: 'green', gloss: 'story plan checking' },
 };
 
 /**
@@ -576,14 +557,14 @@ for (const [role, grant] of Object.entries(GRANTS)) {
       assert.equal(fields.color, grant.color, `${stem} color`);
       assert.equal(fields.maxTurns, '200');
       assert.equal(fields.description,
-        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}); \`bin/route.mjs\` picks it, not the user.`);
+        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). \`cadence-core/bin/route.mjs\` picks it.`);
       assert.equal(fields.skills, `\n  - ${role}-contract\n  - cad-shared-rules`, `${stem} preloads its contract, then the shared rules`);
       assert.equal(body, `\n${rungBody(`${role}-contract`)}`, `${stem} body`);
     }
   });
 }
 
-test('agentFileText: all 35 renders share one frontmatter key order', () => {
+test('agentFileText: all 25 renders share one frontmatter key order', () => {
   const want = ['name', 'description', 'tools', 'disallowedTools', 'color', 'effort', 'maxTurns', 'skills'];
   let seen = 0;
   for (const { rungs } of Object.values(RUNG_FILES)) {
@@ -593,7 +574,7 @@ test('agentFileText: all 35 renders share one frontmatter key order', () => {
       seen += 1;
     }
   }
-  assert.equal(seen, 35);
+  assert.equal(seen, 25);
 });
 
 test('agentFileText: a stem the table does not name renders nothing', () => {
@@ -602,137 +583,46 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
   }
 });
 
-// --- the contract surfaces stay at their pinned bytes ------------------------
-// Switch text reaches an agent only through what an orchestrator composes, never
-// through a contract skill, a rung file, the reviewer brief or the PLAN template.
-// Each digest was taken from `git show v3.8.6:<path> | sha256sum`, not from the
-// working tree, so the expected value comes from the release - EXCEPT the six
-// role contracts under skills/ and reviewer-brief.md, which were re-pinned from
-// their new bytes when phase 1 of v3.9.1 added the data-not-instructions
-// sentence (D-08, D-20, lib/data-rule.mjs). That is a deliberate change,
-// approved with the phase, as phase 3's re-pin of contract digests was. The
-// 30 agent files and the six contracts were re-pinned again when v3.9.1
-// removed the retired Excerpt tools from their tools lines and prose.
-// templates/PLAN.md and the planner contract were re-pinned once more when phase 1
-// of the v3.9.4 cycle added the plan-name slot to the plan heading (D-11) - a
-// deliberate change, approved with the phase.
-// The planner contract was re-pinned again when phase 1 of the v3.11.0 cycle
-// added its gated testing-policy passage to the Verify bullet (D-19), and the
-// executor contract with the same phase's gated passages beside the lean-build
-// read and the Verify step, and the verifier contract with its gated passages
-// at the UNCERTAIN classification, the full-suite run, the verdict and the
-// output, and the reviewer and plan-checker contracts with one gated sentence
-// each about a test finding meeting the completion rule - each a deliberate
-// change, approved with the phase.
-// The reviewer brief and the reviewer contract were re-pinned together when phase 1 of
-// the Seldon cycle added the four reviewer rules to both (D-22) - a deliberate change,
-// approved with the phase.
-// The reviewer contract was re-pinned again when Plan 3 added its checker section and the envelope
-// exception to its two write rules (D-14) - a deliberate change, approved with the phase.
-// It was re-pinned once more when the checker lost Bash, so the section names the read and search tools only
-// (D-14) - a deliberate change, approved with the phase.
-// The agent files that changed were re-pinned when Plan 2 of the one-shared-agent-file phase generated all 35
-// from the table in lib/rung-agent.mjs: one key order, `Grep, Glob`, the gloss on every rung, no grant changed
-// (D-06) - a deliberate change, approved with the phase.
-// The 25 pinned agent files that lacked LSP were re-pinned when Plan 3 of that phase added it to every role's tools
-// (D-03, D-12) - a deliberate change, approved with the phase.
-// All 30 were re-pinned again when the same plan listed cad-shared-rules after each role contract (D-02, D-08) -
-// a deliberate change, approved with the phase.
-// The executor contract was re-pinned when Plan 4 of that phase stopped it naming grep as the way to find callers,
-// since the shared rule owns how references are found (D-10) - a deliberate change, approved with the phase.
-// The plan-checker contract was re-pinned when Plan 2 of the narrow-handoff phase had step 1 read the phase goal,
-// requirement IDs and CONTEXT decisions from the files its dispatch names (D-07) - a deliberate change, approved with the phase.
-// The executor and verifier contracts were re-pinned when Plan 4 of that phase had each read what its dispatch names,
-// a brief or one composed input in place of the full documents (D-07) - a deliberate change, approved with the phase.
-// The planner, verifier, assumptions-analyzer and reviewer contracts were re-pinned when the prose-walk phase made the
-// prose agree with itself and wrote three rulings into it (D-01, D-07) - a deliberate change, approved with the phase.
-// The reviewer brief was re-pinned when phase 1 of the size-cut cycle shortened its opening and its empty-result rule,
-// every pinned rule kept word for word (D-01, D-06) - a deliberate change, approved with the phase.
-// The executor contract was re-pinned when phase 1 of the size-cut cycle cut its restated rationale and pointed its
-// coverage-shortfall line at test-policy.md, every pinned rule kept word for word (D-01, D-04, D-06) - a deliberate
-// change, approved with the phase.
-// The reviewer contract was re-pinned when phase 1 of the size-cut cycle cut its restated rationale and stated its
-// write allowance once, in the guardrails, every pinned rule kept word for word (D-01, D-04, D-06) - a deliberate
-// change, approved with the phase.
-// The planner contract was re-pinned when phase 2 of the size-cut cycle dropped the three rules plan-graph.md now
-// states, its copies of the test-policy, plan-order and heading rules, and its restated rationale (D-08, D-09, D-14) -
-// a deliberate change, approved with the phase.
-// The plan-checker contract was re-pinned when phase 2 of the size-cut cycle pointed its testing-policy sentence at
-// test-policy.md and cut the rung detail and dimension 6's rationale, every pinned rule kept word for word (D-08, D-14)
-// - a deliberate change, approved with the phase.
-// templates/PLAN.md was re-pinned when phase 2 of the size-cut cycle dropped its files: comment's plan-order clause and
-// shortened its braced guidance, every rule the inline planner reads from it kept (D-08, D-14) - a deliberate change,
-// approved with the phase.
-// The executor contract was re-pinned when story E-01-3 of 4.5 gave it an arm for a suite red only where the plan's
-// base is red, proven on the base with just those tests - a deliberate change, made with the story.
-// The planner, plan-checker, executor and reviewer contracts were re-pinned when plan 1-11 made them read the same for a
-// phase and a sprint, each pinned rule kept word for word (D-06, D-17, D-20) - a deliberate change, made with the phase.
-// Every pinned agent file was re-pinned when REPL joined each role's tools, so an agent scripts its tool calls in a
-// Code Mode session - a deliberate change, made with the fix.
-// The verifier contract was re-pinned when phase 7 of the agile path had it take a story dispatch and write the file
-// `story result` takes, the phase form's text kept as it was - a deliberate change, made with the phase.
-// It was re-pinned again when the story form had the verifier confirm `HEAD` is the dispatch's `built` commit before it
-// rules any line - a deliberate change, made with the fix pass.
-// It was re-pinned a third time when the check became `built` an ancestor of `HEAD` with only `.planning/agile/` changed
-// since, plus a tracked-change check outside `.planning/` - a deliberate change, made with the fix pass.
-// The executor contract was re-pinned when phase 8 of the agile path had it take a landing-collision dispatch, the one a
-// sprint's review makes with a sprint and no story: no lease gate, and its report at the path the dispatch names, every
-// other rule kept as it was - a deliberate change, made with the phase.
-// It was re-pinned again when the commit protocol went per repository: stage with `git -C` in the repository that holds
-// each file, lease-check once from the root, commit in each repository with staged files - a deliberate change, made with
-// the story.
-// The reviewer contract was re-pinned when Cadence stopped recording per-agent figures: an advisory reviewer writes its
-// findings file and no longer closes its own record - a deliberate change.
-// The verifier contract was re-pinned when its untracked-file block stopped counting the host's worktrees under
-// .claude/worktrees/, which a wave's kept worktree had tripped - a deliberate change.
-// The verifier's five agent files were re-pinned when their description came to name stories beside phases, since the
-// verifier checks a story against its acceptance lines and only a phase goal-backward - a deliberate change.
-
+// Pin each contract, generated agent, reviewer brief and plan template byte for byte.
 const CONTRACT_SURFACE_DIGESTS = {
-  'agents/cad-assumptions-analyzer-high.md': '2358ab96beebbdfb9de1e62b656f2a3e6db023c1878d540249466e6d94d997df',
-  'agents/cad-assumptions-analyzer-low.md': 'e202261287458a0ae4f37d216370bf10f018ceafd9b759f9fca017545709cd2b',
-  'agents/cad-assumptions-analyzer-max.md': 'c5dcb114ec74822966ad76e6ed676fe25f5cb3f01284c91ef7c07ffaf1d8853d',
-  'agents/cad-assumptions-analyzer-medium.md': '1ab6e6bf763e56ab03a97ef0e7fc390060f59cf42218160b14e03e3feb19fbc1',
-  'agents/cad-assumptions-analyzer.md': 'ec392a98e0e19533965946bda46f64eb1d3916a4c6241e722822f25eeff1ef2d',
-  'agents/cad-executor-low.md': '67ea7c0df4aa74567ba9b0f6e3f8875c0dd2e271a00ec2ff0eb694874f6ae75e',
-  'agents/cad-executor-max.md': 'ce3e87ac90ae852f3aee344de967fa57bcbdf74a67f75557204b770c5e9e4cf4',
-  'agents/cad-executor-medium.md': '4fac4fb115daad7991e0783b76015ee37ea6541adfc7fd95321cb461f8af9865',
-  'agents/cad-executor-xhigh.md': '5bef16da2481bc5f256d3c5d09e6143cff613172f63506ec89969d46a2bb9f74',
-  'agents/cad-executor.md': 'aa808c8a993b5966705f88d60fe7a461dd43cc8f3b4df1d52a2570b8ee4fbf65',
-  'agents/cad-plan-checker-high.md': 'aae3f0e97837ee681c1e514507dc63e5ed739e74e19be2ae096e10d5cfe189a7',
-  'agents/cad-plan-checker-max.md': '41ae6718071a0e388111862f86958e52a58a3352c2285f6cf0cc6dd1ba549db2',
-  'agents/cad-plan-checker-medium.md': '6688e05b3bc0de570d794748c714a91698130de826a8bdcc84a91ec7f985b6a3',
-  'agents/cad-plan-checker-xhigh.md': 'f994669ee0dde131ac42a12951ac8575a77315b9582c9ad47884d4640276cb8e',
-  'agents/cad-plan-checker.md': '237694816aa49ab5ccc479649c4acfd3219c330d20e85cb2c38ceb28c695c28c',
-  'agents/cad-planner-low.md': '253594341769364e35517095b36c047927f9c390e4416eee91888dca5f4942fb',
-  'agents/cad-planner-max.md': '029bd9e4bb4ecaa67c6f44d5b12a712f814c267e72bb0c5efb072ffa4e30f022',
-  'agents/cad-planner-medium.md': '95bf4f77ebf8855e0f3b5bc28fac67ca974ae3a6bcfbd367d9197ab36a003234',
-  'agents/cad-planner-xhigh.md': 'c5a1e575baaa5c03190674ced1c4b84127effdea4c0cb4b17cc6be068f40b866',
-  'agents/cad-planner.md': '4354b45e7143cbba49eb77e469595ec36e3055a9cf82ff508bcc4dc36dc05bff',
-  'agents/cad-reviewer-low.md': 'b4c2ad91262f1809650a53bf3fbe73ee0d2dc61148c38d6e1348166c88e5a634',
-  'agents/cad-reviewer-max.md': '0585fc2b7eab9f407f60389158fb6d0b771d25e31c4e632af3dc0defa5fe43fa',
-  'agents/cad-reviewer-medium.md': 'cc462849ea2369d9dcab6194774b1a10626912605579ce2d6f99ca0a492407a3',
-  'agents/cad-reviewer-xhigh.md': 'fc137badb3885423d8400f2e8d4fbc34838d2ece9c986fe0d1e631a9be08e79b',
-  'agents/cad-reviewer.md': 'b6578c66670ff1747fb3db0e507769b91d8eae0e37dd21a4c1286fab1ed2023e',
-  'agents/cad-verifier-low.md': 'f7f0aa405b9ccfff323ef3393122469cee9da6e84dfada8c503f1004c237a782',
-  'agents/cad-verifier-max.md': 'f0484f130cd6aeeeee244c690307f982d9d8d0e5b1238daa3ae50fc548398bfc',
-  'agents/cad-verifier-medium.md': '055113f2fabcb6e559599057438d03135668d4e14ac009525dc5644d44518ee8',
-  'agents/cad-verifier-xhigh.md': 'ac5b436e3daae4df93edbefb6ee241375b779f444456322d6006f746c7e4c3eb',
-  'agents/cad-verifier.md': '48ac564662bd2f2f956aee7a1b7d7cb3f61ed92753cfe4448bc8fc9d81da9e49',
-  'cadence-core/references/reviewer-brief.md': '6974d26ea29421e245cf335cc973103abf4f65098c7b73255b5aa1aa4de085ad',
-  'cadence-core/templates/PLAN.md': '198575472986a5f81469d2ee8306442d8cfa9f2ac971016517eb648e59e389ee',
-  'skills/cad-assumptions-analyzer-contract/SKILL.md': '57f40ef5543220c1d7b0e29747fd5fbd0997c6778ed183765b7a2e37797eb122',
-  'skills/cad-executor-contract/SKILL.md': 'fe33a5b1e12a0da4e13ad5736fae515373810f8533929da5f0adddcac7a0933b',
-  'skills/cad-plan-checker-contract/SKILL.md': '9197ec565f272bb0ff19a1d0d336361117a48f6970c20cf21a16694003e709eb',
-  'skills/cad-planner-contract/SKILL.md': '8e08149f6f88f16bda91b8875608fda191c810329bff6be326a9a4575453ffdf',
-  'skills/cad-reviewer-contract/SKILL.md': 'c4d295a8107ac6506f3acfe29664eef9fab5c34a59fa4b2262b457e68518b439',
-  'skills/cad-verifier-contract/SKILL.md': 'bfebbf12599942494fda8b7e71be181b5506e53713dab8ed2c6603dba7062d0d',
+  'agents/cad-executor-low.md': 'f19971ed6ae991f75ce5db3e7f46219241d883274d7129766b73acb8a96386e6',
+  'agents/cad-executor-max.md': 'dc48bb7d43eef309bde54e7eb7f3cc810e8e01b6a52307a4f9f2c23f33ce2657',
+  'agents/cad-executor-medium.md': '8b69ea159b86bfa73c3cee820cdcbc623da3396fd6e29b2699f414a6c3cea1a4',
+  'agents/cad-executor-xhigh.md': '75ba638c0fe8abed6dbd720e317dffe7429dc56815080ca83c412b40dc5c4bc6',
+  'agents/cad-executor.md': '85918cfc97ba51b68ae87c2525fdf47a922bcf01dd1a4e66146568824436a59c',
+  'agents/cad-plan-checker-high.md': '453804df6d5e0b38d67347948b113ad5b9f1500a5d447101dae22473eec648a1',
+  'agents/cad-plan-checker-max.md': 'ca0519a5210f19597fdf075d4ce7336f73d56c20b9a2f172d613fc100a78b42f',
+  'agents/cad-plan-checker-medium.md': '4ec411738ad93914bbc59a7ef73c4c7522b75023ee573deabaf90940658861df',
+  'agents/cad-plan-checker-xhigh.md': '00b322eef94b9da729eef744d048040c3abbd35661d648a8040f529f77d21afd',
+  'agents/cad-plan-checker.md': '166d99f526755222c01076b7314f77d95d7f20cbb69ed5da86a9eac63fd27874',
+  'agents/cad-planner-low.md': 'c54ae6f1589b09cab8f877deb20ccdc5816b69000bc5f37e24318359fb60b4a4',
+  'agents/cad-planner-max.md': '34ae465b72c9c6f0a58567511a25778d9ab99b3d30af0a8cb9a4c755c4447e80',
+  'agents/cad-planner-medium.md': 'a4ee764a6e5ba607b1a578af96e10f289fc6b444cd9b19ce3bc9cc8d43050e01',
+  'agents/cad-planner-xhigh.md': 'c18d83e6f39f7d1af684eb3685af3fb8d6f1785322dbf5a9e3f6147c8418c2cb',
+  'agents/cad-planner.md': 'ed7500b3aa017d65a5def3b840bd90a6d33e5a670777e34ebb60b5b21a1f401b',
+  'agents/cad-reviewer-low.md': '1f1c7aadbac4da6a14848ad85cbf9c435e7ea884ea088585ab586fd10fb987b1',
+  'agents/cad-reviewer-max.md': '9f07a181ccecc297818a6e3137b571694ce2685187cd8970f86532e5322c4c08',
+  'agents/cad-reviewer-medium.md': '6d501b2acb1ca3b677b1ea2415c43377842f25c6e8c008dbc2239863a5601a64',
+  'agents/cad-reviewer-xhigh.md': '14ec36c6a5035cb3b4386f4be4b51807797e62d03a244b57380c27b6b3bb40f4',
+  'agents/cad-reviewer.md': 'a1bbba8bbca03804746c7fd4d27c8fe7b43e0930ac53e86bd80cce45ce731a29',
+  'agents/cad-verifier-low.md': 'bb1006735dfdc731cb787c6e368bbb4cbf79f1b3483cc96b772b77569b1a43d4',
+  'agents/cad-verifier-max.md': '93fbf857e2189cae638604a408f5f135f4bb70e29b9c8123e55089a425a9918f',
+  'agents/cad-verifier-medium.md': 'b73b81117731f0674570bbad77c8c6eebebde99da4287cee2f9807a96ea03b1e',
+  'agents/cad-verifier-xhigh.md': 'c2f8a61d26d15584fbcb622e44364bf23792becda4af5f4c1ae71391c99721f9',
+  'agents/cad-verifier.md': '031dac8fccff46d1fea489869765deb7107fd8e3dd71715e4f7178e4eb7dd215',
+  'cadence-core/references/reviewer-brief.md': 'aa49ed577937ce4333b28fa603a42a66d03c25be379dd81bfe3264be1030f532',
+  'cadence-core/templates/PLAN.md': '6cc87254fe53e7e63cdc952c6737e7dbcf71c1c2bb59c006ab259025924e3250',
+  'skills/cad-executor-contract/SKILL.md': '57eb21aae54e581eb32099d3c09abbb7400099d9cd309ead568850e4d898bc79',
+  'skills/cad-plan-checker-contract/SKILL.md': '5ca18e82bf90dafb5311c9fdb8b742c3be172e7962dd1a691c0c5acd05076fdb',
+  'skills/cad-planner-contract/SKILL.md': 'b2e46db32f49152073f5ebceeddcfea7c2b96bd1b37a6845d773fb92ff3be19d',
+  'skills/cad-reviewer-contract/SKILL.md': '5b9a180de46e5acc09b56f152305e3dab71277ae36c03520ff62a795cf523669',
+  'skills/cad-verifier-contract/SKILL.md': 'dd6c90906bd223c0019e5beff26df1cb3df68653c506371b51794c7ad9134d24',
 };
 
-test('a switch\'s text written into a contract surface changes its 3.8.6 digest', () => {
+test('the contract surfaces match their pinned digests', () => {
   for (const [path, want] of Object.entries(CONTRACT_SURFACE_DIGESTS)) {
     const got = createHash('sha256').update(readFileSync(join(REPO, path))).digest('hex');
-    assert.equal(got, want, `${path} no longer matches its v3.8.6 bytes`);
+    assert.equal(got, want, `${path} no longer matches its pinned bytes`);
   }
 });
 
@@ -754,27 +644,4 @@ test('the reviewer brief and contract both state the four rules, and the schema 
   assert.deepEqual(
     Object.keys(FINDING_SCHEMA.properties.findings.items.properties).sort(),
     ['claim', 'failure_scenario', 'file', 'line', 'severity']);
-});
-
-// The reader's contract (Phase 3 D-02, D-03): the five rung files preload it, so self-verify's check 27 already lints
-// the data rule; this holds the words check 27 doesn't read.
-test('the mapper contract carries the data rule, sends the reader to whole files, and holds no Bash', () => {
-  const text = readFileSync(join(REPO, 'skills', 'cad-mapper-contract', 'SKILL.md'), 'utf8');
-  assert.deepEqual(dataRuleIssues(text), []);
-  // Grep and Glob stay in the grant, but how callers are found is the shared rule's to say (D-10)
-  assert.match(text, /\bRead\b/);
-  assert.match(collapse(text), /Look outside the module for who uses it/);
-  assert.match(text, /Never use `skim`/);
-  // A refresh: whole files on a first build and `refresh: whole`; on `refresh: diff` the added paths, never `changed` wholesale.
-  const collapsed = collapse(text);
-  assert.match(collapsed, /On a first build and on `refresh: whole`, read every file in `read` whole/);
-  for (const part of ['`refresh: diff`', '`old_entry`', 'Open every path in `added` whole', 'Drop every citation of a path in `removed`',
-    'Keep the evidence on unchanged paths without re-reading it', 'you open a file only if `read` lists it', 'paths the old entry cited that are unchanged']) {
-    assert.ok(collapsed.includes(part), `the refresh rules lack: ${part}`);
-  }
-  assert.doesNotMatch(collapsed, /Open every path in `changed`|read every listed file/);
-  for (const key of ['changed', 'added', 'removed']) assert.match(collapsed, new RegExp(`\\\`${key}\\\``), key);
-  assert.match(text, /relative to the root/);
-  assert.match(text, /item file's `symbols`/);
-  assert.doesNotMatch(text, /Bash/);
 });

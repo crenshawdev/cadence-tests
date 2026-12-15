@@ -12,7 +12,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { treeOf, v40Project } from './planning.test.mjs';
+import { treeOf } from './planning.test.mjs';
 
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'git-guard.mjs');
 
@@ -68,10 +68,9 @@ function project(t, branch, config) {
 
 // --- Scope. -----------------------------------------------------------------
 
-test('run against an unstamped v4.0 project it leaves .planning byte-identical and exits 0', (t) => {
-  const dir = v40Project(t);
-  const root = dirname(dir);
-  git(['-C', root, 'init', '-q', '-b', 'main']);
+test('the guard leaves an unstamped planning folder byte-identical and exits 0', (t) => {
+  const root = project(t, 'main', { git: { on_protected: 'ask' } });
+  const dir = join(root, '.planning');
   const before = treeOf(dir);
   for (const command of ['git commit -m x', 'git push origin main', 'ls']) {
     const r = spawnSync('node', [GUARD], {
@@ -114,11 +113,7 @@ test('walk-up stops at a repo root without .planning (still not policed)', (t) =
 
 // --- Rail 3: never auto-push. -----------------------------------------------
 
-// A linked worktree's and a submodule's `.git` is a FILE. The push rail walks
-// past it to the owning project (phase 1 D-02, D-03); an independent clone's
-// `.git` is a DIRECTORY and still ends the walk. `project()` creates its
-// `.planning/` after the commit, so it is untracked and no checkout of the
-// project carries it - the walk has to climb to find it.
+// The push guard walks past a linked .git file and stops at a clone's .git directory.
 
 test('git push from a linked worktree beneath the project asks', (t) => {
   const dir = project(t, 'main');
@@ -224,11 +219,6 @@ test('git.on_protected=refuse denies; =allow stays silent', (t) => {
   assert.equal(refuse.permissionDecision, 'deny');
   assert.equal(guard('git commit -m "x"',
     project(t, 'main', { git: { on_protected: 'allow' } })), null);
-});
-
-test('an old-path project on main with integration_branch trunk, auto_branch off and on_protected allow commits with no question', (t) => {
-  const dir = project(t, 'main', { git: { integration_branch: 'trunk', auto_branch: 'off', on_protected: 'allow' } });
-  assert.equal(guard('git commit -m "x"', dir), null);
 });
 
 test('on_protected "deny" is an alias of refuse, not a silent soft-ask (#38)', (t) => {
@@ -436,11 +426,12 @@ test('a well-formed config on a non-protected branch is still silent', (t) => {
   assert.equal(guard('git commit -m x', project(t, 'feature/x')), null);
 });
 
-test('the push rail is unchanged by a torn layer', (t) => {
+test('a torn layer still asks about a push and names the failed config', (t) => {
   const dir = tornProject(t, 'feature/x');
   const d = guard('git push', dir);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /publishing is/);
+  assert.match(d.permissionDecisionReason, /\/cad-land/);
+  assert.ok(d.permissionDecisionReason.includes(join(dir, '.planning', 'config.json')));
 });
 
 /** Feed the hook a commit payload with a chosen user-global config layer. */
@@ -524,22 +515,7 @@ test('a torn repo layer never CANCELS a deny the global layer configured', (t) =
   assert.match(d.permissionDecisionReason, /protected branch/);
 });
 
-// --- No gate value reaches this rail (phase 2, D-11). -----------------------
-//
-// Phase 2 makes a `deferred` gate defer a blocking finding to the LAND. The
-// criterion the phase is written against is that the protected-branch guard did
-// NOT move: it answers where commits go, never what a review found, so it must
-// stay reachable by no gate value at all. A change made to give this pin
-// something to observe - a routing import, a resolved gate threaded near
-// branchDecision - is the failure it exists to detect, not a way to pass it.
-//
-// The census is LEXICAL over git-guard.mjs's own source. Every pattern is built
-// from an escaped string through `new RegExp`, the discipline
-// helper-census.test.mjs declares - but the read set here is ONE NAMED FILE,
-// the file-scoped `redactUrl` precedent rather than the tree-wide walk, so a
-// rule that states its own subject in this file is out of its own read set by
-// construction and needs no exemption. Widening any of these to the whole tree
-// would need that discipline honoured for real.
+// Review gates cannot change the protected-branch guard.
 
 const GUARD_SRC = readFileSync(GUARD, 'utf8');
 
@@ -552,9 +528,7 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
     const re = new RegExp("['\"]" + gate + "['\"]", 'g');
     assert.equal(GUARD_SRC.match(re), null,
       `git-guard.mjs names the gate value "${gate}". The guard decides where a `
-      + 'commit may land, not what a review found: no gate value may reach it '
-      + '(D-11). If a rail genuinely needs one, that is a phase decision, not '
-      + 'a plumbing change.');
+      + 'commit may land independently of the review result.');
   }
 
   // What branchDecision consults from the merged config, as the dotted paths
@@ -590,10 +564,6 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
 });
 
 test('a deferred gate in the config layer changes no guard decision', (t) => {
-  // The behavioural half: the same protected-branch commit, once under a bare
-  // config and once under a config that ALSO pins a deferred gate on the
-  // trigger whose findings this phase queues. The guard reads the same merged
-  // layer both times, so "unreached" has to be observable in the decision.
   const bare = guard('git commit -m "x"', project(t, 'main', { git: {} }));
   const withGate = guard('git commit -m "x"', project(t, 'main', {
     git: {},

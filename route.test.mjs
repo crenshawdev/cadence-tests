@@ -3,14 +3,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, mkdtempSync, mkdirSync, chmodSync, readFileSync, existsSync,
+import { writeFileSync, mkdtempSync, mkdirSync, readFileSync, existsSync,
   symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rungFile, RUNG_FILES } from '../cadence-core/bin/lib/rung-agent.mjs';
-import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
+import { writeSprint } from './planning.test.mjs';
 
 const ROUTE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'route.mjs');
 const dir = mkdtempSync(join(tmpdir(), 'cad-route-'));
@@ -87,7 +88,6 @@ test('a resolve returns the whole bundle, and no level anywhere in it', () => {
   assert.equal(planner.effort, 'high');         // the schema's own default rung
   assert.equal(planner.agent, 'cad-planner');   // ...and that rung's file
   assert.equal(planner.escalated, false);       // a clean run never escalates
-  assert.equal(planner.verify, 'off');
   assert.equal(planner.review.plan, 'advisory');
   // `tier` is gone: the model comes from the role's own key, not from a column
   // named after something else (D-03).
@@ -98,33 +98,16 @@ test('a resolve returns the whole bundle, and no level anywhere in it', () => {
   assert.equal('stakes_set' in planner, false);
 });
 
-// --- the six per-role defaults, pinned literally (D-01) ----------------------
+// The five roles have explicit defaults.
 
-// HAND-WRITTEN DATA, typed out from the plan's stated defaults - the `solo` row
-// a template-initialised project has resolved at since v3.5.7. It is never
-// read, derived or spread from cadence-core/config.schema.json: that file is
-// the subject under test, and a fixture that derives its expectations from its
-// subject cannot fail. Phase 2's SUMMARY records two mutation-proved losses of
-// exactly this shape (config.test.mjs:41, route.test.mjs:208).
-//
-// `retry` is one rung up the ladder from `effort`, which is now the whole rule -
-// there is no per-role retry target left to state, so the column exists to
-// prove the climb lands on the RIGHT role's file rather than to state a policy.
 const ROLES = [
   { role: 'cad-planner', effort: 'high', agent: 'cad-planner', retry: 'xhigh', retryAgent: 'cad-planner-xhigh' },
-  { role: 'cad-assumptions-analyzer', effort: 'high', agent: 'cad-assumptions-analyzer-high', retry: 'xhigh', retryAgent: 'cad-assumptions-analyzer' },
   { role: 'cad-verifier', effort: 'high', agent: 'cad-verifier', retry: 'xhigh', retryAgent: 'cad-verifier-xhigh' },
   { role: 'cad-reviewer', effort: 'medium', agent: 'cad-reviewer-medium', retry: 'high', retryAgent: 'cad-reviewer' },
   { role: 'cad-executor', effort: 'high', agent: 'cad-executor', retry: 'xhigh', retryAgent: 'cad-executor-xhigh' },
   { role: 'cad-plan-checker', effort: 'low', agent: 'cad-plan-checker', retry: 'medium', retryAgent: 'cad-plan-checker-medium' },
-  { role: 'cad-mapper', effort: 'high', agent: 'cad-mapper', retry: 'xhigh', retryAgent: 'cad-mapper-xhigh' },
 ];
 
-// ONE test case per role, never one case walking all six: node:test aborts a
-// case at its first throwing assertion, so a single case would report one
-// failure and skip every later row - and the per-role discrimination this
-// section exists to guarantee would go unproven.
-//
 // The no-config assertion is on the FIXTURE FILE's own parsed contents, not on
 // the helper's intent: a roles block that happened to agree with the schema
 // default would satisfy every other assertion here and prove nothing.
@@ -154,22 +137,9 @@ test('a roles model replaces the model at every role and never touches its rung'
   }
 });
 
-// --- the review map and the verify switch, both off the schema (D-01) -------
-
 test('the review map with nothing configured is the schema defaults', () => {
-  // Literal expectations, never derived from config.schema.json: a fixture that
-  // reads its own subject cannot fail (D-11). The grids that keyed on the level
-  // are gone - these four values are what a project with no gates answers.
-  const want = { plan: 'advisory', diff: 'off', risk_surface: 'blocking', phase_diff: 'off' };
+  const want = { plan: 'advisory', diff: 'off', risk_surface: 'blocking' };
   assert.deepEqual(resolve('cad-planner', cfg({})).review, want);
-});
-
-test('verify is off wherever no floor raised', () => {
-  // The deep pass is what a raised floor turns on and the only thing that does.
-  // With no phase in hand there is no floor at all, so it is off - the state a
-  // project that had "always on" through `stakes: shipped` now reaches through
-  // `--deep` or a risk hit alone.
-  assert.equal(resolve('cad-planner', cfg({})).verify, 'off');
 });
 
 test('risk_surface is blocking with nothing configured - a match is never waved through', () => {
@@ -177,18 +147,14 @@ test('risk_surface is blocking with nothing configured - a match is never waved 
 });
 
 test('a config gate that AGREES with the schema default is taken silently', () => {
-  const c = rawCfg({ review: { triggers: { phase_diff: { gate: 'off' } } } },
+  const c = rawCfg({ review: { triggers: { diff: { gate: 'off' } } } },
     'gate-agrees.json');
   const r = resolve('cad-planner', c);
-  assert.equal(r.review.phase_diff, 'off');
+  assert.equal(r.review.diff, 'off');
   assert.equal(r.warnings, undefined); // agreement is not news
 });
 
 test('a config gate that DISAGREES wins, and the reason names both values (D-04)', () => {
-  // The `diff` gate defaults to `off`; the user asked for blocking. The key the
-  // user set decides - a resolved-then-dropped gate is the defect class this
-  // milestone closes - and which source answered is spoken, not swallowed.
-  //
   // A `reason` and not a `warning`: a schema default is not a second authority
   // a user needs telling they overrode, it is what every other defaulted key
   // does. The warning existed because a level-keyed grid was the other side of
@@ -224,7 +190,7 @@ test('no configured reviewers resolves every trigger to claude-subagent, silentl
   const r = resolve('cad-reviewer', cfg({}));
   assert.deepEqual(r.reviewers, {
     plan: ['claude-subagent'], diff: ['claude-subagent'],
-    risk_surface: ['claude-subagent'], phase_diff: ['claude-subagent'],
+    risk_surface: ['claude-subagent'],
   });
   assert.equal(r.warnings, undefined);
 });
@@ -241,7 +207,7 @@ test('a provider with no model id at the trigger\'s tier falls back, naming both
   const r = resolve('cad-reviewer', c, [], { global: globalNaming(['openai']) });
   assert.deepEqual(r.reviewers, {
     plan: ['claude-subagent'], diff: ['claude-subagent'],
-    risk_surface: ['claude-subagent'], phase_diff: ['claude-subagent'],
+    risk_surface: ['claude-subagent'],
   });
   const plan = r.warnings.find((w) => w.startsWith('plan:'));
   assert.ok(plan, JSON.stringify(r.warnings));
@@ -323,8 +289,8 @@ test('a config-set tier wins over the schema default for the availability test (
   }, 'reviewers-tier-set.json');
   const r = resolve('cad-reviewer', c, [], { global: globalNaming(['openai']) });
   assert.deepEqual(r.reviewers.plan, ['openai']);
-  assert.deepEqual(r.reviewers.phase_diff, ['claude-subagent']); // still cheap, unassigned
-  assert.match(r.warnings.find((w) => w.startsWith('phase_diff:')), /schema default/);
+  assert.deepEqual(r.reviewers.diff, ['claude-subagent']); // still cheap, unassigned
+  assert.match(r.warnings.find((w) => w.startsWith('diff:')), /schema default/);
 });
 
 test('one available reviewer beside one unavailable keeps the set and names the drop', () => {
@@ -348,7 +314,7 @@ test('one available reviewer beside one unavailable keeps the set and names the 
 // alone must not send the user's code out on the user's key.
 
 const OPENAI_AT_CHEAP = { openai: { tiers: { cheap: 'gpt-5-mini' } } };
-const TRIGGERS = ['plan', 'diff', 'risk_surface', 'phase_diff'];
+const TRIGGERS = ['plan', 'diff', 'risk_surface'];
 
 test('D-14 (a): only the repo names openai, at a resolvable tier - placed nowhere, the warning names the user-global config', () => {
   const c = rawCfg({ review: { reviewers: ['claude-subagent', 'openai'], providers: OPENAI_AT_CHEAP } },
@@ -429,7 +395,7 @@ test('the reviewer set is its own field - `review` gains, loses and reorders not
     'reviewers-beside.json');
   const r = resolve('cad-reviewer', c);
   assert.deepEqual(r.review, {
-    plan: 'advisory', diff: 'off', risk_surface: 'blocking', phase_diff: 'off',
+    plan: 'advisory', diff: 'off', risk_surface: 'blocking',
   });
   assert.deepEqual(Object.keys(r.review), Object.keys(r.reviewers));
 });
@@ -489,9 +455,6 @@ test('a non-list value contributes nothing and all eight stand', () => {
 });
 
 test('a list that resolves to no category reads as UNANSWERED, not as an empty scope', () => {
-  // An empty scope would turn the one blocking trigger off entirely while every
-  // document says it is blocking - the control-that-reports-success shape this
-  // milestone is named after.
   const c = rawCfg({
     review: { triggers: { risk_surface: { surfaces: [] } } } },
   'surfaces-empty.json');
@@ -507,7 +470,7 @@ test('the surface set is its own field - `review` and `reviewers` gain nothing',
   'surfaces-beside.json');
   const r = resolve('cad-reviewer', c);
   assert.deepEqual(r.review, {
-    plan: 'advisory', diff: 'off', risk_surface: 'blocking', phase_diff: 'off',
+    plan: 'advisory', diff: 'off', risk_surface: 'blocking',
   });
   assert.deepEqual(Object.keys(r.review), Object.keys(r.reviewers));
   assert.deepEqual(r.surfaces, ['secrets']);
@@ -531,11 +494,6 @@ test('a schema rung default naming no rung of the role degrades to unresolved', 
 // --- escalation, now one rung up from wherever it started ---------------------
 
 test('the shipped DEFAULT holds a retry - escalation is opt-in, and the hold is diagnosable', () => {
-  // Reversed from the axis change that made escalation unconditional: both
-  // retries a measured /cad-plan run paid for were NARROWER jobs than the pass
-  // they followed (a minimal-edit revision, a diff-only re-check), so climbing
-  // by default bought cost, not quality. With no config file and no global
-  // layer, a second attempt now holds its rung and says which key holds it.
   const missing = join(dir, 'no-config-at-all.json');
   const first = resolve('cad-plan-checker', missing);
   assert.equal(first.escalated, false);            // a clean run never escalates
@@ -550,9 +508,6 @@ test('the shipped DEFAULT holds a retry - escalation is opt-in, and the hold is 
 });
 
 test('escalation climbs exactly ONE rung, on every role', () => {
-  // One case walking six roles is acceptable HERE and not above, because the
-  // per-role assertion carries the role in its message: the rule under test is
-  // one rule, and a failure names which role broke it.
   const file = cfg({ escalate_on_failure: true }, 'esc-on.json');
   for (const c of ROLES) {
     const r = resolve(c.role, file, ['--attempt', '2']);
@@ -644,10 +599,6 @@ test('resolve: a non-integer --attempt is usage, not silently coerced (#45.2)', 
 });
 
 test('resolve: a valueless --file is usage, not reason:"internal" (both spellings)', () => {
-  // The sibling of config.mjs's own guard, which phase 1 fixed on that seam
-  // alone: `o.file` reaches dirname() on the way to the layer read, so an
-  // undefined value escaped as reason:"internal" with a raw Node type error.
-  // Unquoted `--file $VAR` drops the token, quoted `"$VAR"` passes an empty one.
   for (const extra of [['--file'], ['--file', '']]) {
     const r = resolve('cad-planner', null, extra);
     assert.equal(r.ok, false, extra.join(' '));
@@ -717,22 +668,12 @@ test('ARG-06: a flag-shaped value is refused BY NAME, never swallowed as the val
 // there: `resolve` carried no `reviewer_tiers` and no `reviewer_efforts` at all,
 // so the two fields that reach a cross-model provider call were read at the fire
 // site from a config key no layer sets.
-//
-// The pair used to key on the stakes LEVEL and no longer does: the twelve
-// `review.triggers.<t>.{tier,effort}` rows carry real schema defaults, and a
-// level moves none of them. HAND-WRITTEN DATA, typed out from this phase's
-// CONTEXT.md, never read or derived from cadence-core/config.schema.json - that
-// file is the subject under test.
 const PANEL = {
   plan: ['cheap', 'low'],
   diff: ['cheap', 'minimal'],
   risk_surface: ['cheap', 'low'],
-  phase_diff: ['cheap', 'low'],
 };
 
-// ONE case per trigger, never one case walking all four: node:test aborts a case
-// at its first throwing assertion, so a single case would report one failure and
-// skip the triggers below it.
 for (const [trigger, [tier, effort]] of Object.entries(PANEL)) {
   test(`the cross-model panel for ${trigger}: both halves ride the envelope`, () => {
     const r = resolve('cad-reviewer', cfg({}, 'panel-shipped.json'));
@@ -748,9 +689,6 @@ for (const [trigger, [tier, effort]] of Object.entries(PANEL)) {
 }
 
 test('the panel does not move with the ROLE - only its own two keys decide it', () => {
-  // The inverse of the assertion this section used to make, said in the
-  // vocabulary that is left: six roles, one answer per trigger, because only
-  // `review.triggers.<t>.{tier,effort}` decides either half.
   for (const trigger of Object.keys(PANEL)) {
     const seen = ROLES.map((c) => {
       const r = resolve(c.role, cfg({}, 'panel-none.json'));
@@ -1021,7 +959,7 @@ test('every rung the MAP names has an agent file carrying exactly that effort', 
       byName.set(stem, rung);
     }
   }
-  assert.equal(byName.size, 35, `routable agent names: ${[...byName.keys()].join(', ')}`);
+  assert.equal(byName.size, 25, `routable agent names: ${[...byName.keys()].join(', ')}`);
   for (const [name, rung] of byName) {
     assert.ok(existsSync(join(AGENTS, `${name}.md`)), `agents/${name}.md must exist`);
     assert.equal(frontmatterEffort(name), rung, `${name} frontmatter effort`);
@@ -1103,19 +1041,6 @@ test('a VALID disagreeing gate still wins - the check runs in front of D-04, not
     JSON.stringify(r.reason));
 });
 
-// --- phase_diff resolves the same through every surface that states it ------
-
-test('with NO triggers block the schema default decides phase_diff', () => {
-  // The surfaces that describe this gate - the schema default, the scaffolded
-  // template and the resolver - agreed on nothing before the agreement check.
-  // A config that writes no gate is the state a fresh scaffold is in.
-  const r = resolve('cad-executor', rawCfg({}, 'pd-empty.json'));
-  assert.equal(r.review.phase_diff, 'off');
-  // route omits `warnings` entirely when empty, so an absent key IS the
-  // no-disagreement answer - `?? []` states that rather than crashing on it.
-  assert.deepEqual(r.warnings ?? [], [], String(r.warnings));
-});
-
 test('the SCAFFOLDED template carries no triggers block, so nothing overrides the default', () => {
   // The template is the fixture, not a hand-written stand-in: a pre-written
   // gate WINS over the default, so a scaffolded repo would have carried a
@@ -1126,7 +1051,7 @@ test('the SCAFFOLDED template carries no triggers block, so nothing overrides th
   assert.equal(template.review.triggers, undefined, 'the template must write no gate at all');
 
   const r = resolve('cad-executor', rawCfg(template, 'pd-template.json'));
-  assert.equal(r.review.phase_diff, 'off');
+  assert.equal(r.review.diff, 'off');
   assert.deepEqual(r.warnings ?? [], [], String(r.warnings));
 });
 
@@ -1143,13 +1068,13 @@ test('a VALID agreeing gate still emits no warning', () => {
 test('an injected schema decides the gate - route.mjs reads the file, not a copy', () => {
   // The whole of what moving these answers into config.schema.json means: the
   // resolver holds no hand-kept vocabulary and no hand-kept default, so a schema
-  // whose plan gate defaults to `deferred` resolves `deferred`.
+  // whose plan gate defaults to `blocking` resolves `blocking`.
   const sch = shippedSchema();
-  sch.keys['review.triggers.plan.gate'].default = 'deferred';
-  const r = resolve('cad-reviewer', cfg({}, 'sch-deferred.json'), [],
-    { schema: writeSchema(sch, 'schema-deferred.json') });
+  sch.keys['review.triggers.plan.gate'].default = 'blocking';
+  const r = resolve('cad-reviewer', cfg({}, 'sch-blocking.json'), [],
+    { schema: writeSchema(sch, 'schema-blocking.json') });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.review.plan, 'deferred');
+  assert.equal(r.review.plan, 'blocking');
 });
 
 test('the schema injection is GATED behind CADENCE_TEST_SEAM, like the table', () => {
@@ -1341,29 +1266,18 @@ test('a usage refusal names no config layer, because none was read', () => {
   assert.equal('warnings' in r, false);
 });
 
-// --- the routing family of the joined run record (QW-02) ---------------------
-
-/** A planning root of its own, so the trace file written here is this test's; it goes when `t` ends. */
 function traceRoot(t, name, breakTrace) {
   const root = mkdtempSync(join(tmpdir(), `cad-route-${name}-`));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const planning = join(root, '.planning');
   mkdirSync(planning, { recursive: true });
   writeFileSync(join(planning, 'config.json'), JSON.stringify({}));
-  // stamped, since route.mjs's appends write nothing into a project with no valid state
-  const stamped = writeState(planning, { cycleOpen: false, cursor: null, phases: [], requirements: [] });
-  if (!stamped.ok) throw new Error(`traceRoot: ${stamped.reason} ${stamped.detail}`);
+  assert.equal(markAgile(planning).ok, true);
   // trace.jsonl as a DIRECTORY is the unwritable case: appendFileSync fails
   // EISDIR for ANY uid, where a chmod is silently a no-op under a root test
   // runner and would make this pass without proving anything.
   if (breakTrace) mkdirSync(join(recordsDir(planning), 'trace.jsonl'), { recursive: true });
   return planning;
-}
-
-/** Put a cursor in the planning root's state file, where `cursorPhase` reads it. */
-function stateCursor(planning, cursor) {
-  const wrote = writeState(planning, { cycleOpen: true, cursor, phases: [], requirements: [] });
-  if (!wrote.ok) throw new Error(`stateCursor: ${wrote.reason} ${wrote.detail}`);
 }
 
 /** The raw stdout bytes, for the comparison that has to be byte-for-byte. */
@@ -1377,9 +1291,6 @@ function resolveRaw(file, extra = []) {
   }
 }
 
-const traceLines = (planning) => readFileSync(join(recordsDir(planning), 'trace.jsonl'), 'utf8')
-  .split('\n').filter(Boolean).map((l) => JSON.parse(l));
-
 test('a planning root that is not a directory resolves clean and records nothing', (t) => {
   // The other unwritable shape: `.planning` is a REGULAR FILE, so every fs call
   // under it fails ENOTDIR. The config layer is unreadable there too, which is
@@ -1389,53 +1300,38 @@ test('a planning root that is not a directory resolves clean and records nothing
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const planning = join(base, '.planning');
   writeFileSync(planning, 'not a directory');
-  const r = resolve('cad-executor', join(planning, 'config.json'), ['--phase', '4']);
+  const r = resolve('cad-executor', join(planning, 'config.json'), []);
   assert.equal(r.ok, true);
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
   assert.match(r.warnings[0], /failed to parse and was skipped/);
 });
 
-test('no phase and no cursor records nothing rather than an unjoinable line', (t) => {
-  const planning = traceRoot(t, 'trace-nophase', false);
+test('a resolve without a story leaves the trace alone', (t) => {
+  const planning = traceRoot(t, 'trace-no-story', false);
   const r = resolve('cad-executor', join(planning, 'config.json'));
   assert.equal(r.ok, true);
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
 });
 
-test('CER-01: a malformed --phase is REFUSED and routes nothing, reversing the warn arm', (t) => {
-  // THE REVERSAL, and why. This flag declared `warn` on the reasoning that a
-  // `usage` refusal would route the phase LOWER than its own risk baseline -
-  // true while it named only the phase a trace event is keyed to. It is a FLOOR
-  // input now, so warn-and-continue answers a typo by computing a floor from the
-  // CURSOR's phase: a DIFFERENT phase's declared files, at a level nothing in
-  // the resolved bundle reveals as wrong. Refusing is the only disposition that
-  // cannot silently route a phase off another phase's plans.
-  const planning = traceRoot(t, 'trace-badphase', false);
-  stateCursor(planning, { phase: 2, status: 'planned', next: '/cad-execute 2', updated: '2026-01-01' });
-  const cfgPath = join(planning, 'config.json');
-  for (const bad of [['--phase', '1.10.3'], ['--phase', 'abc'], ['--phase', ''], ['--phase']]) {
+test('a malformed --sprint is refused and routes nothing', (t) => {
+  const { file: cfgPath, args } = floorRoot(t, {}, { 'ST-1': ['docs/README.md'] });
+  for (const bad of [['--sprint', cfgPath], ['--sprint', 'missing.json'], ['--sprint', ''], ['--sprint']]) {
     const r = resolve('cad-executor', cfgPath, bad);
     assert.equal(r.ok, false, bad.join(' '));
     assert.equal(r.reason, 'usage', `${bad.join(' ')}: ${JSON.stringify(r)}`);
-    assert.match(r.detail, /--phase/, bad.join(' '));
+    assert.match(r.detail, /--sprint/, bad.join(' '));
   }
-
-  // The control on both sides: a well-formed --phase resolves clean and silent...
-  const good = resolve('cad-executor', cfgPath, ['--phase', '3']);
+  const good = resolve('cad-executor', cfgPath, args);
   assert.equal(good.ok, true);
   assert.equal('warnings' in good, false, JSON.stringify(good));
-  // ...and an ABSENT --phase still falls to the STATE cursor. The declared row
-  // is a VALUE door: a flag nobody passed reaches no rule.
   assert.equal(resolve('cad-executor', cfgPath).ok, true);
 });
-
-// --- an unwritable trace changes nothing a resolve answers -------------------
 
 test('an unwritable trace leaves the envelope byte-identical', (t) => {
   const broken = traceRoot(t, 'bracket-broken', true);
   const clean = traceRoot(t, 'bracket-clean', false);
-  const flags = ['--phase', '3'];
+  const flags = [];
   const a = resolveRaw(join(broken, 'config.json'), flags);
   const b = resolveRaw(join(clean, 'config.json'), flags);
   assert.equal(a, b);
@@ -1445,18 +1341,17 @@ test('an unwritable trace leaves the envelope byte-identical', (t) => {
 
 test('--planning-root reads the floor off the real tree while --file names a scratch config', (t) => {
   const answered = { review: { triggers: { risk_surface: { surfaces: ['auth'] } } } };
-  const fx = floorRoot(t, answered, { '3/PLAN-1.md': ['src/auth/session.rs'] });
+  const fx = floorRoot(t, answered, { 'ST-1': ['src/auth/session.rs'] });
   const scratch = rawCfg(answered, 'scratch-floor.json');
-  const real = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(real), ['blocking', 'on']);
-  const rooted = resolve('cad-executor', scratch, ['--phase', '3', '--planning-root', fx.planning]);
-  assert.deepEqual(effects(rooted), ['blocking', 'on']);
+  const real = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(real.review.plan, 'blocking');
+  const rooted = resolve('cad-executor', scratch, [...fx.args, '--planning-root', fx.planning]);
+  assert.equal(rooted.review.plan, 'blocking');
   assert.deepEqual(floorReasons(rooted), floorReasons(real));
-  // Without the root the scratch directory holds no plan. The floor fails closed on a scope nobody read, so the
-  // effects still raise, but it cites no file and no surface: a different floor from the real one.
-  const alone = resolve('cad-executor', scratch, ['--phase', '3']);
-  assert.notDeepEqual(floorReasons(alone), floorReasons(real));
-  assert.equal(floorReasons(alone).some((x) => /touches auth/.test(x)), false);
+  const alone = resolve('cad-executor', scratch, fx.args);
+  assert.equal(alone.ok, false);
+  assert.equal(alone.reason, 'usage');
+  assert.match(alone.detail, /--sprint .*is not on the agile path/);
 });
 
 test('a valueless --planning-root is refused, not read as the config\'s own directory', () => {
@@ -1466,19 +1361,6 @@ test('a valueless --planning-root is refused, not read as the config\'s own dire
   assert.match(r.detail, /--planning-root/);
 });
 
-// --- D-03: `deferred` is reachable by a CONFIG-SET gate only, this cycle ----
-//
-// Phase 2 admits `deferred` to the gate vocabulary and builds everything that
-// answers one - the queue, the land refusal, the progress count - but moves no
-// `review` cell onto it. That is a decision, not an omission: phase 3 (CER-01)
-// changes what a stakes LEVEL decides about gates and depends on this phase, so
-// moving the rows now means editing them twice, and the grid is quoted by four
-// documents plus the claims ledger, every one of which would then be stale
-// twice over.
-//
-// A HOLD, not a prohibition. This arm reddens the day a cell is moved onto
-// `deferred` - which is the phase-3 author being told to bring the quoting
-// surfaces with them, not being told no.
 
 test('nothing fires `deferred` on its own - no schema default names it', () => {
   // 1. The shipped schema, read directly: every gate row, so a trigger ADDED to
@@ -1486,10 +1368,8 @@ test('nothing fires `deferred` on its own - no schema default names it', () => {
   const keys = shippedSchema().keys;
   for (const [key, spec] of Object.entries(keys)) {
     if (!/^review\.triggers\.[^.]+\.gate$/.test(key)) continue;
-    assert.notEqual(spec.default, 'deferred',
-      `${key} defaults to deferred. Nothing fires it on its own this cycle (D-03): it is `
-      + 'reachable by a config-set review.triggers.<t>.gate alone, and moving a default '
-      + 'carries README.md, docs/METHOD.md, docs/WORKFLOW.md and .planning/DOCS-CLAIMS.md with it.');
+    assert.notEqual(spec.default, 'deferred');
+    assert.ok(!spec.values.includes('deferred'), key);
   }
 
   // 2. What a resolve actually RETURNS with no config layer pinning a gate -
@@ -1503,48 +1383,37 @@ test('nothing fires `deferred` on its own - no schema default names it', () => {
       `an unconfigured resolve answers ${trigger} with deferred`);
   }
 
-  // 3. And the door it IS reachable through still opens, or this arm would be
-  //    pinning a dead value rather than holding a live one.
-  const pinned = rawCfg({ review: { triggers: { diff: { gate: 'deferred' } } } },
+  const pinned = rawCfg({ review: { mode: 'single', triggers: { diff: { gate: 'deferred' }, plan: { gate: 'deferred' } } } },
     'gate-deferred-pin.json');
-  assert.equal(resolve('cad-reviewer', pinned).review.diff, 'deferred');
+  const old = resolve('cad-reviewer', pinned);
+  assert.deepEqual([old.review.diff, old.review.plan], ['blocking', 'blocking']);
+  assert.equal(old.warnings.filter((w) => w.includes('deferred')).length, 1);
+  assert.ok(!old.warnings.some((w) => w.includes('review.mode')));
 });
 
-// --- the plan-time risk floor (CER-01) ---------------------------------------
-//
-// The floor does exactly TWO things now (D-02): it makes the plan review
-// blocking and it turns the deep-verify pass on. It names no level, moves no
-// model and moves no rung. Every fixture here is a whole repo root - the
-// declared paths are repo-relative and are read against the planning root's
-// PARENT, so a fixture that wrote only a `.planning/` would be testing the
-// unreadable-body arm by accident.
+const storyArgs = (planning, id = 'ST-1') => [
+  '--sprint', join(planning, 'agile/sprints/1/sprint.json'),
+  '--story', join(planning, 'agile/stories', `${id}.json`),
+];
 
-/**
- * A repo root with a `.planning/config.json`, plan files under
- * `.planning/phases/<N>/`, and whatever repo files the plans declare.
- * `plans` is keyed `<phase>/<filename>`; a string value is written verbatim and
- * an array is rendered as that plan's frontmatter `files:` list.
- */
 let floorN = 0;
-function floorRoot(t, config, plans = {}, repoFiles = {}) {
+function floorRoot(t, config, stories = {}, repoFiles = {}) {
   const repo = mkdtempSync(join(tmpdir(), `cad-route-floor-${++floorN}-`));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   const planning = join(repo, '.planning');
   mkdirSync(planning, { recursive: true });
   writeFileSync(join(planning, 'config.json'), JSON.stringify(config));
-  for (const [rel, spec] of Object.entries(plans)) {
-    const file = join(planning, 'phases', rel);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, typeof spec === 'string' ? spec
-      : `---\nphase: 3\nplan: 1\nrequirements:\n  - CER-01\nfiles:\n${
-        spec.map((f) => `  - ${f}\n`).join('')}---\n\n# Plan\n`);
-  }
+  const entries = Object.entries(stories);
+  writeSprint(planning, entries.map(([id, spec]) => ({
+    id, ...(Array.isArray(spec) ? { files: spec } : spec),
+  })));
+  const args = storyArgs(planning);
   for (const [rel, body] of Object.entries(repoFiles)) {
     const file = join(repo, rel);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, body);
   }
-  return { repo, planning, file: join(planning, 'config.json') };
+  return { repo, planning, args, file: join(planning, 'config.json') };
 }
 
 /** The `risk floor:` entries of a bundle's reason list - the moves it MADE. */
@@ -1560,28 +1429,25 @@ const ANSWERED = { review: { triggers: { risk_surface: {
 // written credential assignment here would be a line it matches.
 const SECRET_BODY = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
 
-/** The two effects a raised floor has, and the only two, as one pair. */
-const effects = (r) => [r.review.plan, r.verify];
-
-test('floor: a phase that reads clean raises neither effect, and says it read', (t) => {
+test('floor: a clean story leaves the gate alone and says it read', (t) => {
   const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': ['docs/README.md'] }, { 'docs/README.md': '# Readme\n' });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+    { 'ST-1': ['docs/README.md'] }, { 'docs/README.md': '# Readme\n' });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['advisory', 'off']);
+  assert.equal(r.review.plan, 'advisory');
   // It read the plan and found nothing, and SAYS so - nothing raising is a
   // different fact from no floor having been computed.
   assert.ok(floorReasons(r).some((x) => /declaring nothing that touches/.test(x)),
     JSON.stringify(r.reason));
 });
 
-test('floor: a declared file on an answered surface raises BOTH effects and cites it', (t) => {
+test('floor: a declared file on an answered surface raises the plan gate and cites it', (t) => {
   const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': ['docs/README.md', 'src/load.mjs'] },
+    { 'ST-1': ['docs/README.md', 'src/load.mjs'] },
     { 'docs/README.md': '# Readme\n', 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
   const cited = floorReasons(r);
   assert.ok(cited.some((x) => /src\/load\.mjs touches secrets/.test(x)), JSON.stringify(r.reason));
   assert.ok(cited.some((x) => /plan review "advisory" -> "blocking"/.test(x)),
@@ -1591,21 +1457,18 @@ test('floor: a declared file on an answered surface raises BOTH effects and cite
 });
 
 test('floor: a raise moves NOTHING else - the model, the rung and the other gates hold', (t) => {
-  // AC5's second half and D-03 in one row: the rung clamp is gone, so a raised
-  // phase resolves the same model, rung, agent and panel a clean phase does.
-  const plans = { '3/PLAN-1.md': ['src/f.mjs'] };
+  const plans = { 'ST-1': ['src/f.mjs'] };
   const clean = floorRoot(t, { ...ANSWERED }, plans, { 'src/f.mjs': '# nothing\n' });
   const risky = floorRoot(t, { ...ANSWERED }, plans, { 'src/f.mjs': SECRET_BODY });
-  const c = resolve('cad-executor', clean.file, ['--phase', '3']);
-  const k = resolve('cad-executor', risky.file, ['--phase', '3']);
-  assert.deepEqual(effects(c), ['advisory', 'off']);
-  assert.deepEqual(effects(k), ['blocking', 'on']);
+  const c = resolve('cad-executor', clean.file, clean.args);
+  const k = resolve('cad-executor', risky.file, risky.args);
+  assert.equal(c.review.plan, 'advisory');
+  assert.equal(k.review.plan, 'blocking');
   assert.equal(k.model, c.model);
   assert.equal(k.effort, c.effort);
   assert.equal(k.agent, c.agent);
   assert.equal(k.review.diff, c.review.diff);
   assert.equal(k.review.risk_surface, c.review.risk_surface);
-  assert.equal(k.review.phase_diff, c.review.phase_diff);
   assert.deepEqual(k.reviewer_tiers, c.reviewer_tiers);
   assert.deepEqual(k.reviewer_efforts, c.reviewer_efforts);
 });
@@ -1615,13 +1478,13 @@ test('floor: a config still CARRYING stakes changes nothing about what the floor
   // A project that has not run the migration yet must floor identically to one
   // that has, or the migration itself would move the routing.
   const withKey = floorRoot(t, { stakes: 'critical', ...ANSWERED },
-    { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+    { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
   const without = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const a = resolve('cad-executor', withKey.file, ['--phase', '3']);
-  const b = resolve('cad-executor', without.file, ['--phase', '3']);
-  assert.deepEqual(effects(a), ['blocking', 'on']);
-  assert.deepEqual(effects(a), effects(b));
+    { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const a = resolve('cad-executor', withKey.file, withKey.args);
+  const b = resolve('cad-executor', without.file, without.args);
+  assert.equal(a.review.plan, 'blocking');
+  assert.equal(a.review.plan, b.review.plan);
   assert.equal(a.effort, b.effort);
   assert.equal(a.model, b.model);
   assert.equal('stakes' in a, false);
@@ -1633,10 +1496,9 @@ test('floor: a CONFIGURED plan gate stands, and the floor says it moved none', (
   const fx = floorRoot(t, { ...ANSWERED, review: { triggers: {
     risk_surface: { surfaces: ['secrets', 'destructive', 'untrusted_input'] },
     plan: { gate: 'advisory' } } } },
-  { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.review.plan, 'advisory');
-  assert.equal(r.verify, 'on', 'the deep pass is not a gate and is not suppressed');
   assert.ok(floorReasons(r).some((x) => /is configured, so the floor moved no gate/.test(x)),
     JSON.stringify(r.reason));
 });
@@ -1648,8 +1510,8 @@ test('floor: an INVALID configured plan gate never won, so it does not withhold 
   const fx = floorRoot(t, { ...ANSWERED, review: { triggers: {
     risk_surface: { surfaces: ['secrets', 'destructive', 'untrusted_input'] },
     plan: { gate: 'advisroy' } } } },
-  { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.review.plan, 'blocking');
   const said = floorReasons(r).find((x) => /-> "blocking"/.test(x));
   assert.ok(said, JSON.stringify(r.reason));
@@ -1660,8 +1522,8 @@ test('floor: a plan gate already AT or ABOVE blocking is left where it is', (t) 
   const fx = floorRoot(t, { ...ANSWERED, review: { triggers: {
     risk_surface: { surfaces: ['secrets', 'destructive', 'untrusted_input'] },
     plan: { gate: 'adjudicated' } } } },
-  { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.review.plan, 'adjudicated');
 });
 
@@ -1670,9 +1532,9 @@ test('floor: an UNANSWERED category cannot raise - the scope is the answered set
   // secrets construct is not looked for, so it is not reported and not raised.
   const fx = floorRoot(t, 
     { review: { triggers: { risk_surface: { surfaces: ['destructive'] } } } },
-    { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['advisory', 'off']);
+    { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'advisory');
   assert.deepEqual(r.surfaces, ['destructive']);
 });
 
@@ -1680,19 +1542,12 @@ test('floor: a declared file that does not exist yet still evidences by PATH', (
   // The create-a-file plan: no body to read, and the path is still a
   // declaration. `src/auth/session.rs` is written by nothing here.
   const fx = floorRoot(t, { review: { triggers: { risk_surface: { surfaces: ['auth'] } } } },
-    { '3/PLAN-1.md': ['src/auth/session.rs'] });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+    { 'ST-1': ['src/auth/session.rs'] });
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
   assert.match(floorReasons(r)[0], /src\/auth\/session\.rs touches auth \(path segment auth\)/);
 });
 
-// --- the discount is a claim the scope was READ (risk_surface round 1) --------
-//
-// Both tests below pin findings a cross-model `risk_surface` review raised
-// against this phase's own first commit range and adjudication confirmed. The
-// shared defect: `read` measured PLAN readability only, so a plan that parsed
-// perfectly while declaring a source file nobody could open discounted the
-// whole scope on evidence that was never gathered.
 
 test('floor: an OVERSIZED declared body withholds the discount rather than reading as clean', (t) => {
   // 513 KiB clears MAX_BODY_BYTES, so the body is skipped - and the construct
@@ -1701,14 +1556,14 @@ test('floor: an OVERSIZED declared body withholds the discount rather than readi
   // scope discounted to solo on a file nobody had opened.
   const body = `const x = ${'JSON'}.${'parse'}(input);\n` + 'y\n'.repeat(300 * 1024);
   const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': ['src/big.mjs'] }, { 'src/big.mjs': body });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+    { 'ST-1': ['src/big.mjs'] }, { 'src/big.mjs': body });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
   // RAISED, not passed as clean: nothing was proved, so the floor fails closed.
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok((r.warnings || []).some((w) => /^risk floor: phase 3 declares src\/big\.mjs, unread \(body over \d+ bytes\)/.test(w)),
+  assert.equal(r.review.plan, 'blocking');
+  assert.ok((r.warnings || []).some((w) => /^risk floor: story agile\/stories\/ST-1\.json declares src\/big\.mjs, unread \(body over \d+ bytes\)/.test(w)),
     JSON.stringify(r.warnings));
-  assert.ok(floorReasons(r).some((x) => /1 declared file in phase 3 went unread/.test(x)),
+  assert.ok(floorReasons(r).some((x) => /1 declared file in story agile\/stories\/ST-1\.json went unread/.test(x)),
     JSON.stringify(r.reason));
 });
 
@@ -1718,15 +1573,15 @@ test('floor: a declared path that is not a REGULAR file is refused unopened and 
   // on a stream with no EOF. `lstatSync` + isFile() is the check on what the
   // path RESOLVES to, which the lexical absolute/`..` check cannot make.
   if (!existsSync('/dev/zero')) return; // not a Linux/BSD host
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': ['src/link.mjs'] });
+  const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': ['src/link.mjs'] });
   mkdirSync(join(fx.repo, 'src'), { recursive: true });
   symlinkSync('/dev/zero', join(fx.repo, 'src/link.mjs'));
   // Reaching this assertion AT ALL is half the test: before the fix the
   // resolve read /dev/zero to an EOF that never comes.
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok((r.warnings || []).some((w) => /^risk floor: phase 3 declares src\/link\.mjs, unread \(not a regular file\)/.test(w)),
+  assert.equal(r.review.plan, 'blocking');
+  assert.ok((r.warnings || []).some((w) => /^risk floor: story agile\/stories\/ST-1\.json declares src\/link\.mjs, unread \(not a regular file\)/.test(w)),
     JSON.stringify(r.warnings));
 });
 
@@ -1741,16 +1596,16 @@ test('floor: a declared path through a symlinked PARENT is refused at the reposi
   // Given a body on an ANSWERED surface on purpose: if these bytes were read,
   // the resolve would raise and cite them, so the silence below is a proof.
   writeFileSync(join(outside, 'load.mjs'), SECRET_BODY);
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': ['vendor/linked/load.mjs'] });
+  const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': ['vendor/linked/load.mjs'] });
   mkdirSync(join(fx.repo, 'vendor'), { recursive: true });
   symlinkSync(outside, join(fx.repo, 'vendor', 'linked'));
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on'], 'a body outside the tree passed as read');
+  assert.equal(r.review.plan, 'blocking', 'a body outside the tree passed as read');
   assert.ok((r.warnings || []).some((w) =>
-    /^risk floor: phase 3 declares vendor\/linked\/load\.mjs, unread \(path resolves outside the repository\)/.test(w)),
+    /^risk floor: story agile\/stories\/ST-1\.json declares vendor\/linked\/load\.mjs, unread \(path resolves outside the repository\)/.test(w)),
   JSON.stringify(r.warnings));
-  assert.ok(floorReasons(r).some((x) => /1 declared file in phase 3 went unread/.test(x)),
+  assert.ok(floorReasons(r).some((x) => /1 declared file in story agile\/stories\/ST-1\.json went unread/.test(x)),
     JSON.stringify(r.reason));
   // Nothing was raised from the outside file's contents - the body never
   // reached the content pass at all.
@@ -1760,34 +1615,25 @@ test('floor: a declared path through a symlinked PARENT is refused at the reposi
 test('floor: an ordinary NESTED path is still read and still raises', (t) => {
   // The paired positive. Without it the boundary check above is satisfied by one
   // that refuses every declared body in the tree.
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': ['src/deep/nest/load.mjs'] },
+  const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': ['src/deep/nest/load.mjs'] },
     { 'src/deep/nest/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
   assert.match(floorReasons(r)[0], /src\/deep\/nest\/load\.mjs touches secrets/);
   assert.equal('warnings' in r, false, JSON.stringify(r.warnings));
 });
 
-test('floor: the three pre-plan roles are exempt and say they were not computed', (t) => {
+test('floor: the planner is exempt and reports that the floor was not computed', (t) => {
   const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  // The same phase raises both effects for an executor...
-  assert.deepEqual(effects(resolve('cad-executor', fx.file, ['--phase', '3'])),
-    ['blocking', 'on']);
-  // ...and reaches neither role dispatched before a plan exists (D-16). The
-  // cursor lags at both their call sites, so a floor computed for them is
-  // computed off another phase's file list.
-  // The mapper's reader reads no plan either, so it is exempt for the same reason.
-  for (const role of ['cad-planner', 'cad-assumptions-analyzer', 'cad-mapper']) {
-    const r = resolve(role, fx.file, ['--phase', '3']);
-    assert.equal(r.ok, true, role);
-    assert.deepEqual(effects(r), ['advisory', 'off'], role);
-    assert.equal(r.effort, 'high', `${role} keeps its default rung`);
-    assert.deepEqual(floorReasons(r), [], `${role}: ${JSON.stringify(r.reason)}`);
-    assert.ok(r.reason.some((x) => x.startsWith(`no risk-floor computation: ${role}`)),
-      `${role}: ${JSON.stringify(r.reason)}`);
-  }
+    { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  assert.equal(resolve('cad-executor', fx.file, fx.args).review.plan, 'blocking');
+  const r = resolve('cad-planner', fx.file, fx.args);
+  assert.equal(r.ok, true);
+  assert.equal(r.review.plan, 'advisory');
+  assert.equal(r.effort, 'high');
+  assert.deepEqual(floorReasons(r), [], JSON.stringify(r.reason));
+  assert.ok(r.reason.some((x) => x.startsWith('no risk-floor computation: cad-planner')), JSON.stringify(r.reason));
 });
 
 test('floor: a --file pointed at ANOTHER tree reads that tree\'s files, not this one\'s', (t) => {
@@ -1795,268 +1641,138 @@ test('floor: a --file pointed at ANOTHER tree reads that tree\'s files, not this
   // scopes the content pass. The fixture declares a path this repository really
   // does carry on a risk surface; under the fixture's own root it does not
   // exist, so nothing is read and nothing raises.
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': ['cadence-core/bin/lib/config-merge.mjs'] });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['advisory', 'off']);
+  const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': ['cadence-core/bin/lib/config-merge.mjs'] });
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'advisory');
   assert.deepEqual(floorReasons(r).filter((x) => /touches \w+ \(/.test(x)), []);
 });
 
-// --- the floor fails CLOSED (AC5) --------------------------------------------
-//
-// Every row here asserts ok:true and BOTH effects raised. The direction is the
-// whole point: `ok:false` drops the caller to the base agent at the host session
-// default with no review at all, so a plan this cannot read may never refuse -
-// and it may never pass as clean either, which is what raising means here.
-// "Held at the configured level" was the old wording and has no meaning left.
-
-/** A surfaceless plan, and the repo file it declares. */
 const CLEAN_PLAN = ['docs/README.md'];
 const CLEAN_FILES = { 'docs/README.md': '# Readme\n' };
 
-test('fail-closed: an absent phase directory raises both effects', (t) => {
-  const fx = floorRoot(t, { ...ANSWERED }, {}, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /holds no plan file this could read/.test(x)),
-    JSON.stringify(r.reason));
-  assert.ok(floorReasons(r).some((x) => /no surface could be computed/.test(x)),
-    JSON.stringify(r.reason));
-  // An absent phase directory is the ordinary pre-plan state, so it is said in
-  // `reason` and NOT warned about - warning would fire on every dispatch of
-  // every project that has not planned its next phase yet.
-  assert.equal('warnings' in r, false, JSON.stringify(r.warnings));
+test('an absent story file is refused before routing', (t) => {
+  const fx = floorRoot(t, ANSWERED);
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'usage');
+  assert.match(r.detail, /--story .*ST-1\.json is not a file/);
 });
 
-test('fail-closed: a phase directory with no PLAN file is the same arm', (t) => {
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/CONTEXT.md': '# Context\n' }, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+test('a story with malformed JSON raises the floor and names the broken record', (t) => {
+  const fx = floorRoot(t, ANSWERED, { 'ST-1': CLEAN_PLAN }, CLEAN_FILES);
+  writeFileSync(fx.args[3], '{"files":[');
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /holds no plan file this could read/.test(x)),
-    JSON.stringify(r.reason));
-});
-
-test('fail-closed: a PLAN whose frontmatter is out of grammar holds the configured stakes', (t) => {
-  const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': '---\nphase: 3\nplan: 1\nfiles:\n  - docs/README.md\n  not a key line\n---\n\n# Plan\n' },
-    CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  // The `files:` list PARSES here - the grammar rejects the plan, and the paths
-  // it did read are dropped with it rather than half-trusted.
-  assert.ok((r.warnings || []).some((w) => /^risk floor: .*out of grammar/.test(w)),
+  assert.equal(r.review.plan, 'blocking');
+  assert.ok((r.warnings || []).some((w) => /^risk floor: agile\/stories\/ST-1\.json is not a valid story record .*isn't JSON/.test(w)),
     JSON.stringify(r.warnings));
-  assert.ok(floorReasons(r).some((x) => /1 of 1 plan in phase 3 could not be read/.test(x)),
+  assert.ok(floorReasons(r).some((x) => /story agile\/stories\/ST-1\.json could not be read/.test(x)),
     JSON.stringify(r.reason));
 });
 
-test('fail-closed: a PLAN whose file mode makes it unreadable holds the configured stakes', (t) => {
-  // A DIRECTORY at the plan's own name: `readFileSync` fails EISDIR for any uid,
-  // where a chmod is silently a no-op under a root test runner and would let this
-  // pass without proving anything (traceRoot's `breakTrace` states the same rule).
-  const fx = floorRoot(t, { ...ANSWERED }, {}, CLEAN_FILES);
-  mkdirSync(join(fx.planning, 'phases', '3', 'PLAN-1.md'), { recursive: true });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  // EITHER spelling, because the CONTRACT is the arm and not the errno: the
-  // pre-read `lstatSync` guard refuses a directory as a non-regular entry before
-  // `readFileSync` ever reaches EISDIR. Both land the same plan on the same
-  // unread arm, which is what holds the configured stakes.
-  assert.ok((r.warnings || []).some(
-    (w) => /^risk floor: cannot read .*PLAN-1\.md \((EISDIR|not a regular file)\)/.test(w)),
-  JSON.stringify(r.warnings));
+test('a directory in place of the story record is refused before routing', (t) => {
+  const fx = floorRoot(t, ANSWERED);
+  mkdirSync(fx.args[3], { recursive: true });
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'usage');
+  assert.match(r.detail, /--story .*ST-1\.json is not a plain file/);
 });
-
-test('fail-closed: ONE unreadable plan holds a whole two-plan scope up (the aggregation rule)', (t) => {
-  // The mixed phase, which is what the rule exists for: the clean plan touches
-  // nothing, and its silence is not evidence about the sibling nobody could read.
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': CLEAN_PLAN }, CLEAN_FILES);
-  mkdirSync(join(fx.planning, 'phases', '3', 'PLAN-2.md'), { recursive: true });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /1 of 2 plans in phase 3 could not be read/.test(x)),
-    JSON.stringify(r.reason));
-});
-
-test('fail-closed: the paired POSITIVE - both plans clean and surfaceless raises nothing', (t) => {
-  // Without this row the five above are satisfied by a floor that raises on
-  // everything it is ever handed.
-  const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': CLEAN_PLAN, '3/PLAN-2.md': ['docs/GUIDE.md'] },
-    { ...CLEAN_FILES, 'docs/GUIDE.md': '# Guide\n' });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['advisory', 'off']);
-  assert.ok(floorReasons(r).some((x) => /2 plans read clean/.test(x)), JSON.stringify(r.reason));
-  assert.equal('warnings' in r, false, JSON.stringify(r.warnings));
-});
-
-// --- what a TEMPLATE-INITIALISED project actually resolves to (RNG-04) -------
-//
-// Every fixture above hands `floorRoot` a hand-written config, which proves the
-// resolver's arithmetic and says nothing about the file `/cad-new-project` and
-// `/cad-adopt` copy onto disk. This row closes that gap by making the shipped
-// template ITSELF the fixture config, so it reddens if the template ever pins
-// `stakes` again rather than leaving the level to the resolver.
 
 test('template-initialised: a repo scaffolded from the SHIPPED template reaches both arms', (t) => {
   const template = JSON.parse(readFileSync(
     join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'templates', 'config.json'), 'utf8'));
-  // No ANSWERED overlay: the template writes no `review.triggers` block, so a
-  // template-initialised project carries all eight categories at
-  // `surfaces_answered: false`. Overlaying an answered set would test a project
-  // this template does not produce.
-
-  // Arm one - every plan in the phase read clean and declared a file touching
-  // no surface, so nothing is raised.
-  const clean = floorRoot(t, template, { '3/PLAN-1.md': CLEAN_PLAN }, CLEAN_FILES);
-  const rc = resolve('cad-executor', clean.file, ['--phase', '3']);
+  const clean = floorRoot(t, template, { 'ST-1': CLEAN_PLAN }, CLEAN_FILES);
+  const rc = resolve('cad-executor', clean.file, clean.args);
   assert.equal(rc.ok, true);
-  assert.deepEqual(effects(rc), ['advisory', 'off'], JSON.stringify(rc.reason));
-
-  // Arm two - the same phase with one plan nobody can read, as a DIRECTORY at
-  // the plan's own name for the reason the file-mode row above states. The
-  // warning naming that plan is expected here and is part of what fail-closed
-  // means, so this arm asserts the effects and never an empty `warnings`.
-  const broken = floorRoot(t, template, { '3/PLAN-1.md': CLEAN_PLAN }, CLEAN_FILES);
-  mkdirSync(join(broken.planning, 'phases', '3', 'PLAN-2.md'), { recursive: true });
-  const rb = resolve('cad-executor', broken.file, ['--phase', '3']);
+  assert.equal(rc.review.plan, 'advisory', JSON.stringify(rc.reason));
+  const broken = floorRoot(t, template, { 'ST-1': CLEAN_PLAN }, CLEAN_FILES);
+  writeFileSync(broken.args[3], '{');
+  const rb = resolve('cad-executor', broken.file, broken.args);
   assert.equal(rb.ok, true, JSON.stringify(rb));
-  assert.deepEqual(effects(rb), ['blocking', 'on'], JSON.stringify(rb.reason));
+  assert.equal(rb.review.plan, 'blocking', JSON.stringify(rb.reason));
 });
 
-// --- a scope that declared NOTHING proves nothing (UAT item 11) --------------
-//
-// The same argument as the rows above, one step further in: `found` and `clean`
-// are satisfied by a plan that parsed perfectly and named no file at all, so the
-// floor scanned zero bytes and reported it as a clean read. Absence of evidence
-// reported as absence of surface.
-
-test('declared-nothing: a plan with an EMPTY files: list does not pass as clean', (t) => {
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': [] }, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+test('declared-nothing: a story with an empty files list does not pass as clean', (t) => {
+  const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': [] }, CLEAN_FILES);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  // The warning names the plan file, on the `risk floor: ` vocabulary route.mjs
-  // relays verbatim, so a reader can see WHICH plan declared nothing.
-  assert.ok((r.warnings || []).some((w) => /^risk floor: phase 3: .*PLAN-1\.md declares no files at all/.test(w)),
+  assert.equal(r.review.plan, 'blocking');
+  assert.ok((r.warnings || []).some((w) => /^risk floor: story agile\/stories\/ST-1\.json: agile\/stories\/ST-1\.json declares no files at all/.test(w)),
     JSON.stringify(r.warnings));
-  // ...and the reason says which of the two sentences this is. "Declaring
-  // nothing that touches [...]" is the CLEAN sentence and would claim a scope
-  // nobody looked at had been read.
   const said = floorReasons(r);
-  assert.ok(said.some((x) => /1 of 1 plan in phase 3 declared no files at all/.test(x)),
+  assert.ok(said.some((x) => /story agile\/stories\/ST-1\.json declared no files at all/.test(x)),
     JSON.stringify(r.reason));
   assert.equal(said.some((x) => /declaring nothing that touches/.test(x)), false,
     JSON.stringify(r.reason));
 });
 
-test('declared-nothing: a plan with NO files: key at all takes the same arm', (t) => {
-  const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': '---\nphase: 3\nplan: 1\n---\n\n# Plan\n' }, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /declared no files at all/.test(x)),
-    JSON.stringify(r.reason));
+test('a story without a files field raises the floor as an invalid record', (t) => {
+  const fx = floorRoot(t, ANSWERED, { 'ST-1': { files: undefined } }, CLEAN_FILES);
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
+  assert.ok(r.warnings.some((w) => /not a valid story record .*files/.test(w)), JSON.stringify(r.warnings));
+  assert.ok(floorReasons(r).some((x) => /ST-1\.json could not be read/.test(x)), JSON.stringify(r.reason));
 });
 
-test('declared-nothing: the UAT probe verbatim - the SHIPPED template plus a task Files: line', (t) => {
-  // Reproduced from the template this project actually ships, read here rather
-  // than retyped: `files:` arrives with no items, and D-05 keeps the task prose
-  // out of the floor, so the probe scans nothing while LOOKING fully declared.
-  // It returned verify off and the plan gate down to advisory on a plan whose
-  // one task names a secrets file.
+test('a Files line in the story plan cannot substitute for the declared files list', (t) => {
   const template = readFileSync(join(dirname(ROUTE), '..', 'templates', 'PLAN.md'), 'utf8');
-  const body = `${template}\n### Task 1\n\n- **Files:** src/load.mjs\n`;
-  const fx = floorRoot(t, { ...ANSWERED }, { '3/PLAN-1.md': body },
-    { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const story = { files: [], plan: `${template}\n### Task 1\n\n- **Files:** src/load.mjs\n` };
+  const fx = floorRoot(t, ANSWERED, { 'ST-1': story }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
   assert.equal(floorReasons(r).some((x) => /read clean, declaring nothing/.test(x)), false,
     JSON.stringify(r.reason));
 });
 
-test('declared-nothing: ONE silent plan holds a two-plan scope up, like an unreadable one', (t) => {
-  // The mixed phase again. PLAN-1 declares a real surfaceless file and PLAN-2
-  // declares none, and the scope is not discountable - a plan that named nothing
-  // is not evidence about the phase, exactly as an unreadable one is not.
-  const fx = floorRoot(t, { ...ANSWERED },
-    { '3/PLAN-1.md': CLEAN_PLAN, '3/PLAN-2.md': [] }, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /1 of 2 plans in phase 3 declared no files at all/.test(x)),
-    JSON.stringify(r.reason));
-});
-
-test('declared-nothing: the model and the rung are untouched - this arm raises two things', (t) => {
-  // The role's own keys are not what this arm moves: a configured model and a
-  // configured rung both survive a scope that proved nothing, and only the two
-  // review effects change.
+test('declared-nothing: the model and the rung are untouched', (t) => {
   const fx = floorRoot(t, 
     { roles: { 'cad-executor': { model: 'haiku', effort: 'low' } }, ...ANSWERED },
-    { '3/PLAN-1.md': [] }, CLEAN_FILES);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+    { 'ST-1': [] }, CLEAN_FILES);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.model, 'haiku', JSON.stringify(r.reason));
   assert.equal(r.effort, 'low');
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
 });
 
-// --- --plan: an executor floors on the plan it was handed (D-06) -------------
-
-/** A mixed phase: PLAN-1 surfaceless, PLAN-2 on an answered surface. */
-const mixedPhase = (t) => floorRoot(t, { ...ANSWERED },
-  { '3/PLAN-1.md': ['docs/README.md'], '3/PLAN-2.md': ['src/load.mjs'] },
+const mixedSprint = (t) => floorRoot(t, { ...ANSWERED },
+  { 'ST-1': ['docs/README.md'], 'ST-2': ['src/load.mjs'] },
   { 'docs/README.md': '# Readme\n', 'src/load.mjs': SECRET_BODY });
 
-test('--plan: a clean plan in a mixed phase is NOT raised by its risky sibling', (t) => {
-  const fx = mixedPhase(t);
-  const clean = resolve('cad-executor', fx.file, ['--phase', '3', '--plan', '1']);
+test('a clean story is not raised by its risky sibling', (t) => {
+  const fx = mixedSprint(t);
+  const clean = resolve('cad-executor', fx.file, fx.args);
   assert.equal(clean.ok, true);
-  assert.deepEqual(effects(clean), ['advisory', 'off']);
-  assert.ok(floorReasons(clean).some((x) => /phase 3 plan 1 read clean/.test(x)),
+  assert.equal(clean.review.plan, 'advisory');
+  assert.ok(floorReasons(clean).some((x) => /story agile\/stories\/ST-1\.json read clean/.test(x)),
     JSON.stringify(clean.reason));
 });
 
-test('--plan: the risky plan of the same phase, and the phase UNION, both raise', (t) => {
-  const fx = mixedPhase(t);
-  const risky = resolve('cad-executor', fx.file, ['--phase', '3', '--plan', '2']);
-  assert.deepEqual(effects(risky), ['blocking', 'on']);
-  assert.match(floorReasons(risky)[0], /^risk floor: phase 3 plan 2: src\/load\.mjs touches secrets/);
-  // No --plan is the PHASE union, which is what a phase-scoped role resolves on:
-  // one risky member raises the whole phase.
-  const union = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(union), ['blocking', 'on']);
-  assert.match(floorReasons(union)[0], /^risk floor: phase 3: src\/load\.mjs touches secrets/);
+test('the risky story in the same sprint raises the floor', (t) => {
+  const fx = mixedSprint(t);
+  const risky = resolve('cad-executor', fx.file, storyArgs(fx.planning, 'ST-2'));
+  assert.equal(risky.review.plan, 'blocking');
+  assert.match(floorReasons(risky)[0], /^risk floor: story agile\/stories\/ST-2\.json: src\/load\.mjs touches secrets/);
 });
 
-test('--plan: a key naming no plan file fails CLOSED, never widening to the union', (t) => {
-  // The wrong answer here is the WIDE one: silently answering about six plans a
-  // caller did not ask about. It holds the configured stakes and says so.
-  const fx = mixedPhase(t);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3', '--plan', '9']);
-  assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
-  assert.ok(floorReasons(r).some((x) => /phase 3 plan 9 names no plan file/.test(x)),
-    JSON.stringify(r.reason));
-  assert.ok((r.warnings || []).some((w) => /^risk floor: plan 9 names no plan file/.test(w)),
-    JSON.stringify(r.warnings));
+test('a missing story never widens the scope to other stories', (t) => {
+  const fx = mixedSprint(t);
+  const r = resolve('cad-executor', fx.file, storyArgs(fx.planning, 'ST-9'));
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'usage');
+  assert.match(r.detail, /--story .*ST-9\.json is not a file/);
 });
 
-test('--plan: a bare flag and a bad value are both REFUSED', (t) => {
-  // A valueless plan flag reading as absent would silently take the phase UNION
-  // for a caller that asked about one plan - the wrong arm, and a wider one.
-  const fx = mixedPhase(t);
-  for (const extra of [['--phase', '3', '--plan'], ['--plan'],
-    ['--phase', '3', '--plan', ''], ['--phase', '3', '--plan', ' 1']]) {
+test('--story refuses bare and malformed values', (t) => {
+  const fx = mixedSprint(t);
+  const sprint = fx.args.slice(0, 2);
+  for (const extra of [[...sprint, '--story'], ['--story'],
+    [...sprint, '--story', ''], [...sprint, '--story', ' 1']]) {
     const r = resolve('cad-executor', fx.file, extra);
     assert.equal(r.ok, false, extra.join(' '));
     assert.equal(r.reason, 'usage', `${extra.join(' ')}: ${JSON.stringify(r)}`);
-    assert.match(r.detail, /--plan/);
+    assert.match(r.detail, /--story/);
   }
 });
 
@@ -2078,18 +1794,18 @@ const waiving = (value) => ({ review: { triggers: { risk_surface: {
 // is read by the same detector.
 const DESTRUCTIVE_BODY = `${'rm'} -${'rf'} ./build\n`;
 
-/** A repo whose phase 3 declares one file carrying the given body. */
+/** A repo whose story declares one file carrying the given body. */
 const waiverFx = (t, config, body = SECRET_BODY) => floorRoot(t, config,
-  { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': body });
+  { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': body });
 
-test('waiver: a waived surface raises neither effect', (t) => {
+test('waiver: a waived surface leaves the gate alone', (t) => {
   // A scope that matched a surface it waived is not a scope that matched
   // nothing - the reason SAYS which key withheld the raise, because a silent
   // waiver is the shape every other arm of this seam exists to refuse.
   const fx = waiverFx(t, waiving(['secrets']));
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['advisory', 'off']);
+  assert.equal(r.review.plan, 'advisory');
   const said = floorReasons(r);
   assert.ok(said.some((x) => x.includes(WAIVER_KEY) && /secrets/.test(x)
     && /src\/load\.mjs/.test(x)), JSON.stringify(r.reason));
@@ -2097,45 +1813,39 @@ test('waiver: a waived surface raises neither effect', (t) => {
     JSON.stringify(r.reason));
 });
 
-test('waiver: the same phase without the key raises both, and names the surface', (t) => {
+test('waiver: the same story without the key raises the gate, and names the surface', (t) => {
   // The paired arm, and AC5's second sentence. Never an ok:false - that drops
   // the caller to the host session default with no review at all.
   const fx = waiverFx(t, { ...ANSWERED });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
   assert.ok(floorReasons(r).some((x) => /touches secrets/.test(x)), JSON.stringify(r.reason));
 });
 
 test('waiver: the destructive surface, raised and then withheld by the key (AC5)', (t) => {
-  // AC5 in its literal shape, on one fixture read twice: the phase's one plan
-  // declares a file whose BODY matches `destructive`, so the raise rests on
-  // content rather than on a path segment.
   const answered = ['secrets', 'destructive', 'untrusted_input'];
-  const plans = { '3/PLAN-1.md': ['src/clean.sh'] };
+  const plans = { 'ST-1': ['src/clean.sh'] };
   const files = { 'src/clean.sh': DESTRUCTIVE_BODY };
   const raised = floorRoot(t, { review: { triggers: { risk_surface: { surfaces: answered } } } },
     plans, files);
-  const r = resolve('cad-executor', raised.file, ['--phase', '3']);
+  const r = resolve('cad-executor', raised.file, raised.args);
   assert.equal(r.ok, true);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  assert.equal(r.review.plan, 'blocking');
   assert.ok(r.reason.some((x) => /destructive/.test(x)), JSON.stringify(r.reason));
 
-  // ...and the SAME role on a clean phase, which is what "model and effort do
-  // not move" is measured against rather than against a literal typed here.
   const cleanFx = floorRoot(t, { review: { triggers: { risk_surface: { surfaces: answered } } } },
     plans, { 'src/clean.sh': '# nothing\n' });
-  const c = resolve('cad-executor', cleanFx.file, ['--phase', '3']);
-  assert.deepEqual(effects(c), ['advisory', 'off']);
+  const c = resolve('cad-executor', cleanFx.file, cleanFx.args);
+  assert.equal(c.review.plan, 'advisory');
   assert.equal(r.model, c.model);
   assert.equal(r.effort, c.effort);
 
-  // Naming that surface in the waiver withholds BOTH effects.
   const waived = floorRoot(t, { review: { triggers: { risk_surface: {
     surfaces: answered, waive_routing_floor: ['destructive'] } } } }, plans, files);
-  const w = resolve('cad-executor', waived.file, ['--phase', '3']);
+  const w = resolve('cad-executor', waived.file, waived.args);
   assert.equal(w.ok, true);
-  assert.deepEqual(effects(w), ['advisory', 'off']);
+  assert.equal(w.review.plan, 'advisory');
   assert.ok(floorReasons(w).some((x) => x.includes(WAIVER_KEY) && /destructive/.test(x)),
     JSON.stringify(w.reason));
 });
@@ -2144,22 +1854,22 @@ test('waiver: it withholds the raise and NOT the review - the gate key is untouc
   // The key waives a ROUTING floor and never a review, which is why the name
   // says `routing`: the blocking commit-time risk_surface gate still fires.
   const fx = waiverFx(t, waiving(['secrets']));
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
+  const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.review.risk_surface, 'blocking');
 });
 
 test('waiver: naming a DIFFERENT surface than the one matched waives nothing', (t) => {
   const fx = waiverFx(t, { ...waiving(['destructive']) });
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
   assert.match(floorReasons(r)[0], /touches secrets/);
 });
 
 test('waiver: when the top match is waived, the next UNWAIVED match still raises', (t) => {
   const fx = waiverFx(t, { ...waiving(['secrets']) },
     SECRET_BODY + DESTRUCTIVE_BODY);
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on'], 'waiving one surface is not waiving the floor');
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking', 'waiving one surface is not waiving the floor');
   const said = floorReasons(r);
   assert.ok(said.some((x) => /secrets/.test(x) && x.includes(WAIVER_KEY)),
     JSON.stringify(r.reason));
@@ -2169,14 +1879,14 @@ test('waiver: when the top match is waived, the next UNWAIVED match still raises
 
 test('waiver: a value outside the eight categories rides warnings and waives nothing', (t) => {
   const bad = waiverFx(t, { ...waiving(['not_a_surface']) });
-  const r = resolve('cad-executor', bad.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  const r = resolve('cad-executor', bad.file, bad.args);
+  assert.equal(r.review.plan, 'blocking');
   assert.ok((r.warnings || []).some((w) => w.includes(WAIVER_KEY) && /not_a_surface/.test(w)),
     JSON.stringify(r.warnings));
   // ...and a value that is not a list at all takes the same arm.
   const scalar = waiverFx(t, { ...waiving('secrets') });
-  const sc = resolve('cad-executor', scalar.file, ['--phase', '3']);
-  assert.deepEqual(effects(sc), ['blocking', 'on']);
+  const sc = resolve('cad-executor', scalar.file, scalar.args);
+  assert.equal(sc.review.plan, 'blocking');
   assert.ok((sc.warnings || []).some((w) => w.includes(WAIVER_KEY) && /is not a list/.test(w)),
     JSON.stringify(sc.warnings));
 });
@@ -2184,9 +1894,9 @@ test('waiver: a value outside the eight categories rides warnings and waives not
 test('waiver: a waived scope that ALSO failed to read still raises - the fail-closed arm wins', (t) => {
   // The waiver speaks about a surface that was PROVED. A scope nobody could
   // read proved nothing, so there is nothing for the key to waive.
-  const fx = floorRoot(t, waiving(['secrets']), { '3/PLAN-1.md': [] }, {});
-  const r = resolve('cad-executor', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  const fx = floorRoot(t, waiving(['secrets']), { 'ST-1': [] }, {});
+  const r = resolve('cad-executor', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
 });
 
 // --- the floor moves NO rung and NO model (D-03) -----------------------------
@@ -2197,27 +1907,29 @@ test('waiver: a waived scope that ALSO failed to read still raises - the fail-cl
 // merely unused, and these rows are the paired assertion that it is gone: a
 // user's dial survives a detected surface.
 
-/** A repo whose phase 3 declares a secrets-carrying file, plus a pinned rung. */
+/** A repo whose story declares a secrets-carrying file, plus a pinned rung. */
 const clampFx = (t, extra, plan = ['src/load.mjs']) => floorRoot(t,
   { roles: { 'cad-plan-checker': { effort: 'low' } }, ...ANSWERED, ...extra },
-  { '3/PLAN-1.md': plan },
+  { 'ST-1': plan },
   { 'src/load.mjs': SECRET_BODY, 'docs/README.md': '# Readme\n' });
 
 test('no clamp: a raised floor leaves the configured rung exactly where it was', (t) => {
   const fx = clampFx(t, {});
-  const r = resolve('cad-plan-checker', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  const r = resolve('cad-plan-checker', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
   assert.equal(r.effort, 'low', 'the configured rung, not the cell\'s');
   assert.equal(r.agent, 'cad-plan-checker');
   assert.deepEqual(r.reason.filter((x) => /does not apply/.test(x)), []);
 });
 
-test('no clamp: the same rung on a surfaceless phase - the two are indistinguishable', (t) => {
+test('no clamp: the same rung on a surfaceless story - the two are indistinguishable', (t) => {
   // The paired negative: if the row above passed because the rung happened to
   // match, this one would disagree with it.
-  const raised = resolve('cad-plan-checker', clampFx(t, {}).file, ['--phase', '3']);
-  const clean = resolve('cad-plan-checker', clampFx(t, {}, ['docs/README.md']).file, ['--phase', '3']);
-  assert.deepEqual(effects(clean), ['advisory', 'off']);
+  const risky = clampFx(t, {});
+  const raised = resolve('cad-plan-checker', risky.file, risky.args);
+  const safe = clampFx(t, {}, ['docs/README.md']);
+  const clean = resolve('cad-plan-checker', safe.file, safe.args);
+  assert.equal(clean.review.plan, 'advisory');
   assert.equal(raised.effort, clean.effort);
   assert.equal(raised.agent, clean.agent);
   assert.equal(raised.model, clean.model);
@@ -2226,10 +1938,10 @@ test('no clamp: the same rung on a surfaceless phase - the two are indistinguish
 test('no clamp: a ROLES-block rung survives a raised floor too', (t) => {
   const fx = floorRoot(t, 
     { roles: { 'cad-plan-checker': { effort: 'low' } }, ...ANSWERED },
-    { '3/PLAN-1.md': ['src/load.mjs'] },
+    { 'ST-1': ['src/load.mjs'] },
     { 'src/load.mjs': SECRET_BODY, 'docs/README.md': '# Readme\n' });
-  const r = resolve('cad-plan-checker', fx.file, ['--phase', '3']);
-  assert.deepEqual(effects(r), ['blocking', 'on']);
+  const r = resolve('cad-plan-checker', fx.file, fx.args);
+  assert.equal(r.review.plan, 'blocking');
   assert.equal(r.effort, 'low');
   assert.match(r.reason.join(' '), /roles\.cad-plan-checker\.effort="low" \(config/);
 });
@@ -2237,10 +1949,10 @@ test('no clamp: a ROLES-block rung survives a raised floor too', (t) => {
 test('no clamp: a pre-plan role is untouched, floor or no floor', (t) => {
   const fx = floorRoot(t, 
     { roles: { 'cad-planner': { effort: 'high' } }, ...ANSWERED },
-    { '3/PLAN-1.md': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
-  const r = resolve('cad-planner', fx.file, ['--phase', '3']);
+    { 'ST-1': ['src/load.mjs'] }, { 'src/load.mjs': SECRET_BODY });
+  const r = resolve('cad-planner', fx.file, fx.args);
   assert.equal(r.effort, 'high');
-  assert.deepEqual(effects(r), ['advisory', 'off']);
+  assert.equal(r.review.plan, 'advisory');
 });
 
 // --- `replay` is gone --------------------------------------------------------
@@ -2383,12 +2095,11 @@ test('agent-type: writes no routing record, even run beside a planning root', (t
 });
 
 test('a resolve writes nothing to the run record, and the removed record flags read as nothing', (t) => {
-  const planning = traceRoot(t, 'trace-none', false);
-  const cfgPath = join(planning, 'config.json');
-  assert.equal(resolve('cad-executor', cfgPath, ['--phase', '3']).ok, true);
+  const { planning, file: cfgPath, args } = floorRoot(t, {}, { 'ST-1': ['docs/README.md'] });
+  assert.equal(resolve('cad-executor', cfgPath, args).ok, true);
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
   for (const flag of ['--bracket-read', '--bracket-plan', '--no-record']) {
-    const r = resolve('cad-executor', cfgPath, ['--phase', '3', flag, 'x']);
+    const r = resolve('cad-executor', cfgPath, [...args, flag, 'x']);
     assert.equal(r.ok, true, `${flag} is not a resolve flag, so it reads as nothing: ${JSON.stringify(r)}`);
   }
   assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);

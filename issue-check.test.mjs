@@ -94,14 +94,7 @@ export function stub(dir, name, { body = '', login = null, issue = null, issueSl
   chmodSync(file, 0o755);
 }
 
-/** The forge record project setup would have PERSISTED for this origin, which
- *  is what the seam resolves now (phase 1 D-01) - it reads no origin URL at
- *  all. Derived here rather than hand-written at 40 call sites, and derived the
- *  same way `forge.mjs detect` derives its DEFAULTS, so a fixture cannot claim
- *  a record setup could not have produced. `forgejo` gets the origin's own
- *  hostname as its instance host; the cases that care about a browser host
- *  differing from an SSH endpoint pass `forge` explicitly.
- *  @param {string|null|undefined} originUrl */
+/** @param {string|null|undefined} originUrl */
 function forgeFor(originUrl) {
   if (!originUrl) return {};
   const m = /^(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?(?:[^@/]*@)?([^/:]+)[:/](?::\d+\/)?(.+?)(?:\.git)?$/.exec(originUrl);
@@ -348,7 +341,7 @@ test('a forge CLI that never returns is killed at the bound and the land continu
   assert.ok(elapsed < 5000, `the whole invocation must finish well inside the land: ${elapsed}ms`);
 });
 
-// --- a flag-shaped or unresolvable base never reaches git (phase 1 D-01, D-10) ---
+// --- a flag-shaped or unresolvable base never reaches git ---
 
 test('a committed git.base_branch shaped like a flag skips, and writes no file', (t) => {
   // `--output=<path>` in `git log <base>..HEAD` makes git WRITE <path>..HEAD, so
@@ -422,11 +415,6 @@ const DEGRADATIONS = [
     args: ['check', '--dir', repo(t, { originUrl: GH_REPO, commits: COMMITS, gitConfig: { issue_check: false } }), '--base', 'main'],
     opts: { stubs: ALL_STUBS },
   }), 'off'],
-  // ONE arm where there were two. `no origin remote` and `unrecognized host`
-  // both said how the origin URL failed to classify, which is not a thing a
-  // user acts on; this says which keys to set (phase 1 D-01). A repository
-  // WITH a perfectly good origin lands here when the record is unset, which is
-  // the whole point: config decides, not the remote.
   ['no forge configured', /no forge configured \(git\.forge_provider, git\.forge_repo unset/, (t) => ({
     args: ['check', '--dir', repo(t, { originUrl: GH_REPO, commits: COMMITS, forge: null }), '--base', 'main'],
     opts: { stubs: ALL_STUBS },
@@ -455,8 +443,7 @@ const DEGRADATIONS = [
     args: ['check', '--dir', repo(t, { originUrl: GH_REPO, commits: COMMITS }), '--base', 'main'],
     opts: { stubs: { gh: { body: '[{"id":42,"status":"OPEN"}]' } } },
   })],
-  // A --base this repo does not have is refused before any git log runs (phase 1
-  // D-01, D-10): the base check answers first and names the base.
+  // An unresolved base is refused before the log is read.
   ['the base names no commit', /base "no-such-ref" names no commit/, (t) => ({
     args: ['check', '--dir', repo(t, { originUrl: GH_REPO, commits: COMMITS }), '--base', 'no-such-ref'],
     opts: { stubs: ALL_STUBS },
@@ -517,15 +504,7 @@ test('an EMPTY tea login list skips on the existing line, and queries nothing', 
 });
 
 test('an origin NO login names skips, and asks tea nothing about it', (t) => {
-  // The guard, and the reason it is not the host rule that was deleted twice.
-  // `--remote origin` binds tea to the checkout's own remote ("Discover Gitea
-  // login from remote"), but tea does NOT refuse when no login matches: it
-  // falls back to config order, exits 0, and says so only on the stderr this
-  // seam discards - so an unguarded call reports a stranger's tracker as this
-  // repository's, which is the exact failure the phase goal names. The seam
-  // therefore declines to ask unless some login NAMES this host. That question
-  // is equality, never a shared-suffix reading, which is why it needs no
-  // vendored public suffix list.
+  // An unmatched host would let tea fall back to the first configured login.
   const dir = repo(t, { originUrl: 'https://git.stranger.org/org/repo.git', commits: COMMITS });
   const argvLog = join(tmp(t, 'cad-ic-argv-'), 'argv.log');
   const { status, envelope } = seamRun(t, ['check', '--dir', dir, '--base', 'main'],
@@ -841,13 +820,7 @@ test('check: a malformed --timeout-ms still runs on the default, unlike --dir', 
   assert.equal(envelope.action, 'report');
 });
 
-// --- AC4: the persisted record answers with NO origin remote at all ----------
-//
-// The failure this closes: the seam classified the origin URL, so a repository
-// that lost `origin` - a fresh clone mid-setup, a worktree the remote was never
-// added to, a mirror pulled by path - reported "no origin remote is configured"
-// and the land got no tracker line. Config is authoritative now (phase 1 D-01),
-// so the report is the same whether the remote is there or not.
+// The configured forge answers even without a local origin.
 
 /** A login whose NAME is not its host, so the `url` field is what has to match
  *  and `--login` carries something the persisted host does not spell. */

@@ -34,7 +34,7 @@ test('a run over a copy of the live agents/ leaves every table-named file byte-i
     const r = generate(root);
     assert.equal(r.ok, true);
     assert.deepEqual(r.written, [], 'the live files are what the table renders');
-    assert.equal(STEMS.length, 35);
+    assert.equal(STEMS.length, 25);
     for (const stem of STEMS) {
       assert.equal(readFileSync(join(root, 'agents', `${stem}.md`), 'utf8'), live(stem), stem);
     }

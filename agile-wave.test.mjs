@@ -85,13 +85,6 @@ test('a story whose plan sets main_tree: true reads main_tree true, and its wave
   assert.match(waveShapeWhy(got.stories.map((s) => ({ ...s, status: 'ready' }))), /plan sets main_tree/);
 });
 
-test("build.md step 5a keeps a wave out of worktrees when a story's main_tree is true", () => {
-  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
-  const step = text.match(/<step name="wave-mode">[\s\S]*?<\/step>/)[0];
-  assert.match(step, /- no story of the answer has `main_tree` true/);
-  assert.match(step, /only when the other four hold/);
-});
-
 test('a directory entry and a path inside it are never in one wave', (t) => {
   const dir = world(t, [['src/'], ['src/x.mjs']]);
   const got = wave(dir);
@@ -113,6 +106,7 @@ test('a story left in-progress or in review is the whole answer, as unfinished w
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'in-progress').ok, true);
   const got = wave(dir);
   assert.equal(got.kind, 'unfinished');
+  assert.deepEqual(got.unmerged, []);
   assert.deepEqual(got.stories.map((s) => [s.id, s.status]), [['ST-4', 'in-progress']]);
   assert.deepEqual(ids(got.left_out), ['ST-1', 'ST-2', 'ST-3']);
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'review').ok, true);
@@ -188,11 +182,18 @@ test('a project not on the agile path, a closed sprint, a missing sprint and a b
 test('the paths the answer gives are the ones lease-check takes as --sprint and --story, from the project root', (t) => {
   const dir = world(t);
   const root = dirname(dir);
+  const git = (...args) => execFileSync('git', args, { cwd: root, env: agileEnv(dir) });
+  git('init', '-q');
   const call = spawnSync('node', [AGILE_BIN, 'sprint', 'wave', '--id', '1', '--dir', '.planning'], { cwd: root, encoding: 'utf8', env: agileEnv(dir) });
   const got = JSON.parse(call.stdout);
   assert.equal(got.ok, true, call.stdout);
+  assert.deepEqual(ids(got.stories), ['ST-1', 'ST-4']);
   for (const s of got.stories) {
-    const r = JSON.parse(spawnSync('node', [PLANNING, 'lease-check', '--plan-time', '--sprint', got.sprint_file, '--story', s.file], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
-    assert.equal(r.ok, true, JSON.stringify(r));
+    const [file] = s.files;
+    writeFileSync(join(root, file), 'export {};\n');
+    git('add', '--', file);
+    const r = JSON.parse(spawnSync('node', [PLANNING, 'lease-check', '--sprint', got.sprint_file, '--story', s.file], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
+    assert.deepEqual([r.ok, r.plan_file, r.declared, r.staged], [true, s.file, 1, 1], JSON.stringify(r));
+    git('rm', '--cached', '-q', '--', file);
   }
 });

@@ -1,38 +1,4 @@
-// The ADOPTION census for lib/arg-contract.mjs's `CONTRACTS` (ARG-06).
-// Run: node --test tests/arg-contract-adoption.test.mjs
-//
-// arg-contract.test.mjs asks whether the table is well formed. This asks the
-// only other question that matters: does the SHIPPED CLI do what the row says.
-// The two are not the same check and the gap between them is what this file
-// exists to close - `planning.mjs` declared 98 rows, read two of them, and
-// `cursor set --name` (bare) answered ok:true and wrote `Phase: 1 of 5 (true)`
-// into STATE.md against a row that said `refuse`. A fix that migrates 96 rows
-// by hand and leaves nothing to catch the 97th is that same defect one commit
-// later, so the walk here is TOTAL rather than sampled: every entry of the
-// table is either exercised against the real binary or counted as a skip with
-// its reason, and the counts themselves are asserted.
-//
-// TWO ARMS, BOTH REFUSALS, because a refusal is the only disposition provable
-// without running the command. For every entry whose `bare` is `refuse` the
-// script is spawned with that subcommand's words and the flag as the LAST
-// token; for every entry whose `value` is `refuse` the same invocation carries
-// a malformed value chosen by the declared type. Each must exit 1 with one
-// JSON line that is `ok:false` and that NAMES the flag.
-//
-// There is deliberately NO live `fallback` or `warn` arm. Proving either means
-// the command RUNS, and `git-publish publish` and `milestone-prune` are
-// mutations; both dispositions are pinned in-process in arg-contract.test.mjs
-// instead, and each lives at a named flag by UAT item 4. The bound that leaves
-// is stated rather than implied: a row added later declaring only `fallback`
-// or `warn` has no refusal arm to exercise, so this census cannot catch one
-// that nothing reads. It catches the REFUSALS, which is the class both UAT
-// findings were in.
-//
-// Nothing here touches this repository's own `.planning`: every script that
-// declares `--dir` is given one pointing at a scratch directory, and the one
-// case that cannot take it - the entry whose flag IS `--dir`, which has to
-// appear bare and alone or the earlier occurrence answers for it - refuses at
-// the argument door before any tree is read.
+// Exercise each declared refusal through the CLI, including repeated flags.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -44,21 +10,10 @@ import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 
-/**
- * One malformed sample per declared type: whitespace-only for `string` (the
- * trim clause planning.mjs's `--root` guards carried by hand), a non-numeric
- * spelling for the two numeric types, an out-of-grammar one for `phase`, and
- * outer whitespace for `plan-key`, whose grammar REFUSES rather than trims
- * because trimming would mint a second spelling of one worker key.
- *
- * Each is a value `flagValue` waves through - none is empty and none is
- * flag-shaped - so this arm exercises the VALUE axis and not the bare one.
- */
+// Each malformed sample exercises the value rule.
 const MALFORMED = Object.freeze({
   string: '   ',
   int: 'abc',
-  cursor: 'abc',
-  phase: 'two',
   'plan-key': ' 1',
 });
 
@@ -71,8 +26,6 @@ const MALFORMED = Object.freeze({
 const WELL_FORMED = Object.freeze({
   string: 'x',
   int: '1',
-  cursor: '1',
-  phase: '1',
   'plan-key': '1',
 });
 
@@ -129,19 +82,7 @@ function census() {
   return rows;
 }
 
-/**
- * The argv for one entry on one axis, with the flag under test LAST.
- *
- * `repeat` prefixes a WELL-FORMED occurrence of that same flag. The bins do
- * not agree with each other on which occurrence wins - `planning.mjs`'s
- * `parseArgs` keeps the LAST while `flagValue` answers about the first - so a
- * door judging only one position leaves the declaration bypassable by typing
- * the flag twice: `cursor set --name valid --name` passed on `valid` and wrote
- * boolean `true` into STATE.md against the same row whose single-occurrence
- * spelling this census already proved. The arm is the whole table's rather
- * than that one case's, because the position a refusal happens to be provable
- * at is not a property any row declares.
- */
+// A valid first occurrence must not hide a later refusal.
 function argvFor(entry, axis, repeat) {
   const globalRow = CONTRACTS[entry.script]['*'];
   const prefix = globalRow['--dir'] && entry.flag !== '--dir' ? ['--dir', SCRATCH_DIR] : [];
@@ -213,8 +154,7 @@ test('the census reports what it exercised and what it skipped, and why', () => 
   const notRefusing = axes.length - refusing;
   console.log(`adoption census: ${refusing} declared refusals exercised against the `
     + `shipped CLI across ${rows.length} table entries; ${notRefusing} axes skipped as `
-    + `fallback or warn (proving either means the command RUNS, and two of the owning `
-    + `scripts mutate); ${boolean.length} boolean entries skipped on both axes `
+    + `fallback or warn (proving either means the command RUNS, and can mutate files); ${boolean.length} boolean entries skipped on both axes `
     + `(presence is their whole grammar).`);
   assert.ok(refusing > 200 && boolean.length > 0 && notRefusing > 0,
     'the three populations are all non-empty, so no count above is a vacuous zero');

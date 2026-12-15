@@ -1,37 +1,16 @@
-// Grammar tests for lib/gate-agreement.mjs - what makes one of the twelve
-// `review.triggers.<t>.{gate,tier,effort}` rows in config.schema.json a usable
-// answer, now that the schema `default` IS the answer and no level-keyed grid
-// decides it.
-// Run: node --test tests/gate-agreement.test.mjs
-//
-// ONE test() per row, deliberately: a table asserted inside a single test()
-// with a sequential loop reports the loop's count, not the rows', so a row that
-// never ran still looks green (prior-project finding, CAPTURE.md).
-// Only node: builtins, no subprocess, no disk - the lib is pure.
-//
-// PRE_PATCH below is a FROZEN LITERAL, not a read of the live file, and that is
-// the point of it: it is what the gate rows held on 2026-08-15, before the
-// agreement rule existed at all, so the evidence arm - "this rule reports the
-// drift that was actually there" - does not evaporate the day the shipped
-// schema is fixed. The LIVE agreement is asserted from the CLI in
-// self-verify.test.mjs instead.
+// Check the gate, tier and effort defaults for each review trigger.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gateAgreementIssues, gateTriggers } from '../cadence-core/bin/lib/gate-agreement.mjs';
 
-const GATES = ['off', 'advisory', 'deferred', 'blocking', 'adjudicated'];
+const GATES = ['off', 'advisory', 'blocking', 'adjudicated'];
 const TIERS = ['flagship', 'balanced', 'cheap'];
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
 /** The enum each field is judged against - the row's OWN `values`, per the lib. */
 const VALUES = { gate: GATES, tier: TIERS, effort: EFFORTS };
 
-/**
- * The four gate rows EXACTLY as config.schema.json held them on 2026-08-15:
- * scalar defaults nothing checked, and purposes that state no default at all.
- * The AC1 fixture. Only `.gate` rows, which is what the file carried then, so
- * the tier and effort rows below are absent and read as malformed.
- */
+// These gate rows lack a stated default and have no corresponding tier or effort rows.
 const PRE_PATCH = {
   'review.triggers.plan.gate': {
     type: 'enum', values: GATES, default: 'adjudicated', src: 'repo',
@@ -45,11 +24,6 @@ const PRE_PATCH = {
     type: 'enum', values: GATES, default: 'blocking', src: 'repo',
     purpose: 'How the risk-surface review gates',
   },
-  'review.triggers.phase_diff.gate': {
-    type: 'enum', values: GATES, default: 'advisory', src: 'repo',
-    purpose: 'Aggregate review of the merged phase diff after parallel execution '
-      + '(per-plan reviews never see cross-plan interactions)',
-  },
 };
 
 /** The defaults the shipped rows carry, keyed the way `clean` walks them. */
@@ -57,16 +31,9 @@ const SHIPPED_DEFAULTS = {
   plan: { gate: 'advisory', tier: 'cheap', effort: 'low' },
   diff: { gate: 'off', tier: 'cheap', effort: 'minimal' },
   risk_surface: { gate: 'blocking', tier: 'cheap', effort: 'low' },
-  phase_diff: { gate: 'off', tier: 'cheap', effort: 'low' },
 };
 
-/**
- * All twelve rows in agreement: a real default that is a member of the row's
- * own `values`, and a purpose carrying the `defaults to <value>` clause naming
- * it. `overrides` is keyed `"<trigger>.<field>"`, so one row is disturbed at a
- * time and every other row stays clean.
- * @param {Record<string, any>} [overrides]
- */
+/** @param {Record<string, any>} [overrides] */
 function clean(overrides = {}) {
   /** @type {Record<string, any>} */
   const keys = {};
@@ -89,7 +56,7 @@ const codes = (keys) => gateAgreementIssues(keys).map((i) => i.code);
 // --- the trigger list is DERIVED (D-09) --------------------------------------
 
 test('gateTriggers reads the trigger names off the schema, in key order', () => {
-  assert.deepEqual(gateTriggers(PRE_PATCH), ['plan', 'diff', 'risk_surface', 'phase_diff']);
+  assert.deepEqual(gateTriggers(PRE_PATCH), ['plan', 'diff', 'risk_surface']);
 });
 
 test('gateTriggers ignores tier/effort/surfaces keys and any non-gate leaf', () => {
@@ -118,8 +85,6 @@ test('a schema with no gate rows at all yields nothing', () => {
 });
 
 test('all THREE fields of a trigger are walked, not the gate alone', () => {
-  // The tier and effort rows carry real defaults now too, so the check that
-  // used to see four rows sees twelve.
   const keys = clean();
   delete keys['review.triggers.plan.tier'];
   delete keys['review.triggers.plan.effort'];
@@ -133,7 +98,7 @@ test('all THREE fields of a trigger are walked, not the gate alone', () => {
 
 test('AC1: every pre-patch purpose states no default, so each is reported', () => {
   const missing = gateAgreementIssues(PRE_PATCH).filter((i) => i.code === 'gate-prose-missing');
-  for (const trigger of ['plan', 'diff', 'risk_surface', 'phase_diff']) {
+  for (const trigger of ['plan', 'diff', 'risk_surface']) {
     assert.ok(missing.some((i) => i.detail.includes(`review.triggers.${trigger}.gate`)),
       `${trigger}: ${JSON.stringify(missing)}`);
   }

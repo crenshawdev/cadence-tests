@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  appendFile, makeDir, movePath, copyFile, unlinkFile, removeTree, writeFile, writeFileNew, linkFile,
+  appendFile, makeDir, movePath, unlinkFile, removeTree, writeFile, writeFileNew, linkFile,
   recordsDir, recordsPath, ensureRecordsDir, ensureRecordsIgnore, statePath,
-  phaseRecordsDir, phaseReportsDir, phaseReviewsDir, phaseReturnsDir, phaseReviewPath, phaseReturnPath,
+  phaseRecordsDir,
 } from '../cadence-core/bin/lib/planning-store.mjs';
 
 const STORE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'lib', 'planning-store.mjs');
@@ -43,14 +43,6 @@ test('movePath renames, and throws ENOENT for a missing source', (t) => {
   assert.equal(readFileSync(join(root, 'to'), 'utf8'), 'body');
   assert.ok(!existsSync(join(root, 'from')));
   assert.throws(() => movePath(join(root, 'from'), join(root, 'again')), { code: 'ENOENT' });
-});
-
-test('copyFile leaves the source in place', (t) => {
-  const root = tmp(t);
-  writeFileSync(join(root, 'from'), 'body');
-  copyFile(join(root, 'from'), join(root, 'to'));
-  assert.equal(readFileSync(join(root, 'to'), 'utf8'), 'body');
-  assert.ok(existsSync(join(root, 'from')));
 });
 
 test('unlinkFile removes one file, and throws ENOENT when it is gone', (t) => {
@@ -101,26 +93,13 @@ test('recordsDir and recordsPath resolve inside one folder under the planning ro
   assert.equal(relative(recordsDir(root), recordsPath(root, 'deferred', '3')), join('deferred', '3'));
 });
 
-test('a phase\'s review and return paths sit in their own area of its records folder, live or archived', (t) => {
+test("the history reader finds records in both live and archived directories", (t) => {
   const root = tmp(t);
   for (const phaseDir of [join(root, 'phases', '3'), join(root, 'phases', '_archive-v1', '3')]) {
     assert.equal(phaseRecordsDir(phaseDir), join(phaseDir, 'records'));
-    assert.equal(phaseReportsDir(phaseDir), join(phaseDir, 'records', 'reports'));
-    assert.equal(phaseReviewPath(phaseDir, 'r.md'), join(phaseDir, 'records', 'reviews', 'r.md'));
-    assert.equal(phaseReturnPath(phaseDir, 'r.json'), join(phaseDir, 'records', 'returns', 'r.json'));
-    assert.equal(phaseReviewsDir(phaseDir), join(phaseDir, 'records', 'reviews'));
-    assert.equal(phaseReturnsDir(phaseDir), join(phaseDir, 'records', 'returns'));
   }
   // resolving creates nothing
   assert.equal(existsSync(join(root, 'phases')), false);
-});
-
-test('a review or return name that would leave its area is refused with a throw', (t) => {
-  const phaseDir = join(tmp(t), 'phases', '1');
-  for (const bad of ['', '.', '..', 'a/b', '../x', 'a\\b', '/abs', 'a\0b']) {
-    assert.throws(() => phaseReviewPath(phaseDir, bad), /not a file name/, JSON.stringify(bad));
-    assert.throws(() => phaseReturnPath(phaseDir, bad), /not a file name/, JSON.stringify(bad));
-  }
 });
 
 test('ensureRecordsDir creates the folder once, refuses a link, and never creates the planning root', (t) => {

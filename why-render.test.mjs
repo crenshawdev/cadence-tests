@@ -1,6 +1,3 @@
-// Zero-dep tests for lib/why-render.mjs - the deterministic renderer and the
-// entry cap `/cad-why` (phase 1 plan 1) is built on. See that module's header
-// for the design.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

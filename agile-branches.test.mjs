@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -50,18 +50,17 @@ test('the release branch is made at main without a checkout, and a second call r
   assert.equal(agileCli(dir, 'release-branch').on_branch, true);
 });
 
-test('with no release open the call asks for --version whatever integration_branch and auto_branch hold, and an answered one is made under both', (t) => {
-  for (const keys of [{}, { integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
+test('with automatic branching off or at its default, a release needs a version and starts at main', (t) => {
+  for (const keys of [{}, { auto_branch: 'off' }]) {
     const dir = repoProject(t, { release_branch_name: undefined, ...keys });
     const before = heads(dir);
     const r = agileCli(dir, 'release-branch');
     assert.deepEqual([r.ok, r.reason], [false, 'release-version-unanswered'], JSON.stringify(keys));
     assert.match(r.hint, /--version/);
     assert.equal(heads(dir), before);
-  }
-  for (const keys of [{ integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
-    const dir = repoProject(t, keys);
-    assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/v5.0') === tip(dir, 'main')], [true, true], JSON.stringify(keys));
+    const answered = repoProject(t, keys);
+    assert.equal(agileCli(answered, 'release-branch').ok, true, JSON.stringify(keys));
+    assert.equal(tip(answered, 'release/v5.0'), tip(answered, 'main'));
   }
 });
 
@@ -116,10 +115,34 @@ test('with no release open, --version makes release/<version> from main and reco
   const made = agileCli(dir, 'release-branch', '--version', 'v1.1.0');
   assert.deepEqual([made.ok, made.branch, made.version, made.created], [true, 'release/v1.1.0', 'v1.1.0', true], JSON.stringify(made));
   assert.equal(tip(dir, 'release/v1.1.0'), tip(dir, 'main'));
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, 'release/v1.1.0');
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, undefined);
+  assert.equal(git(dir, 'config', '--local', '--get', 'cadence.releaseBranch'), 'release/v1.1.0');
   assert.deepEqual([agileCli(dir, 'release-branch').branch, agileCli(dir, 'release-branch', '--version', 'v1.1.0').ok], ['release/v1.1.0', true]);
   const other = agileCli(dir, 'release-branch', '--version', 'v1.2.0');
   assert.deepEqual([other.ok, other.reason], [false, 'release-open'], JSON.stringify(other));
+});
+
+test('opening a release on master leaves tracked config clean and shares the name across worktrees', (t) => {
+  const dir = repoProject(t, { release_branch_name: undefined, base_branch: 'master' });
+  git(dir, 'branch', '-m', 'master');
+  writeFileSync(join(dir, 'agile', 'backlog.json'), JSON.stringify({ order: [], items: [] }));
+  git(dir, 'add', '.planning');
+  commit(dir, 'track the setup');
+  const opened = agileCli(dir, 'release-branch', '--version', 'v2');
+  assert.deepEqual([opened.ok, opened.from], [true, 'master'], JSON.stringify(opened));
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+  git(dir, 'branch', 'release/v3');
+  const other = join(scratch('cad-linked-', t), 'tree');
+  git(dir, 'worktree', 'add', '-q', '--detach', other);
+  assert.equal(agileCli(join(other, '.planning'), 'release-branch').branch, 'release/v2');
+  setGit(dir, { release_branch_name: 'release/v3' });
+  assert.equal(agileCli(dir, 'release-branch').branch, 'release/v2');
+  git(dir, 'config', '--local', '--unset', 'cadence.releaseBranch');
+  assert.equal(agileCli(dir, 'release-branch').branch, 'release/v3');
+  setGit(dir, { release_branch_name: undefined });
+  assert.equal(agileCli(dir, 'release-branch').reason, 'release-version-unanswered');
+  git(dir, 'tag', 'v3');
+  assert.equal(agileCli(dir, 'release-branch').branch, 'release/v2');
 });
 
 test('a release branch whose version is already tagged is a finished release and is never made again', (t) => {
@@ -172,7 +195,7 @@ test('a branch that is already there is reused even when git.protected_branches 
   assert.deepEqual([agileCli(dir, 'release-branch').ok, agileCli(dir, 'release-branch').created], [true, false]);
 });
 
-test('an old-path project and a folder that is no git repository are refused with a reason of their own', (t) => {
+test('an unmarked project and a project outside git have distinct refusals', (t) => {
   const old = answerSetup(join(scratch('cad-branches-old-', t), '.planning'));
   git(old, 'init', '-q', '-b', 'main');
   commit(old, 'root');
@@ -268,11 +291,7 @@ test('the sprint branch call refuses and writes nothing: no release branch, a cl
   }
 });
 
-// ---- the sprint's own branch (D-26) ----
-
-/**
- * A project whose agile records the release branch tracks: sprint 1 planned and committed there, HEAD on the release branch. The sprint file is the one tracked record.
- */
+// Tracking the sprint on the release branch exposes stale reads after switching.
 function trackedProject(t) {
   const dir = repoProject(t);
   assert.equal(agileCli(dir, 'release-branch').ok, true);
@@ -362,12 +381,10 @@ const guardSection1 = () => {
   return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
 };
 
-test('git-guard.md section 1 makes an agile project\'s release branch with the release-branch call, never git checkout -b, and stops on ok:false', () => {
-  const s = guardSection1();
-  assert.match(s, /agile\.mjs" release-branch/);
-  assert.match(s, /never run `git checkout -b`/);
-  assert.match(s, /On `ok:false`, print `detail` and `hint` and stop with nothing committed/);
-  assert.match(s, /`git\.release_branch_name`/);
+test('the guard offers only an open release and stops on a refused switch or call', () => {
+  const guard = guardSection1();
+  assert.match(guard, /null[^.]*leave the first option out/);
+  assert.match(guard, /never `git checkout -b`[^]*agile\.mjs" release-branch[^]*on_branch` false[^]*git switch --no-overwrite-ignore '<branch>'[^]*git refuses, or the call does[^.]*stop/);
 });
 
 test('the call git-guard.md names, then its switch, puts HEAD on a release branch made at the first protected branch, not the one HEAD was on', (t) => {
@@ -377,14 +394,10 @@ test('the call git-guard.md names, then its switch, puts HEAD on a release branc
   assert.notEqual(tip(dir, 'staging'), tip(dir, 'main'));
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.on_branch], [true, false], JSON.stringify(r));
-  git(dir, 'switch', '-q', r.branch);
+  git(dir, 'switch', '-q', '--no-overwrite-ignore', r.branch);
   assert.equal(head(dir), 'release/v5.0');
   assert.equal(tip(dir, 'release/v5.0'), tip(dir, 'main'));
   assert.notEqual(tip(dir, 'release/v5.0'), tip(dir, 'staging'));
-});
-
-test('git-guard.md\'s agile switch carries --no-overwrite-ignore and says why', () => {
-  assert.match(guardSection1(), /git switch --no-overwrite-ignore '<branch>'.*ignored local file the release branch tracks/);
 });
 
 test('git switch --no-overwrite-ignore is refused over an ignored local file the target branch tracks and the file keeps its bytes, where a plain switch replaces them', (t) => {

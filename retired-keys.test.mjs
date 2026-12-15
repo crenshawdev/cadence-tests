@@ -16,100 +16,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-// sha256 of lib/retired-keys.mjs, re-cut by the v3.7.12 milestone's phase 3 under
-// its D-06 and D-07. Every assertion in this file reads message CONTENT, so the
-// eight `risk.override.*` rows could be edited, reworded or un-retired with the
-// whole suite still green - which is exactly what CER-01 AC4's "that rail is
-// byte-identical" claims nothing checks.
-//
-// THE DECISION BEHIND THIS PIN'S CURRENT VALUE, so a reader knows what the last
-// deliberate edit was and does not mistake it for a drift: phase 3 of v3.7.12
-// deleted `stakes` from config.schema.json, and D-06 pairs that deletion with a
-// `stakes` row HERE - a config that skipped the migration has to meet a message
-// naming the roles block, not the generic `unknown key` a silent schema gives.
-// D-07 rode the same edit: `model.profile` pointed at `stakes`, so leaving it
-// alone would have sent a user to `config.mjs set stakes=...`, a write this very
-// map then refuses. Both rows, and the `model.auto.escalate_on_failure` detail
-// that named the deleted level, are what moved the digest off
-// `a9b330531fb0ce70a51879c0ca39a582de9616c9004ffa4085d8efeb49429c8a`.
-//
-// The digest then moved a SECOND time inside the same phase, off
-// `fdfe6df6a5bf82d151f3e74829c5dd95b8a02143b0729e485b1f6c84a1aec317`, for one
-// reason and no other: the milestone was relabelled from v4.0.0 to v3.7.12
-// partway through, with 4.0.0 reserved for a later rewrite, so the `stakes`
-// row's `since` said a version that will never ship. That edit is a version
-// string, not a decision about which keys are retired - D-03 is untouched by it.
-//
-// And a THIRD time, off
-// `ee1ac81cb37342b114a71ffc3d98d9a6cd37b2ad96bcbab35b6926e33d58ac72`, for a
-// reason that is not a decision either: the same phase's prose sweep reworded
-// ONE header COMMENT in lib/retired-keys.mjs - the line citing a routing data
-// table that phase 3 deleted - and a comment is bytes like any other. No row,
-// no `replacement`, no `since` and no `detail` moved with it. This is what the
-// pin costs and what it is worth: a comment edit has to be declared here in the
-// same commit, and in exchange nothing can edit a ROW without being seen.
-//
-// A FOURTH time, off
-// `0b64617d291fa189e91c8249a46cef8b89af73adb5c9fda525c15fb2e8fffff9`, by
-// decision: John dropped the Codex executor and the codex exec review transport
-// before 3.9.0 shipped, and the five `roles.cad-executor.codex.*` keys and
-// `review.providers.openai.transport` joined this map in the commits that took
-// them out of the schema, so a config that still holds one (Baley's did) meets
-// a message naming the fix instead of a key read silently for nothing.
-//
-// A FIFTH time, off
-// `5e30c5d3da87dcf44742366e23718dabaec318f3d72049a194071eaf81718279`, by decision: TST-06 (v3.11.1, phase 1) retired
-// the four legacy test switches, `workflow.test_attack`, `workflow.test_evidence`,
-// `workflow.check_inspection` and `workflow.independent_rerun`, with the evidence,
-// inspection and re-run steps they gated. Their four rows joined this map in the
-// commit that took them out of the schema and ended the read-false override, so a
-// config that still holds one meets a message naming `/cad-config --testing` and
-// both `config.mjs unset` commands instead of a key read silently for nothing. The
-// header comment's row count moved with them.
-//
-// A SIXTH time, off
-// `67e92e408f0e0a6c7f22222e15462e044cfb04893d6f0f93c41ea3ee22ecf55b`, with every row's value unchanged:
-// SonarCloud failed the four legacy switch rows as duplication, because they differ
-// only in their key, so they now share one builder.
-//
-// A SEVENTH time, off
-// `bf8ffa275bd8d0f990e4a99d1bac9a0ec35ce7ed9eaefc9e7125ac892823c920`, by decision: John asked for every comment in
-// the plugin to be rewritten shorter and in his voice, so the header and row comments in lib/retired-keys.mjs were
-// rewritten. No row's key, `replacement`, `since` or `detail` moved with them.
-//
-// An EIGHTH time, off
-// `f3fcc60a98ad9e863160549968912302710a7b3c260add1714a32dc908e59878`, by decision: John said "shorten the comments", so
-// the header comment in lib/retired-keys.mjs was cut shorter. No row's key, `replacement`, `since` or `detail` moved.
-//
-// A NINTH time, off
-// `027bdec35a9400fe7053dc6abc045f19b211b5e4fe9a257c96316105ac1414d9`, by decision: John picked "Retire model.*, move one (Recommended)", so the twelve
-// `model.overrides.<role>` and `model.effort.<role>` keys joined this map in the commit that took them out
-// of the schema. Each row names its `roles.<role>.model` or `roles.<role>.effort` replacement, and all
-// twelve share one builder beside the legacy switch one.
-//
-// A TENTH time, off
-// `6ab43ed62b3e829b53414b6ffcd72f1d1dbafe3708d8b27b6886415c67a9444a`, by decision: ledger decision 7a in
-// `.planning/drafts/deep-refactor-2026-11-09.md` (John's "yes"). The eight `risk.override.*` details said "there is
-// no floor for a waiver to lower", which stopped being true when the plan-time floor and its
-// `review.triggers.risk_surface.waive_routing_floor` waiver landed, so they were corrected to name that key and each
-// row's own surface. The eight rows are still retired, with the same `since` and a null `replacement`, and they now
-// come from one builder.
-//
-// An ELEVENTH time, off
-// `e3f752398fac87565376d1e58fd058b63954a1330681d416af80384a3969eae4`, by decision: the four workflow switches,
-// `planning.workflow_plans`, `workflow.use_workflows`, `workflow.multi_workflow` and `workflow.execute_workflows`, left
-// the schema when each one's on path became the only path. Their rows joined this map in the same commit and share one
-// builder, so a config that still sets one meets a message saying what runs now and both `config.mjs unset` commands.
-//
-// A TWELFTH time, off
-// `53f99cabe850a0ccad1009b86be4ef6b84f3908190ad862a9a0d7122cb3a5bdf`, by decision: `workflow.inline_plan_threshold` left
-// the schema in v5.1.0 when the planner agent became the only writer of a plan (John: "Here forward all plans via
-// workflow deprecated any switches"). Its row joined this map in the same commit; the eight risk.override rows are untouched.
-//
-// A THIRTEENTH time, off `9ff215ed183500d37f89bca3e83deb317501a3495610fc427d0cb35a4e4be43a`, by decision: the old
-// template wrote `"inline_plan_threshold": 3` into every project, so John's call is that 3 reads silently and any other
-// value warns. The row gained `quietAt: 3` and `retiredKeysIn` skips a key holding it; `set` still refuses the key.
-const RETIRED_KEYS_SHA256 = '9e8d40da64ee32fd1f9eb3bb7313e0eda416da5a7f4df43035f06d85521d8a03';
+const RETIRED_KEYS_SHA256 = '91297cecfcc385c2c8924f73f2138e460eba9862a6935f3ee7810d432c38e0a5';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -190,11 +97,16 @@ test('model.auto.max_escalations reads as a removal, naming no replacement key',
   assert.doesNotMatch(e, /use "/);
 });
 
-test('a live key is not retired: granularity and workflow.research both return null', () => {
+test('review.mode is quiet on read and refused on write', () => {
+  assert.deepEqual(retiredKeysIn({ review: { mode: 'panel' } }), []);
+  assert.match(retiredKeyError('review.mode'), /checked separately/);
+});
+
+test('a live key is not retired: review.consult.tier and workflow.plan_check both return null', () => {
   // `stakes` was this row's first sample until v3.7.12 retired it; the row still
   // needs a key the schema DOES hold, or it stops distinguishing anything.
-  assert.equal(retiredKeyError('granularity'), null);
-  assert.equal(retiredKeyError('workflow.research'), null);
+  assert.equal(retiredKeyError('review.consult.tier'), null);
+  assert.equal(retiredKeyError('workflow.plan_check'), null);
 });
 
 test('a non-string key never throws and is not retired', () => {
@@ -308,7 +220,6 @@ test('risk.override.untrusted_input is retired in v2.7.0 and its detail names th
   assertRiskOverrideRow('untrusted_input');
 });
 
-// --- the twelve per-role model.* fallbacks (v4.0.0) --------------------------
 
 const CONFIG = fileURLToPath(new URL('../cadence-core/bin/config.mjs', import.meta.url));
 
@@ -336,8 +247,14 @@ test('model.overrides.cad-planner is retired in v4.0.0 and names roles.cad-plann
   assertModelRow('model.overrides.cad-planner', 'roles.cad-planner.model');
 });
 
-test('model.overrides.cad-assumptions-analyzer is retired in v4.0.0 and names roles.cad-assumptions-analyzer.model', () => {
-  assertModelRow('model.overrides.cad-assumptions-analyzer', 'roles.cad-assumptions-analyzer.model');
+test('model.overrides.cad-assumptions-analyzer is refused on write and quiet on read', () => {
+  const key = 'model.overrides.cad-assumptions-analyzer';
+  const error = retiredKeyError(key);
+  assert.match(error, /^retired in v5\.2\.0: /);
+  assert.ok(error.includes(`config.mjs unset ${key}`));
+  assert.ok(error.includes(`config.mjs unset --global ${key}`));
+  assert.equal(RETIRED_KEYS[key].replacement, null);
+  assert.deepEqual(retiredKeysIn({ model: { overrides: { 'cad-assumptions-analyzer': 'high' } } }), []);
 });
 
 test('model.overrides.cad-verifier is retired in v4.0.0 and names roles.cad-verifier.model', () => {
@@ -360,8 +277,25 @@ test('model.effort.cad-planner is retired in v4.0.0 and names roles.cad-planner.
   assertModelRow('model.effort.cad-planner', 'roles.cad-planner.effort');
 });
 
-test('model.effort.cad-assumptions-analyzer is retired in v4.0.0 and names roles.cad-assumptions-analyzer.effort', () => {
-  assertModelRow('model.effort.cad-assumptions-analyzer', 'roles.cad-assumptions-analyzer.effort');
+test('model.effort.cad-assumptions-analyzer is refused on write and quiet on read', () => {
+  const key = 'model.effort.cad-assumptions-analyzer';
+  const error = retiredKeyError(key);
+  assert.match(error, /^retired in v5\.2\.0: /);
+  assert.ok(error.includes(`config.mjs unset ${key}`));
+  assert.ok(error.includes(`config.mjs unset --global ${key}`));
+  assert.equal(RETIRED_KEYS[key].replacement, null);
+  assert.deepEqual(retiredKeysIn({ model: { effort: { 'cad-assumptions-analyzer': 'high' } } }), []);
+});
+
+test('the three code map settings are refused on write and quiet on read', () => {
+  for (const key of ['planning.code_map', 'roles.cad-mapper.model', 'roles.cad-mapper.effort']) {
+    const error = retiredKeyError(key);
+    assert.match(error, /^retired in v5\.2\.0: .*code map/);
+    assert.ok(error.includes(`config.mjs unset ${key}`));
+    assert.ok(error.includes(`config.mjs unset --global ${key}`));
+    assert.equal(RETIRED_KEYS[key].replacement, null);
+  }
+  assert.deepEqual(retiredKeysIn({ planning: { code_map: true }, roles: { 'cad-mapper': { model: 'opus', effort: 'high' } } }), []);
 });
 
 test('model.effort.cad-verifier is retired in v4.0.0 and names roles.cad-verifier.effort', () => {
@@ -432,7 +366,7 @@ test('a live config warns about nothing', () => {
   // is now the warning case two rows up, so leaving it here would have asserted
   // the opposite of what this row is for.
   assert.deepEqual(retiredKeysIn({
-    granularity: 'standard',
+    workflow: { plan_check: true },
     model: { escalate_on_failure: true },
     roles: { 'cad-executor': { model: 'opus', effort: 'high' } },
   }), []);

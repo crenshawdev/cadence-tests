@@ -1,5 +1,4 @@
-// the plan-wave workflow's brief gate after the plan changes again: a fold's write and a BLOCKER revision's write
-// get step 8's one fix and brief-refused, the same as the first write
+// A changed plan has to pass the brief check again before review.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,11 +11,11 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 const ARGS = { sprint: 1, root: '/p', plugin_root: '/plug', scratch: '/tmp/cad-x', plan_check: true, batch_size: 1,
   stories: [{ story: 'ST-1', from: 'plan', planner: { agent_type: 'cadence:cad-planner', model: 'opus', prompt_file: '/tmp/cad-x/ST-1-planner-prompt.md' } }] };
-const COMPLETE = { marker: '## PLANNING COMPLETE', tasks: 2, files_to_add: '' };
-const REVISED = { marker: '## REVISION COMPLETE', tasks: 2, files_to_add: '' };
-const PASSED = { marker: '## VERIFICATION PASSED', blockers: 0, warnings: 0, report: '## VERIFICATION PASSED' };
-const BLOCKED = { marker: '## ISSUES FOUND', blockers: 1, warnings: 0, report: '## ISSUES FOUND\nBLOCKER: task 2 verifies nothing' };
-const WARNED = { marker: '## ISSUES FOUND', blockers: 0, warnings: 1, report: '## ISSUES FOUND\nWARNING: name the fixture' };
+const COMPLETE = { marker: '## PLAN READY', tasks: 2 };
+const REVISED = { marker: '## PLAN REVISED', tasks: 2 };
+const PASSED = { marker: '## PLAN HOLDS', blockers: 0, warnings: 0, report: '## PLAN HOLDS' };
+const BLOCKED = { marker: '## PLAN HAS GAPS', blockers: 1, warnings: 0, report: '## PLAN HAS GAPS\nBLOCKER: task 2 verifies nothing' };
+const WARNED = { marker: '## PLAN HAS GAPS', blockers: 0, warnings: 1, report: '## PLAN HAS GAPS\nWARNING: name the fixture' };
 const WRITTEN = { ok: true, story: 'ST-1', tasks: 2, max_tasks: 10, over_tasks: false, bytes: 100, max_bytes: 1000, over_bytes: false, brief_ok: true };
 const REFUSED = { ...WRITTEN, brief_ok: false, brief_detail: 'task 2 decides D-9, which the story input does not hold' };
 const ROLE = { check: 'plan-checker', recheck: 'plan-checker', revise: 'planner', fold: 'planner' };
@@ -89,7 +88,7 @@ test('a BLOCKER revision whose brief stays refused hands back as brief-refused, 
 });
 
 test('a blocker still standing gets the brief fixed before it hands back, so a proceed from review builds a plan the brief takes', async () => {
-  const standing = { ...BLOCKED, report: '## ISSUES FOUND\nBLOCKER: still unverified' };
+  const standing = { ...BLOCKED, report: '## PLAN HAS GAPS\nBLOCKER: still unverified' };
   const h = host({ 'check-agent': BLOCKED, 'recheck-agent': standing, write: [WRITTEN, REFUSED, WRITTEN] });
   const out = await run(h);
   assert.deepEqual([out.stories[0].reason, out.stories[0].detail], ['blocker-standing', standing.report]);
@@ -97,12 +96,4 @@ test('a blocker still standing gets the brief fixed before it hands back, so a p
   // a standing blocker with the brief still refused hands back as the refusal: proceeding could only build a bad plan
   const h2 = host({ 'check-agent': BLOCKED, 'recheck-agent': standing, write: [WRITTEN, REFUSED] });
   assert.equal((await run(h2)).stories[0].reason, 'brief-refused');
-});
-
-test('build-plan.md says every change to the plan takes the brief call again, with its one fix and its hand-back', () => {
-  const text = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'build-plan.md'), 'utf8');
-  const at = (name) => text.slice(text.indexOf(`<step name="${name}">`), text.indexOf('</step>', text.indexOf(`<step name="${name}">`)));
-  assert.match(at('plan-brief'), /Every later write of the plan, after a warning's fold or a\s+revision in step 8a, makes this call again/);
-  assert.match(at('plan-check'), /then step 8's brief call: a refusal has the planner\s+fix the plan once, and a second refusal hands the story back as `brief-refused`/);
-  assert.match(at('plan-check'), /the brief's fix waits for the\s+narrowed re-check/);
 });

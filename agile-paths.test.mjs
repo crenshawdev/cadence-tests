@@ -23,7 +23,7 @@ test('a sprint\'s landing working file sits beside its record, and one glob name
   assert.equal(landingGlob(AGILE), join(AGILE, 'sprints', '*', 'landing.json'));
 });
 
-test('the standing rules sit in a JSON file of the agile folder, never in PROJECT.md', () => {
+test('standing rules live in agile/rules.json', () => {
   assert.equal(rulesFile(AGILE), join(AGILE, 'rules.json'));
 });
 

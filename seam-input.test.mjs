@@ -1,19 +1,4 @@
-// Unit tests for lib/seam-input.mjs (COR-01, AC4) - the shared argv/file input
-// helpers. Pure functions; the only fixtures are real paths for readText.
-//
-// There is ONE flag reader here now. This file used to carry a load-bearing
-// DIVERGENCE arm, because two readers answered differently for the same
-// present-but-valueless flag and both answers were contracts. ARG-06 collapsed
-// the permissive one into lib/arg-contract.mjs's `fallback` disposition, so
-// there is no second answer left to disagree with and the arm went with it -
-// the same commit as the collapse, the discipline phase 2 set when it edited
-// the header rather than leaving it to go red. What a defaulting flag does when
-// it is given with nothing after it is now arg-contract.test.mjs's question,
-// asked of the declaration.
-//
-// The arms below are spelled on `--root`, the flag weight.mjs and
-// self-verify.mjs read: `--dir` moved to this reader at every seam in phase 2
-// (D-01), so spelling an arm with it no longer teaches the divergence either.
+// Check flag parsing and file reads for the shared input helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,9 +41,9 @@ test('missingFlagValue: one construction, and both fields are on it', () => {
 test('readText: a real file comes back verbatim', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cad-si-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, 'PROJECT.md');
-  writeFileSync(file, '# Project\n');
-  assert.equal(readText(file), '# Project\n');
+  const file = join(dir, 'RECORD.md');
+  writeFileSync(file, '# Task\n');
+  assert.equal(readText(file), '# Task\n');
 });
 
 test('readText: a missing path and a DIRECTORY are both "" (never a throw)', (t) => {

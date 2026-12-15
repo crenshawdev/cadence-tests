@@ -20,7 +20,7 @@ const X = 'cadence-core/workflows/x.md';
 const row = (over = {}) => ({
   surface: X,
   shape: 'trace render',
-  call: 'trace render --phase <N>',
+  call: 'trace render --sprint <file>',
   bytes: 14857,
   measured: '2026-08-17',
   transport: 'redirect',
@@ -46,16 +46,11 @@ test('the register and the shape list are frozen, rows and all', () => {
   for (const s of BULK_SHAPES) assert.equal(Object.isFrozen(s), true, `${s.shape} is a mutable shape`);
 });
 
-// CADENCE-CENSUS: bulk-output-register | asserts: the register is 22 rows, 7 redirect and 3 file
+// CADENCE-CENSUS: bulk-output-register | asserts: the register is 4 rows, 1 redirect and 0 file
 test('the register pins its row count', () => {
-  // The count is the enumeration's own claim: this phase examined these sites
-  // and no others. Adding a site without deciding whether it owes the file
-  // transport is exactly the drift the register exists against, so the number
-  // moves in the commit that adds the row and never on its own.
-  // 22 and 3 file rows since the agile-build row left with that workflow (Phase 1, D-14); 20 since report.md and progress.md's trace render reads left with the per-agent record
-  assert.equal(BULK_OUTPUT.length, 20);
-  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 5);
-  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'file').length, 3);
+  assert.equal(BULK_OUTPUT.length, 4);
+  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 1);
+  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'file').length, 0);
 });
 
 test('every row is well formed, and every row owing no redirect carries a reason', () => {
@@ -93,33 +88,33 @@ test('a converted row reports the site that goes back to riding the transcript',
   // states, so the tree holds no illustration of the fixed shared path SCR-01
   // removed - check 21 (lib/scratch-path.mjs) is what enforces that shape, and
   // this check is blind to it either way.
-  const clean = issues(seamLine('trace render --phase <N> > "$D/render.json"'), rows);
+  const clean = issues(seamLine('trace render --sprint <file> > "$D/render.json"'), rows);
   assert.deepEqual(clean, [], JSON.stringify(clean));
-  const back = issues(seamLine('trace render --phase <N>'), rows);
+  const back = issues(seamLine('trace render --sprint <file>'), rows);
   assert.equal(back.length, 1, JSON.stringify(back));
   assert.equal(back[0].kind, CODES.inline);
   assert.match(back[0].detail, /conventions\.md/);
 });
 
 test('a prescribed call no row classifies is reported, never passed over', () => {
-  const out = issues(seamLine('trace render --phase <current>'), []);
+  const out = issues(seamLine('trace render --sprint <current>'), []);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
-  assert.match(out[0].detail, /--phase <current>/);
+  assert.match(out[0].detail, /--sprint <current>/);
 });
 
 test('a call is matched on the call, not on the shape alone', () => {
   // Two prescriptions of one shape in one surface: the redirected one is
   // registered, the other is not, and the register must tell them apart.
-  const rows = [row({ call: 'trace render --phase <N>' })];
-  const out = issues(seamLine('trace render --all'), rows);
+  const rows = [row({ call: 'trace render --sprint <file>' })];
+  const out = issues(seamLine('trace render --phase 0'), rows);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
 });
 
 test('a reasoned no-transport row is silent, redirect or not', () => {
   const rows = [row({ transport: 'none', reason: 'measured under the threshold' })];
-  assert.deepEqual(issues(seamLine('trace render --phase <N>'), rows), []);
+  assert.deepEqual(issues(seamLine('trace render --sprint <file>'), rows), []);
 });
 
 test('a `file` row settles a site whose destination is named off the call line', () => {
@@ -162,22 +157,20 @@ test('a `git diff` its own flags already bound is never reported', () => {
 });
 
 test('a `git diff` that is neither a range nor --cached is out of the watched set', () => {
-  assert.deepEqual(issues('its own diff (`git diff -- .planning/phases/{N}/PLAN*.md`, or the\n', []), []);
+  assert.deepEqual(issues('its own diff (`git diff -- .planning/agile/stories/*.json`, or the\n', []), []);
 });
 
 test('a row classifies its own surface only', () => {
   const out = bulkOutputIssues('cadence-core/workflows/y.md',
-    seamLine('trace render --phase <N>'), [row()]);
+    seamLine('trace render --sprint <file>'), [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
   assert.equal(out[0].file, 'cadence-core/workflows/y.md');
 });
 
 test('an angle-bracket placeholder is not read as a redirect', () => {
-  // The whole reason the redirect test demands whitespace before the `>`:
-  // `--phase <N>` closes a placeholder, and reading that as a redirect would
-  // make every converted site pass without one.
-  const out = issues(seamLine('trace render --phase <N>'), [row()]);
+  // The closing bracket of <file> is part of the placeholder.
+  const out = issues(seamLine('trace render --sprint <file>'), [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.inline);
 });

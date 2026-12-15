@@ -22,10 +22,10 @@ test('the rule says "the LSP tool" in those words, so the tools lint reads it as
   assert.ok(SHARED_RULE.includes('the LSP tool'), SHARED_RULE);
 });
 
-test('the live shared skill carries the rule and none of the seven role contracts does', () => {
+test('the live shared skill carries the rule and none of the five role contracts does', () => {
   assert.equal(carriesSharedRule(readFileSync(join(REPO, 'skills', SHARED_SKILL, 'SKILL.md'), 'utf8')), true);
   const contracts = readdirSync(join(REPO, 'skills')).filter((d) => d.endsWith('-contract'));
-  assert.equal(contracts.length, 7, contracts.join(', '));
+  assert.equal(contracts.length, 5, contracts.join(', '));
   for (const c of contracts) {
     assert.equal(carriesSharedRule(readFileSync(join(REPO, 'skills', c, 'SKILL.md'), 'utf8')), false, c);
   }

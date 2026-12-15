@@ -1,7 +1,3 @@
-// Zero-dep tests for lib/why-query.mjs - the query grammar, the git argument
-// vectors, the exclusion measure and the failure classifier `/cad-why`
-// (phase 1 plan 1, widened by v3.6.1's WHY-02) is built on. See that module's
-// header for the design.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

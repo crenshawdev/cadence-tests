@@ -10,22 +10,20 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, ensureRoadmap, scratch } from './planning.test.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { openReview } from '../cadence-core/bin/lib/review-file.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const HEADINGS = ['What breaks', 'Why I should care', 'What triggers it', 'What proves it',
   'What is still uncertain', 'Your recommendation'];
 
-/** A planning tree with phase 1 and one task folder, gone when test `t` ends. */
 function tree(t) {
   const root = scratch('cad-rf-', t);
   const dir = join(root, '.planning');
-  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
   mkdirSync(join(dir, 'tasks', 'a-task'), { recursive: true });
-  ensureRoadmap(dir);
   return { root, dir };
 }
 
@@ -46,8 +44,9 @@ function survivor(over = {}) {
 function reviewFile(dir, payload, extra = []) {
   const pf = join(dir, '..', 'payload.json');
   writeFileSync(pf, typeof payload === 'string' ? payload : JSON.stringify(payload));
-  const args = ['review-file', '--phase', '1', '--trigger', 'plan', '--discriminator', 'abc1234',
-    '--base', 'main', '--head', 'HEAD', ...extra, '--payload', pf, '--dir', dir];
+  const phase = extra.includes('--phase') ? [] : ['--phase', '0'];
+  const args = ['review-file', ...phase, '--task', 'a-task', '--trigger', 'plan', '--discriminator', 'build-1234567890abcdef-abc12345',
+    '--base', 'HEAD', '--head', 'HEAD', ...extra, '--payload', pf, '--dir', dir];
   let stdout;
   let code = 0;
   try { stdout = execFileSync('node', [PLANNING, ...args], { encoding: 'utf8' }); } catch (e) { stdout = e.stdout; code = e.status; }
@@ -61,7 +60,7 @@ test('review-file: all six headings appear in order for every survivor, in the i
   const { dir } = tree(t);
   const r = reviewFile(dir, { raised: 3, survivors: [survivor(), survivor({ file: 'src/b.js', line: 3, severity: 'low' })] });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.review, join('phases', '1', 'records', 'REVIEW-plan-abc1234.md'));
+  assert.equal(r.review, join('tasks', 'a-task', 'REVIEW-plan-build-1234567890abcdef-abc12345.md'));
   const text = readOut(dir, r.review);
   const sections = text.split(/^## /m).slice(1);
   assert.equal(sections.length, 2);
@@ -82,7 +81,7 @@ test('review-file: a blank or missing heading is refused naming survivor and hea
     assert.equal(r.ok, false, label);
     assert.equal(r.reason, 'bad-payload');
     assert.match(r.detail, /survivor 2 .*"What proves it"/, label);
-    assert.deepEqual(readdirSync(join(dir, 'phases', '1')), [], label); // not even the records folder
+    assert.deepEqual(readdirSync(join(dir, 'tasks', 'a-task')), [], label);
   }
 });
 
@@ -118,6 +117,19 @@ test('review-file: zero survivors writes a file naming the raised count', (t) =>
   assert.equal(text.split('\n').filter((l) => l.startsWith('## ')).length, 0);
 });
 
+test('review-file: --repo names the nested repository, openReview reads it back, and a folder that is no clone is refused', (t) => {
+  const { root, dir } = tree(t);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  writeFileSync(join(root, '.gitignore'), '/tests/\n');
+  mkdirSync(join(root, 'tests'));
+  execFileSync('git', ['init', '-q'], { cwd: join(root, 'tests') });
+  const r = reviewFile(dir, { raised: 1, survivors: [survivor()] }, ['--repo', 'tests']);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const read = openReview(readOut(dir, r.review), 'plan-build-1234567890abcdef-abc12345');
+  assert.deepEqual([read.repo, read.base, read.head], ['tests', 'HEAD', 'HEAD']);
+  assert.equal(reviewFile(dir, { raised: 0, survivors: [] }, ['--repo', 'src']).reason, 'bad-args');
+});
+
 test('review-file: a second write is refused naming --round, and the first file is untouched', (t) => {
   const { dir } = tree(t);
   const first = reviewFile(dir, { raised: 1, survivors: [survivor()] });
@@ -135,29 +147,28 @@ test('review-file: --round 2 lands at -r2.md beside round one', (t) => {
   assert.equal(reviewFile(dir, { raised: 0, survivors: [] }).ok, true);
   const r = reviewFile(dir, { raised: 1, survivors: [survivor()] }, ['--round', '2']);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.review, join('phases', '1', 'records', 'REVIEW-plan-abc1234-r2.md'));
+  assert.equal(r.review, join('tasks', 'a-task', 'REVIEW-plan-build-1234567890abcdef-abc12345-r2.md'));
   assert.match(readOut(dir, r.review), /\(round 2\)/);
-  assert.deepEqual(readdirSync(join(dir, 'phases', '1', 'records')).sort(),
-    ['REVIEW-plan-abc1234-r2.md', 'REVIEW-plan-abc1234.md']);
+  assert.deepEqual(readdirSync(join(dir, 'tasks', 'a-task')).sort(),
+    ['REVIEW-plan-build-1234567890abcdef-abc12345-r2.md', 'REVIEW-plan-build-1234567890abcdef-abc12345.md']);
 });
 
 test('review-file: --task lands under .planning/tasks/<slug>/, and a missing task directory is refused', (t) => {
   const { dir } = tree(t);
-  const r = reviewFile(dir, { raised: 1, survivors: [survivor()] }, ['--task', 'a-task']);
-  // the shared fire rules want phase 0 with a task, so the default --phase 1 is refused first
-  assert.equal(r.ok, false);
+  const r = reviewFile(dir, { raised: 1, survivors: [survivor()] }, ['--phase', '1']);
+  assert.deepEqual([r.ok, r.reason], [false, 'bad-args']);
   const at = (slug) => {
     const pf = join(dir, '..', 'payload.json');
     writeFileSync(pf, JSON.stringify({ raised: 1, survivors: [survivor()] }));
     try {
       return JSON.parse(execFileSync('node', [PLANNING, 'review-file', '--phase', '0', '--task', slug,
-        '--trigger', 'plan', '--discriminator', 'abc1234', '--base', 'main', '--head', 'HEAD',
+        '--trigger', 'plan', '--discriminator', 'build-1234567890abcdef-abc12345', '--base', 'HEAD', '--head', 'HEAD',
         '--payload', pf, '--dir', dir], { encoding: 'utf8' }));
     } catch (e) { return JSON.parse(e.stdout); }
   };
   const ok = at('a-task');
   assert.equal(ok.ok, true, JSON.stringify(ok));
-  assert.equal(ok.review, join('tasks', 'a-task', 'REVIEW-plan-abc1234.md'));
+  assert.equal(ok.review, join('tasks', 'a-task', 'REVIEW-plan-build-1234567890abcdef-abc12345.md'));
   assert.ok(existsSync(join(dir, ok.review)));
   assert.equal(at('never-written').reason, 'no-task-dir');
 });
@@ -231,7 +242,7 @@ test('review-file --mark: a second mark, an unknown number and a bad payload are
   assert.equal(mark(dir, 1, { ruling: 'refuted', found: 'y' }, ['--round', '2']).reason, 'no-review-file');
 });
 
-// the agile path: a sprint and a story stand where review-file takes --phase and --task
+// Story and sprint reviews name their record files.
 const SPRINT = '.planning/agile/sprints/1/sprint.json';
 const STORY = '.planning/agile/stories/ST-1.json';
 const HOME = join('agile', 'stories', 'ST-1.json.records');

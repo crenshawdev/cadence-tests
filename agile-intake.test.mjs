@@ -8,8 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
-import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { AGILE_BIN, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, stampState, startedAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const started = (t) => startedAgile('cad-intake-', t);
@@ -163,7 +162,7 @@ test('a design folder adds one epic named for its title and one item per epics.m
   assert.equal(got.record.name, design.title);
   assert.equal(got.record.name, 'Toolshed');
   assert.match(got.record.source, /^sha256:[0-9a-f]{64}$/);
-  assert.equal(got.record.outcome, design.brief.Solution.split('\n')[0]);
+  assert.equal(got.record.outcome.split('\n')[0], design.brief.Solution.split('\n')[0]);
   const b = backlog(dir);
   assert.deepEqual(b.items.map((it) => it.name), ['Catalog', 'Lending', 'Reminders']);
   assert.deepEqual(b.order, ['BL-1', 'BL-2', 'BL-3']);
@@ -172,7 +171,12 @@ test('a design folder adds one epic named for its title and one item per epics.m
     assert.equal(it.epic, 'E-01');
     assert.deepEqual(it.done_when, p.success_criteria);
     assert.match(it.done_when.at(-1), /^Everything built so far, this epic included/);
-    assert.equal(it.outcome, p.description);
+    assert.equal(it.outcome.split('\n')[0], p.description);
+    for (const text of [it.outcome, got.record.outcome]) {
+      assert.ok(text.includes(`Boundaries: ${p.boundaries}`));
+      assert.ok(text.includes('Depends on: ' + (p.builds_on.map((id) =>
+        `${id} (${design.phases.find((other) => other.epic === id).name})`).join(', ') || 'None')));
+    }
     assert.deepEqual(it.requirements, p.requirements);
     assert.deepEqual(it.spine_decisions.map((d) => d.id), p.spine_decisions.map((d) => d.id));
     assert.deepEqual(it.spine_decisions, p.spine_decisions);
@@ -180,6 +184,33 @@ test('a design folder adds one epic named for its title and one item per epics.m
   assert.deepEqual(got.record.requirements, ['CAT-01', 'CAT-02', 'LOAN-01', 'LOAN-02', 'NFR-01', 'NFR-02', 'LOAN-03']);
   assert.deepEqual(got.record.spine_decisions.map((d) => d.id), ['S-02', 'S-04', 'S-05', 'S-06', 'S-01', 'S-03']);
   assert.deepEqual(cli(dir, 'epic', 'show', '--id', 'E-01').record, got.record);
+});
+
+test("an apostrophe in the design folder reaches intake unchanged", (t) => {
+  const dir = started(t);
+  const path = join(dirname(dir), "owner's design");
+  cpSync(FIXTURE, path, { recursive: true });
+  assert.equal(brief(dir, path).record.name, 'Toolshed');
+});
+
+test('a refused intake offers no commit and an intake returns its paths and those of one that never committed', (t) => {
+  const dir = started(t);
+  const root = dirname(dir);
+  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root }).status, 0);
+  const unrelated = join(dir, 'agile/epics/E-01/epic.json');
+  const first = intake(dir, TWO);
+  assert.equal(intake(dir, { items: [] }).paths, undefined);
+  const again = intake(dir, TWO);
+  assert.equal(again.resumed, true);
+  assert.deepEqual(again.record, first.record);
+  assert.equal(backlog(dir).items.length, 2);
+  assert.deepEqual(again.paths, ['.planning/agile/epics/E-01/epic.json', '.planning/agile/backlog.json']);
+  assert.equal(spawnSync('git', ['add', '--', ...again.paths], { cwd: root }).status, 0);
+  assert.equal(intake(dir, TWO).resumed, true);
+  assert.equal(backlog(dir).items.length, 2);
+  assert.equal(JSON.parse(readFileSync(unrelated)).id, first.record.id);
+  assert.deepEqual(intake(dir, { ...TWO, name: 'Another' }).paths,
+    ['.planning/agile/epics/E-02/epic.json', '.planning/agile/backlog.json', '.planning/agile/epics/E-01/epic.json']);
 });
 
 test('the same design added again is refused naming the first epic and writes nothing, and one changed byte makes a second epic', (t) => {
@@ -233,11 +264,10 @@ test('--brief with --payload, with neither, or with a path that is not a folder 
   assert.deepEqual(tree(dir), before);
 });
 
-/** A landed old-path project whose REQUIREMENTS.md holds `line` as its only requirement, switched by a start. */
+// The switch carries a single requirement from REQUIREMENTS.md.
 function switched(t, line) {
   const dir = answerSetup(join(scratch('cad-intake-switch-', t), '.planning'));
-  const closed = { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] };
-  assert.equal(writeState(dir, closed).ok, true);
+  stampState(dir);
   writeFileSync(join(dir, 'PROJECT.md'), '# Toolshed\n');
   writeFileSync(join(dir, 'ROADMAP.md'), '# Roadmap: Toolshed\n\n## Phases\n');
   writeFileSync(join(dir, 'REQUIREMENTS.md'), `# Requirements: Toolshed\n\n## Active\n\n${line}\n`);
@@ -272,57 +302,68 @@ test('the same switched project adds the design renumbered past the carried high
   assert.equal(viaPayload.ok, true, JSON.stringify(viaPayload));
 });
 
-// agile-epic.md: the workflow /cad-agile reads to add the epic. Plan 1's tests cover the call; these hold the prose to it.
+// /cad-agile reads agile-epic.md to add an epic.
 const EPIC_MD = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile-epic.md'), 'utf8');
 
-test('agile-epic.md makes no agile.mjs call but the epic call, from a design folder or a payload file', () => {
-  const calls = [...EPIC_MD.matchAll(/agile\.mjs" (.*)$/gm)].map((m) => m[1]);
-  assert.deepEqual(calls, ["epic intake --brief '<folder>' --at <at>", 'epic intake --payload <D>/payload.json --at <at>']);
+test('intake asks placement only for a populated backlog and passes it on both paths', () => {
+  assert.match(EPIC_MD, /agile\.mjs backlog show[^]*none recommended[^]*`bottom` and don't ask[^]*"Top -[^]*"Bottom -/);
+  assert.deepEqual([...EPIC_MD.matchAll(/agile\.mjs" (.*)$/gm)].map(m => m[1]), [
+    "epic intake --brief '<folder>' --at <top|bottom>", 'epic intake --payload <D>/payload.json --at <top|bottom>',
+  ]);
 });
 
-test('agile-epic.md asks once, through the ask-user seam, top or bottom, with no option recommended', () => {
-  const add = EPIC_MD.slice(EPIC_MD.indexOf('<step name="add">'), EPIC_MD.indexOf('**With `--brief'));
-  assert.match(add, /Ask once, through the ask-user seam/);
-  assert.match(add, /No option is\s+recommended/);
-  assert.match(add, /options: "Top", "Bottom"/);
-  assert.doesNotMatch(add, /\(recommended\)/);
+test('only a successful intake that permits commits stages its own paths', () => {
+  assert.match(EPIC_MD, /ok:false[^]*report[^]*`paths`[^]*`commit` is true[^]*git-guard\.md[^]*git add -- <each path>\ngit commit -m "docs: add epic <epic ID>" -- <each path>/);
 });
 
-/** The epic workflow's commit step, and the status line it runs as the workflow spells it. */
-const commitText = () => EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
-const statusLine = () => commitText().match(/^git status .*$/m)[0];
-
-test('agile-epic.md commits what is uncommitted, the epic files and the backlog, the removed capture file only by a D mark, and not when commit_docs is false', () => {
-  const commit = commitText();
-  assert.match(commit, /Make no commit when `planning\.commit_docs` is false/);
-  for (const p of ['.planning/agile/epics', '.planning/agile/backlog.json', '.planning/agile/backlog.md']) assert.ok(statusLine().includes(p), p);
-  assert.match(commit, /`\.planning\/agile\/backlog\.md` only when its mark is a D and\n`\.planning\/agile\/backlog\.json` is listed too: the old capture file's removal\nnever lands without the backlog/);
-});
-
-test("the status line lists an epic an earlier run left uncommitted along with this run's, and leaves out an ignored file", (t) => {
+function trackedIntake(t, capture = false) {
   const dir = started(t);
   const root = dirname(dir);
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  const env = envFor(dir);
   const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', env });
   git('init', '-q', '-b', 'main');
+  if (capture) writeFileSync(join(agileDir(dir), 'backlog.md'), '## Todos\n\n- [ ] an old capture\n');
   git('add', '-A');
-  assert.equal(git('commit', '-q', '-m', 'start').status, 0);
-  // epic E-01's run was cut short before its commit; E-02 is this run's
-  for (const name of ['First', 'Second']) assert.equal(intake(dir, { ...TWO, name }).ok, true);
-  const listed = () => spawnSync('sh', ['-c', statusLine()], { cwd: root, encoding: 'utf8', env }).stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
-  assert.deepEqual(listed(), ['.planning/agile/backlog.json', '.planning/agile/epics/E-01/epic.json', '.planning/agile/epics/E-02/epic.json']);
+  assert.equal(git('commit', '-qm', 'start').status, 0);
+  return { dir, root, env, git };
+}
+
+test('ignored records and disabled documentation commits keep the epic local', (t) => {
+  const { root, dir } = trackedIntake(t);
+  assert.equal(intake(dir, TWO).commit, true);
   writeFileSync(join(root, '.gitignore'), '.planning/agile/epics/E-02/\n');
-  assert.deepEqual(listed(), ['.planning/agile/backlog.json', '.planning/agile/epics/E-01/epic.json']);
+  const ignored = intake(dir, { ...TWO, name: 'Second' });
+  assert.equal(ignored.commit, false);
+  assert.ok(ignored.ignored.includes('.planning/agile/epics/E-02/epic.json'));
+  const config = join(dir, 'config.json');
+  const settings = JSON.parse(readFileSync(config, 'utf8'));
+  writeFileSync(config, JSON.stringify({ ...settings, planning: { commit_docs: false } }));
+  const local = intake(dir, { ...TWO, name: 'Third' });
+  assert.deepEqual([local.ok, local.commit, local.ignored], [true, false, []]);
 });
 
-test('agile-epic.md makes no commit when no path is left, and names the epic in the message only after an ok:true', () => {
-  const commit = EPIC_MD.slice(EPIC_MD.indexOf('<step name="commit">'), EPIC_MD.indexOf('<step name="report">'));
-  assert.match(commit, /When no path is left, make no commit; the report says\n`Commit: none - nothing to commit`/);
-  assert.match(commit, /Name the epic in the message only after an\n`ok:true`/);
-  assert.ok(commit.indexOf('When no path is left') < commit.indexOf('git commit -m'), 'the empty arm comes before the commit line');
+test('after an interrupted intake the committed backlog has a record for every epic it names', (t) => {
+  const { root, dir, env, git } = trackedIntake(t);
+  const first = intake(dir, { ...TWO, name: 'First' });
+  assert.deepEqual(first.paths, ['.planning/agile/epics/E-01/epic.json', '.planning/agile/backlog.json']);
+  const second = intake(dir, { ...TWO, name: 'Second' });
+  assert.deepEqual([second.ok, second.commit, second.record.id], [true, true, 'E-02']);
+  const commands = EPIC_MD.match(/^git add .+\ngit commit .+$/m)[0];
+  const run = spawnSync('sh', ['-c', commands.replaceAll('<each path>', second.paths.join(' ')).replace('<epic ID>', second.record.id)],
+    { cwd: root, encoding: 'utf8', env });
+  assert.equal(run.status, 0, run.stderr);
+  const committed = JSON.parse(git('show', 'HEAD:.planning/agile/backlog.json').stdout);
+  const ids = [...new Set(committed.items.map(item => item.epic))];
+  assert.deepEqual(ids, ['E-01', 'E-02']);
+  const paths = git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n');
+  assert.deepEqual(paths, ['.planning/agile/backlog.json', ...ids.map(id => `.planning/agile/epics/${id}/epic.json`)]);
 });
 
-test('agile-epic.md reports /cad-next as the next step', () => {
-  const report = EPIC_MD.slice(EPIC_MD.indexOf('<step name="report">'));
-  assert.match(report, /\nNext: \/cad-next\n/);
+test('resuming intake keeps the tracked capture deletion beside the migrated backlog', (t) => {
+  const { dir } = trackedIntake(t, true);
+  const first = intake(dir, TWO);
+  assert.deepEqual(first.paths, ['.planning/agile/epics/E-01/epic.json', '.planning/agile/backlog.json', '.planning/agile/backlog.md']);
+  const again = intake(dir, TWO);
+  assert.deepEqual([again.resumed, again.commit], [true, true]);
+  assert.deepEqual(again.paths, first.paths);
 });

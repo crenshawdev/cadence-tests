@@ -84,42 +84,33 @@ test('the eager arm: a bare concurrent set-dispatch with no loop head and no hed
   assert.equal(issues[0].detail, 'line 1: Dispatch each reviewer concurrently.');
 });
 
-// workflows/execute.md item 1 as it read BEFORE this phase rewrote it
-// (`git show 58ab673^:cadence-core/workflows/execute.md`, lines 185-192): the
-// regression this check exists to prevent. Inlined rather than read off disk so
-// the row keeps testing the sentence after the file moves again.
-const PRE_PHASE_ITEM = '1. In batches of `parallelization.max_concurrent_agents`: dispatch one\n'
-  + '   cad-executor per plan, each in its own git worktree on branch\n'
-  + '   `cadence/phase-<N>-plan-<k>` (spawn-agent seam, worktree isolation), one\n'
+const SERIAL_ITEM = '1. In batches of `parallelization.max_concurrent_agents`: dispatch one\n'
+  + '   cad-executor per story, each in its own git worktree on branch\n'
+  + '   `cadence/sprint-<N>-<story ID>` (spawn-agent seam, worktree isolation), one\n'
   + '   dispatch per message, in the background. Resolve the route ONCE for\n'
   + '   (cad-executor, attempt 1) and reuse it for every executor in the batch -\n'
   + '   identical role and attempt, so re-resolving per dispatch is wasted (seams.md\n'
   + '   concurrent dispatch). Same prompt as sequential except the mode line:\n'
   + '   "Worktree executor on branch {branch} - worktree rules apply."\n';
 
-// The same item as it reads at HEAD - one sentence changed, nothing else.
-const SHIPPED_ITEM = PRE_PHASE_ITEM
+const BATCH_ITEM = SERIAL_ITEM
   .replace('isolation), one\n   dispatch per message, in the background.',
     'isolation), the\n   whole batch issued in ONE message.');
 
 test('the serialization arm: "one dispatch per message" is named, at its own line', () => {
-  // Padded so item 1 sits back at its source line 185, which is what the line
-  // map has to reproduce. The detail must BEGIN at the offending sentence -
-  // reporting the block start would quote "Resolve the route ONCE" instead,
-  // and the phrase that failed sits at character 131 of a 175-character
-  // sentence, past the quote length the first-shipped rule used.
-  const issues = dispatchPhrasingIssues('\n'.repeat(184) + PRE_PHASE_ITEM);
+  // Wrap a long sentence across lines and check that the detail cites its start.
+  const issues = dispatchPhrasingIssues('\n'.repeat(184) + SERIAL_ITEM);
   assert.equal(issues.length, 1, JSON.stringify(issues));
   assert.match(issues[0].detail, /^line 185: /);
   assert.match(issues[0].detail, /one dispatch per message/);
   assert.doesNotMatch(issues[0].detail, /Resolve the route ONCE/);
 });
 
-test('the batch-affirming vocabulary: the shipped rewrite of that item yields nothing', () => {
+test('the batch-affirming vocabulary: the batched form of that item yields nothing', () => {
   // "reuse it for every executor in the batch" is a second sentence that
   // ELABORATES on a batch the first sentence already stated. Per-sentence
   // evaluation without `in the batch` in the mandated phrasing reports it.
-  assert.deepEqual(dispatchPhrasingIssues('\n'.repeat(184) + SHIPPED_ITEM), []);
+  assert.deepEqual(dispatchPhrasingIssues('\n'.repeat(184) + BATCH_ITEM), []);
 });
 
 test('a batch affirmation does not excuse a serialization in the same sentence', () => {
@@ -127,7 +118,7 @@ test('a batch affirmation does not excuse a serialization in the same sentence',
   // shipped sentence that already names the batch. A `BATCHED` vocabulary that
   // accepts the affirmation as proof returns [] here, so the guard goes blind
   // to the one edit it was built to catch.
-  const issues = dispatchPhrasingIssues('\n'.repeat(184) + SHIPPED_ITEM
+  const issues = dispatchPhrasingIssues('\n'.repeat(184) + BATCH_ITEM
     .replace('the\n   whole batch issued in ONE message.',
       'the\n   whole batch issued one dispatch per message, in the background.'));
   assert.equal(issues.length, 1, JSON.stringify(issues));
@@ -200,7 +191,7 @@ test('a table row is its own block, so two cells never glue into one sentence', 
   // Without the pipe boundary the whole table collapses to one block whose
   // masked cells read as a single sentence claiming concurrency, dispatching,
   // and distributing - and two real catalog tables report as instructions.
-  const text = '| phase_diff | adjudicated | parallel path only |\n'
+  const text = '| risk_surface | adjudicated | parallel path only |\n'
     + '| diff | advisory | dispatch each reviewer |\n';
   assert.deepEqual(dispatchPhrasingIssues(text), []);
 });
@@ -249,10 +240,10 @@ test('a catalog table row naming the parallel path instructs nothing', () => {
   // Both rows are shaped like `references/review-triggers.md`'s wiring table:
   // a past participle (`sent`, `fired`) and a distributive, no verb in the
   // imperative anywhere.
-  assert.deepEqual(dispatchPhrasingIssues('| `phase_diff` | `cad-execute` (parallel'
+  assert.deepEqual(dispatchPhrasingIssues('| `risk_surface` | `workflows/build-review.md` (parallel'
     + ' path only) | after all worktree batches are sent |'
-    + ' `git diff <PHASE_START>..HEAD` | off / off / adjudicated |'), []);
-  assert.deepEqual(dispatchPhrasingIssues('| `plan` | `cad-plan` | fired for every'
+    + ' `git diff <base>..<head>` | off / off / adjudicated |'), []);
+  assert.deepEqual(dispatchPhrasingIssues('| `plan` | `workflows/build-plan.md` | fired for every'
     + ' plan on the parallel path | adjudicated |'), []);
 });
 

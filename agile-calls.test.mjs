@@ -1,4 +1,4 @@
-// Zero-dep tests for the planning.mjs calls an agile project runs too, each driven on an agile project.
+// Zero-dep tests for planning.mjs calls on a marked agile project.
 // Run: node --test tests/agile-calls.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,10 +36,9 @@ function started(t) {
   return { root, dir, base, head: git(root, 'rev-parse', 'HEAD') };
 }
 
-test('every shared call runs on an agile project, the run is recorded, and the marker keeps its bytes', (t) => {
+test('planning calls run on an agile project, the run is recorded, and the marker keeps its bytes', (t) => {
   const { root, dir, base, head } = started(t);
   const marker = readFileSync(statePath(dir), 'utf8');
-  const missing = join(root, 'no-run.json');
   const trace = (...args) => ['trace', ...args];
   /** @type {[string[], (r: any) => void][]} */
   const calls = [
@@ -56,11 +55,6 @@ test('every shared call runs on an agile project, the run is recorded, and the m
     [['test-policy', 'ci-status', '--root', '.', '--commit', head], (r) => assert.deepEqual([r.ok, r.answer], [true, 'pending'])],
     [['detect-surfaces', '--root', '.', '--answered', 'auth,secrets'], (r) => assert.ok(r.options.length > 0)],
     [['detect-commands', '--root', '.'], (r) => assert.equal(r.ok, true)],
-    [['codemap', 'scan'], (r) => assert.ok(r.files > 0)],
-    [['codemap', 'status'], (r) => assert.ok(r.modules > 0)],
-    [['codemap', 'slice', '--files', 'src/login.mjs'], (r) => assert.equal(r.ok, true)],
-    // a run file that isn't there is refused by the handler
-    [['codemap', 'write', '--run-file', missing], (r) => assert.equal(r.reason, 'run-unreadable')],
     [['recall', 'login'], (r) => assert.deepEqual([r.ok, r.total], [true, 0])],
   ];
   for (const [args, holds] of calls) {
@@ -69,7 +63,7 @@ test('every shared call runs on an agile project, the run is recorded, and the m
     holds(r);
     assert.equal(readFileSync(statePath(dir), 'utf8'), marker, args.join(' '));
   }
-  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-mapper', '--attempt', '1', '--phase', '0').ok, true);
+  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-planner', '--attempt', '1').ok, true);
 
   const seen = call(root, 'planning.mjs', 'trace', 'render', '--events').events.map((e) => `${e.family}/${e.event}`);
   for (const event of ['lifecycle/phase_start', 'outcome/risk_check']) {
@@ -79,29 +73,7 @@ test('every shared call runs on an agile project, the run is recorded, and the m
   assert.equal(git(root, 'status', '--porcelain', '--', '.planning'), '');
 });
 
-test("a story's deferred fire queues its findings in the story's folder, a land's list names it, and carry stays the old path's", (t) => {
-  const { root, dir, base, head } = started(t);
-  const tasks = join(dir, 'agile', 'tasks', 'E-01-1');
-  mkdirSync(tasks, { recursive: true });
-  const payload = join(root, 'payload.json');
-  writeFileSync(payload, JSON.stringify({ findings: [{ file: 'src/login.mjs', line: 1, severity: 'high', claim: 'a plain compare', failure_scenario: 'timing tells' }] }));
-  const r = call(root, 'planning.mjs', 'deferred', 'record', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', `${base.slice(0, 7)}-${head.slice(0, 7)}`,
-    '--base', base, '--head', head, '--payload', payload, '--task', 'E-01-1');
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.record, `agile/tasks/E-01-1/DEFERRED-risk_surface-${base.slice(0, 7)}-${head.slice(0, 7)}.json`);
-  assert.equal(JSON.parse(readFileSync(join(dir, r.record), 'utf8')).findings.length, 1);
-  // forgetting --task is told to pass it, and --phase 0 reads as the task number only
-  const bare = call(root, 'planning.mjs', 'deferred', 'record', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', 'x-y',
-    '--base', base, '--head', head, '--payload', payload);
-  assert.equal(bare.reason, 'bad-args');
-  assert.match(bare.hint, /pass --task <slug>/);
-  assert.doesNotMatch(bare.hint, /agile story/);
-  const listed = call(root, 'planning.mjs', 'deferred', 'list');
-  assert.deepEqual([listed.ok, listed.members.map((m) => m.path)], [true, [r.record]], JSON.stringify(listed));
-  assert.equal(call(root, 'planning.mjs', 'deferred', 'carry', '--phase', '1').reason, 'agile-path');
-});
-
-test('a shared call on a project marked with no release folder is recorded', (t) => {
+test('a trace on a marked project with no agile folder is recorded', (t) => {
   const root = scratch('cad-agile-half-', t);
   const dir = answerSetup(join(root, '.planning'));
   assert.equal(markAgile(dir).ok, true);

@@ -152,6 +152,9 @@ test('the entry script refuses a missing argument, a missing file and an unsuppo
     assert.equal(out.ok, false);
     assert.equal(out.reason, 'unsupported-extension');
     assert.equal(out.ext, '.py');
+    const rust = join(dir, 'x.rs');
+    writeFileSync(rust, 'fn main() {}\n');
+    assert.equal(JSON.parse(runSkim([rust]).stdout).reason, 'unsupported-extension');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

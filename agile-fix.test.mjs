@@ -100,7 +100,7 @@ test('a slug that is not lowercase letters and digits with single dashes is refu
   }
 });
 
-test('with no release open the fix-branch call still makes the fix from main and the pull-in merges nothing; an old-path project is refused', (t) => {
+test('with no release open the fix-branch call still makes the fix from main and the pull-in merges nothing; an unmarked project is refused', (t) => {
   const bare = project(t, { release_branch_name: null });
   const made = agileCli(bare, 'fix-branch', '--slug', 'x');
   assert.deepEqual([made.ok, made.branch, made.from], [true, 'cadence/fix-x', 'main'], JSON.stringify(made));
@@ -170,20 +170,15 @@ const has = (dir, ancestor, branch) => {
   try { git(dir, 'merge-base', '--is-ancestor', ancestor, branch); return true; } catch { return false; }
 };
 
-/**
- * task.md's agile arm run by hand in its order, HEAD on the branch the run starts on: the two branch calls, one commit on the fix's branch, the
- * switch to main and the merge line, then the pull-in on the release branch and the switch back. `merge: false` leaves the merge line out, as a
- * refusing hook does; `beforeMerge` is main gaining a commit while the fix is made; `stopped` is what the arm reads when git stops the merge.
- */
+// The fix must still pull in main when the merge is declined or another commit arrives.
 function urgentFix(dir, { files = { 'fix.txt': 'fix' }, merge = true, beforeMerge = () => {} } = {}) {
   const start = head(dir);
-  const release = agileCli(dir, 'release-branch');
   const fix = agileCli(dir, 'fix-branch', '--slug', 'second-fix');
-  assert.deepEqual([release.ok, fix.ok], [true, true], JSON.stringify([release, fix]));
-  git(dir, 'switch', '-q', fix.branch);
+  assert.equal(fix.ok, true, JSON.stringify(fix));
+  git(dir, 'switch', '-q', '--no-overwrite-ignore', fix.branch);
   save(dir, files, 'fix: the second fix');
   beforeMerge();
-  git(dir, 'switch', '-q', fix.from);
+  git(dir, 'switch', '-q', '--no-overwrite-ignore', fix.from);
   let stopped = null;
   if (merge) {
     try {
@@ -193,9 +188,11 @@ function urgentFix(dir, { files = { 'fix.txt': 'fix' }, merge = true, beforeMerg
       git(dir, 'merge', '--abort');
     }
   }
-  git(dir, 'switch', '-q', release.branch);
+  const release = agileCli(dir, 'release-branch');
+  assert.equal(release.ok, true, JSON.stringify(release));
+  git(dir, 'switch', '-q', '--no-overwrite-ignore', release.branch);
   const pull = agileCli(dir, 'pull-in');
-  git(dir, 'switch', '-q', start);
+  git(dir, 'switch', '-q', '--no-overwrite-ignore', start);
   return { fix, pull, stopped, start };
 }
 
@@ -245,10 +242,10 @@ test('the command docs say /cad-task on an agile project is the urgent-fix flow 
   assert.match(task, /goes to \/cad-capture/);
   const docs = { COMMANDS: read('cadence-core', 'references', 'COMMANDS.md'), README: read('README.md'), guide: read('docs', 'guide', 'reference', 'commands.md') };
   for (const [name, text] of Object.entries(docs)) {
-    const row = text.split('\n').filter((l) => /cad-task/.test(l) && /agile/i.test(l)).join('\n');
-    assert.match(row, /off main/i, name);
-    assert.match(row, /into main/i, name);
-    assert.match(row, /release branch/, name);
+    const row = text.split('\n').filter((l) => /cad-task/.test(l) && /urgent/i.test(l)).join('\n');
+    assert.match(row, /off (?:the )?main/i, name);
+    assert.match(row, /(?:merges )?into (?:main|it)\b/i, name);
+    assert.match(row, name === 'README' ? /pulled into the open release/ : /release(?:'s)? branch/, name);
     assert.match(row, /cad-capture/, name);
     assert.match(row, /pushes nothing/i, name);
     assert.doesNotMatch(text, /merge-back|merges back|cherry-pick/i, name);

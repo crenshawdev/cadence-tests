@@ -236,6 +236,17 @@ test('a git read that fails while the unfinished release is looked for refuses t
 const backlogOf = (dir, items) => record(join(agileDir(dir), 'backlog.json'), { order: items.map((i) => i.id), items: items.map((i) => ({ outcome: '', requirements: [], spine_decisions: [], epic: '', done_when: [], ...i })) });
 const requirementsFile = (dir, text) => writeFileSync(join(agileDir(dir), 'REQUIREMENTS.md'), text);
 
+test('a shared requirement stays open until the last story naming it lands', (t) => {
+  const dir = project(t);
+  for (const id of ['ST-1', 'ST-2']) addStory(dir, id, { requirements: ['LEND-01'] });
+  addSprint(dir, 1, ['ST-1']);
+  addSprint(dir, 2, ['ST-2'], 'building', '');
+  assert.deepEqual(seen(dir).requirements, { shipped: [], open: ['LEND-01'] });
+  addRelease(dir, 'v1', seen(dir).epics);
+  addSprint(dir, 2, ['ST-2']);
+  assert.deepEqual(seen(dir).requirements, { shipped: ['LEND-01'], open: [] });
+});
+
 test('an ID on a shipped story is shipped, and an ID only an epic, a backlog item, an unshipped story or the requirements file names is open', (t) => {
   const dir = project(t);
   addEpic(dir, 'E-02', 'Lending', ['LEND-01', 'LEND-02', 'LEND-03']);

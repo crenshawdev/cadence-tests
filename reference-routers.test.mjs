@@ -11,7 +11,7 @@
 // does not.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,22 +47,18 @@ const kinds = (issues) => issues.map((i) => i.kind).sort();
 
 // --- the register itself ------------------------------------------------------
 
-// CADENCE-CENSUS: reference-router-branches | asserts: the register is 14 rows over 4 routers
+// CADENCE-CENSUS: reference-router-branches | asserts: the register is 9 rows over 5 routers
 test('the register pins its row count and its router count', () => {
-  // Two numbers, not one. The row count alone passes a register whose four rows
-  // all landed on one router, which is the shape a copy-paste produces; the
-  // router count is what says these are independent cold splits. Both move
-  // in the commit that makes the cut and never on their own.
-  assert.equal(ROUTERS.length, 14);
-  assert.equal(new Set(ROUTERS.map((r) => r.router)).size, 4);
+  assert.equal(ROUTERS.length, 9);
+  assert.equal(new Set(ROUTERS.map((r) => r.router)).size, 5);
 });
 
 test('the live tree registers each triage-gate arm file and files no router problem', () => {
-  // the four files triage-gate.md routes to, each with its own row, so a deleted Read line fails self-verify
+  // Each reference needs its own row so a missing read is reported.
   const TRIAGE = 'cadence-core/references/triage-gate.md';
   const routed = ROUTERS.filter((r) => r.router === TRIAGE).map((r) => r.cold).sort();
-  assert.deepEqual(routed, ['adjudicated', 'blocking', 'deferred', 'unfixed']
-    .map((arm) => `cadence-core/references/triage-gate-${arm}.md`));
+  assert.deepEqual(routed, ['cadence-core/references/review-record.md',
+    'cadence-core/references/triage-gate-unfixed.md']);
   assert.deepEqual(referenceRouterIssues(REPO), []);
 });
 
@@ -289,76 +285,33 @@ test('a clean fixture reports nothing', (t) => {
   assert.deepEqual(referenceRouterIssues(root, ROW), []);
 });
 
-// --- what each review arm reads -----------------------------------------------
-//
-// The first review of a run reads the reference text for the arm it is on, not
-// the five review references whole. Typed from the routers' prose, never
-// derived from ROUTERS, so it is a second statement of who reads what.
-
-/** D-15: review-triggers, review-workflow, triage-gate, review-record and risk-surface, read whole before plan 1-8 */
-const BEFORE_BYTES = 97588;
-// typed, never computed from the files, or growth could never trip it
-// heaviest arm: blocking on the workflow path for a risk_surface fire, 90,415 B on 2026-11-13, rounded up
-const ARM_BOUND = 95000;
-
-const ENTRY = ['review-triggers.md', 'triage-gate.md'];
-const GATE_FILES = ['triage-gate-deferred.md', 'triage-gate-blocking.md', 'triage-gate-adjudicated.md'];
-
-// beyond the two entry files; unfixed is counted on every gate, as though the fire held a finding it won't fix
-const ARMS = [
-  { arm: 'advisory, inline, risk_surface', gate: 'advisory',
-    reads: ['review-inline.md', 'risk-surface.md', 'triage-gate-unfixed.md'] },
-  { arm: 'advisory, inline, other trigger', gate: 'advisory',
-    reads: ['review-inline.md', 'triage-gate-unfixed.md'] },
-  { arm: 'deferred, inline, risk_surface', gate: 'deferred',
-    reads: ['review-inline.md', 'review-record.md', 'risk-surface.md', 'triage-gate-deferred.md', 'triage-gate-unfixed.md'] },
-  { arm: 'deferred, inline, other trigger', gate: 'deferred',
-    reads: ['review-inline.md', 'review-record.md', 'triage-gate-deferred.md', 'triage-gate-unfixed.md'] },
-  { arm: 'blocking, inline, risk_surface', gate: 'blocking',
-    reads: ['review-inline.md', 'review-record.md', 'risk-surface.md', 'triage-gate-blocking.md', 'triage-gate-unfixed.md'] },
-  { arm: 'blocking, workflow, risk_surface', gate: 'blocking',
-    reads: ['review-workflow.md', 'review-record.md', 'risk-surface.md', 'triage-gate-blocking.md', 'triage-gate-unfixed.md'] },
-  { arm: 'blocking, inline, other trigger', gate: 'blocking',
-    reads: ['review-inline.md', 'review-record.md', 'triage-gate-blocking.md', 'triage-gate-unfixed.md'] },
-  { arm: 'adjudicated, inline, risk_surface', gate: 'adjudicated',
-    reads: ['review-inline.md', 'review-record.md', 'risk-surface.md', 'triage-gate-adjudicated.md', 'triage-gate-unfixed.md'] },
-  { arm: 'adjudicated, inline, other trigger', gate: 'adjudicated',
-    reads: ['review-inline.md', 'review-record.md', 'triage-gate-adjudicated.md', 'triage-gate-unfixed.md'] },
-  { arm: 'adjudicated, workflow, risk_surface', gate: 'adjudicated',
-    reads: ['review-workflow.md', 'review-record.md', 'risk-surface.md', 'triage-gate-adjudicated.md', 'triage-gate-unfixed.md'] },
-  { arm: 'adjudicated, workflow, other trigger', gate: 'adjudicated',
-    reads: ['review-workflow.md', 'review-record.md', 'triage-gate-adjudicated.md', 'triage-gate-unfixed.md'] },
-];
-
-test('each review arm reads at most the bound in reference bytes, and only its own gate file', (t) => {
-  assert.equal(ARM_BOUND % 5000, 0, 'the bound is not a multiple of 5,000');
-  assert.ok(ARM_BOUND < BEFORE_BYTES, `the bound ${ARM_BOUND} is not below the ${BEFORE_BYTES} B read before the split`);
-  const routed = new Set(ROUTERS.map((r) => r.cold));
-  const over = [];
-  for (const { arm, gate, reads } of ARMS) {
-    const files = [...ENTRY, ...reads];
-    let total = 0;
-    for (const name of files) {
-      const rel = `cadence-core/references/${name}`;
-      // a renamed or unregistered file fails here rather than dropping out of the sum
-      assert.ok(ENTRY.includes(name) || routed.has(rel), `${arm}: ${rel} is not a file any ROUTERS row routes to`);
-      assert.ok(existsSync(join(REPO, ...rel.split('/'))), `${arm}: ${rel} is missing`);
-      total += statSync(join(REPO, ...rel.split('/'))).size;
-    }
-    const strays = reads.filter((f) => GATE_FILES.includes(f) && f !== `triage-gate-${gate}.md`);
-    assert.deepEqual(strays, [], `${arm} reads another gate's arm file`);
-    t.diagnostic(`${arm}: ${total} B`);
-    if (total > ARM_BOUND) over.push(`${arm}: ${total} B`);
+test('the first review fits its reference budget, including fallback and unfixed findings', () => {
+  const dir = 'cadence-core/references/';
+  const reads = (from, to) => {
+    assert.ok(ROUTERS.some((r) => r.router === dir + from && r.cold === dir + to), `${from} -> ${to}`);
+  };
+  const entry = 'review-triggers.md';
+  const inline = 'review-inline.md';
+  const workflow = 'review-workflow.md';
+  const gate = 'triage-gate.md';
+  const record = 'review-record.md';
+  const unfixed = 'triage-gate-unfixed.md';
+  for (const file of [inline, workflow, gate, record]) reads(entry, file);
+  reads(workflow, inline);
+  reads(gate, record);
+  reads(gate, unfixed);
+  const { budgets } = JSON.parse(readFileSync(join(REPO, 'cadence-core/bin/weight-budgets.json'), 'utf8'));
+  // A refused workflow also loads the inline instructions.
+  for (const files of [[entry, inline], [entry, workflow, inline, record, gate, unfixed, 'risk-surface.md']]) {
+    const size = files.reduce((n, file) => n + statSync(join(REPO, dir, file)).size, 0);
+    const limit = files.reduce((n, file) => n + budgets[dir + file], 0);
+    assert.ok(size <= limit && size <= 95000, `${size} bytes exceeds ${Math.min(limit, 95000)} for ${files.join(', ')}`);
   }
-  assert.deepEqual(over, [], `over the ${ARM_BOUND} B bound`);
 });
 
-test('the adjudicated gate\'s Fix it records a fix to an uncommitted record with fix_file naming it, and attempts no commit (BL-49)', () => {
-  const text = readFileSync(join(REPO, 'cadence-core', 'references', 'triage-gate-adjudicated.md'), 'utf8');
-  const fixes = text.split('\n').filter((l) => l.includes('"Fix it - '));
-  assert.equal(fixes.length, 2);
-  for (const l of fixes) assert.match(l, /or with the fixed record when that record is not committed/);
-  const flat = text.replace(/\s+/g, ' ');
-  assert.match(flat, /`planning\.commit_docs` false and `\.planning\/` ignored there is no commit to make/);
-  assert.match(flat, /recorded with `fix_file` naming that record, and no commit is attempted/);
+test('a fix to an ignored plan records its file without requiring a commit', () => {
+  const record = readFileSync(join(REPO, 'cadence-core/references/review-record.md'), 'utf8');
+  assert.match(record, /`fix_file`:[^:]+no commit/);
+  const plan = readFileSync(join(REPO, 'cadence-core/workflows/build-plan.md'), 'utf8');
+  assert.match(plan, /no commit[^.]+`fix_file`/);
 });

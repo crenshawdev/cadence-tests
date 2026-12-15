@@ -214,20 +214,22 @@ function templateFixture(global) {
   return f;
 }
 
-test('layers: auto_close set in only the repo reads off with no winner; a repo test_command reads ignored', () => {
-  const f = repoFixture({ git: { auto_close: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
-  const { json } = cli(f, ['layers', '--key', 'git.auto_close']);
-  assert.deepEqual([json.row.value, json.row.winner], [false, null]);
-  assert.equal(json.row.repo.state, 'set');
+test('layers: auto_close and guard_bypass need both layers and a repo test_command reads ignored', () => {
+  const f = repoFixture({ git: { auto_close: true, guard_bypass: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
+  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+    const { json } = cli(f, ['layers', '--key', key]);
+    assert.deepEqual([json.row.value, json.row.winner], [false, null]);
+    assert.equal(json.row.repo.state, 'set');
+  }
   const t = cli(f, ['layers', '--key', 'workflow.test_command']).json.row;
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: a fresh template repo sets 46, 45 of them the shipped default', () => {
+test('layers: a fresh template repo sets 39, 38 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 95);
-  assert.equal(json.totals.repo, 46);
-  assert.equal(json.totals.at_default, 45);
+  assert.equal(json.totals.settings, 77);
+  assert.equal(json.totals.repo, 39);
+  assert.equal(json.totals.at_default, 38);
   assert.equal(json.totals.global, 0);
   assert.equal(json.groups.length, 6);
 });
@@ -238,13 +240,13 @@ test('layers: a corrupt global file is named as unreadable and no global count s
   assert.deepEqual(json.unreadable, [{ layer: 'global', file: f.g }]);
   assert.equal(json.totals.global, 'unreadable');
   assert.ok(json.groups.every((g) => g.global === 'unreadable'));
-  assert.equal(json.totals.repo, 46);
+  assert.equal(json.totals.repo, 39);
 });
 
 test('layers: each row value equals config.mjs get, group totals sum, and the selectors cover every key once', () => {
   const f = repoFixture(
-    { granularity: 'fine', git: { create_tag: false }, review: { mode: 'adjudicated' }, workflow: { max_plan_tasks: 5 } },
-    { granularity: 'coarse', git: { create_tag: true, on_land_cleanup: false }, parallelization: { enabled: false } },
+    { git: { auto_branch: 'auto', create_tag: false }, review: { mode: 'adjudicated' }, workflow: { max_plan_tasks: 5 } },
+    { git: { auto_branch: 'off', create_tag: true, on_land_cleanup: false }, parallelization: { enabled: false } },
   );
   const bare = cli(f, ['layers']).json;
   for (const k of ['settings', 'advanced', 'repo', 'global', 'beating', 'at_default']) {
@@ -273,7 +275,7 @@ test('layers: each row value equals config.mjs get, group totals sum, and the se
 });
 
 test('layers: the bare, group and Advanced answers stay under the 10,000 B threshold', () => {
-  const f = templateFixture({ granularity: 'coarse' });
+  const f = templateFixture({ git: { auto_branch: 'off' } });
   const bare = cli(f, ['layers']);
   assert.ok(bare.raw.length < 10000, `bare ${bare.raw.length}`);
   for (const g of bare.json.groups) {
@@ -314,25 +316,14 @@ test('layers: an open gate with openai in both layers applies; in the repo alone
   assert.deepEqual([repoOnly.applies, repoOnly.no_effect], [false, ['review.reviewers is ["claude-subagent"]']]);
 });
 
-test('layers: the mapper keys have no effect with the code map off, apply with it on, and sit in Models and effort\'s advanced list', () => {
-  for (const key of ['roles.cad-mapper.model', 'roles.cad-mapper.effort']) {
-    const off = cli(repoFixture({}), ['layers', '--key', key]).json.row;
-    assert.deepEqual([off.applies, off.no_effect], [false, ['planning.code_map is false, not true']], key);
-    const on = cli(repoFixture({ planning: { code_map: true } }), ['layers', '--key', key]).json.row;
-    assert.deepEqual([on.applies, on.no_effect], [true, undefined], key);
-  }
-  const adv = cli(repoFixture({}), ['layers', '--group', 'Models and effort']).json.advanced;
-  assert.ok(adv.includes('roles.cad-mapper.model') && adv.includes('roles.cad-mapper.effort'), JSON.stringify(adv));
-});
-
 test('layers: the gate works with its tier and effort, and the other trigger keys carry the same conditions', () => {
   const { json } = cli(repoFixture(OPEN_DIFF), ['layers', '--key', 'review.triggers.diff.gate']);
   assert.deepEqual(json.row.works_with, [{ key: 'review.triggers.diff.tier', value: 'cheap' },
     { key: 'review.triggers.diff.effort', value: 'minimal' }]);
   assert.match(json.row.interacts, /Who reviews decides whether this review's tier and effort are read/);
   const reviewers = cli(repoFixture({}), ['layers', '--key', 'review.reviewers']).json.row;
-  assert.equal(reviewers.works_with.length, 8);
-  for (const t of ['plan', 'risk_surface', 'phase_diff']) {
+  assert.equal(reviewers.works_with.length, 6);
+  for (const t of ['plan', 'risk_surface']) {
     assert.equal(cli(repoFixture({}), ['layers', '--key', `review.triggers.${t}.effort`]).json.row.applies, false);
   }
 });
@@ -349,7 +340,7 @@ test('layers: a both-layer key and the parallel keys say what they need in inter
 test('layers: every refusal names a next step', () => {
   const f = templateFixture();
   for (const args of [['layers', '--group', 'Nope'], ['layers', '--key', 'nope.key'], ['layers', '--advanced'],
-    ['layers', '--group'], ['layers', 'stray'], ['layers', '--group', 'Testing', '--key', 'granularity']]) {
+    ['layers', '--group'], ['layers', 'stray'], ['layers', '--group', 'Testing', '--key', 'git.auto_branch']]) {
     const { json } = cli(f, args);
     assert.equal(json.ok, false, args.join(' '));
     assert.equal(typeof json.hint, 'string', args.join(' '));
@@ -358,8 +349,8 @@ test('layers: every refusal names a next step', () => {
 
 test('catalog: every schema key with exactly the matching fields, values equal to the layer read, smaller than keys', () => {
   const f = repoFixture(
-    { granularity: 'fine', git: { create_tag: false }, review: { mode: 'adjudicated' } },
-    { granularity: 'coarse', git: { create_tag: true }, workflow: { use_workflows: true } },
+    { git: { auto_branch: 'auto', create_tag: false }, review: { mode: 'adjudicated' } },
+    { git: { auto_branch: 'off', create_tag: true }, workflow: { use_workflows: true } },
   );
   const cat = cli(f, ['catalog']);
   const all = Object.keys(cli(f, ['keys']).json.keys);
@@ -375,12 +366,12 @@ test('catalog: every schema key with exactly the matching fields, values equal t
     }
   }
   for (const r of cat.json.settings) assert.deepEqual(r.value, read[r.key], r.key);
-  assert.equal(cat.json.settings.find((r) => r.key === 'granularity').value, 'fine');
+  assert.equal(cat.json.settings.find((r) => r.key === 'git.auto_branch').value, 'auto');
   assert.ok(cat.raw.length < cli(f, ['keys']).raw.length, `${cat.raw.length}`);
 });
 
 test('layers: every row carries the schema label, and an Advanced row is only key, label, value, winner and purpose', () => {
-  const f = repoFixture({ granularity: 'fine' }, { git: { create_tag: true } });
+  const f = repoFixture({ git: { auto_branch: 'auto' } }, { git: { create_tag: true } });
   const schema = cli(f, ['keys']).json.keys;
   let advanced = 0;
   for (const g of cli(f, ['layers']).json.groups) {
@@ -392,7 +383,7 @@ test('layers: every row carries the schema label, and an Advanced row is only ke
     }
   }
   assert.ok(advanced > 0);
-  for (const k of ['granularity', 'workflow.max_plan_bytes']) {
+  for (const k of ['git.auto_branch', 'workflow.max_plan_bytes']) {
     assert.equal(cli(f, ['layers', '--key', k]).json.row.label, schema[k].label, k);
   }
 });
@@ -401,6 +392,6 @@ test('get and keys --walk keep their output', () => {
   const f = templateFixture();
   const walk = cli(f, ['keys', '--walk']).raw;
   assert.ok(walk.length < 25000, `${walk.length}`);
-  const got = cli(f, ['get', 'granularity']).json;
+  const got = cli(f, ['get', 'git.auto_branch']).json;
   assert.deepEqual(Object.keys(got).sort(), ['ok', 'source', 'values']);
 });

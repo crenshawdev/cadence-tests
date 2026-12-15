@@ -1,4 +1,4 @@
-// Zero-dep tests for agile.mjs start on a project with nothing of the old path's: it marks the project, or refuses with nothing written.
+// Zero-dep tests for agile.mjs start and the state it leaves behind.
 // Run: node --test tests/agile-start.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,8 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
-import { markAgile, readState, writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { answerSetup, fileTree as tree, phaseState, scratch } from './planning.test.mjs';
+import { markAgile, readState } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -49,7 +49,6 @@ test('every refusal names its next step and leaves the tree exactly as it was', 
   /** @type {[string, string, (dir: string) => void][]} */
   const cases = [
     ['a torn state file', 'old-path', (d) => put(d, 'records/state.json', '{torn')],
-    ['an open cycle', 'cycle-open', (d) => { mkdirSync(d); assert.equal(writeState(d, { cycleOpen: true, cursor: null, phases: [], requirements: [] }).ok, true); }],
     ['a 4.5.1 agile project', 'agile-needs-converting', (d) => put(d, 'records/state.json', '{\n  "layout": 2,\n  "path": "agile"\n}\n')],
     ['an agile folder with no marker', 'unmarked', (d) => put(d, 'agile/release.md')],
     ['an agile folder with a torn marker', 'unmarked', (d) => { put(d, 'agile/release.md'); put(d, 'records/state.json', '{torn'); }],
@@ -83,13 +82,22 @@ test('every refusal names its next step and leaves the tree exactly as it was', 
   }
 });
 
-test('a .planning that only an earlier seam call stamped is a new project', (t) => {
+test('a bare planning folder gets an empty stamp and starts fresh, while an open cycle switches', (t) => {
   const dir = planning(t);
   mkdirSync(join(dir, 'seldon'), { recursive: true });
-  spawnSync('node', [join(dirname(AGILE), 'planning.mjs'), 'status', '--dir', dir]);
-  assert.equal(readState(dir).kind, 'valid');
+  const probe = spawnSync('node', [join(dirname(AGILE), 'planning.mjs'), 'trace', 'render', '--phase', '0', '--dir', dir], { encoding: 'utf8' });
+  assert.equal(JSON.parse(probe.stdout).ok, true, probe.stdout);
+  assert.deepEqual(readState(dir), { kind: 'valid', state: { layout: 1, cycleOpen: false, cursor: null, phases: [], requirements: [] } });
   assert.equal(start(dir).action, 'mark');
   assert.equal(readState(dir).reason, 'agile-path');
+
+  const open = planning(t);
+  phaseState(open);
+  const before = tree(open);
+  assert.equal(run(open, 'check').action, 'switch');
+  assert.deepEqual(tree(open), before);
+  assert.equal(start(open).action, 'switch');
+  assert.equal(readState(open).reason, 'agile-path');
 });
 
 test('a start killed as it made the records folder still leaves its ignore file', (t) => {

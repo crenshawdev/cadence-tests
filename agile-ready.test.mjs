@@ -273,3 +273,10 @@ test('sprint add refuses a held story as held and makes no sprint, and takes it 
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.deepEqual([made.record.number, made.record.stories], [2, [free, held]]);
 });
+
+test('ready follows a listed dependency to the held story behind it', (t) => {
+  const { dir, held, dependent } = heldBack(t);
+  const far = story(dir, { builds_on: [dependent] });
+  const entry = ready(dir).stories.find((r) => r.id === far);
+  assert.ok(entry.problem.includes(`${dependent} -> ${held} (ready)`), entry.problem);
+});

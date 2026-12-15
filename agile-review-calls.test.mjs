@@ -26,10 +26,7 @@ const ruled = (dir, id, showed) => {
   return agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: range.at(-1)?.last ?? '', lines: acceptance.map((line) => ({ line, ruling: 'pass', showed: showed(line) })) }));
 };
 
-/**
- * A project with a planned sprint 1 of ST-1 and ST-2, each cut from its own backlog item that holds done-when lines.
- * ST-1's acceptance lines hold a dash and a double space, ST-2's one line is plain.
- */
+// Keep the punctuation and extra space in the first story to catch edits to its acceptance lines.
 function world(t) {
   const dir = startedAgile('cad-review-', t);
   const cut = [['first', ['one shows a - b in its output', 'two  spaces stay']], ['second', ['it works']]];
@@ -143,11 +140,6 @@ const adjudicate = (w, story, discriminator, body) => {
   assert.equal(got.ok, true, JSON.stringify(got));
   return got;
 };
-const defer = (w, story, discriminator, findings) => {
-  const got = planning(w.root, 'deferred', 'record', ...fireFlags(w, story, payloadIn(w, { findings }, `queue-${discriminator}.json`), discriminator));
-  assert.equal(got.ok, true, JSON.stringify(got));
-  return got;
-};
 const marks = (fire) => fire.findings.map((f) => [f.mark, f.downgraded, f.overridden, f.fix_commit, f.severity]);
 
 test('a story\'s record lists its fire with four raised, marked fixed with the commit, refuted, survived as downgraded, and survived', (t) => {
@@ -168,19 +160,6 @@ test('a survived high the user overrode is marked survived and shown as overridd
   const w = fireWorld(t);
   adjudicate(w, 'ST-1', 'rs-2', ruledPayload([raised(1, 'high')], [{ ruling: 'survived', overridden: true }]));
   assert.deepEqual(marks(seen(w.dir, 1).stories[0].fires[0]), [['survived', false, true, '', 'high']]);
-});
-
-test('a queue member with no record beside it lists its findings as deferred, and once the adjudication is written they are listed once, with the record\'s marks', (t) => {
-  const w = fireWorld(t);
-  defer(w, 'ST-1', 'rs-3', [raised(1, 'high'), raised(2, 'low')]);
-  const queued = seen(w.dir, 1).stories[0].fires;
-  assert.equal(queued.length, 1);
-  assert.deepEqual([queued[0].source, queued[0].raised, queued[0].discriminator], ['queue', 2, 'rs-3']);
-  assert.deepEqual(marks(queued[0]).map((m) => m[0]), ['deferred', 'deferred']);
-  adjudicate(w, 'ST-1', 'rs-3', ruledPayload([raised(1, 'high'), raised(2, 'low')], [{ ruling: 'survived', fix_commit: 'abcdef1' }, { ruling: 'refuted', counter_evidence: { file: 'src.js' } }]));
-  const settled = seen(w.dir, 1).stories[0].fires;
-  assert.equal(settled.length, 1);
-  assert.deepEqual([settled[0].source, ...marks(settled[0]).map((m) => m[0])], ['record', 'fixed', 'refuted']);
 });
 
 test('a record placed in the sprint\'s own records folder is listed under the sprint and under no story', (t) => {
@@ -251,49 +230,15 @@ test('a record holding an entry with no recognized ruling is named unreadable an
   assert.deepEqual(got.unreadable.map((u) => [u.story, u.path.endsWith('ADJUDICATION-risk_surface-rs-7.json')]), [['ST-1', true]]);
 });
 
-test('a queue member whose record name holds a folder or a record that does not parse is still listed as deferred, and a record that reads supersedes it', (t) => {
-  const w = fireWorld(t);
-  const findings = [raised(1, 'high')];
-  const made = defer(w, 'ST-1', 'rs-8', findings);
-  const home = dirname(join(w.dir, made.record));
-  const name = 'ADJUDICATION-risk_surface-rs-8.json';
-  mkdirSync(join(home, name));
-  let got = seen(w.dir, 1);
-  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator, f.findings[0].mark]), [['queue', 'rs-8', 'deferred']]);
-  assert.equal(got.unreadable.filter((u) => u.path.endsWith(name)).length, 1);
-  rmSync(join(home, name), { recursive: true });
-  writeFileSync(join(home, name), '{ not json');
-  got = seen(w.dir, 1);
-  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['queue', 'deferred']]);
-  assert.equal(got.unreadable.filter((u) => u.path.endsWith(name)).length, 1);
-  rmSync(join(home, name));
-  adjudicate(w, 'ST-1', 'rs-8', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
-  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
-});
-
-test('in a story\'s folder a ruling filed for another sprint does not clear a deferred member, and the sprint\'s own ruling does', (t) => {
-  const w = fireWorld(t);
-  const findings = [raised(1, 'high')];
-  const queued = defer(w, 'ST-1', 'rs-9', findings);
-  const made = adjudicate(w, 'ST-1', 'rs-9', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
-  const file = join(w.dir, made.record);
-  assert.equal(dirname(file), dirname(join(w.dir, queued.record)));
-  const body = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify({ ...body, phase: '.planning/agile/sprints/2/sprint.json' }));
-  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.discriminator, f.findings[0].mark]), [['record', 'rs-9', 'fixed'], ['queue', 'rs-9', 'deferred']]);
-  writeFileSync(file, JSON.stringify(body));
-  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.findings[0].mark]), [['record', 'fixed']]);
-});
-
 test('each fire carries the sprint its record names, so a fire another sprint filed for the story is marked', (t) => {
   const w = fireWorld(t);
   const findings = [raised(1, 'high')];
-  defer(w, 'ST-1', 'rs-10', findings);
+  adjudicate(w, 'ST-1', 'rs-10', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
   const made = adjudicate(w, 'ST-1', 'rs-11', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
   const file = join(w.dir, made.record);
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), phase: 'agile/sprints/2/sprint.json' }));
   assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => [f.source, f.discriminator, f.phase]), [
-    ['record', 'rs-11', 'agile/sprints/2/sprint.json'], ['queue', 'rs-10', 'agile/sprints/1/sprint.json']]);
+    ['record', 'rs-10', 'agile/sprints/1/sprint.json'], ['record', 'rs-11', 'agile/sprints/2/sprint.json']]);
 });
 
 test('an acceptance line edited after its check was written never pairs with the old result, which is answered whole', (t) => {
@@ -309,8 +254,6 @@ test('an acceptance line edited after its check was written never pairs with the
   const after = seen(dir, 1).stories[1].acceptance;
   assert.deepEqual([after.paired, after.lines.map((l) => l.ruling)], [false, ['']]);
 });
-
-// --- sprint outcome (D-18): the one call that writes a sprint's review field ---
 
 const outcome = (dir, id, ...to) => agileCli(dir, 'sprint', 'outcome', '--id', String(id), ...to);
 /** Sprint 1 of `world`, built: ST-1 and ST-2 done and the sprint moved to in-review. */
@@ -418,7 +361,7 @@ const inRecords = (w, story, name, body) => {
   return home;
 };
 
-test('an advisory review\'s findings file is listed as a fire of raised findings with no ruling, and a record or member of its name beside it is that fire\'s alone', (t) => {
+test('an advisory review\'s findings file is listed as a fire of raised findings with no ruling, and a record of its name beside it is that fire\'s alone', (t) => {
   const w = fireWorld(t);
   const findings = [raised(1, 'high'), raised(2, 'low')];
   inRecords(w, 'ST-1', 'REVIEW-plan.md', JSON.stringify({ findings }));
@@ -460,20 +403,6 @@ const secondSprint = (w) => {
   mkdirSync(dirname(sprintFile(agileDir(w.dir), 2)), { recursive: true });
   writeFileSync(sprintFile(agileDir(w.dir), 2), `${JSON.stringify({ ...one, number: 2, stories: ['ST-1'] }, null, 2)}\n`);
 };
-
-test('a superseded deferred member still tells whose it was, so a later sprint\'s advisory findings of its name are listed', (t) => {
-  const w = fireWorld(t);
-  const findings = [raised(1, 'high')];
-  defer(w, 'ST-1', 'rs-20', findings);
-  adjudicate(w, 'ST-1', 'rs-20', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }]));
-  inRecords(w, 'ST-1', 'REVIEW-risk_surface-rs-20.md', JSON.stringify({ findings: [raised(6, 'medium')] }));
-  secondSprint(w);
-  const got = seen(w.dir, 2);
-  assert.deepEqual(got.stories[0].fires.map((f) => [f.source, f.discriminator]), [['record', 'rs-20'], ['advisory', 'rs-20']]);
-  assert.deepEqual(got.unreadable, []);
-  // sprint 1's own review of the stem is the record's, listed once
-  assert.deepEqual(seen(w.dir, 1).stories[0].fires.map((f) => f.source), ['record']);
-});
 
 test('beside another sprint\'s record, a REVIEW- entry that is not a plain file is unreadable and is never opened, and so is one whose read fails', (t) => {
   const w = fireWorld(t);
@@ -562,49 +491,27 @@ test('a FIFO at a REVIEW- or a record path is listed unreadable with its story a
     ['ST-1', 'ADJUDICATION-risk_surface-rs-30.json', true], ['ST-1', 'REVIEW-plan-4.md', true]]);
 });
 
-// --- the diff review reads each repository's range ---------------------------
-
 const CORE = join(dirname(PLANNING), '..');
 const prose = (...path) => readFileSync(join(CORE, ...path), 'utf8');
 
-test('build.md fires the diff review for a clone\'s entry over the clone\'s own two ends, on every path and every arm', () => {
-  const file = (name) => ({ build: 'build.md', 'diff-review': 'build-review.md', unfinished: 'build-unfinished.md' })[name];
-  const step = (name) => prose('workflows', file(name)).match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
-  const nine = step('diff-review');
-  // 1: the reference every path passes is the clone's diff as text, never the refs object, and the inline payload names it too
-  assert.match(nine, /never passes the\s+bare refs object `\{base_ref, head_ref\}`/);
-  assert.match(nine, /The reference is the text\s+`git -C <dir> diff <first>\.\.<last>`/);
-  assert.match(nine, /the reference the inline payload\s+names/);
-  // 2: the discriminator is spelled in the clone and the settle carries --repo
-  assert.match(nine, /each end as\s+`git -C <dir> rev-parse --short=16` prints it/);
-  assert.match(nine, /The settle is written with `--repo <dir>`/);
-  // 3: a resume finds a clone's record by the same spelling
-  assert.match(step('unfinished'), /git -C <dir> rev-parse --short=16`/);
-  // 4: the build step no longer says the review leaves a clone's commits out
-  assert.doesNotMatch(step('build'), /which holds none of a clone's commits/);
-  // 6: the records folder is shared and the name carries no repository, so a clone's ends are spelled 16 long, said in both places
-  assert.match(nine, /records folder is shared by the\s+project and every clone[\s\S]*?spelled 16 long/);
-  assert.match(step('unfinished'), /records folder is\s+shared by the project and every clone[\s\S]*?spelled 16 long/);
-  // 7: a clone's directory may hold a space, so the reference is filled in single-quoted
-  assert.match(nine, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
-  // 5: a clone-only story is reviewed
-  assert.match(nine, /made even\s+when the project's side of the dispatch landed no commit/);
+test('build and resume review each repository range under the same record name', () => {
+  const build = prose('workflows', 'build-review.md');
+  assert.match(build, /each nested repository[^]*--repo <dir>[^]*git -C '<dir>' diff <first>\.\.<last>/);
+  assert.match(build, /fire `diff`[^.]*each[^]*git rev-parse --short=16[^]*REVIEW-diff-<first>-<last>\.md[^]*ADJUDICATION-diff-<first>-<last>\.json/);
+  assert.match(prose('workflows', 'build-unfinished.md'), /--repo <dir>[^]*reviews-owed[^]*build-review\.md/);
+  assert.match(prose('references', 'review-record.md'), /--repo <dir>[^.]*every call/);
 });
 
-test('review-workflow.md composes a clone fire\'s artifact with git -C and writes the checker\'s diff file from the clone', () => {
-  const doc = prose('references', 'review-workflow.md');
-  const bullet = (name) => doc.split('\n').find((l) => l.startsWith(`- \`${name}\``));
-  // 1: the artifact string names the clone for a refs fire over a clone's range
-  assert.match(bullet('artifact'), /refs fire whose site names a repository `<dir>`[\s\S]*?it is the same text with `-C <dir>` after `git`, then the two refs/);
-  // 2: the checker's diff file is written from that repository
-  assert.match(bullet('checker_artifact'), /refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`/);
-  // 3: a directory with a space reaches the command as one argument
-  assert.match(bullet('artifact'), /`<dir>` is filled in single-quoted, a `'` inside it written as `'\\''`/);
+test('the panel receives the repository, diff command and a file the checker can read', () => {
+  const triggers = prose('references', 'review-triggers.md');
+  assert.match(triggers, /git -C '<dir>' diff <base>\.\.<head>/);
+  assert.ok(triggers.includes("'\\''"));
+  const panel = prose('references', 'review-workflow.md');
+  assert.match(panel, /`artifact`[^.]*string[^]*`checker_artifact`[^]*diff to a file[^]*`repo`/);
 });
 
-test('review-cross-model.md redirects a clone\'s range diff into the artifact file with git -C, and still ships one composer', () => {
-  const doc = prose('references', 'review-cross-model.md');
-  assert.match(doc, /refs fire whose site names a repository `<dir>`[\s\S]*?redirects `git -C <dir> diff` over the two refs\s+into that artifact file in place of the range diff/);
-  assert.match(doc, /`<dir>` is filled in\s+single-quoted, a `'` inside it written as `'\\''`/);
-  assert.equal(doc.match(/node -e '[^']*'/g).length, 1, 'the file holds one node -e composer');
+test('inline and panel reviews give the outside reviewer the clone and the range', () => {
+  const inline = prose('references', 'review-inline.md');
+  assert.match(inline, /outside-review\.mjs" run .*--range <base>\.\.<head> \[--repo <dir>\].*--instruction-file <file> --out/);
+  assert.match(prose('references', 'review-workflow.md'), /review-inline\.md[^]*outside-review\.mjs run[^]*--provider <name>[^]*--out <envelope>/);
 });

@@ -50,6 +50,18 @@ function answered(dir, edit = () => {}) {
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
 }
 
+test('setup reports a damaged file before asking or saving the base', (t) => {
+  const { dir } = project(t);
+  mkdirSync(dir);
+  const file = join(dir, 'config.json');
+  writeFileSync(file, '{');
+  for (const args of [['setup'], ['setup', '--save-base']]) {
+    const r = run(dir, args);
+    assert.deepEqual([r.ok, r.unreadable, r.open], [false, [file], []]);
+    assert.equal(readFileSync(file, 'utf8'), '{');
+  }
+});
+
 test('a project with nothing answered lists all five questions in asking order and writes nothing', (t) => {
   const { root, dir } = project(t);
   const before = tree(root);
@@ -126,12 +138,38 @@ test('check still refuses signing-failed once git has a name and email', (t) => 
   assert.deepEqual([r.ok, r.reason], [false, 'signing-failed'], JSON.stringify(r));
 });
 
-// agile-setup.md: the workflow /cad-agile reads to ask the open questions once and write the answers. Prose pins, plus the one run of the empty-config line.
 const WORKFLOW = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile-setup.md'), 'utf8');
 const CONFIG = join(HERE, '..', 'cadence-core', 'bin', 'config.mjs');
 const askStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="ask">'), WORKFLOW.indexOf('<step name="write">'));
 const writeStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="write">'));
 const WRITES = ['config.mjs" set', 'git config --local', 'test-policy render', "> .planning/config.json"];
+
+test('a rule hiding only the marker keeps the epic and switch out of the index too', (t) => {
+  const { root, dir } = project(t);
+  answered(dir);
+  who(root);
+  writeFileSync(join(root, '.gitignore'), '/.planning/records/\n');
+  const r = setup(dir);
+  assert.equal(r.commit, false);
+  assert.deepEqual(r.open, ['records']);
+  assert.ok(r.ignored.includes('.planning/records/state.json'));
+  assert.equal(run(dir, ['stage-switch']).commit, false);
+  assert.equal(execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }), '');
+});
+
+test('setup --save-base makes the local master branch the release base and does not write twice', (t) => {
+  const { root, dir } = project(t);
+  execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/master'], { cwd: root });
+  const r = run(dir, ['setup', '--save-base']);
+  assert.equal(r.base, 'master');
+  assert.deepEqual(r.paths, ['.planning/config.json']);
+  const { git } = JSON.parse(readFileSync(join(dir, 'config.json')));
+  assert.deepEqual([git.base_branch, git.protected_branches[0]], ['master', 'master']);
+  assert.deepEqual(run(dir, ['setup', '--save-base']).paths, []);
+  writeFileSync(join(dir, 'config.json'), '{"git":{"protected_branches":[]}}');
+  assert.equal(run(dir, ['setup', '--save-base']).base, 'master');
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'config.json'))).git.protected_branches, []);
+});
 
 test('records committed into a planning folder git ignores is an open question, and either setting answers it', (t) => {
   for (const [commitDocs, ignore, open] of [[undefined, '/.planning/\n', ['records']], [true, '/.planning/agile/\n', ['records']],
@@ -147,20 +185,16 @@ test('records committed into a planning folder git ignores is an open question, 
 
 test('every question is asked, in the order the setup call lists them, before the first line that writes', () => {
   assert.ok(askStep.length > 0 && writeStep.length > 0, 'both steps are there');
-  const at = ['**reviewers.**', '**forge.**', '**surfaces.**', '**git identity.**', '**records.**', '**testing.**'].map((p) => askStep.indexOf(p));
-  assert.ok(!WORKFLOW.includes('release_branch_name') && !askStep.includes('**release branch.**'), 'setup asks nothing about the release branch');
-  assert.ok(at.every((n) => n >= 0), `each part is in the ask step: ${at}`);
-  assert.deepEqual([...at].sort((a, b) => a - b), at, 'the parts follow D-22\'s order');
+  assert.match(askStep, /Ask only[^.]*`open`/);
+  assert.deepEqual([...askStep.matchAll(/^\*\*(\w+)\.\*\*/gm)].map(m => m[1]),
+    ['reviewers', 'forge', 'surfaces', 'git_identity', 'records', 'testing']);
+  assert.doesNotMatch(WORKFLOW, /release_branch_name|release branch/);
+  assert.match(askStep, /header: "Stack"[^]*config-testing\.md/);
   for (const w of WRITES) assert.ok(!askStep.includes(w), `the ask step never names ${w}`);
   for (const w of WRITES) assert.ok(writeStep.includes(w), `the write step names ${w}`);
-  // the ask step's questions and options hold no backtick, dotted key or internal term
-  for (const line of askStep.split('\n').filter((l) => /^\s*- (header|question):|^\s{2,}- "/.test(l))) {
-    assert.ok(!line.includes('`'), `a backtick in: ${line}`);
-    assert.ok(!/\b[a-z_]+\.[a-z_]+\b/.test(line.replace(/\/cad-config --review/, '')), `a dotted key in: ${line}`);
-  }
 });
 
-test('the empty config line comes before the first set, and the identity goes to this repository through a scratch file', () => {
+test('the empty config precedes the first set and identity stays local', () => {
   const lines = writeStep.split('\n');
   const empty = lines.findIndex((l) => l.includes('> .planning/config.json'));
   const set = lines.findIndex((l) => l.includes('config.mjs" set'));
@@ -182,7 +216,7 @@ test('the empty config line gives a new project a config that set accepts, and l
     assert.equal(JSON.parse(started.stdout).ok, true, started.stdout);
     return root;
   };
-  const set = (root) => JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.release_branch_name=release/v5.0'], { encoding: 'utf8', env, cwd: root }).stdout);
+  const set = (root) => JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.base_branch=main'], { encoding: 'utf8', env, cwd: root }).stdout);
   const without = fresh();
   assert.deepEqual([set(without).ok, set(without).reason], [false, 'read'], 'without the line, set refuses a project with no config');
   const root = fresh();
@@ -194,13 +228,10 @@ test('the empty config line gives a new project a config that set accepts, and l
   assert.equal(readFileSync(join(kept, '.planning', 'config.json'), 'utf8'), '{"a":1}\n');
 });
 
-test('the reviewers question has no way to leave the answer unwritten', () => {
+test('without an outside provider setup saves Claude alone without asking', () => {
   const reviewers = askStep.slice(askStep.indexOf('**reviewers.**'), askStep.indexOf('**forge.**'));
-  const none = reviewers.slice(reviewers.indexOf('When none answered'));
-  assert.match(none, /\n  - "Claude alone"/);
-  assert.equal(none.split('\n').filter((l) => /^\s{2,}- "/.test(l)).length, 1, 'the no-provider branch offers one option');
-  assert.match(none, /\/cad-config --review/);
-  const options = reviewers.split('\n').filter((l) => /^\s{2,}- "/.test(l));
-  assert.deepEqual(options.map((l) => l.match(/"([^"]+)"/)[1]), ['{provider}', 'Claude alone', 'Claude alone']);
-  assert.match(reviewers, /\["claude-subagent", \.\.\.the providers chosen\]/);
+  assert.match(reviewers, /detect-models --provider <name>[^]*none answers, don't ask[^]*Otherwise ask/);
+  assert.match(reviewers, /"\{provider\}"[^]*"Claude alone/);
+  assert.match(writeStep, /review\.reviewers=\["claude-subagent","<provider>"\]/);
+  assert.match(writeStep, /review\.reviewers` is `\["claude-subagent"\]`/);
 });

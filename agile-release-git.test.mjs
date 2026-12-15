@@ -135,6 +135,8 @@ test('a commit the release branch gained between the write and the record\'s com
   assert.deepEqual([got.ok, got.reason], [false, 'release-changed'], JSON.stringify(got));
   assert.match(got.detail, /sprint\.txt/);
   assert.match(got.hint, /release write --version v1\.0\.0/);
+  assert.deepEqual(got.files, ['sprint.txt']);
+  assert.deepEqual(release(dir, 'merge'), got);
   assert.equal(rev(dir, 'main'), before);
 });
 
@@ -347,8 +349,23 @@ test('a tag that is the version\'s name and not the release\'s is refused by tag
   assert.equal(git(dir, 'cat-file', '-t', 'v1.0.0'), 'tag');
 });
 
+test('merge and tag report the signing error from Git', (t) => {
+  const dir = written(t);
+  git(dir, 'config', 'gpg.program', 'missing-test-signer');
+  git(dir, 'config', 'commit.gpgsign', 'true');
+  const before = rev(dir, 'HEAD');
+  assert.match(release(dir, 'merge').detail, /missing-test-signer/);
+  assert.equal(rev(dir, 'HEAD'), before);
+  git(dir, 'config', 'commit.gpgsign', 'false');
+  assert.equal(release(dir, 'merge').merged, true);
+  git(dir, 'config', 'tag.gpgsign', 'true');
+  assert.match(release(dir, 'tag').detail, /missing-test-signer/);
+  assert.equal(git(dir, 'tag', '-l'), '');
+});
+
 test('release close deletes the release branch, clears its name and checks nothing out, and after it no release is open', (t) => {
   const { dir } = merged(t);
+  git(dir, 'config', '--local', 'cadence.releaseBranch', 'release/v1.0.0');
   assert.equal(release(dir, 'tag').ok, true);
   const got = release(dir, 'close');
   assert.equal(got.ok, true, JSON.stringify(got));
@@ -356,6 +373,7 @@ test('release close deletes the release branch, clears its name and checks nothi
   assert.equal(git(dir, 'branch', '--list', 'release/v1.0.0'), '');
   assert.equal(head(dir), 'main');
   assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, undefined);
+  assert.equal(git(dir, 'config', '--local', '--get', '--default', '', 'cadence.releaseBranch'), '');
   assert.equal(gather(dir).unfinished, null);
   assert.equal(agileCli(dir, 'release-branch').reason, 'release-version-unanswered');
   assert.equal(release(dir, 'close').reason, 'release-version-unanswered');

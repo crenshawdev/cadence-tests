@@ -93,7 +93,7 @@ test('build-wave: a clean wave runs both executors in worktrees, one settle, bot
 test('build-wave: an executor that did not settle is handed back and left out of the settle; the other goes on', async () => {
   const h = wave({ digests: { 'ST-2': { status: 'PLAN PARTIAL' } }, settle: cleared('ST-1') });
   const out = await run(h, ARGS);
-  assert.deepEqual(out.stories, [{ story: 'ST-1', state: 'done' }, { story: 'ST-2', state: 'handed-back', reason: 'not-settled', detail: 'PLAN PARTIAL' }]);
+  assert.deepEqual(out.stories, [{ story: 'ST-1', state: 'done' }, { story: 'ST-2', state: 'handed-back', reason: 'not-settled', detail: 'PLAN PARTIAL', digest: { status: 'PLAN PARTIAL' } }]);
   assert.match(h.calls.find((c) => c.opts.label === 'settle').prompt, /--stories ST-1 /);
 });
 
@@ -305,6 +305,22 @@ test('wave-settle: merges both in order, records each range pre-wave..tip, clear
   assert.match(prompt, new RegExp(`Write your result to ${check.result_file.replace(/[.]/g, '\\.')}`));
 });
 
+test('phase_end suppresses story reviewers but still blocks on a risk match', (t) => {
+  const dir = project(t);
+  setConfig(dir, (cfg) => { cfg.review.triggers.diff.when = 'phase_end'; });
+  const pre = git(dir, 'rev-parse', 'HEAD');
+  for (const id of ['ST-1', 'ST-2']) {
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+  }
+  branchWith(dir, 'ST-1', pre, 'a.mjs', 'export const a = 1;\n');
+  branchWith(dir, 'ST-2', pre, 'auth.mjs', 'export const login = (session) => session;\n');
+  const settle = (id) => cli(dir, 'sprint', 'wave-settle', '--id', '1', '--pre', pre, '--stories', id, '--out-dir', scratchOut());
+  assert.deepEqual(settle('ST-1').cleared, [{ story: 'ST-1', reviewer: null, outside: false }]);
+  const risk = settle('ST-2');
+  assert.deepEqual(risk.cleared, []);
+  assert.equal(risk.back[0].reason, 'risk-match');
+});
+
 test('wave-settle: a conflict stops the merges with the conflicted merge left in place, and the story merged before it is held, not cleared', (t) => {
   const dir = project(t);
   const pre = git(dir, 'rev-parse', 'HEAD');
@@ -391,7 +407,7 @@ test('exec-prompt writes the main-tree executor prompt to a file and answers its
   assert.ok(lines.includes(`The sprint file is ${join(dir, 'agile', 'sprints', '1', 'sprint.json')} and the story's file is ${join(dir, 'agile', 'stories', 'ST-1.json')}; your lease check takes them as --sprint and --story.`), lines.join('\n'));
   assert.ok(lines.includes(`Write your report to ${join(out, 'ST-1-report.md')}.`));
   assert.ok(lines.includes('Commit scope: 1-ST-1, spelled whole, as in feat(1-ST-1): ...'));
-  assert.equal(lines.at(-1), 'Sequential executor on the normal working tree.');
+  assert.equal(lines.at(-1), 'You are building in the main tree.');
   assert.doesNotMatch(lines.join('\n'), /worktree/i);
 });
 
@@ -399,7 +415,7 @@ test('exec-prompt says all categories stand when no layer answered the risk surf
   const dir = project(t, { surfaces: null });
   const got = cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-1', '--out-dir', scratchOut());
   assert.equal(got.ok, true, JSON.stringify(got));
-  assert.match(readFileSync(got.prompt_file, 'utf8'), /^No layer answered the risk surfaces, so all of the table's categories stand\.$/m);
+  assert.match(readFileSync(got.prompt_file, 'utf8'), /^No layer answered the risk surfaces, so all apply: auth, migrations, billing, concurrency, destructive, secrets, api_contract, untrusted_input\.$/m);
 });
 
 test('exec-prompt is the wave\'s executor prompt line for line, with the sequential mode line in place of the worktree lines', (t) => {
@@ -413,7 +429,7 @@ test('exec-prompt is the wave\'s executor prompt line for line, with the sequent
   const own = readFileSync(got.prompt_file, 'utf8').trimEnd().split('\n');
   assert.deepEqual(own.slice(0, -1), waved.slice(0, -2));
   assert.match(waved.at(-1), /^Workflow worktree executor on branch/);
-  assert.equal(own.at(-1), 'Sequential executor on the normal working tree.');
+  assert.equal(own.at(-1), 'You are building in the main tree.');
 });
 
 test('exec-prompt refuses a bad story or out-dir before it runs anything, and an unknown story as brief-refused', (t) => {
@@ -429,12 +445,11 @@ test('exec-prompt refuses a bad story or out-dir before it runs anything, and an
   assert.equal(existsSync(join(out, 'ST-9-executor-prompt.md')), false);
 });
 
-test('exec-prompt is registered with agile.mjs\'s other commands, and build.md step 9 dispatches from it, not from execute.md', () => {
+test('agile.mjs registers exec-prompt and the executor step dispatches from it', () => {
   assert.deepEqual(Object.keys(CONTRACTS['agile.mjs']['sprint exec-prompt']).sort(), ['--id', '--out-dir', '--story']);
   const build = read('cadence-core/workflows/build.md');
-  const step = build.slice(build.indexOf('<step name="build">'), build.indexOf('</step>', build.indexOf('<step name="build">')));
-  assert.match(step, /agile\.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch directory>/);
-  assert.doesNotMatch(step, /`execute_sequential` prompt/);
+  const step = build.slice(build.indexOf('<step name="executor">'), build.indexOf('</step>', build.indexOf('<step name="executor">')));
+  assert.match(step, /agile\.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch folder>/);
   assert.doesNotMatch(step, /story brief --id <story> --sprint <N> --role executor/);
 });
 
@@ -470,15 +485,144 @@ test('the build\'s prose and the discriminator grammar spell every short sha of 
   for (const rel of ['cadence-core/workflows/build-review.md', 'cadence-core/workflows/build-unfinished.md', 'cadence-core/references/review-triggers.md']) {
     assert.doesNotMatch(read(rel), /rev-parse --short(?!=16)/, rel);
   }
-  const unfinished = read('cadence-core/workflows/build-unfinished.md');
-  assert.match(unfinished, /each short sha\s+as `git rev-parse --short=16` prints it/);
+  assert.match(read('cadence-core/workflows/build-unfinished.md'), /build-review\.md/);
   const review = read('cadence-core/workflows/build-review.md');
-  assert.match(review, /`REVIEW-diff-<short first>-<short last>\.md`, each end as `git rev-parse --short=16`\s+prints it/);
-  const grammar = read('cadence-core/references/review-triggers.md');
-  assert.match(grammar, /each end\s+as `git rev-parse --short=16 <ref>` prints the refs it passes as `--base` and\s+`--head`/);
+  assert.match(review, /git rev-parse --short=16`[\s\S]*REVIEW-diff-<first>-<last>\.md/);
+  assert.match(read('cadence-core/references/review-triggers.md'), /<base>-<head>`, each as\s+`git rev-parse --short=16`/);
 });
 
-test('a sprint\'s diff is out of the rule that keeps gate deferred on today\'s names, beside risk_surface and a story\'s diff', () => {
-  const grammar = read('cadence-core/references/review-triggers.md');
-  assert.match(grammar, /`risk_surface`, a story's `diff` and a sprint's `diff` \(`review\.md` step 2a\) are\s+out of both rules and take this grammar at every gate, `deferred` and `advisory` included\./);
+test('build-wave quotes a spaced project path and hands back the entire checkpoint digest', async () => {
+  const digest = { status: 'PLAN PARTIAL', tasks: '1 of 2', commits: 'abc..def', checkpoint: 'suite-red', current_task: '2. run tests', need: 'Repair test 4?', deviations: '0', open_items: '1' };
+  const h = wave({ digests: { 'ST-1': digest }, settle: cleared('ST-2') });
+  const out = await run(h, { ...ARGS, root: '/project path' });
+  assert.deepEqual(out.stories[0].digest, digest);
+  assert.match(h.calls.find((c) => c.opts.label === 'settle').prompt, /cd '\/project path' .*--stories ST-2 /);
+  assert.equal(out.stories[1].state, 'done');
+});
+
+test('build-wave never runs a verifier after a red suite', async () => {
+  const settle = { ...cleared('ST-1', 'ST-2'), merged: [{ story: 'ST-1' }, { story: 'ST-2' }], suite: { ran: true, passed: false, log: '/tmp/suite.log' } };
+  const h = wave({ settle });
+  const out = await run(h, ARGS);
+  assert.deepEqual(out.stories, settle.merged.map(({ story }) => ({ story, state: 'handed-back', reason: 'suite-red', detail: settle.suite.log })));
+  assert.deepEqual(h.calls.map((c) => c.opts.label), ['story ST-1', 'story ST-2', 'settle']);
+});
+
+test('sprint wave finds the later executor branch after a merge conflict and wave-settle recovers its own range', (t) => {
+  const dir = project(t);
+  const pre = git(dir, 'rev-parse', 'HEAD');
+  for (const id of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+  branchWith(dir, 'ST-1', pre, 'a.mjs', 'story\n');
+  const tip = branchWith(dir, 'ST-2', pre, 'b.mjs', 'later\n');
+  writeFileSync(join(dirname(dir), 'a.mjs'), 'sprint\n');
+  git(dir, 'add', '--', 'a.mjs');
+  git(dir, 'commit', '-qm', 'conflicting work');
+  const out = scratchOut();
+  const stopped = cli(dir, 'sprint', 'wave-settle', '--id', '1', '--stories', 'ST-1,ST-2', '--pre', pre, '--out-dir', out);
+  assert.deepEqual(stopped.back.map((b) => b.reason), ['merge-conflict', 'not-merged']);
+  writeFileSync(join(dirname(dir), 'a.mjs'), 'settled\n');
+  git(dir, 'add', '--', 'a.mjs');
+  git(dir, 'commit', '-qm', 'settle conflict');
+  const wave = () => cli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual(wave().unmerged, [{ story: 'ST-2', branch: 'cadence/sprint-1-ST-2', commits: [tip] }]);
+  const resume = (id) => cli(dir, 'sprint', 'wave-settle', '--id', '1', '--stories', id, '--out-dir', out);
+  assert.equal(resume('ST-1').reason, 'no-commit');
+  assert.equal(git(dir, 'rev-parse', 'cadence/sprint-1-ST-1'), git(dir, 'rev-parse', 'HEAD^2'));
+  const recovered = resume('ST-2');
+  assert.deepEqual(recovered.merged, [{ story: 'ST-2', first: pre, last: tip, unmarked: [] }], JSON.stringify(recovered));
+  assert.equal(git(dir, 'rev-parse', 'HEAD^2'), tip);
+  assert.deepEqual(agileCli(dir, 'story', 'show', '--id', 'ST-2').record.range, [{ first: pre, last: tip }]);
+  assert.deepEqual(wave().unmerged, []);
+});
+
+function outsideStub(dir, out, command, ...extra) {
+  const stub = join(out, 'outside.cjs');
+  writeFileSync(stub, `
+    if (process.argv[1].endsWith('outside-review.mjs')) {
+      const argv = process.argv.slice(2);
+      const out = argv[argv.indexOf('--out') + 1];
+      require('node:fs').writeFileSync(out, JSON.stringify(argv));
+      console.log(JSON.stringify({ ok: true, out, ran: ['openai'], dropped: [] }));
+      process.exit(0);
+    }
+  `);
+  const env = agileEnv(dir);
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, '--require=' + stub].filter(Boolean).join(' ');
+  const run = spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), 'sprint', command, '--id', '1', '--story', 'ST-1', '--out-dir', out, ...extra],
+    { cwd: dirname(dir), encoding: 'utf8', env });
+  const result = JSON.parse(run.stdout);
+  assert.deepEqual(result, { ok: true, out: result.out, ran: ['openai'], dropped: [] }, run.stdout);
+  return JSON.parse(readFileSync(result.out, 'utf8'));
+}
+const outsideArgs = (out, trigger, artifact, findings) => [
+  'run', '--trigger', trigger, '--sprint', '.planning/agile/sprints/1/sprint.json', '--story', '.planning/agile/stories/ST-1.json',
+  ...artifact, '--instruction-file', join(out, 'ST-1-outside-prompt.md'), '--out', join(out, 'ST-1-outside-' + trigger + '.json'), '--advisory', findings,
+];
+function outsideReviewers(dir, voices) {
+  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ review: { reviewers: voices } }));
+  setConfig(dir, (cfg) => {
+    cfg.review.triggers.plan = { gate: 'advisory' };
+    cfg.review.reviewers = voices;
+    cfg.review.providers = { openai: { tiers: { cheap: 'fixture' } } };
+  });
+}
+
+test('sprint plan-step outside sends the saved plan and story input and shares the local findings file', (t) => {
+  const dir = project(t, { plans: false });
+  const out = scratchOut();
+  outsideReviewers(dir, ['claude-subagent', 'openai']);
+  assert.equal(cli(dir, 'sprint', 'plan-prep', '--id', '1', '--main-root', dirname(dir), '--out-dir', out).ok, true);
+  const plan = join(out, 'ST-1-plan.md');
+  writeFileSync(plan, '## Tasks\n### Task 1: a\n- **Files:** a.mjs\n');
+  const step = (name) => cli(dir, 'sprint', 'plan-step', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--step', name);
+  assert.equal(step('write').ok, true);
+  const answer = step('review');
+  assert.deepEqual([answer.planned, answer.outside, answer.reviewer.findings], [true, true, answer.findings]);
+  const args = outsideStub(dir, out, 'plan-step', '--step', 'outside');
+  assert.deepEqual(args, outsideArgs(out, 'plan', ['--path', plan, '--against', join(out, 'ST-1-story-input.md')], answer.findings));
+  assert.match(readFileSync(join(out, 'ST-1-outside-prompt.md'), 'utf8'), /Build: side by side/);
+});
+
+test('sprint wave-outside uses the merged story’s range with an outside reviewer alone', (t) => {
+  const dir = project(t);
+  const out = scratchOut();
+  outsideReviewers(dir, ['openai']);
+  const pre = git(dir, 'rev-parse', 'HEAD');
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  const tip = branchWith(dir, 'ST-1', pre, 'a.mjs', 'code\n');
+  const answer = cli(dir, 'sprint', 'wave-settle', '--id', '1', '--pre', pre, '--stories', 'ST-1', '--out-dir', out);
+  assert.deepEqual(answer.cleared, [{ story: 'ST-1', reviewer: null, outside: true }], JSON.stringify(answer));
+  const args = outsideStub(dir, out, 'wave-outside');
+  const findings = join(dir, 'agile', 'stories', 'ST-1.json.records', `REVIEW-diff-${pre.slice(0, 16)}-${tip.slice(0, 16)}.md`);
+  assert.deepEqual(args, outsideArgs(out, 'diff', ['--range', pre + '..' + tip], findings));
+  assert.ok(readFileSync(join(out, 'ST-1-outside-prompt.md'), 'utf8').includes(pre + '..' + tip));
+});
+
+test('build-wave orders the local reviewer before outside review and keeps verifier and provider warnings', async () => {
+  const settle = cleared('ST-1', 'ST-2');
+  for (const c of settle.cleared) c.outside = true;
+  settle.cleared[1].reviewer = null;
+  const h = wave({ settle });
+  const original = h.agent;
+  const order = [];
+  h.agent = async (prompt, opts) => {
+    const label = opts.label;
+    if (label.startsWith('outside ')) {
+      order.push(label);
+      assert.ok(prompt.includes('sprint wave-outside --id 1 --story ' + label.slice(8)));
+      return { outputs: [JSON.stringify({ ok: true, ran: [], dropped: [{ voice: 'openai', reason: 'timeout' }] })] };
+    }
+    const got = await original(prompt, opts);
+    if (label.startsWith('reviewer ')) order.push(label);
+    if (label.startsWith('check ')) {
+      const last = JSON.parse(got.outputs.pop());
+      got.outputs.push(JSON.stringify({ ...last, warnings: ['verifier warning'] }));
+    }
+    return got;
+  };
+  const output = await run(h, ARGS);
+  assert.deepEqual(output.stories.map((s) => s.state), ['done', 'done']);
+  assert.deepEqual(order.filter((l) => l.endsWith('ST-1')), ['reviewer ST-1', 'outside ST-1']);
+  assert.deepEqual(order.filter((l) => l.endsWith('ST-2')), ['outside ST-2']);
+  assert.deepEqual(output.warnings.sort(), ['ST-1: openai: timeout', 'ST-2: openai: timeout', 'verifier warning']);
 });

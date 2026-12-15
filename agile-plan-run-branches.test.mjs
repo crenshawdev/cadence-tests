@@ -206,7 +206,7 @@ test('plan-step fold revises the plan in place with no before copy, and recheck 
   assert.doesNotMatch(readFileSync(step(dir, out, 'ST-1', 'check').prompt_file, 'utf8'), /plan-before/);
 });
 
-test('plan-step review at gate off marks the plan with no reviewer, and an advisory gate with a cross-model reviewer set is handed back unmarked', (t) => {
+test('plan-step review at gate off marks the plan with no reviewer, and an advisory outside reviewer runs automatically', (t) => {
   const dir = project(t);
   const out = scratchOut(t);
   editConfig(dir, (cfg) => { cfg.review.triggers.plan = { gate: 'off' }; });
@@ -222,9 +222,9 @@ test('plan-step review at gate off marks the plan with no reviewer, and an advis
     cfg.review.providers = { openai: { tiers: { cheap: 'gpt-5-mini' } } };
   });
   const cross = step(dir, out, 'ST-2', 'review');
-  assert.deepEqual([cross.ok, cross.gate, cross.planned], [true, 'advisory-cross-model', undefined], JSON.stringify(cross));
-  assert.match(cross.detail, /openai/);
-  assert.equal(planned(dir, 'ST-2'), false);
+  assert.deepEqual([cross.ok, cross.gate, cross.planned], [true, 'advisory', true], JSON.stringify(cross));
+  assert.deepEqual([cross.outside, cross.reviewer], [true, null]);
+  assert.equal(planned(dir, 'ST-2'), true);
 });
 
 test('plan-step review answers mark-refused while another writer holds the agile records', (t) => {
@@ -237,4 +237,16 @@ test('plan-step review answers mark-refused while another writer holds the agile
   rmSync(lock);
   assert.deepEqual([r.ok, r.reason], [false, 'mark-refused'], JSON.stringify(r));
   assert.equal(planned(dir, 'ST-1'), false);
+});
+
+test('a plan above the byte setting is measured and usable when its task count fits', (t) => {
+  const dir = project(t);
+  const out = scratchOut(t);
+  editConfig(dir, (cfg) => { cfg.workflow = { ...cfg.workflow, max_plan_bytes: 2 }; });
+  const planner = readFileSync(prep(dir, out).args.stories[0].planner.prompt_file, 'utf8');
+  assert.match(planner, /over 2 bytes\. Only the task ceiling limits the plan/);
+  writeFileSync(join(dirname(dir), 'a.mjs'), 'abc');
+  writeFileSync(join(out, 'ST-1-plan.md'), PLAN);
+  const got = step(dir, out, 'ST-1', 'write');
+  assert.deepEqual([got.ok, got.over_tasks, got.bytes, got.max_bytes, got.over_bytes, got.brief_ok], [true, false, 3, 2, true, true]);
 });

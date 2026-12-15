@@ -3,7 +3,7 @@
 // function is pure, so this needs no subprocess or live git.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authorizationDetail, decidePublish, decideReap, tornLayerRefusal } from '../cadence-core/bin/lib/publish-decision.mjs';
+import { authorizationDetail, decidePublish, decideReap, decideRequest, openRequest, tornLayerRefusal } from '../cadence-core/bin/lib/publish-decision.mjs';
 
 // lib/repo-auto-close.mjs `autoCloseLayers`' per-layer answer, one per state.
 const BOTH = { repo: 'set', global: 'set' };
@@ -246,7 +246,7 @@ test('total: a bare call with no args refuses (auto-close-off), no throw', () =>
   assert.equal(d.remote, null);
 });
 
-// --- decideReap: the local reap of a merged integration branch ---------------
+// --- decideReap: the local reap of a merged release branch ---------------
 
 // A well-formed reap call: a safe, non-protected, not-checked-out branch that
 // still exists.
@@ -349,11 +349,7 @@ const TORN_FILE = '/home/u/.claude/cadence/config.json';
 const TORN_SAID = `config layer ${TORN_FILE} failed to parse and was skipped: Unexpected end of JSON input`;
 
 test('torn gate: no torn layer is no refusal, whatever else is on warnings[]', () => {
-  // THE regression this exists for. The shipped rule returned warnings[0] on any
-  // non-empty array with no layer or class discrimination, so every diagnostic
-  // `mergeLayers` might add stopped a land - which is why phase 1 had to route
-  // its global-only-key warning onto a field of its own to keep /cad-land
-  // working in this very repository.
+  // Only a torn layer blocks publishing.
   assert.equal(tornLayerRefusal({ warnings: [], tornLayers: [] }), null);
   assert.equal(tornLayerRefusal({
     warnings: [`ignored the repo layer's workflow.test_command (${TORN_FILE})`,
@@ -381,4 +377,68 @@ test('torn gate: TOTAL - a missing or non-array input is no refusal, never a thr
   assert.equal(tornLayerRefusal({}), null);
   assert.equal(tornLayerRefusal({ warnings: 'x', tornLayers: 'y' }), null);
   assert.equal(tornLayerRefusal({ warnings: [null, 3], tornLayers: ['', null] }), null);
+});
+
+// --- decideRequest: the branch and op gates -----------------------------------
+
+test('decideRequest refuses a missing, detached, unsafe or protected branch and a bad op, running nothing', () => {
+  const ok = { op: 'merge', forge: 'github', autoClose: BOTH, currentBranch: 'feat/x', protectedBranches: ['main'] };
+  assert.equal(decideRequest(ok).action, 'run');
+  for (const [over, reason, branch] of [
+    [{ currentBranch: undefined }, 'no-branch', null],
+    [{ currentBranch: 42 }, 'no-branch', null],
+    [{ currentBranch: '' }, 'no-branch', ''],
+    [{ currentBranch: 'HEAD' }, 'no-branch', 'HEAD'],
+    [{ currentBranch: '-rf' }, 'bad-branch', '-rf'],
+    [{ currentBranch: 'a;b' }, 'bad-branch', 'a;b'],
+    [{ currentBranch: 'main' }, 'protected-branch', 'main'],
+    [{ op: 'close' }, 'bad-op', 'feat/x'],
+    [{ op: undefined }, 'bad-op', 'feat/x'],
+  ]) {
+    const d = decideRequest({ ...ok, ...over });
+    assert.deepEqual([d.action, d.reason, d.branch, d.program, d.argv], ['refuse', reason, branch, null, []], JSON.stringify(over));
+  }
+  // a protected list that is not an array protects nothing, so it must not crash the gate
+  assert.equal(decideRequest({ ...ok, protectedBranches: 'main', currentBranch: 'main' }).action, 'run');
+});
+
+// --- openRequest: reading the forge's list ------------------------------------
+
+test('openRequest: one matching open row is returned with its index, base, head and url', () => {
+  const rows = [
+    { state: 'closed', headRefName: 'feat/x', number: 1 },
+    { state: 'MERGED', headRefName: 'feat/x', number: 2 },
+    { headRefName: 'other', number: 3 },
+    { state: 'opened', source_branch: 'feat/x', iid: 9, target_branch: 'main', sha: 'abc', web_url: 'https://f/9' },
+  ];
+  assert.deepEqual(openRequest(JSON.stringify(rows), 'feat/x'),
+    { index: '9', base: 'main', head: 'abc', url: 'https://f/9' });
+  assert.equal(openRequest('[]', 'feat/x'), null);
+  assert.equal(openRequest(JSON.stringify([rows[0], rows[2]]), 'feat/x'), null, 'closed and other-branch rows never match');
+  const owner = openRequest(JSON.stringify([{ head: { ref: 'o:feat/x' }, base: { ref: 'main' }, index: 4 }]), 'feat/x');
+  assert.deepEqual([owner.index, owner.base], ['4', 'main'], 'an owner:branch source still matches its branch');
+});
+
+test('openRequest refuses by throwing when the list cannot be trusted', () => {
+  const row = (extra) => JSON.stringify([{ headRefName: 'feat/x', number: 5, ...extra }]);
+  for (const [text, message] of [
+    ['{"number":5}', /did not return a list/],
+    ['null', /did not return a list/],
+    [JSON.stringify([{ number: 5 }]), /did not identify the source branch/],
+    [JSON.stringify([{ headRefName: 7, number: 5 }]), /did not identify the source branch/],
+    [row({ number: 'x1' }), /did not identify the request number/],
+    [row({ number: undefined }), /did not identify the request number/],
+    [row({ isCrossRepository: true }), /another repository/],
+    [row({ source_project_id: 1, target_project_id: 2 }), /another repository/],
+    [row({ head: { repo: { id: 1 } }, base: { repo: { id: 2 } } }), /another repository/],
+    [JSON.stringify([{ headRefName: 'feat/x', number: 5 }, { source_branch: 'feat/x', iid: 6 }]), /multiple requests/],
+  ]) {
+    assert.throws(() => openRequest(text, 'feat/x'), message, text);
+  }
+});
+
+test('tornLayerRefusal: a torn layer with non-array or non-string warnings still names the layer', () => {
+  assert.equal(tornLayerRefusal({ warnings: 'oops', tornLayers: ['/a/c.json'] }),
+    'config layer /a/c.json could not be read as a config layer');
+  assert.equal(tornLayerRefusal({ warnings: [7, 'x /a/c.json bad'], tornLayers: ['/a/c.json'] }), 'x /a/c.json bad');
 });

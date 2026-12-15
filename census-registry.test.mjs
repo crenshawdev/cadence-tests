@@ -1,29 +1,9 @@
-// The census registry's own test (CEN-01, AC1 and AC2). Three arms, and the
-// third is the one with teeth: a census site in the live tree carrying the
-// marker with no row in lib/census-registry.mjs reddens the suite here.
-//
-// NO ROW COUNT IS ASSERTED, deliberately (D-04). A length assertion would make
-// adding a registry row a census-invalidating act - putting this registry into
-// its own table and charging every future phase a lease amendment for the row
-// it adds - so what arm (i) pins is the SHAPE of the rows instead. That is the
-// same way helper-census.test.mjs:217-224 handles its own self-reference, and
-// it is why this file is not itself a census and carries no marker.
-//
-// Every fixture string in arm (ii) is BUILT from the exported token rather than
-// written as a literal marker head, because arm (iii) walks every `.mjs` under
-// cadence-core/bin/ including this one: a spelled-out head here would be
-// ingested as a real marked site and would need a second exclusion list to
-// undo. That is the lib/merge-warnings.mjs discipline helper-census.test.mjs
-// states - the fix belongs in the pattern, never in a second list.
-//
-// No entry in test.mjs's GROUPS: a stem no group names lands in `other`, which
-// the default run and CI both execute.
+// Check the shape of each census entry and its link to the tests that hold the count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRefusedSpelling } from '../cadence-core/bin/lib/lease-grammar.mjs';
 import {
   CENSUSES, CENSUS_TOKEN, censusMarkersIn, censusIssues,
 } from '../cadence-core/bin/lib/census-registry.mjs';
@@ -46,22 +26,17 @@ test('every row names four things, and the ids are distinct', () => {
     assert.equal(typeof e.asserted_by, 'string', `${at}: the site that asserts it`);
     assert.ok(e.asserted_by.length > 0, `${at}: no asserting site`);
     assert.ok(Array.isArray(e.subjects), `${at}: subjects must be a list`);
-    // An empty subject list is a row that can never fire: D-02's whole point is
-    // that the SUBJECT is the predicate, and a row without one is a census the
-    // registry names and still cannot protect.
-    assert.ok(e.subjects.length > 0, `${at}: no subjects, so the row can never fire`);
+    assert.ok(e.subjects.length > 0, `${at}: no subjects`);
   }
   const ids = CENSUSES.map((e) => e.id);
   assert.equal(new Set(ids).size, ids.length, `duplicate id in ${ids.join(', ')}`);
 });
 
-test('every holding file and every subject is a path the lease grammar accepts', () => {
-  // Both sides are handed straight to lib/lease-grammar.mjs, so a spelling it
-  // REFUSES is a row whose predicate silently answers about nothing.
+test('every holding file and subject exists at a repo-relative POSIX path', () => {
   for (const e of CENSUSES) {
     for (const [what, p] of [['holder', e.holder], ...e.subjects.map((s) => ['subject', s])]) {
       assert.equal(typeof p, 'string', `${e.id}: ${what}`);
-      assert.equal(isRefusedSpelling(p), false, `${e.id}: ${what} "${p}" is a refused spelling`);
+      assert.ok(existsSync(join(REPO, p)), `${e.id}: missing ${what} "${p}"`);
       assert.ok(!p.startsWith('/'), `${e.id}: ${what} "${p}" must be repo-relative`);
       assert.ok(!p.includes('\\'), `${e.id}: ${what} "${p}" must be POSIX`);
     }
@@ -166,7 +141,7 @@ test('no row\'s counts holds a spelled cardinal from two up', () => {
 test('every asserted_by that names a test names a title its holder carries', () => {
   for (const e of CENSUSES) {
     const m = e.asserted_by.match(/the test named `([^`]+)`/);
-    if (!m || m[1].includes('<')) continue; // seam-calls generates its titles from a row
+    if (!m) continue;
     const text = readFileSync(join(REPO, e.holder), 'utf8');
     // a title with an apostrophe sits in the source as `\'` inside a single-quoted literal
     const carried = text.includes(m[1]) || text.includes(m[1].replaceAll("'", "\\'"));

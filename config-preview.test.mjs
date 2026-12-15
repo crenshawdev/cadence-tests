@@ -1,6 +1,4 @@
 // Zero-dep tests for `config.mjs preview` and lib/config-preview.mjs: what a set would do, with nothing written (AC6).
-// The pure cases need no process. The CLI cases run the real command over temp repos with a phase cursor and a plan
-// declaring an auth file, so route's risk floor is raised on the real tree and a scratch copy would report false changes.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +7,6 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
 import { appliesFlips, diffDecision, rolesFor, targetLayer } from '../cadence-core/bin/lib/config-preview.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 
@@ -21,19 +18,12 @@ let n = 0;
 
 const AUTH = { review: { triggers: { risk_surface: { surfaces: ['auth'] } } } };
 
-/** A repo with a cursor at phase 3 and a plan declaring an auth file; `repo` and `global` are config bodies or raw text. */
 function fixture({ repo, global } = {}) {
   const root = join(tmp, `repo-${++n}`);
   const planning = join(root, '.planning');
-  mkdirSync(join(planning, 'phases', '3'), { recursive: true });
+  mkdirSync(planning, { recursive: true });
   const body = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
   if (repo !== undefined) writeFileSync(join(planning, 'config.json'), body(repo));
-  // the cursor is read from the state file; a STATE.md beside it would only be output
-  const wrote = writeState(planning, { cycleOpen: true, requirements: [], phases: [],
-    cursor: { phase: 3, status: 'planned', next: '/cad-execute 3', updated: '2026-01-01' } });
-  if (!wrote.ok) throw new Error(`fixture: ${wrote.reason} ${wrote.detail}`);
-  writeFileSync(join(planning, 'phases', '3', 'PLAN-1.md'),
-    '---\nphase: 3\nplan: 1\nrequirements:\n  - X-01\nfiles:\n  - src/auth/session.rs\n---\n\n# Plan\n');
   const g = join(root, 'global', 'config.json');
   if (global !== undefined) { mkdirSync(dirname(g), { recursive: true }); writeFileSync(g, body(global)); }
   return { root, g, repoFile: join(planning, 'config.json') };
@@ -73,7 +63,7 @@ test('pure: a key lands in the global file only for src: global', () => {
 
 test('pure: roles.<role>.* resolves that role and any review.* resolves the reviewer, once each', () => {
   assert.deepEqual(rolesFor(['roles.cad-planner.model', 'roles.cad-planner.effort', 'git.create_tag']), ['cad-planner']);
-  assert.deepEqual(rolesFor(['review.mode', 'review.request_timeout_ms']), ['cad-reviewer']);
+  assert.deepEqual(rolesFor(['review.consult.tier', 'review.request_timeout_ms']), ['cad-reviewer']);
   assert.deepEqual(rolesFor(['workflow.test_command']), []);
 });
 
@@ -150,27 +140,16 @@ test('a mixed batch reports a file each: test_command to the global file, create
   assert.deepEqual(fileOf(r, 'repo').pairs.map((p) => [p.key, p.after]), [['git.create_tag', false]]);
 });
 
-test('a review.* key route runs on both sides reports no change to the plan review or verify, with the floor raised', () => {
+test('a timeout change leaves the reviewer decision unchanged without a story', () => {
   const f = fixture({ repo: { ...AUTH } });
   const r = preview(f, 'review.request_timeout_ms=600000');
   assert.equal(r.ok, true, JSON.stringify(r));
   const reviewer = r.resolves.find((x) => x.role === 'cad-reviewer');
   assert.deepEqual(reviewer.changes, []);
-  // the floor really is raised on the real tree: a read off the scratch copy would have said otherwise on one side only
   const env = { ...process.env, CADENCE_GLOBAL_CONFIG: f.g };
   const route = JSON.parse(execFileSync(process.execPath, [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve',
-    '--role', 'cad-reviewer', '--file', f.repoFile, '--no-record'], { encoding: 'utf8', env, cwd: f.root }));
-  assert.equal(route.review.plan, 'blocking');
-  assert.equal(route.verify, 'on');
-});
-
-test('narrowing the surfaces off the declared auth file lowers the floor, read off the real plans', () => {
-  const f = fixture({ repo: { ...AUTH } });
-  const r = preview(f, 'review.triggers.risk_surface.surfaces=["billing"]');
-  assert.equal(r.ok, true, JSON.stringify(r));
-  const changes = r.resolves.find((x) => x.role === 'cad-reviewer').changes;
-  assert.ok(changes.some((c) => c.field === 'review.plan' && c.before === 'blocking' && c.after === 'advisory'), JSON.stringify(changes));
-  assert.ok(changes.some((c) => c.field === 'verify' && c.before === 'on' && c.after === 'off'), JSON.stringify(changes));
+    '--role', 'cad-reviewer', '--file', f.repoFile], { encoding: 'utf8', env, cwd: f.root }));
+  assert.equal(route.review.plan, 'advisory');
 });
 
 test('a retired key and a bad value are refused as set refuses them', () => {

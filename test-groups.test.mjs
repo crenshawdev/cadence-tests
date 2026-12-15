@@ -31,10 +31,7 @@
 // green one. The parse is guarded against vacuity below, because a regex that
 // matched nothing would make the census pass over an empty set.
 //
-// No entry in `test.mjs`'s GROUPS: this stem is not a `planning-*` one, so it
-// lands in `other`, which the default run and CI both execute - the same
-// disposition `census-registry.test.mjs` and `phase-spelling.test.mjs` state
-// for themselves.
+// This census runs in the other group.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -83,7 +80,7 @@ test('the parse reads a real list out of test.mjs, never an empty one', () => {
   // are in `GROUPS.planning` today and are named here as anchors, not as a
   // count: adding or removing OTHER stems does not touch this arm.
   assert.ok(NAMED.length > 0, 'parsed no stems at all out of GROUPS.planning');
-  for (const anchor of ['planning', 'planning-lease-check', 'trace', 'debt-markers']) {
+  for (const anchor of ['planning', 'planning-lease-check', 'trace', 'bm25']) {
     assert.ok(NAMED.includes(anchor), `expected \`${anchor}\` among the parsed GROUPS.planning stems, got: ${NAMED.join(', ')}`);
   }
   assert.ok(ON_DISK.length > 0, 'found no planning-*.test.mjs files in the tests repository');

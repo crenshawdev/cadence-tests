@@ -1,5 +1,3 @@
-// Zero-dep test that nothing in the agile flow sizes or estimates work in hours or days (D-21, NFR-05): the workflows, the two skill descriptions and the agile libs.
-// Run: node --test tests/agile-sizes.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -16,11 +14,9 @@ const scanned = () => [...WORKFLOWS, ...SKILLS, ...readdirSync(join(ROOT, LIBS))
 
 const TIME = /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i;
 
-// each exclusion is one whole line of one file, matched by its text and never by its number
+// Ignore only the prohibition and the suite timeout in their own files.
 const EXCLUDED = [
-  // refine.md's refine step forbids sizing by hours or days; it is the rule, not a size
-  { file: 'cadence-core/workflows/refine.md', line: "story's size as S, M or L by the work it holds, never by hours or days. L means" },
-  // agile-git.mjs bounds the suite's child process in minutes; it sizes no work
+  { file: 'cadence-core/workflows/refine.md', line: '- its size, S, M or L, by the work in it, never in hours.' },
   { file: `${LIBS}/agile-git.mjs`, line: "/** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */" },
 ];
 

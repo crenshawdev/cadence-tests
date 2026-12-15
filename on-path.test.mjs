@@ -114,10 +114,4 @@ test('executableIn: a non-string or empty side is false, never a throw', (t) => 
   }
 });
 
-// A DIRECTORY named like the tool still resolves here, and that is the
-// PRE-EXISTING answer being preserved rather than an oversight: a directory
-// carries the execute bit as "searchable", and this module moved
-// issue-check.mjs's rule without changing what it answers (phase 3, task 1).
-// Nothing in either caller's tree puts a directory at `node_modules/.bin/tsc`
-// or at a PATH entry named `gh`, so tightening it would be a behaviour change
-// bought for no case that exists.
+// A searchable directory also satisfies the executable path check.

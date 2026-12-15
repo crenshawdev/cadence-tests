@@ -1,10 +1,4 @@
-// Tests that every fixed question Cadence puts to the person reads in plain words (phase 6, plan 4, AC4 and AC6).
-// An ask is a block opened by a `- header:` line, then `- question:` (which may wrap), then `- options:`. The
-// extractor pulls the header, the question and each option's label and description, and holds every one of those
-// lines to three rules: no backtick, no dotted key, no word from the internal-terms list. It never reads text outside
-// a block. The doc check holds the bold option names in docs/WORKFLOW.md to the labels of the ask they quote.
-// Run: node --test tests/plain-asks.test.mjs
-// Only node: builtins, no subprocess.
+// Check the wording of fixed questions and the option labels quoted in the guide.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -32,14 +26,16 @@ function optionOf(segment, line) {
   if (m === null) return null;
   const [label, ...inside] = m[1].split(' - ');
   const after = m[2].trim().replace(/^-\s+/, '');
-  return { line, text: segment.trim(), label: label.trim(), description: (inside.join(' - ') || after).trim() };
+  // Instructions after a complete quoted choice are for the agent.
+  const description = (inside.join(' - ') || after).trim();
+  return { line, text: inside.length ? m[1] : segment.trim(), label: label.trim(), description };
 }
 
 /**
  * Every ask in a file's text, and what the extractor could not read.
  * @returns {{asks: Array<{line: number, header: string, question: string, questionLine: number, options: any[]}>, problems: string[]}}
  */
-export function asksIn(text) {
+export function asksIn(text, freeText = []) {
   const lines = text.split('\n');
   const asks = [];
   const problems = [];
@@ -67,6 +63,11 @@ export function asksIn(text) {
     ask.question = joined.slice(0, -1);
     j++;
     const o = OPTIONS_LINE.exec(lines[j] ?? '');
+    if (o === null && freeText.includes(ask.header)) {
+      ask.freeText = true;
+      asks.push(ask);
+      continue;
+    }
     if (o === null) {
       problems.push(`line ${i + 1}: the question has no options line under it`);
       continue;
@@ -112,53 +113,18 @@ export function breaksIn(ask) {
   return out;
 }
 
-/** The bold spans of a docs table row that are neither a label of the ask nor named as not an option. */
-export function staleBoldIn(row, labels, notOptions = []) {
-  const spans = [...row.matchAll(/\*\*([^*]+)\*\*/g)].map((m) => m[1]);
-  return spans.filter((s) => !labels.includes(s) && !notOptions.includes(s));
-}
-
-/** A table row found by its first two cells. */
-export function rowOf(docText, cells) {
-  return docText.split('\n').find((line) => {
-    if (!line.startsWith('|')) return false;
-    const got = line.split('|').slice(1, 3).map((c) => c.trim());
-    return got[0] === cells[0] && got[1] === cells[1];
-  }) ?? null;
-}
-
-// The file table: each workflow file with the number of asks it holds, one per `- header:` line. Each task that writes
-// a file's asks adds the file here with the count its own Action lists.
+const PUBLISH = 'cadence-core/workflows/land-publish.md';
 const ASK_FILES = [
-  ['cadence-core/workflows/context.md', 8],
-  ['cadence-core/workflows/new-project.md', 4],
-  ['cadence-core/workflows/new-project-setup.md', 4],
-  ['cadence-core/workflows/new-project-roadmap.md', 1],
-  ['cadence-core/workflows/adopt.md', 5],
-  ['cadence-core/workflows/plan.md', 3],
-  // the checker's "No check" ask moved here with check_gate
-  ['cadence-core/workflows/plan-checks.md', 1],
-  ['cadence-core/workflows/execute.md', 4],
-  ['cadence-core/workflows/execute-checkpoint.md', 2],
-  ['cadence-core/workflows/task.md', 1],
-  ['cadence-core/workflows/verify.md', 1],
-  // the Fix and Retest asks moved here with route_failures
-  ['cadence-core/workflows/verify-failures.md', 2],
-  ['skills/cad-land/SKILL.md', 6],
-  // the six triage-gate asks, spread over the router and the two arm files that ask
-  ['cadence-core/references/triage-gate.md', 1],
-  ['cadence-core/references/triage-gate-adjudicated.md', 3],
+  ['cadence-core/workflows/agile-setup.md', 4, ['**forge.**', '**surfaces.**'], ['Repository', 'Instance']],
+  ['cadence-core/workflows/build.md', 3],
+  ['cadence-core/workflows/task.md', 2],
+  ['skills/cad-land/SKILL.md', 1],
+  [PUBLISH, 4, null, ['Tag name']],
+  ['cadence-core/workflows/land-release.md', 3],
+  ['cadence-core/workflows/land-after.md', 1],
+  ['cadence-core/references/triage-gate.md', 4],
   ['cadence-core/references/triage-gate-unfixed.md', 2],
   ['cadence-core/references/git-guard.md', 1],
-];
-
-// The doc table: a row in a docs table that quotes an ask's option names in bold. `notOptions` names the bold spans
-// in that row that are not option names.
-const DOC_ROWS = [
-  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-context`', 'How big is this phase?'], file: 'cadence-core/workflows/context.md', header: 'Size', notOptions: [] },
-  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-land`', 'How to publish'], file: 'skills/cad-land/SKILL.md', header: 'Publish', notOptions: ['no option preselected'] },
-  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-plan`', 'The `plan` review trigger'], file: 'cadence-core/references/triage-gate-adjudicated.md', header: 'Findings', notOptions: ['advisory', 'blocking', 'adjudicated'] },
-  { doc: 'docs/WORKFLOW.md', cells: ['`/cad-verify`', 'What to do with a failure'], file: 'cadence-core/workflows/verify-failures.md', header: 'Fix', notOptions: [] },
 ];
 
 const SLASH = [
@@ -246,44 +212,31 @@ test('a plain ask has no break, and a header over 12 characters does', () => {
   assert.match(breaksIn(long).join('\n'), /over 12 characters/);
 });
 
-test('a bold name that is not a label of its ask fails the doc check, and a span the entry skips does not', () => {
-  const labels = asksIn(NUMBERED).asks[0].options.map((o) => o.label);
-  assert.deepEqual(staleBoldIn('| `/x` | q | **Small**, one. **Big**, many. |', labels), []);
-  assert.deepEqual(staleBoldIn('| `/x` | q | **Small**, one. **Huge**, many. |', labels), ['Huge']);
-  assert.deepEqual(staleBoldIn('| `/x` | q | **Small**, one. **Note** the rest. |', labels, ['Note']), []);
-  const doc = '| a | b | c |\n|---|---|---|\n| `/x` | q | **Small** |\n| `/x` | other | **Huge** |';
-  assert.equal(rowOf(doc, ['`/x`', 'q']), '| `/x` | q | **Small** |');
-  assert.equal(rowOf(doc, ['`/x`', 'missing']), null);
-});
-
-for (const [file, count] of ASK_FILES) {
-  test(`${file} holds ${count} asks and every header, question and option line is plain`, () => {
-    const text = read(file);
+for (const [file, count, section, freeText] of ASK_FILES) {
+  const where = section ? file + ' forge setup' : file;
+  test(`${where} holds ${count} asks and every header, question and option line is plain`, () => {
+    let text = read(file);
+    if (section) {
+      const start = text.indexOf(section[0]);
+      const end = text.indexOf(section[1], start);
+      assert.ok(start >= 0 && end > start, where);
+      text = text.slice(start, end);
+    }
     const headerLines = text.split('\n').filter((l) => HEADER_LINE.test(l)).length;
     assert.equal(headerLines, count, `${file} has ${headerLines} header lines, the table says ${count}`);
-    const { asks, problems } = asksIn(text);
+    const { asks, problems } = asksIn(text, freeText);
     assert.deepEqual(problems, []);
     assert.equal(asks.length, count);
     assert.deepEqual(asks.flatMap(breaksIn), []);
   });
 }
 
-for (const entry of DOC_ROWS) {
-  test(`${entry.doc} row ${entry.cells[1]} quotes only labels of the ${entry.header} ask in ${entry.file}`, () => {
-    const row = rowOf(read(entry.doc), entry.cells);
-    assert.notEqual(row, null, `${entry.doc} has no row starting ${entry.cells.join(' | ')}`);
-    const ask = asksIn(read(entry.file)).asks.find((a) => a.header === entry.header);
-    assert.ok(ask, `${entry.file} has no ask headed ${entry.header}`);
-    assert.deepEqual(staleBoldIn(row, ask.options.map((o) => o.label), entry.notOptions), []);
-  });
-}
-
-// The publish question carries no recommended option (D-04), and the names the docs quote are its labels word for word (AC6).
-const publishAsk = () => asksIn(read('skills/cad-land/SKILL.md')).asks.find((a) => a.header === 'Publish');
+// A recommendation could steer the user toward publishing.
+const publishAsk = () => asksIn(read(PUBLISH)).asks.find((a) => a.header === 'Publish');
 
 test('no option in the publish ask carries "recommended"', () => {
   const ask = publishAsk();
-  assert.ok(ask, 'skills/cad-land/SKILL.md has no ask headed Publish');
+  assert.ok(ask, 'land-publish.md has no ask headed Publish');
   assert.equal(ask.options.length, 4);
   assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
 });
@@ -299,13 +252,6 @@ test('every name in the first column of publish.md\'s choice table is a label of
   assert.deepEqual(names.filter((n) => !labels.includes(n)), []);
 });
 
-test('every publish label in milestone-land.svg is a label of the publish ask', () => {
-  const labels = publishAsk().options.map((o) => o.label);
-  const names = [...read('docs/figures/milestone-land.svg').matchAll(/<text class="lbl-sm" x="906"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
-  assert.equal(names.length, 4);
-  assert.deepEqual(names.filter((n) => !labels.includes(n)), []);
-});
-
 test('no option in the protected-branch stop carries "recommended"', () => {
   const ask = asksIn(read('cadence-core/references/git-guard.md')).asks[0];
   assert.equal(ask.options.length, 3);
@@ -317,15 +263,4 @@ test('no option in task.md\'s collision ask carries "recommended"', () => {
   assert.ok(ask, 'task.md has no ask headed Collision');
   assert.equal(ask.options.length, 2);
   assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
-});
-
-test('each arm of verify\'s route_failures step is named by a label of the fix ask', () => {
-  const text = read('cadence-core/workflows/verify-failures.md');
-  const step = /<step name="route_failures">([\s\S]*?)<\/step>/.exec(text);
-  assert.ok(step, 'verify-failures.md has no route_failures step');
-  const arms = [...step[1].matchAll(/^\d+\.\s+\*\*([^*]+)\*\*\s+->/gm)].map((m) => m[1]);
-  assert.equal(arms.length, 3);
-  const fix = asksIn(text).asks.find((a) => a.header === 'Fix');
-  assert.ok(fix, 'verify-failures.md has no ask headed Fix');
-  assert.deepEqual(arms.filter((a) => !fix.options.some((o) => o.label === a)), []);
 });

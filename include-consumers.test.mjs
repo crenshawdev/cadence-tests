@@ -3,13 +3,6 @@
 //   node --test tests/include-consumers.test.mjs
 // Only node: builtins, per the repo's zero-dep ethos.
 //
-// self-verify.test.mjs owns the CLI wiring and the live-tree assertion. This
-// file owns the rule: which includes are judged, what counts as naming one, and
-// both bounds on the waiver register, which ships empty and is driven here from
-// an explicit one-row list. The headline fixtures are `cpSync`
-// byte-copies of REAL shipped surfaces, because the defect this rule exists to
-// catch is in those bytes and a synthetic file proves the rule against prose
-// nobody has to keep true.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
@@ -57,57 +50,38 @@ const skillFile = (name, body) =>
 /** The `@`-include line for a core-relative path. */
 const includeLine = (rel) => `@\${CLAUDE_PLUGIN_ROOT}/${rel}`;
 
-// --- AC5, first half: the live defect, on the live bytes ----------------------
-// `skills/cad-verify/SKILL.md` used to include 5,792 B of `templates/UAT.md`
-// that no prose in `/cad-verify` had ever named. Phase 2 deleted that line, so
-// the fixture is now the live byte copy with the include RE-INSERTED: the
-// defect instance is reconstructed from shipped bytes rather than invented, and
-// what fires here is what fires the day someone re-adds the line.
+const TASK_SKILL = 'skills/cad-task/SKILL.md';
+const TASK_WF = 'cadence-core/workflows/task.md';
+const DESIGN_INCLUDE = 'cadence-core/templates/design.md';
+const WF_INCLUDE = 'cadence-core/workflows/task.md';
 
-const VERIFY_SKILL = 'skills/cad-verify/SKILL.md';
-const VERIFY_WF = 'cadence-core/workflows/verify.md';
-const UAT_INCLUDE = 'cadence-core/templates/UAT.md';
-const WF_INCLUDE = 'cadence-core/workflows/verify.md';
-
-/** The one-row register the shipped `WAIVED` carried until phase 2 emptied it. */
 const ONE_ROW = Object.freeze([
-  Object.freeze({ skill: 'cad-verify', surface: 'templates/UAT.md', removeInPhase: 2 }),
+  Object.freeze({ skill: 'cad-task', surface: 'templates/design.md' }),
 ]);
 
-/**
- * The real `/cad-verify` eager pair. `withInclude` RE-INSERTS the deleted UAT
- * include after the workflow include; `false` is the plain byte copy of the
- * shipped file.
- */
-function verifyRoot(t, { withInclude = true } = {}) {
+function taskRoot(t, { withInclude = true } = {}) {
   const root = emptyRoot(t);
-  copyReal(root, VERIFY_SKILL, (t) => (withInclude
+  copyReal(root, TASK_SKILL, (t) => (withInclude
     ? t.replace(`${includeLine(WF_INCLUDE)}\n`,
-      `${includeLine(WF_INCLUDE)}\n${includeLine(UAT_INCLUDE)}\n`)
+      `${includeLine(WF_INCLUDE)}\n${includeLine(DESIGN_INCLUDE)}\n`)
     : t));
-  copyReal(root, VERIFY_WF);
+  copyReal(root, TASK_WF);
   return root;
 }
 
-test('AC5: the live cad-verify bytes report exactly one unnamed include', (t) => {
-  const root = verifyRoot(t);
-  // Guard the fixture: the include line must actually be there, or the "one
-  // issue" below would be measuring a file that lost it in the copy.
-  assert.ok(readFileSync(join(root, ...VERIFY_SKILL.split('/')), 'utf8')
-    .includes(includeLine(UAT_INCLUDE)), 'fixture must carry the include line');
+test('AC5: adding an unnamed template to cad-task reports exactly one unnamed include', (t) => {
+  const root = taskRoot(t);
+  assert.ok(readFileSync(join(root, ...TASK_SKILL.split('/')), 'utf8')
+    .includes(includeLine(DESIGN_INCLUDE)), 'fixture must carry the include line');
   const issues = includeConsumerIssues(root, []);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.neverNamed]);
-  assert.equal(issues[0].file, VERIFY_SKILL);
-  assert.match(issues[0].detail, /cadence-core\/templates\/UAT\.md/);
+  assert.equal(issues[0].file, TASK_SKILL);
+  assert.match(issues[0].detail, /cadence-core\/templates\/design\.md/);
 });
 
 test('AC5: the same bytes report nothing under a one-row WAIVED', (t) => {
-  // The suppression path, still exercised after the register emptied: the row
-  // is passed EXPLICITLY, because the shipped register no longer carries one.
-  assert.deepEqual(includeConsumerIssues(verifyRoot(t), ONE_ROW), []);
-  // And with the shipped (empty) register, the same bytes report again - which
-  // is what makes re-adding the include a red build rather than a silent one.
-  assert.deepEqual(includeConsumerIssues(verifyRoot(t)).map((i) => i.kind),
+  assert.deepEqual(includeConsumerIssues(taskRoot(t), ONE_ROW), []);
+  assert.deepEqual(includeConsumerIssues(taskRoot(t)).map((i) => i.kind),
     [CODES.neverNamed]);
 });
 
@@ -166,21 +140,18 @@ test('a workflows/ include is exempt even when nothing names it anywhere', (t) =
 });
 
 test('naming is the <branch>/<file> path form, never the basename', (t) => {
-  // verify.md's section files say bare `UAT.md` eight times for the runtime
-  // artifact `.planning/phases/<N>/UAT.md`; basename matching would stop the
-  // check firing on the one instance it must catch (D-09).
   const root = emptyRoot(t);
-  const body = (mention) => `<execution_context>\n${includeLine('cadence-core/templates/UAT.md')}\n</execution_context>\n\n<process>\n${mention}\n</process>`;
+  const body = (mention) => `<execution_context>\n${includeLine('cadence-core/templates/PLAN.md')}\n</execution_context>\n\n<process>\n${mention}\n</process>`;
   put(root, 'skills/cad-fixture/SKILL.md',
-    skillFile('cad-fixture', body('Write the checklist into UAT.md as you go.')));
-  put(root, 'cadence-core/templates/UAT.md', '# UAT\n');
+    skillFile('cad-fixture', body('Write the plan into PLAN.md as you go.')));
+  put(root, 'cadence-core/templates/PLAN.md', '# PLAN\n');
   assert.deepEqual(includeConsumerIssues(root, []).map((i) => i.kind), [CODES.neverNamed]);
 
   // The path form satisfies it, in any of its three spellings.
   for (const named of [
-    'Fill in templates/UAT.md.',
-    'Fill in cadence-core/templates/UAT.md.',
-    'Fill in ${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/UAT.md.',
+    'Fill in templates/PLAN.md.',
+    'Fill in cadence-core/templates/PLAN.md.',
+    'Fill in ${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md.',
   ]) {
     put(root, 'skills/cad-fixture/SKILL.md', skillFile('cad-fixture', body(named)));
     assert.deepEqual(includeConsumerIssues(root, []), [], named);
@@ -188,9 +159,6 @@ test('naming is the <branch>/<file> path form, never the basename', (t) => {
 });
 
 test('an included surface named by the command WORKFLOW satisfies the check', (t) => {
-  // The scan set is the whole EAGER set, not the SKILL.md alone: `cad-phase`,
-  // `cad-milestone` and `cad-undo` each name `references/git-guard.md` only in
-  // their workflow.
   const root = emptyRoot(t);
   put(root, 'skills/cad-fixture/SKILL.md',
     skillFile('cad-fixture', `<execution_context>\n${includeLine('cadence-core/workflows/fixture.md')}\n${includeLine('cadence-core/references/git-guard.md')}\n</execution_context>`));
@@ -200,49 +168,19 @@ test('an included surface named by the command WORKFLOW satisfies the check', (t
   assert.deepEqual(includeConsumerIssues(root, []), []);
 });
 
-// --- the waiver register, and both of its bounds ------------------------------
+// A waiver applies only while the skill includes its surface.
 
 test('WAIVED ships EMPTY, and is frozen', () => {
-  // The size is the guarantee, now from the other direction. The one row this
-  // register carried died with the include it waived; a phase whose purpose is
-  // closing CI holes must not ship the mechanism that reopens them, so ADDING a
-  // row is a red build rather than a code-review judgement call.
   assert.equal(WAIVED.length, 0);
   assert.ok(Object.isFrozen(WAIVED));
 });
 
-test('DOWNWARD bound: the waiver cannot outlive its `@`-include line', (t) => {
-  // The bound that forced this phase's shape: the include and the row died in
-  // one commit or CI went red. Driven from an explicit row, because the shipped
-  // register is empty and the MECHANISM is what survives.
-  const root = verifyRoot(t, { withInclude: false });
+test('a waiver cannot outlive its `@`-include line', (t) => {
+  const root = taskRoot(t, { withInclude: false });
   const issues = includeConsumerIssues(root, ONE_ROW);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.staleWaiver]);
-  assert.equal(issues[0].file, VERIFY_SKILL);
-  assert.match(issues[0].detail, /templates\/UAT\.md/);
-});
-
-test('UPWARD bound: a checked-off removeInPhase expires the waiver', (t) => {
-  // `removeInPhase` is an executable deadline. Without it, a scheduled removal
-  // that slips or is dropped leaves the defect suppressed indefinitely with CI
-  // green.
-  const root = verifyRoot(t);
-  put(root, '.planning/ROADMAP.md',
-    '## Phases\n\n- [x] **Phase 1: The checks** - done\n- [x] **Phase 2: The free cuts** - done\n');
-  const issues = includeConsumerIssues(root, ONE_ROW);
-  assert.deepEqual(issues.map((i) => i.kind), [CODES.expiredWaiver]);
-  assert.equal(issues[0].file, VERIFY_SKILL);
-  assert.match(issues[0].detail, /phase 2/);
-});
-
-test('UPWARD bound: an UNCHECKED phase, or no ROADMAP at all, reports nothing', (t) => {
-  const root = verifyRoot(t);
-  put(root, '.planning/ROADMAP.md',
-    '## Phases\n\n- [x] **Phase 1: The checks** - done\n- [ ] **Phase 2: The free cuts** - open\n');
-  assert.deepEqual(includeConsumerIssues(root, ONE_ROW), []);
-  // The partial-fixture degradation: a root carrying no `.planning/` arm is not
-  // a break, the same way lib/deferred-reads.mjs treats an absent `skills/`.
-  assert.deepEqual(includeConsumerIssues(verifyRoot(t), ONE_ROW), []);
+  assert.equal(issues[0].file, TASK_SKILL);
+  assert.match(issues[0].detail, /templates\/design\.md/);
 });
 
 test('a waiver row whose skill is absent from the root reports nothing', (t) => {

@@ -1,20 +1,5 @@
-// The stated table for the worker-key grammar in lib/plan-key.mjs (RSK-03).
-// Run: node --test tests/plan-key.test.mjs
-//
-// This tree's convention for a stated grammar is a unit table beside the
-// seam-level cases (lease-grammar.test.mjs and planning-files.test.mjs say so
-// in their own headers): the rows below ARE the grammar, one per spelling, each
-// carrying the reason it exists, and the `risk-check` cases further down prove
-// both faces reach it. Only node: builtins.
-//
-// THE SEAM ROWS LIVE HERE AND NOT BESIDE THE OTHER `risk-check` CASES in
-// risk-diff.test.mjs, which is a lease decision and not an oversight: plan 2 of
-// this phase holds that file. What they assert is the GRAMMAR's reach through
-// both faces rather than a risk verdict, so the fixture helpers below are a
-// deliberate second copy of that file's - narrower, and built for this question.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureRoadmap } from './planning.test.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,15 +10,13 @@ import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 
 /** [value, accepted, why] - the grammar, stated once. */
 export const PLAN_KEYS = [
-  ['1', true, 'a plan number, the first-dispatch key workflows/execute.md names'],
+  ['1', true, 'a numeric worker key'],
   ['2', true, 'any plan number, not just the first'],
   ['10', true, 'more than one digit'],
   ['1-fix', true,
-    'the fix-pass key a coordinator actually bracketed, and the spelling risk-check run refused'],
+    'a fix pass has its own worker key'],
   ['1-cut-b', true, 'the second continuation of one plan - measured on this repo\'s own trace'],
-  ['cad-verifier', true,
-    'a role name: seams.md calls --bracket-plan "the worker key when it is not the role name", '
-    + 'and the live trace holds 239 role-keyed events'],
+  ['cad-verifier', true, 'a worker key can be a role name'],
   [true, false,
     'a valueless --plan: parseArgs gives it the boolean true and Number(true) is 1, so the '
     + 'answer would be recorded against plan 1 (the VAL-01 rail)'],
@@ -60,10 +43,6 @@ test('requirePlanKey: the stated table', () => {
 });
 
 test('an accepted key comes back VERBATIM, never normalized', () => {
-  // The record `risk-check run` writes and the receipt `trace append --plan`
-  // writes must be ONE spelling or the join finds nothing (D-01's stated cost).
-  // A predicate that "helpfully" trimmed or lowercased would mint the second
-  // spelling itself, at the one door built to stop that.
   for (const [value, accepted] of PLAN_KEYS) {
     if (!accepted) continue;
     const r = requirePlanKey(value);
@@ -72,9 +51,6 @@ test('an accepted key comes back VERBATIM, never normalized', () => {
 });
 
 test('a refusal carries no value at all', () => {
-  // Shaped like lib/require-int.mjs: a `{ok:false}` with nothing on it, so a
-  // caller that forgot to check `ok` gets `undefined` rather than a plausible
-  // key it can go on to write.
   for (const [value, accepted] of PLAN_KEYS) {
     if (accepted) continue;
     assert.deepEqual(requirePlanKey(value), { ok: false }, JSON.stringify(value));
@@ -85,17 +61,10 @@ test('a refusal carries no value at all', () => {
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const PLANNING = join(HERE, 'planning.mjs');
-/** A global config layer that does not exist, pinned in so a developer whose
- *  own ~/.config/cadence/config.json answers the surface question does not see
- *  rows pass here and fail in CI. */
 const NO_GLOBAL_DIR = mkdtempSync(join(tmpdir(), 'cad-plankey-'));
 after(() => rmSync(NO_GLOBAL_DIR, { recursive: true, force: true }));
 const NO_GLOBAL = join(NO_GLOBAL_DIR, 'no-global.json');
 
-/** A scratch repository with its own `.planning/`, so every record written here
- *  is the fixture's and never this project's own. The surface question is
- *  ANSWERED: an unanswered project is refused `surfaces-unanswered` before
- *  detection runs at all, and these rows are about the key, not the question. Gone when test `t` ends. */
 function riskRepo(t) {
   const repo = mkdtempSync(join(tmpdir(), 'cad-plankey-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
@@ -139,40 +108,13 @@ function traceLines(dir) {
   return text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
 
-/**
- * A phase-3 lifecycle bracket for one worker key: the anchor the correlation id
- * derives from, then a `cad-executor` dispatch closed by a RETURN, which is what
- * `risk-check status` reads as a COMPLETED range.
- */
-const bracket = (plan) => [
-  JSON.stringify({
-    corr: '3-abc1234', phase: '3', ts: '2026-08-18T10:00:00.000Z',
-    family: 'lifecycle', event: 'phase_start', sha: 'abc1234',
-  }),
-  JSON.stringify({
-    corr: '3-abc1234', phase: '3', ts: '2026-08-18T10:01:00.000Z',
-    family: 'lifecycle', event: 'dispatch', plan, role: 'cad-executor',
-  }),
-  JSON.stringify({
-    corr: '3-abc1234', phase: '3', ts: '2026-08-18T10:30:00.000Z',
-    family: 'lifecycle', event: 'return', plan, role: 'cad-executor',
-  }),
-];
-
-/**
- * A diff body the `secrets` detector matches, assembled from parts rather than
- * written out. The literal would otherwise sit in this file for good, making
- * every future range that touches these tests report a secrets match on a
- * fixture - the self-matching defect RSK-04 closes for the detector's own
- * files, arriving here through the back door.
- */
 const CREDENTIAL_LINE = `const SERVICE_${'API'}_${'KEY'} = "not-a-real-value";\n`;
 
-test('risk-check run: a fix-pass key is RECORDED, where it answered bad-args', (t) => {
+test('risk-check run: a fix-pass key is recorded verbatim', (t) => {
   const { repo, dir } = riskRepo(t);
   const base = commitFile(repo, 'README.md', 'start\n');
   commitFile(repo, 'src/auth.js', CREDENTIAL_LINE);
-  const r = planning(repo, dir, ['risk-check', 'run', '--phase', '3', '--plan', '1-fix',
+  const r = planning(repo, dir, ['risk-check', 'run', '--phase', '0', '--plan', '1-fix',
     '--base', base, '--head', 'HEAD']);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.plan, '1-fix');
@@ -183,62 +125,43 @@ test('risk-check run: a fix-pass key is RECORDED, where it answered bad-args', (
 });
 
 test('risk-check status: a 1-fix range is satisfiable - record, then fire receipt', (t) => {
-  // The whole RSK-03 loop, end to end: the gate refuses, the run it names is
-  // accepted, the gate still refuses for the FIRE, and the receipt settles it.
-  // Before this, step 2 answered `bad-args` and there was no exit but an
-  // `override`.
   const { repo, dir } = riskRepo(t);
   const base = commitFile(repo, 'README.md', 'start\n');
   const head = commitFile(repo, 'src/auth.js', CREDENTIAL_LINE);
-  // the fix pass recorded its own range under its own key, as plan-range writes it
-  mkdirSync(join(dir, 'phases', '3', 'records'), { recursive: true });
-  writeFileSync(join(dir, 'phases', '3', 'records', 'ranges.json'),
-    `${JSON.stringify({ ranges: [{ plan: '1-fix', first: base, last: head }] })}\n`);
-  ensureRoadmap(dir);
 
-  const before = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
+  const before = planning(repo, dir, ['risk-check', 'status', '--phase', '0', '--plan', '1-fix', '--base', base, '--head', head]);
   assert.equal(before.ok, false, JSON.stringify(before));
   assert.equal(before.reason, 'risk-record-missing');
   assert.deepEqual(before.missing, ['1-fix']);
 
-  const run = planning(repo, dir, ['risk-check', 'run', '--phase', '3', '--plan', '1-fix',
+  const run = planning(repo, dir, ['risk-check', 'run', '--phase', '0', '--plan', '1-fix',
     '--base', base, '--head', head]);
   assert.equal(run.ok, true, JSON.stringify(run));
 
-  const recorded = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
+  const recorded = planning(repo, dir, ['risk-check', 'status', '--phase', '0', '--plan', '1-fix', '--base', base, '--head', head]);
   assert.equal(recorded.ok, false, JSON.stringify(recorded));
   assert.equal(recorded.reason, 'risk-fire-missing',
     'the record is there; the blocking fire it obliges is not');
 
-  planning(repo, dir, ['trace', 'append', '--phase', '3', '--family', 'outcome',
+  planning(repo, dir, ['trace', 'append', '--phase', '0', '--family', 'outcome',
     '--event', 'gate_pass', '--trigger', 'risk_surface', '--plan', '1-fix',
     '--survivors', '0', '--downgraded', '0', '--refuted', '0',
     '--base', base, '--sha', head]);
-  const settled = planning(repo, dir, ['risk-check', 'status', '--phase', '3']);
+  const settled = planning(repo, dir, ['risk-check', 'status', '--phase', '0', '--plan', '1-fix', '--base', base, '--head', head]);
   assert.equal(settled.ok, true, JSON.stringify(settled));
   assert.equal(settled.plans.length, 1);
   assert.equal(settled.plans[0].plan, '1-fix');
 });
 
 test('every spelling in the table is accepted by BOTH faces or refused by BOTH', (t) => {
-  // D-02's assertion, made where it can actually fail: one predicate, two
-  // callers, and no way for the seam that enforces the question to disagree
-  // with the face that reports it. `run` and `status` are asked the SAME
-  // spelling, and only the `bad-args` verdict is compared - a later refusal
-  // (no record yet, no range) is a different answer to a different question.
   const { repo, dir } = riskRepo(t);
   const base = commitFile(repo, 'README.md', 'start\n');
   const head = commitFile(repo, 'docs/notes.md', 'text\n');
   for (const [value, accepted, why] of PLAN_KEYS) {
-    // Only the spellings argv can carry. A non-string never survives a command
-    // line at all, and a NUL cannot appear in an argument by construction -
-    // argv is NUL-terminated - so those rows are proved by the unit table above
-    // and by the bracket row before this one, which is where such a key could
-    // actually arrive.
     if (typeof value !== 'string' || value.includes('\u0000')) continue;
-    const run = planning(repo, dir, ['risk-check', 'run', '--phase', '3', '--plan', value,
+    const run = planning(repo, dir, ['risk-check', 'run', '--phase', '0', '--plan', value,
       '--base', base, '--head', head]);
-    const status = planning(repo, dir, ['risk-check', 'status', '--phase', '3', '--plan', value,
+    const status = planning(repo, dir, ['risk-check', 'status', '--phase', '0', '--plan', value,
       '--base', base, '--head', head]);
     const runRefused = run.ok === false && run.reason === 'bad-args';
     const statusRefused = status.ok === false && status.reason === 'bad-args';
