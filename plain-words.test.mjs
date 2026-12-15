@@ -1,10 +1,4 @@
-// Tests for lib/plain-words.mjs - the mechanical plain-words rules over config.schema.json (phase 6, D-06):
-// a walked key with no label, two labels in one section that match, an option with no text, and a question or
-// label holding a dotted key, a backtick or an internal term. Voice is judged at the diff review, not here.
-// Run: node --test tests/plain-words.test.mjs
-//
-// The rules are stated from the plan, each on the smallest schema that breaks it. The last test reads the shipped
-// schema and wants no issue at all; self-verify runs the same lib as check 30.
+// Check labels and questions against the plain wording rules.
 // Only node: builtins, no subprocess.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

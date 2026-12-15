@@ -135,7 +135,7 @@ test('the two seams give the SAME sentence for the same malformed finding', () =
 
 /** A queue member as `deferred record` writes one. */
 const member = (over = {}) => ({
-  phase: '2',
+  phase: '0',
   trigger: 'diff',
   discriminator: 'plan-1',
   round: 1,
@@ -154,7 +154,7 @@ test('isQueueName selects a member filename and nothing that merely sits beside 
   }
   for (const no of ['ADJUDICATION-diff-plan-1.json', 'REVIEW-diff-plan-1.md',
     'DEFERRED-.json', 'DEFERRED-diff-plan-1.json.bak', 'deferred-diff-plan-1.json',
-    'SUMMARY.md', '', 'DEFERRED-diff-plan-1', 42, null, undefined]) {
+    'RECORD.md', '', 'DEFERRED-diff-plan-1', 42, null, undefined]) {
     assert.equal(isQueueName(no), false, JSON.stringify(no));
   }
 });
@@ -164,7 +164,7 @@ test('queueIdentity answers the fire a member belongs to, and COUNTS its finding
   // number, and a triage reads the bodies out of the file this names.
   const r = queueIdentity('DEFERRED-diff-plan-1.json', member());
   assert.deepEqual(r, {
-    ok: true, detail: '', phase: '2', trigger: 'diff', discriminator: 'plan-1',
+    ok: true, detail: '', phase: '0', trigger: 'diff', discriminator: 'plan-1',
     round: 1, findings: 1,
   });
   const rearm = queueIdentity('DEFERRED-diff-plan-1-r2.json',

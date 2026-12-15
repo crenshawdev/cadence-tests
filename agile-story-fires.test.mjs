@@ -1,4 +1,4 @@
-// Zero-dep tests for a review fire's record and its queue member on the agile path: a sprint and a story stand where it takes a phase and a plan.
+// Zero-dep tests for sprint, story and task review records and their queue entries.
 // Run: node --test tests/agile-story-fires.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, ensureRoadmap, scratch } from './planning.test.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 import { agileDir, storyRecordsDir, storyRecordsDirs } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
@@ -46,7 +46,7 @@ const made = (dir, ...args) => {
 /** A story moved from backlog to ready, since a sprint takes only ready stories. */
 const ready = (dir, id) => assert.equal(agile(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, id);
 
-/** An agile project with epic E-01, sprint 1 and ready stories ST-1 and ST-2 as records, and a repository of two commits; `agile` false makes it an old-path one. */
+// Two commits and, for an agile project, two ready stories in sprint 1.
 function project(t, agile = true) {
   const root = scratch('cad-story-fires-', t);
   git(root, 'init', '-q', '-b', 'work');
@@ -90,9 +90,7 @@ test("a story's deferred record lands in its records folder, the list names it, 
 
   const listed = planning(p.root, 'deferred', 'list');
   assert.deepEqual([listed.ok, listed.members.map((m) => m.path)], [true, [rec.record]], JSON.stringify(listed));
-  // the sprint a member names is what a caller narrows by
-  assert.deepEqual(readQueue(p.dir, SPRINT_REL).members.map((m) => m.path), [rec.record]);
-  assert.deepEqual(readQueue(p.dir, 'agile/sprints/2/sprint.json').members, []);
+  assert.deepEqual(readQueue(p.dir).members.map((m) => [m.phase, m.path]), [[SPRINT_REL, rec.record]]);
 
   const adj = planning(p.root, 'adjudication', ...fire(p, STORY1, adjPayloadFile(p.root, adjPayload())));
   assert.equal(adj.ok, true, JSON.stringify(adj));
@@ -148,7 +146,7 @@ test('a refused story file, a sprint or story beside --phase or --task, and a st
   assert.deepEqual(storyRecordsDirs(agileDir(p.dir)).dirs, []);
   assert.equal(existsSync(join(p.dir, 'agile', 'tasks')), false);
   assert.deepEqual(readdirSync(join(p.dir, 'agile', 'stories')).sort(), ['ST-1.json', 'ST-2.json']);
-  // an old-path project has no sprint or story to name
+  // An unmarked folder has no sprint or story.
   const old = project(t, false);
   const r = planning(old.root, 'deferred', 'record', ...fire(old, STORY1, queuePayload(old.root)));
   assert.deepEqual([r.reason, /not on the agile path/.test(r.detail)], ['bad-args', true], JSON.stringify(r));
@@ -196,21 +194,21 @@ test('a linked records folder is written through by nothing, and the list refuse
   assert.deepEqual(storyRecordsDirs(agileDir(p.dir)).dirs, [join(moved, 'ST-1.json.records')]);
 });
 
-test('an old-path phase fire in a sibling project lands where it always did', (t) => {
+test('a task in a bare planning folder keeps its deferred finding and ruling together', (t) => {
   const p = project(t, false);
-  mkdirSync(join(p.dir, 'phases', '2'), { recursive: true });
-  ensureRoadmap(p.dir);
-  const rec = planning(p.root, 'deferred', 'record', '--phase', '2', '--trigger', 'risk_surface', '--discriminator', 'rs-1',
-    '--base', p.base, '--head', p.head, '--payload', queuePayload(p.root));
-  assert.equal(rec.record, 'phases/2/records/DEFERRED-risk_surface-rs-1.json', JSON.stringify(rec));
-  const adj = planning(p.root, 'adjudication', '--phase', '2', '--trigger', 'risk_surface', '--discriminator', 'rs-1',
-    '--base', p.base, '--head', p.head, '--payload', adjPayloadFile(p.root, adjPayload()));
-  assert.equal(adj.record, 'phases/2/records/ADJUDICATION-risk_surface-rs-1.json', JSON.stringify(adj));
+  mkdirSync(join(p.dir, 'tasks', 'fix-search'), { recursive: true });
+  const scope = ['--phase', '0', '--task', 'fix-search', '--trigger', 'risk_surface', '--discriminator', 'rs-1',
+    '--base', p.base, '--head', p.head];
+  const rec = planning(p.root, 'deferred', 'record', ...scope, '--payload', queuePayload(p.root));
+  assert.equal(rec.record, 'tasks/fix-search/DEFERRED-risk_surface-rs-1.json', JSON.stringify(rec));
+  assert.deepEqual(planning(p.root, 'deferred', 'list').members.map((m) => m.path), [rec.record]);
+  const adj = planning(p.root, 'adjudication', ...scope, '--payload', adjPayloadFile(p.root, adjPayload()));
+  assert.equal(adj.record, 'tasks/fix-search/ADJUDICATION-risk_surface-rs-1.json', JSON.stringify(adj));
   assert.deepEqual(planning(p.root, 'deferred', 'list').members, []);
-  // --phase 0 is the task number there, with or without a story on the other path
   const bare = planning(p.root, 'adjudication', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', 'rs-2',
     '--base', p.base, '--head', p.head, '--payload', adjPayloadFile(p.root, adjPayload()));
   assert.equal(bare.reason, 'bad-args');
+  assert.match(bare.hint, /pass --task <slug>/);
   assert.doesNotMatch(bare.hint, /agile story/);
 });
 
@@ -320,7 +318,7 @@ test("a sprint's queue member is listed with nothing unreadable, an adjudication
   assert.equal(rec.ok, true, JSON.stringify(rec));
   const listed = planning(p.root, 'deferred', 'list');
   assert.deepEqual([listed.ok, listed.members.map((m) => m.path), listed.unreadable], [true, [rec.record], []], JSON.stringify(listed));
-  assert.deepEqual(readQueue(p.dir, SPRINT_REL).members.map((m) => m.path), [rec.record]);
+  assert.deepEqual(readQueue(p.dir).members.map((m) => [m.phase, m.path]), [[SPRINT_REL, rec.record]]);
 
   const shown = agile(p.dir, 'sprint', 'review', '--id', '1');
   assert.equal(shown.ok, true, JSON.stringify(shown));

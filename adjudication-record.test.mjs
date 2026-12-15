@@ -23,7 +23,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { ensureRoadmap } from './planning.test.mjs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -804,7 +803,6 @@ test('a refusal names the entry it is about', () => {
 // figures, from the record alone - no third source, and nothing stored on the
 // record that a tamperer could edit to agree with itself.
 
-/** A scratch git repo with `.planning/phases/2/` and two commits, gone when `t`'s test ends. */
 function scratchRepo(t) {
   const repo = mkdtempSync(join(tmpdir(), 'cad-recount-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
@@ -814,8 +812,7 @@ function scratchRepo(t) {
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 'T');
   const dir = join(repo, '.planning');
-  mkdirSync(join(dir, 'phases', '2'), { recursive: true });
-  ensureRoadmap(dir);
+  mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   writeFileSync(join(repo, 'src.js'), 'let x = 1;\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
@@ -853,7 +850,7 @@ function seamRecord(t, rulings) {
     }],
   }));
   const envelope = JSON.parse(execFileSync('node', [PLANNING, '--dir', dir, 'adjudication',
-    '--phase', '2', '--trigger', 'plan', '--discriminator', 'plan-1',
+    '--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', 'plan-1',
     '--base', 'HEAD~1', '--head', 'HEAD', '--payload', payloadFile],
   { encoding: 'utf8', cwd: repo }));
   assert.equal(envelope.ok, true, JSON.stringify(envelope));

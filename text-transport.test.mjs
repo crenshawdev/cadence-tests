@@ -12,6 +12,7 @@
 // the rule and never of someone's paragraph.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { textTransportIssues, TEXT_TRANSPORT, TEXT_FLAGS, CODES } from '../cadence-core/bin/lib/text-transport.mjs';
 
 /** A synthetic register row. */
@@ -37,14 +38,10 @@ test('the register is frozen, rows and all', () => {
   }
 });
 
-// CADENCE-CENSUS: text-transport-register | asserts: the register is 26 rows, 9 of them derived
+// CADENCE-CENSUS: text-transport-register | asserts: the register is 5 rows, 2 of them derived
 test('the register pins its row count', () => {
-  // The count is the enumeration's own claim: the phase examined these sites
-  // and no others. Adding a site without deciding whether it is caller-derived
-  // is exactly the drift the register exists against, so the number moves in
-  // the commit that adds the row and never on its own.
-  assert.equal(TEXT_TRANSPORT.length, 26);
-  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 9);
+  assert.equal(TEXT_TRANSPORT.length, 5);
+  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 2);
 });
 
 test('every out-of-scope row carries a reason, and every row is well formed', () => {
@@ -72,14 +69,12 @@ test('no two rows share a surface, flag and value', () => {
   assert.equal(new Set(keys).size, keys.length);
 });
 
-test('the watched flag set is exactly the free-text flags', () => {
-  // Enum- and integer-validated flags are out by construction (D-01): a value
-  // that must survive CURSOR_STATUSES.includes() or requireInt cannot be
-  // arbitrary repository prose, so watching them would report sites no
-  // transport could improve.
-  for (const enumFlag of ['phase', 'status', 'result', 'severity', 'origin',
-    'family', 'event', 'tokens']) {
-    assert.equal(TEXT_FLAGS.includes(enumFlag), false, `--${enumFlag} is enum- or int-validated`);
+test('the watched flags match the text and file pairs in the command contracts', () => {
+  const rows = [...Object.values(CONTRACTS['planning.mjs']), ...Object.values(CONTRACTS['agile.mjs'])];
+  const paired = new Set(rows.flatMap((spec) => Object.keys(spec).filter((flag) => `${flag}-file` in spec)));
+  assert.deepEqual(new Set(TEXT_FLAGS.map((name) => `--${name}`)), paired);
+  for (const { flag, surface } of TEXT_TRANSPORT) {
+    if (flag !== '-m') assert.ok(paired.has(flag), `${surface} uses an undeclared text flag ${flag}`);
   }
   assert.equal(Object.isFrozen(TEXT_FLAGS), true);
 });
@@ -110,15 +105,14 @@ test('the file transport is not reported - and the flag boundary is why', () => 
   // `--detail-file` must never match as `--detail`, or converting a site would
   // leave it reported forever and the check would be uncorrectable.
   assert.deepEqual(issues('pass --detail-file <path> instead\n', [row()]), []);
-  assert.deepEqual(issues('pass --label-file <path>\n',
-    [row({ flag: '--label', value: '<label>' })]), []);
+  assert.deepEqual(issues('pass --text-file <path>\n',
+    [row({ flag: '--text', value: '<sentence>' })]), []);
   // Nor may a longer flag ENDING in a watched name match: --bracket-read is a
   // different flag with a different grammar.
-  assert.deepEqual(issues('--bracket-read "CLAUDE.md,.planning/PROJECT.md"\n',
+  assert.deepEqual(issues('--bracket-read "CLAUDE.md,.planning/config.json"\n',
     [row({ flag: '--read', value: 'x' })]), []);
 });
 
-// --- kind 2: site seventeen ---------------------------------------------------
 
 test('a prescribed value no row classifies is reported, never passed over', () => {
   const found = issues('adds --detail "<the new thing>" here\n', [row()]);
@@ -131,10 +125,10 @@ test('a value is matched on the value, not on the flag', () => {
   // Two uses of one flag in one surface stay distinguishable: the literal is
   // silent and the composed one is reported, from the same two rows.
   const rows = [
-    row({ flag: '--next', value: '<routed action from below>', derived: true }),
-    row({ flag: '--next', value: '/cad-phase add', derived: false, reason: 'a literal this workflow authors, stated here' }),
+    row({ flag: '--detail', value: '<routed action from below>', derived: true }),
+    row({ flag: '--detail', value: '/cad-backlog', derived: false, reason: 'a literal this workflow authors, stated here' }),
   ];
-  const found = issues('--next "/cad-phase add"\n--next "<routed action from below>"\n', rows);
+  const found = issues('--detail "/cad-backlog"\n--detail "<routed action from below>"\n', rows);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].kind, CODES.inline);
   assert.match(found[0].detail, /routed action from below/);
@@ -143,14 +137,14 @@ test('a value is matched on the value, not on the flag', () => {
 // --- kind 3: what the scan cannot delimit -------------------------------------
 
 test('an unquoted placeholder with no row is reported as its own kind', () => {
-  const found = issues('  --label <label> --mode <delete|archive>\n', []);
+  const found = issues('  --text <sentence> --kind todo\n', []);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].kind, CODES.unclear);
   assert.match(found[0].detail, /unquoted placeholder/);
 });
 
 test('a value that opens a quote and never closes it on the line is reported', () => {
-  const found = issues('   --next "<next phase\'s /cad-context, or /cad-milestone if\n   this was the last>"\n', []);
+  const found = issues('   --detail "</cad-next, or /cad-release if\n   this was the last>"\n', []);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].kind, CODES.unclear);
   assert.match(found[0].detail, /never closes/);
@@ -163,16 +157,16 @@ test('a flag ending its line is reported rather than read as a mention', () => {
 });
 
 test('a register row settles an undelimitable occurrence, in both directions', () => {
-  const undelimited = '  --label <label> --mode <delete|archive>\n';
+  const undelimited = '  --text <sentence> --kind todo\n';
   // Derived: the row is the authority, so the site is reported as still
   // prescribing the inline form - not as a shape nobody could read.
-  const bad = issues(undelimited, [row({ flag: '--label', value: '<label>', derived: true })]);
+  const bad = issues(undelimited, [row({ flag: '--text', value: '<sentence>', derived: true })]);
   assert.equal(bad.length, 1, JSON.stringify(bad));
   assert.equal(bad[0].kind, CODES.inline);
   // Out of scope with a reason: silent.
   assert.deepEqual(issues(undelimited, [row({
-    flag: '--label', value: '<label>', derived: false,
-    reason: 'the label is a literal this workflow authors, stated here',
+    flag: '--text', value: '<sentence>', derived: false,
+    reason: 'the sentence is a literal this workflow authors, stated here',
   })]), []);
 });
 
@@ -201,9 +195,9 @@ test('prose that NAMES a flag needs no row and is never reported', () => {
 // --- the git-tag arm ----------------------------------------------------------
 
 test('`git tag -m` is watched, and `git commit -m` is not', () => {
-  const rows = [row({ surface: 'skills/x/SKILL.md', flag: '-m', value: '<milestone label>' })];
+  const rows = [row({ surface: 'skills/x/SKILL.md', flag: '-m', value: '<release label>' })];
   const at = (text) => textTransportIssues('skills/x/SKILL.md', text, rows);
-  const found = at('cut it HERE: `git tag -a <version> -m "<milestone label>"` on the base\n');
+  const found = at('cut it HERE: `git tag -a <version> -m "<release label>"` on the base\n');
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].kind, CODES.inline);
   // A commit message is the workflow's own sentence and every prose surface in

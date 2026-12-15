@@ -68,10 +68,10 @@ test('a VALUELESS --<field>-file is a refusal, never the literal "true"', () => 
 });
 
 test('a path that does not exist is a refusal NAMING the read error', () => {
-  const r = resolveTextFlag({ 'label-file': join(tmpdir(), 'cad-absent-value.txt') },
-    'label', 'milestone-prune');
+  const r = resolveTextFlag({ 'text-file': join(tmpdir(), 'cad-absent-value.txt') },
+    'text', 'capture');
   assert.equal(r.ok, false);
-  assert.match(r.detail, /milestone-prune --label-file could not be read/);
+  assert.match(r.detail, /capture --text-file could not be read/);
   assert.match(r.detail, /ENOENT/, 'the read error was swallowed');
 });
 
@@ -82,9 +82,9 @@ test('an UNREADABLE path is a refusal naming the read error, not an empty value'
     // Running as root defeats the mode bits; the row would then assert nothing,
     // so it says so rather than passing vacuously.
     if (accessibleAsRoot(file)) return;
-    const r = resolveTextFlag({ 'next-file': file }, 'next', 'cursor set');
+    const r = resolveTextFlag({ 'detail-file': file }, 'detail', 'trace append');
     assert.equal(r.ok, false);
-    assert.match(r.detail, /cursor set --next-file could not be read/);
+    assert.match(r.detail, /trace append --detail-file could not be read/);
     assert.match(r.detail, /EACCES/, 'the read error was swallowed');
   } finally {
     chmodSync(file, 0o600);
@@ -93,9 +93,9 @@ test('an UNREADABLE path is a refusal naming the read error, not an empty value'
 
 test('a file that is EMPTY once trimmed is a refusal', (t) => {
   for (const body of ['', '\n\n', '   \t\n']) {
-    const r = resolveTextFlag({ 'detail-file': fixture(t, body) }, 'detail', 'trace close');
+    const r = resolveTextFlag({ 'detail-file': fixture(t, body) }, 'detail', 'trace append');
     assert.equal(r.ok, false, `${JSON.stringify(body)} was accepted as a value`);
-    assert.match(r.detail, /trace close --detail-file names an empty file/);
+    assert.match(r.detail, /trace append --detail-file names an empty file/);
   }
 });
 

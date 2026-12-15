@@ -51,10 +51,10 @@ test('no two keys in one group share a label, ignoring case and spacing', () => 
   }
 });
 
-// The four reviews each get their own plain name, and no name holds another, so a question that names the wrong review shows.
-const REVIEWS = { plan: 'plan review', diff: 'commit review', risk_surface: 'risky code review', phase_diff: 'phase review' };
+// Each question names just one of the three reviews.
+const REVIEWS = { plan: 'plan review', diff: 'commit review', risk_surface: 'risky code review' };
 
-test('the 12 review gate, tier and effort questions are 12 different texts, each naming only its own review', () => {
+test('the 9 review gate, tier and effort questions are 9 different texts, each naming only its own review', () => {
   const all = [];
   for (const [t, name] of Object.entries(REVIEWS)) {
     for (const field of ['gate', 'tier', 'effort']) {
@@ -66,16 +66,15 @@ test('the 12 review gate, tier and effort questions are 12 different texts, each
       }
     }
   }
-  assert.equal(new Set(all).size, 12);
+  assert.equal(new Set(all).size, 9);
 });
 
-// D-13: the roles interview /cad-new-project runs asks the schema's 13 questions, so an edit to one copy alone shows here.
-test('the roles interview in config-roles.md asks the schema\'s 13 roles questions word for word', () => {
+test('the roles interview in config-roles.md asks the schema\'s 11 roles questions word for word', () => {
   const md = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'config-roles.md'), 'utf8');
   const interview = md.slice(md.indexOf('## Roles interview'), md.indexOf('## Stakes migration')).replace(/\s+/g, ' ');
-  const roles = ['cad-planner', 'cad-assumptions-analyzer', 'cad-verifier', 'cad-reviewer', 'cad-executor', 'cad-plan-checker'];
+  const roles = ['cad-planner', 'cad-verifier', 'cad-reviewer', 'cad-executor', 'cad-plan-checker'];
   const keys = [...roles.flatMap((r) => [`roles.${r}.model`, `roles.${r}.effort`]), 'review.triggers.risk_surface.waive_routing_floor'];
-  assert.equal(keys.length, 13);
+  assert.equal(keys.length, 11);
   for (const k of keys) {
     assert.ok(interview.includes(SCHEMA[k].question.replace(/\s+/g, ' ')), `${k}: the interview does not ask the schema's question`);
   }

@@ -1,10 +1,3 @@
-// Zero-dep tests for lib/why-record.mjs - the record readers `/cad-why` joins
-// a commit through (WHY-01, phase 1 plan 2). See that module's header for the
-// design. The fixtures are excerpts of this project's own archived artifacts,
-// copied verbatim from the history before `.planning` left the repository: the
-// grammar facts these readers are built against were measured on them, so a
-// fixture typed out by hand here would be a test of the transcript rather than
-// of the corpus. Each excerpt keeps only the lines its reader reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +11,7 @@ import {
   taskDeclaredFiles,
 } from '../cadence-core/bin/lib/why-record.mjs';
 import { RULINGS } from '../cadence-core/bin/lib/adjudication-record.mjs';
-import { parseContextDecisions, parseSummarySnippets } from '../cadence-core/bin/lib/planning-files.mjs';
+import { parseContextDecisions } from '../cadence-core/bin/lib/planning-files.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const TESTS = dirname(fileURLToPath(import.meta.url));
@@ -463,11 +456,6 @@ test('the deviation reader returns the ## Deviations bullets and none of the ## 
   assert.ok(!bullets.some((b) => b.includes('Accepted cost')));
   assert.ok(!bullets.some((b) => b.includes('review.triggers.diff.gate')));
 
-  // And the merged reader really does carry both, so the negative above is a
-  // separation this reader performs rather than an accident of the fixture.
-  const merged = parseSummarySnippets(V220_3_SUMMARY);
-  assert.equal(merged.length, 16, 'six deviations plus ten open items, indistinguishable afterwards');
-  assert.ok(merged.some((b) => b.startsWith('HIGH (convergent, live-verified):')));
 });
 
 test('a fenced ## line inside ## Deviations does not truncate the bullet list', () => {

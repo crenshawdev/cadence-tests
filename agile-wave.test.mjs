@@ -188,11 +188,18 @@ test('a project not on the agile path, a closed sprint, a missing sprint and a b
 test('the paths the answer gives are the ones lease-check takes as --sprint and --story, from the project root', (t) => {
   const dir = world(t);
   const root = dirname(dir);
+  const git = (...args) => execFileSync('git', args, { cwd: root, env: agileEnv(dir) });
+  git('init', '-q');
   const call = spawnSync('node', [AGILE_BIN, 'sprint', 'wave', '--id', '1', '--dir', '.planning'], { cwd: root, encoding: 'utf8', env: agileEnv(dir) });
   const got = JSON.parse(call.stdout);
   assert.equal(got.ok, true, call.stdout);
+  assert.deepEqual(ids(got.stories), ['ST-1', 'ST-4']);
   for (const s of got.stories) {
-    const r = JSON.parse(spawnSync('node', [PLANNING, 'lease-check', '--plan-time', '--sprint', got.sprint_file, '--story', s.file], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
-    assert.equal(r.ok, true, JSON.stringify(r));
+    const [file] = s.files;
+    writeFileSync(join(root, file), 'export {};\n');
+    git('add', '--', file);
+    const r = JSON.parse(spawnSync('node', [PLANNING, 'lease-check', '--sprint', got.sprint_file, '--story', s.file], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
+    assert.deepEqual([r.ok, r.plan_file, r.declared, r.staged], [true, s.file, 1, 1], JSON.stringify(r));
+    git('rm', '--cached', '-q', '--', file);
   }
 });

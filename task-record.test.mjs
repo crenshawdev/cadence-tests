@@ -45,7 +45,7 @@ const SHA_B = '2c2b1eefd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0';
 const rec = (over = {}) => renderTaskRecord({
   slug: 'bound-plan-size',
   title: 'Bound plan size',
-  body: 'Added a plan-size ceiling.\nRouted TOO BIG to smaller phases.',
+  body: 'Added a plan-size ceiling.\nSplit the large story.',
   commits: [
     { commit: SHA_A, description: 'feat: declare the ceiling' },
     { commit: SHA_B, description: 'feat: route TOO BIG' },
@@ -62,8 +62,6 @@ test('a slug is one path segment of lowercase letters, digits and single hyphens
 });
 
 test('`..` is refused, never resolved', () => {
-  // The VAL-01 lesson: `milestone-prune --label` was only TRIMMED before being
-  // joined onto a directory path, and escaped the tree.
   assert.equal(isTaskSlug('..'), false);
   assert.equal(isTaskSlug('.'), false);
   assert.equal(isTaskSlug('../escape'), false);
@@ -123,8 +121,6 @@ test('the records come back sorted by slug', (t) => {
 });
 
 test('a slug DIRECTORY that is a symlink out of the planning root is skipped', (t) => {
-  // `readdirSync` FOLLOWS a symlinked directory, so this walk would otherwise
-  // land in another tree entirely - `phaseDirsIn`'s case, one level out.
   const outside = scratch(t, 'cad-task-record-outside-');
   mkdirSync(join(outside, 'stolen'), { recursive: true });
   writeFileSync(join(outside, 'stolen', RECORD_FILE), rec());

@@ -1,15 +1,4 @@
-// Zero-dep tests for lib/scratch-path.mjs - the per-run scratch rule
-// self-verify runs over every prose surface (check 21). Run:
-//   node --test tests/scratch-path.test.mjs
-// Only node: builtins, per the repo's zero-dep ethos.
-//
-// This file owns the RULE and the six sites SCR-01 was filed against, in BOTH
-// directions: every site as it shipped must be reported by name, and the exact
-// converted form this phase writes must be clean. That pairing is the point.
-// A checker proved only against the broken form passes a conversion it cannot
-// read; a checker proved only against the fixed form is a green test that
-// cannot go red. self-verify.test.mjs owns the CLI wiring and the assertion
-// that the live tree is clean, which is why nothing here reads a shipped file.
+// The scratch rule flags shared paths and accepts per-run directories.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scratchPathIssues, CODES } from '../cadence-core/bin/lib/scratch-path.mjs';
@@ -18,51 +7,18 @@ const X = 'cadence-core/workflows/x.md';
 /** The kinds reported over one synthetic surface, in the order they are found. */
 const kinds = (text) => scratchPathIssues(X, text).map((i) => i.kind);
 
-// --- the six sites, before and after ----------------------------------------
-
-/**
- * One entry per site in phase-1 CONTEXT D-11. `before` is the site's shipped
- * text, quoted verbatim; `after` is the converted form tasks 2-6 write.
- */
 const SITES = [
   {
-    id: 'triage-gate.md - the blocking re-arm cap',
+    id: 'triage-gate-blocking.md - the blocking re-arm cap',
     reported: [CODES.sharedPath, CODES.sharedPath, CODES.unguardedReadback],
     before: [
-      `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <N> > "\${TMPDIR:-/tmp}/cad-rearm.json"`,
+      `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --sprint <sprint> > "\${TMPDIR:-/tmp}/cad-rearm.json"`,
       `node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log((r.outcomes||[]).filter((o)=>o.event==="rearm"&&o.trigger===process.argv[2]&&o.corr===r.corr).length)' "\${TMPDIR:-/tmp}/cad-rearm.json" "<trigger>"`,
     ].join('\n'),
     after: [
       `D="$(mktemp -d "\${TMPDIR:-/tmp}/cad-rearm-XXXXXX")" \\`,
-      `  && node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <N> > "$D/render.json" \\`,
+      `  && node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --sprint <sprint> > "$D/render.json" \\`,
       `  && node -e 'const f=require("fs");let r;try{r=JSON.parse(f.readFileSync(process.argv[1],"utf8"))}catch(e){console.error("scratch-unreadable: "+process.argv[1]+": "+e.message);process.exit(1)}if(!Array.isArray(r.outcomes)){console.error("scratch-shape: outcomes is not an array in "+process.argv[1]);process.exit(1)}console.log(r.outcomes.filter((o)=>o.event==="rearm"&&o.trigger===process.argv[2]&&o.corr===r.corr).length)' "$D/render.json" "<trigger>"`,
-    ].join('\n'),
-  },
-  {
-    id: 'progress.md - the --trace step',
-    reported: [CODES.sharedPath, CODES.sharedPath, CODES.unguardedReadback],
-    before: [
-      `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <current> > "\${TMPDIR:-/tmp}/cad-trace.json"`,
-      `node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({counts:r.counts,roles:r.roles,unpaired:r.unpaired,capped:r.capped}))' "\${TMPDIR:-/tmp}/cad-trace.json"`,
-    ].join('\n'),
-    after: [
-      `D="$(mktemp -d "\${TMPDIR:-/tmp}/cad-trace-XXXXXX")" \\`,
-      `  && node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <current> > "$D/render.json" \\`,
-      `  && node -e 'const f=require("fs");let r;try{r=JSON.parse(f.readFileSync(process.argv[1],"utf8"))}catch(e){console.error("scratch-unreadable: "+process.argv[1]+": "+e.message);process.exit(1)}const miss=["counts","roles","unpaired","capped"].filter((k)=>r[k]===undefined);if(miss.length){console.error("scratch-shape: "+miss.join(", ")+" absent from "+process.argv[1]);process.exit(1)}console.log(JSON.stringify({counts:r.counts,roles:r.roles,unpaired:r.unpaired,capped:r.capped}))' "$D/render.json"`,
-    ].join('\n'),
-  },
-  {
-    id: 'report.md - the split read_record / compose pair',
-    reported: [CODES.sharedPath, CODES.sharedPath, CODES.unguardedReadback],
-    before: [
-      `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render [--phase <N>] > "\${TMPDIR:-/tmp}/cad-record.json"`,
-      `node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));for(const b of r.brackets)console.log([b.role,b.plan,b.event,b.ms,b.tokens,b.turns].join("\\t"))' "\${TMPDIR:-/tmp}/cad-record.json"`,
-    ].join('\n'),
-    after: [
-      `D="$(mktemp -d "\${TMPDIR:-/tmp}/cad-record-XXXXXX")" && T="$$-$(date +%s)" && printf '%s' "$T" > "$D/run-token" \\`,
-      `  && node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render [--phase <N>] > "$D/render.json" \\`,
-      `  && echo "scratch dir: $D  run token: $T"`,
-      `node -e 'const f=require("fs");const d=process.argv[1];let tok;try{tok=f.readFileSync(d+"/run-token","utf8")}catch(e){console.error("scratch-stale: no run token in "+d);process.exit(1)}if(tok!==process.argv[2]){console.error("scratch-stale: "+d+" belongs to another run");process.exit(1)}let r;try{r=JSON.parse(f.readFileSync(d+"/render.json","utf8"))}catch(e){console.error("scratch-unreadable: "+d+"/render.json: "+e.message);process.exit(1)}if(!Array.isArray(r.brackets)){console.error("scratch-shape: brackets is not an array in "+d+"/render.json");process.exit(1)}for(const b of r.brackets)console.log([b.role,b.plan,b.event,b.ms,b.tokens,b.turns].join("\\t"))' "<the echoed scratch directory>" "<the echoed run token>"`,
     ].join('\n'),
   },
   {
@@ -92,14 +48,14 @@ const SITES = [
   },
 ];
 
-test('the six sites SCR-01 was filed against are each reported as they shipped', () => {
-  assert.equal(SITES.length, 6, 'the site count is CONTEXT D-11\'s own claim');
+test('the scratch rule reports all four unsafe examples', () => {
+  assert.equal(SITES.length, 4);
   for (const s of SITES) {
     assert.deepEqual(kinds(s.before), s.reported, s.id);
   }
 });
 
-test('the converted form of every one of the six is clean', () => {
+test('all four per-run scratch examples are clean', () => {
   for (const s of SITES) {
     assert.deepEqual(scratchPathIssues(X, s.after), [], s.id);
   }
@@ -128,16 +84,13 @@ test('a redirect at a spelled-out tmp path is reported however it is quoted', ()
   assert.match(one[0].detail, /\/tmp\/cad-record\.json/);
 });
 
-test('the UAT fixture paths under /tmp are not transports and are never reported', () => {
-  // /tmp paths named in prose, never redirected to. The rule watches REDIRECT
-  // TARGETS, not every mention of /tmp, so these must stay unreported.
+test('fixture paths under /tmp in prose are not redirect targets', () => {
   const recipe = [
-    '- `/tmp/cadence-phase5-fixture/fail/.planning` - `/cad-audit` must FAIL, naming',
-    '- `/tmp/cadence-phase5-fixture/pass/.planning` - `/cad-audit` must PASS.',
-    '`/tmp` is reaped, so the recipe rather than the tree is what ships here. Both',
-    '1. `mkdir -p /tmp/cadence-phase5-fixture/{fail,pass}/.planning/phases/1`.',
+    '- `/tmp/cadence-fixture/fail/.planning` holds an unreadable task record.',
+    '- `/tmp/cadence-fixture/pass/.planning` holds a valid task record.',
+    '1. `mkdir -p /tmp/cadence-fixture/{fail,pass}/.planning/tasks/check`.',
   ].join('\n');
-  assert.deepEqual(scratchPathIssues('cadence-core/references/acceptance-criteria.md', recipe), []);
+  assert.deepEqual(scratchPathIssues(X, recipe), []);
 });
 
 test('a read-back needs BOTH a reason on stderr and a non-zero exit', () => {
@@ -163,7 +116,7 @@ test('a `node -e` that reads no argv-named file is not a read-back', () => {
 });
 
 test('prose that merely NAMES the shape prescribes nothing and is never reported', () => {
-  assert.deepEqual(kinds('needs it - a `node -e` field read, the shape workflows/progress.md uses'), []);
+  assert.deepEqual(kinds('needs it - a `node -e` field read, the shape references/triage-gate-blocking.md uses'), []);
   assert.deepEqual(kinds('The same `node -e` step reads it, for the same reason it reads the artifact:'), []);
 });
 

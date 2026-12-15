@@ -8,8 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, startedAgile } from './planning.test.mjs';
-import { writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { AGILE_BIN, WHO, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, stampState, startedAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const started = (t) => startedAgile('cad-intake-', t);
@@ -233,11 +232,10 @@ test('--brief with --payload, with neither, or with a path that is not a folder 
   assert.deepEqual(tree(dir), before);
 });
 
-/** A landed old-path project whose REQUIREMENTS.md holds `line` as its only requirement, switched by a start. */
+// The switch carries a single requirement from REQUIREMENTS.md.
 function switched(t, line) {
   const dir = answerSetup(join(scratch('cad-intake-switch-', t), '.planning'));
-  const closed = { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] };
-  assert.equal(writeState(dir, closed).ok, true);
+  stampState(dir);
   writeFileSync(join(dir, 'PROJECT.md'), '# Toolshed\n');
   writeFileSync(join(dir, 'ROADMAP.md'), '# Roadmap: Toolshed\n\n## Phases\n');
   writeFileSync(join(dir, 'REQUIREMENTS.md'), `# Requirements: Toolshed\n\n## Active\n\n${line}\n`);
@@ -272,7 +270,7 @@ test('the same switched project adds the design renumbered past the carried high
   assert.equal(viaPayload.ok, true, JSON.stringify(viaPayload));
 });
 
-// agile-epic.md: the workflow /cad-agile reads to add the epic. Plan 1's tests cover the call; these hold the prose to it.
+// /cad-agile reads agile-epic.md to add an epic.
 const EPIC_MD = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile-epic.md'), 'utf8');
 
 test('agile-epic.md makes no agile.mjs call but the epic call, from a design folder or a payload file', () => {

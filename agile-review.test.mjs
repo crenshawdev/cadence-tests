@@ -66,7 +66,7 @@ test('the sprint review call follows the move, and the model reads no record its
 const agileCalls = () => REVIEW.split('\n').filter((l) => l.includes('agile.mjs'));
 const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|merge-back|catch-up|landing-start|landing-pick|landing-suite|landing-finish|landing-drop) --id <N>|sprint fix-story --id <N> --payload <the story's file>$|release-branch$)/;
 
-test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
+test('the review workflow uses only its declared agile calls and never gives a size as a time', () => {
   const calls = agileCalls();
   assert.equal(calls.length, 20);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
@@ -561,7 +561,7 @@ test('the send-back step records the outcome and commits it before the landing s
   assert.match(flat(s), /Commit it as step 5's call 2 does, on the sprint's branch: read `planning\.commit_docs`, and unless it is false, stage and commit the sprint's folder and the stories folder, by path, with the message `docs: review sprint <N>`, under the protected-branch guard\. The landing reads the committed record \(D-10\), so this commit comes before the start/);
 });
 
-test("the landing's four calls come in phase 5's order, with the switch to the landing branch before the pick and the switch to the release branch before the finish", () => {
+test("the landing switches to the landing branch before the pick and to the release branch before the finish", () => {
   const s = BACK();
   const order = [at(s, LANDING('start')), at(s, "git switch --no-overwrite-ignore '<landing_branch>'"), at(s, LANDING('pick')), at(s, LANDING('suite')), at(s, "git switch --no-overwrite-ignore '<release_branch>'"), at(s, LANDING('finish'))];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -888,9 +888,9 @@ test("an agent that leaves a later pick open: the abort, the line back to the ba
 
 test("the executor's contract skips the lease check on a landing-collision dispatch beside the /cad-task one, names a sprint and no story, and has the report at the path the dispatch names", () => {
   const c = flat(CONTRACT);
-  assert.match(c, /Skip this step on a `\/cad-task` dispatch, which runs from `\.planning\/tasks\/<slug>\/`, where there is no lease, and on a landing-collision dispatch: the one a sprint's review makes with a sprint named and no story/);
+  assert.match(c, /Skip this step on a `\/cad-task` dispatch, which runs from the task's own folder, where there is no lease, and on a landing-collision dispatch: the one a sprint's review makes with a sprint named and no story/);
   assert.match(c, /A story's dispatch, and a landing-collision dispatch, name their report path: write there, and derive nothing/);
-  assert.match(c, /`lease-check --sprint <sprint> --story <story>`/);
+  assert.match(c, /planning\.mjs" lease-check --sprint <sprint> --story <story>/);
   assert.ok(CONTRACT.split('\n').filter((l) => l.includes('landing')).length >= 2);
 });
 

@@ -105,16 +105,16 @@ test('a split uses the rev of a story show run right before it, a changed record
   assert.match(flat(step('ready')), /this run's cuts, splits and refinement edits made[^)]*re-point[^)]*isn't moved/);
 });
 
-test('every backlog commit, /cad-capture\'s agile arm, /cad-backlog\'s move, /cad-next\'s refinement commit step and the retrospective\'s records step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
+test('every backlog commit, /cad-capture\'s persist step, /cad-backlog\'s move, /cad-next\'s refinement commit step and the retrospective\'s records step, is skipped when planning.commit_docs is false and takes the old capture file\'s removal with it', () => {
   const CAPTURE = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
   const BACKLOG = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
-  const agileArm = flat(CAPTURE.slice(CAPTURE.indexOf('On an agile project, read `planning.commit_docs`')));
+  const persist = flat(CAPTURE.slice(CAPTURE.indexOf('3. **Persist**')));
   const move = flat(BACKLOG.slice(BACKLOG.indexOf('2. **Move, drop or edit.**')));
-  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
+  for (const [name, text] of [['cad-capture', persist], ['cad-backlog', move], ['refine.md commit step', flat(step('commit'))], ['retrospective.md records step', flat(/<step name="records">([\s\S]*?)<\/step>/.exec(RETRO)[1])]]) {
     assert.match(text, /[Uu]nless (it|`planning\.commit_docs`) is false, stage/, name);
     assert.match(text, name === 'retrospective.md records step' ? /git status --porcelain -- \.planning\/agile\/backlog\.md`? prints a line that starts/ : /git ls-files --deleted -- \.planning\/agile\/backlog\.md`? prints that path/, name);
   }
-  for (const [name, text] of [['cad-capture', agileArm], ['cad-backlog', move]]) {
+  for (const [name, text] of [['cad-capture', persist], ['cad-backlog', move]]) {
     assert.match(text, /config\.mjs" get planning\.commit_docs/, name);
     assert.match(text, /When it is false, make no commit/, name);
   }
@@ -596,7 +596,7 @@ function acceptSprint({ dir, git, ok }) {
   return rel.branch;
 }
 
-/** What every case holds at its end: the records tracked and clean, and no phase folder or PLAN.md anywhere. */
+// Each run leaves the records tracked and clean with plans stored in stories.
 function endState({ dir, git }) {
   assert.equal(git('status', '--porcelain', '--', '.planning/agile'), '');
   assert.equal(existsSync(join(dir, 'phases')), false);

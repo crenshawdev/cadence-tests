@@ -265,8 +265,6 @@ test('in a project below the repository\'s top, an ignored file outside it that 
   assert.equal(sha(root, 'HEAD'), before);
 });
 
-// --- the guard's holes the diff review of plan 4 found (9.1-4) ---
-
 test('a file/directory conflict that moves a file to <path>~HEAD refuses the merge when an ignored file holds that name, and its bytes stay', (t) => {
   const root = repo(t, {
     topic: (r) => { put(r, 'slot/child', 'dir on topic\n'); save(r, 'topic'); },
@@ -522,7 +520,7 @@ function sprintProject(t, { sprint = () => {}, release = () => {} } = {}) {
   return dir;
 }
 const workOn = (r) => { put(r, 'sprint.txt', 'sprint work\n'); save(r, 'sprint work'); };
-/** Writes the sprint's status and review straight into its record, since the call that records an acceptance is a later phase's. */
+// Set the sprint status and review directly in the fixture.
 function setSprint(dir, status, review) {
   const file = sprintFile(join(dir, 'agile'), 1);
   const rec = JSON.parse(readFileSync(file, 'utf8'));

@@ -1,23 +1,15 @@
-// Zero-dep tests for `planning.mjs task-record`. Run:
-// node --test 'tests/*.test.mjs'
-//
-// Split out of planning.test.mjs in phase 4, verbatim: the arms, their fixture
-// builders and their comments are unchanged, only their home is. The shared
-// harness stays in planning.test.mjs and is imported, never copied - two copies
-// of `makeTree` is how two fixtures drift apart.
-//
-// The `test` binding below is a no-op unless this module IS the entry file, so
-// a sibling that imports a fixture from here registers nothing twice.
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
-import { PLANNING, run, isEntryFile, scratch } from './planning.test.mjs';
-import { GIT_FIXTURE_ENV } from './planning-audit.test.mjs';
+import { join, dirname } from 'node:path';
+import { PLANNING, WHO, run, isEntryFile, scratch } from './planning.test.mjs';
+
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 
-/** `node:test`'s `test` when run directly, a no-op when imported (see header). */
+const GIT_FIXTURE_ENV = { ...process.env, ...WHO, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+
+/** `node:test`'s `test` when run directly, a no-op when imported. */
 const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
 
 // --- task-record: the artifact a `/cad-task` run leaves (FST-01) -------------
@@ -154,7 +146,7 @@ test('treeless run: every seam /cad-task calls answers written:false, and nothin
   // row would prove nothing.
   const noGlobal = { CADENCE_GLOBAL_CONFIG: join(root, 'no-global.json') };
   const run = (args) => runIn(root, args, dir, noGlobal);
-  // 1. The phase-0 anchor.
+  // 1. The task anchor.
   const start = run(['trace', 'append', '--phase', '0', '--family', 'lifecycle',
     '--event', 'phase_start', '--sha', `${shas[0]}-1234-5678`]);
   // 2. The `risk_check` step's skip arm, for a run that landed no commits.

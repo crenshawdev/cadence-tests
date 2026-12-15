@@ -491,7 +491,7 @@ test('a folder that became a link after the journal was checked is refused at th
   assert.equal(readFileSync(join(agile, 'epics', 'a', 'x.json'), 'utf8'), 'x');
 });
 
-test('an epic file holding only its phase 3 fields reads with empty requirements, decisions and source, and a bad value in a new field is refused', (t) => {
+test('epic design fields default to empty requirements, decisions and source and reject invalid values', (t) => {
   const agile = project(t);
   const file = epicFile(agile, 'E-02');
   mkdirSync(dirname(file), { recursive: true });
@@ -522,7 +522,7 @@ function put(file, change) {
   return { file, text };
 }
 
-test('a story file written before phase 5 has no range, and one phase 5 wrote holds a pair: each reads as the list it stands for, and the file stays as it was', (t) => {
+test('a missing range or a single range pair reads as a list and stays unchanged on disk until the next edit', (t) => {
   const dir = started(t);
   const cases = [
     ['no range field', ({ range: _gone, ...old }) => old, []],

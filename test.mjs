@@ -46,32 +46,16 @@ const GROUPS = Object.freeze({
   // The resolver, the rung ladder it dispatches through, and the config layers
   // that feed it.
   routing: ['route', 'route-relay', 'rung-agent', 'retired-keys',
-    'config', 'config-seams', 'dispatch-phrasing', 'phase-plans'],
+    'config', 'config-seams', 'dispatch-phrasing'],
   // Everything that touches a real repository.
   git: ['git-guard', 'git-publish', 'git-branch', 'git-segments', 'worktree-base',
-    'branch-decision', 'publish-decision', 'close-decision', 'release-decision',
-    'release-bump', 'land-cleanup', 'redact-url', 'issue-check', 'issue-decision'],
-  // The .planning grammar and the run record. The seam's own arms are one stem
-  // per subcommand since phase 4 split planning.test.mjs; `planning` itself is
-  // now just the shared fixture harness plus the arms that span several
-  // subcommands, and every `planning-*` stem below has to be named here or
-  // `node test.mjs planning` - the documented way to run this seam, and the CI
-  // matrix cell of that name - would run the harness and leave the bulk of the
-  // seam in `other`. `planning-files` covers lib/planning-files.mjs rather than
-  // the seam. Measured after the split: 931 arms in ~7.4s wall clock, the stems
-  // running in parallel processes, which is why its non-seam members (trace,
-  // bm25, debt-markers) stay the cheap ones.
-  planning: ['planning', 'planning-adjudication', 'planning-audit',
-    'planning-capture-check', 'planning-capture-sections', 'planning-cite-count',
-    'planning-criteria-coverage', 'planning-criteria-size', 'planning-cursor',
-    'planning-debt-harvest', 'planning-deferred', 'planning-design-read', 'planning-detect',
-    'planning-files', 'planning-lease-check', 'planning-migrate', 'planning-milestone-prune',
-    'planning-phase-done', 'planning-phase-entry', 'planning-plan-run', 'planning-plans', 'planning-recall', 'planning-recall-fold', 'planning-records-dir',
-    'planning-replay-check', 'planning-req-row', 'planning-risk-carry',
-    'planning-renumber', 'planning-review-file', 'planning-seed-reqs', 'planning-spine-decisions', 'planning-status', 'planning-store',
-    'planning-task-record', 'planning-test-policy', 'planning-trace-ignore',
-    'planning-uat', 'planning-workflow-run', 'planning-writers',
-    'layout-migration', 'trace', 'bm25', 'debt-markers'],
+    'publish-decision', 'close-decision', 'release-decision',
+    'land-cleanup', 'redact-url', 'issue-check', 'issue-decision'],
+  // Include every planning-* test so the planning group covers all subcommands.
+  planning: ['planning', 'planning-adjudication', 'planning-deferred', 'planning-detect',
+    'planning-files', 'planning-lease-check', 'planning-recall', 'planning-recall-fold', 'planning-review-file', 'planning-store',
+    'planning-task-record', 'planning-test-policy', 'planning-workflow-run', 'planning-writers',
+    'trace', 'bm25'],
   // The prose<->code drift linters. Slow because they read the whole tree.
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
     'include-consumers'],

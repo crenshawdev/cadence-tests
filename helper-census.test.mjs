@@ -1,18 +1,4 @@
-// The helper-definition census (COR-01, AC4): each shared contract below is
-// DEFINED exactly once under cadence-core/bin/, and the census names where that
-// one home is. The walk also covers this tests repository (listed as `tests/<name>`),
-// so a helper body pasted into a test is still caught. Four rows are the helpers phase 3 extracted out of copies; the
-// rest arrived from the other direction - a rule two seams had each written
-// their own way until they disagreed about a declaration.
-//
-// TREE-WIDE, over every .mjs file under cadence-core/bin/ - bins and lib/ - and
-// every .mjs file in this tests repository. That is a deliberate deviation from the per-file `redactUrl`
-// precedent (git-publish.test.mjs, planning.test.mjs), which counts occurrences
-// inside ONE named file: a re-copy into a SIXTH file is invisible to any
-// file-scoped count, and the twelve copies this phase deleted accumulated in
-// exactly that way - five `flag`, two `flagValue`, three `readText`, three
-// branch readers, none of which any test could see.
-//
+// Each shared helper has one definition across the bin tree and the tests.
 // It matches DEFINITIONS, never call sites (D-16). The bins keep reading flags
 // after importing the contract, and each bridges with a one-line adapter
 // binding over lib/arg-contract.mjs's reader, which is not a definition either
@@ -178,30 +164,6 @@ const HELPERS = [
       + 'envelope keeps leaking a credential shape the other stopped.',
   },
   {
-    name: 'the rotated-report name grammar (rotatedSource / isReportName)',
-    home: 'lib/report-rotation.mjs',
-    // The pattern SOURCE, not either exported name: `rotationTarget` scans a
-    // reports/ directory for a free suffix and `cmdLeaseCheck` asks whether a
-    // staged name is this plan's report, and both build their RegExp from this
-    // one string. Matching the body is what makes a paste-back under a new name
-    // fail here - the suffix class and the two anchors are the whole grammar,
-    // and a copy is a copy of them.
-    re: new RegExp("\\\\\\\\\\.\\(\\[1-9\\]\\[0-9\\]\\*\\)\\\\\\\\\\.md\\$", 'g'),
-    note: 'Import { isReportName } from ./lib/report-rotation.mjs. A second '
-      + 'copy here is not a style point: the picker that MINTS a rotated name '
-      + 'and the lease gate that EXEMPTS one would then hold two statements of '
-      + 'the same grammar, and a name one produced is a name the other refuses '
-      + '- the executor blocked with undeclared-files for obeying its own '
-      + 'contract, which is the same failure the covers row records for '
-      + 'plan-overlap and lease-check. The anchors are load-bearing: the '
-      + 'trailing extension and the dot before the suffix are what keep '
-      + 'plan-11.md from reading as plan 1 rotated once. The FLAG is the '
-      + "caller's, and the two callers differ on purpose - the scan is "
-      + 'case-insensitive so a rename cannot destroy a report, the lease '
-      + 'question is byte-exact so a spelling no executor writes is not '
-      + 'exempted from a parallel-safety gate.',
-  },
-  {
     name: 'the worker-key grammar (requirePlanKey)',
     home: 'lib/plan-key.mjs',
     // The outer-whitespace clause, which is the arm that distinguishes this
@@ -213,34 +175,7 @@ const HELPERS = [
       + 'this rule are the RSK-03 defect itself one spelling over: risk-check '
       + 'run guarded --plan with requireInt while risk-check status derived '
       + 'what it demanded from the lifecycle brackets, so a fix pass bracketed '
-      + '`1-fix` left a blocking gate no argv could satisfy. lease-check --plan '
-      + 'is NOT a caller: it names a plan FILE on disk and stays numeric.',
-  },
-  {
-    name: 'the multi-file transition step loop (runTransition)',
-    home: 'lib/file-transition.mjs',
-    // The two halves of the loop's contract, in the order a copy would carry
-    // them: record the failure under the CALLER's own key, then honour the
-    // caller's discipline. Never an export name and never a call site -
-    // cmdRenumber and cmdMilestonePrune both legitimately CALL this module, so
-    // a call-site census would redden on every correct use, while a paste-back
-    // under a new name is still a copy of this body. The bounded gap between
-    // the anchors is the readText row's device, and it is what keeps the
-    // module's own explanatory comment from having to sit somewhere else.
-    re: new RegExp("failures\\.push\\(\\{ key, error \\}\\);"
-      + "[\\s\\S]{0,400}?if \\(discipline !== 'continue-past-failure'\\) break;", 'g'),
-    note: 'Import { runTransition } from ./lib/file-transition.mjs. A second '
-      + 'copy of this loop IS the JRN-01 defect rather than a symptom of it: '
-      + 'four operations in this tree change several files to move .planning '
-      + 'from one consistent state to another, and each one that writes its '
-      + 'own ordered step loop with its own completed/failed bookkeeping is '
-      + 'another place a half-applied tree can be reported as ok:true. Without '
-      + 'this row a fifth hand-written approximation lands in a sixth file and '
-      + 'no test can see it. The discipline arm is part of the body on '
-      + 'purpose: renumber stops at the first throw because the tree no longer '
-      + 'matches the plan its later steps were computed from, prune continues '
-      + 'so the phases that cleared still get pruned, and a copy that picked '
-      + 'one arm for both callers would change what completed and failed mean.',
+      + '`1-fix` left a blocking gate no argv could satisfy.',
   },
   {
     name: 'the genuinely-unfixed test (unfixedFromEntries)',
@@ -327,7 +262,7 @@ test('the census walks the whole bin tree, lib/, and the tests repository', () =
   // A walk that silently reached nothing would make every arm below vacuous.
   assert.ok(MODULES.length > 60, `only ${MODULES.length} .mjs files found`);
   for (const expected of ['lib/seam-input.mjs', 'lib/arg-contract.mjs', 'lib/git-head.mjs',
-    'git-guard.mjs', 'lib/lease-grammar.mjs', 'lib/file-transition.mjs',
+    'git-guard.mjs', 'lib/lease-grammar.mjs', 'lib/story-files.mjs',
     'tests/helper-census.test.mjs']) {
     assert.ok(MODULES.includes(expected), `${expected} missing from the walk`);
   }

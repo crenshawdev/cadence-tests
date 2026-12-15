@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
@@ -50,18 +50,17 @@ test('the release branch is made at main without a checkout, and a second call r
   assert.equal(agileCli(dir, 'release-branch').on_branch, true);
 });
 
-test('with no release open the call asks for --version whatever integration_branch and auto_branch hold, and an answered one is made under both', (t) => {
-  for (const keys of [{}, { integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
+test('with automatic branching off or at its default, a release needs a version and starts at main', (t) => {
+  for (const keys of [{}, { auto_branch: 'off' }]) {
     const dir = repoProject(t, { release_branch_name: undefined, ...keys });
     const before = heads(dir);
     const r = agileCli(dir, 'release-branch');
     assert.deepEqual([r.ok, r.reason], [false, 'release-version-unanswered'], JSON.stringify(keys));
     assert.match(r.hint, /--version/);
     assert.equal(heads(dir), before);
-  }
-  for (const keys of [{ integration_branch: 'trunk' }, { auto_branch: 'off' }]) {
-    const dir = repoProject(t, keys);
-    assert.deepEqual([agileCli(dir, 'release-branch').ok, tip(dir, 'release/v5.0') === tip(dir, 'main')], [true, true], JSON.stringify(keys));
+    const answered = repoProject(t, keys);
+    assert.equal(agileCli(answered, 'release-branch').ok, true, JSON.stringify(keys));
+    assert.equal(tip(answered, 'release/v5.0'), tip(answered, 'main'));
   }
 });
 
@@ -172,7 +171,7 @@ test('a branch that is already there is reused even when git.protected_branches 
   assert.deepEqual([agileCli(dir, 'release-branch').ok, agileCli(dir, 'release-branch').created], [true, false]);
 });
 
-test('an old-path project and a folder that is no git repository are refused with a reason of their own', (t) => {
+test('an unmarked project and a project outside git have distinct refusals', (t) => {
   const old = answerSetup(join(scratch('cad-branches-old-', t), '.planning'));
   git(old, 'init', '-q', '-b', 'main');
   commit(old, 'root');

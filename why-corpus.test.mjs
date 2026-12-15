@@ -1,11 +1,3 @@
-// Zero-dep tests for lib/why-corpus.mjs - the storage-tier locator behind
-// `/cad-why`'s commit-to-phase index (WHY-01, phase 1 plan 2). See that
-// module's header for the design.
-//
-// Two kinds of fixture: this repository's own git history for the recovered
-// tier, whose closes are real commits, and built temp roots for everything the
-// on-disk tiers hold. The planning records themselves are not in this
-// repository, so no test reads them off its working tree.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

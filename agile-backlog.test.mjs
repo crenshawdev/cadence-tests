@@ -479,15 +479,15 @@ test('a split whose first part leaves a story file written without requirements 
   assert.deepEqual(state(), before);
 });
 
-test('a split whose first part leaves a phase-5 or phase-2 story file as it is is refused as no-change, adding no story', (t) => {
+test('a split that leaves a legacy story unchanged is refused as no-change and adds no story', (t) => {
   const dir = started(t);
   assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, part('whole'))).ok, true);
   const file = storyRecord(agileDir(dir), 'ST-1');
   const current = JSON.parse(readFileSync(file, 'utf8'));
   const state = () => [bytes(dir), listing(dir), storyBytes(dir, 'ST-1')];
   const shapes = {
-    'phase 5: an empty range pair, no requirements': ({ requirements: _r, ...rest }) => ({ ...rest, range: { first: '', last: '' } }),
-    'phase 2: no size, item, range or requirements': ({ requirements: _r, size: _s, item: _i, range: _g, ...rest }) => rest,
+    'an empty range pair, no requirements': ({ requirements: _r, ...rest }) => ({ ...rest, range: { first: '', last: '' } }),
+    'no size, item, range or requirements': ({ requirements: _r, size: _s, item: _i, range: _g, ...rest }) => rest,
   };
   for (const [name, old] of Object.entries(shapes)) {
     writeFileSync(file, `${JSON.stringify(old(current), null, 2)}\n`);
@@ -573,7 +573,7 @@ test('story show lists the stories that build on it, and its rev is the one back
   assert.equal(cli(dir, 'backlog', 'show').record.find((e) => e.id === 'ST-1').rev, shown.rev);
 });
 
-test('a backlog written in the phase 3 shape reads each item with an empty outcome, requirement list and decision list', (t) => {
+test('backlog items without design fields read with an empty outcome, requirement list and decision list', (t) => {
   const file = backlogFile(scratch('cad-backlog-', t));
   writeFileSync(file, JSON.stringify({ order: ['BL-1'], items: [{ id: 'BL-1', ...NEW }] }));
   assert.deepEqual(readBacklog(file), { ok: true, backlog: { order: ['BL-1'], items: [{ id: 'BL-1', ...NEW, ...NO_DESIGN }] } });

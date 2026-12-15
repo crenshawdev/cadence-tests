@@ -1,5 +1,5 @@
 // Pins for the /cad-config menu prose (config.md's route and config-menu.md). The prose is followed by a model, so
-// these hold what a rewrite could quietly lose; the live run is checked at /cad-verify.
+// These checks pin the wording of the menu.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

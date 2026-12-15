@@ -3,13 +3,6 @@
 //   node --test tests/deferred-reads.test.mjs
 // Only node: builtins, per the repo's zero-dep ethos.
 //
-// self-verify.test.mjs already owns the four SHIPPED rows and the CLI wiring.
-// This file owns the grammar and the row shape: the surfaces a row may anchor
-// against (workflow files, contract skills), the labels those surfaces produce,
-// and the falsifiers proving a Read sentence in the wrong region never answers
-// for the right one. Every fixture is a `cpSync` byte-copy of a REAL shipped
-// surface, because a synthetic file proves the rule against prose that no one
-// has to keep true.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
@@ -50,14 +43,6 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-// --- the register itself ------------------------------------------------------
-// The phase-wide claim "the four existing register rows are unchanged
-// byte-for-byte" is asserted HERE, on the source text, because
-// `DEFERRED_READS.length === 4` alone passes an edited, reordered or retargeted
-// row. A `git diff` cannot stand in for it: this file legitimately changes in
-// the same commits, and `git diff` exits 0 whether or not it prints anything.
-
-/** The register block and the row() builder that shapes every row, byte for byte as the lib source has them. */
 const REGISTER_SOURCE = `function row(skill, reference, anchors, read_paragraphs, file) {
   return Object.freeze({ skill, reference, anchors: Object.freeze(anchors), read_paragraphs, ...(file ? { file } : {}) });
 }
@@ -75,38 +60,15 @@ export const DEFERRED_READS = Object.freeze([
   // one consult site by seams.md's count, two anchors here: deleting either arm's Read loses that arm's rails
   row('cad-land', 'references/git-publish.md', ['3(a)', '3(b)'], 2),
   row('cad-plan-review', 'references/review-triggers.md', ['2'], 1),
-  row('cad-context', 'templates/CONTEXT.md', ['write_context'], 1, 'cadence-core/workflows/context.md'),
-  // two rows, one reference: seams.md's rule is per command and each of these reaches recall at one step,
-  // so they're two one-site deferrals and merging them loses a command's anchor
-  // spend_gate, not analyze: recall runs before the analyzer decision and the skip arm never enters analyze
-  row('cad-context', 'references/recall.md', ['spend_gate'], 1, 'cadence-core/workflows/context.md'),
   row('cad-debug', 'references/recall.md', ['The method loop/1'], 1, 'cadence-core/workflows/debug.md'),
-  row('cad-execute', 'references/execute-parallel.md', ['execute_parallel'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'references/execute-workflow.md', ['execute_workflow'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-checkpoint.md', ['handle_checkpoint'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-close.md', ['goal_check'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-review.md', ['execute_sequential'], 1, 'cadence-core/workflows/execute.md'),
   row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
-  row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan-checks.md'),
-  row('cad-plan', 'workflows/plan-checks.md', ['check_size'], 1, 'cadence-core/workflows/plan.md'),
-  row('cad-plan', 'workflows/plan-review.md', ['review'], 1, 'cadence-core/workflows/plan.md'),
   // one site: the route, the walk's pick and the menu are three doors into the one section
   row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (\`--surfaces\`)'], 1, 'cadence-core/workflows/config.md'),
   row('cad-config', 'workflows/config-testing.md', ['Testing policy (\`--testing\`)'], 1, 'cadence-core/workflows/config.md'),
-  // the front doors Read the arm's own file, so setup never opens config.md for it
-  row('cad-new-project', 'workflows/config-testing.md', ['testing_policy'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-adopt', 'workflows/config-testing.md', ['testing_policy'], 1, 'cadence-core/workflows/adopt.md'),
   // two arms, one file: each arm keeps its own Read so a deleted one fails on its own
   row('cad-config', 'workflows/config-roles.md',
     ['Roles interview (\`--roles\`)', 'Stakes migration (a retired routing key is still on disk)'], 2, 'cadence-core/workflows/config.md'),
-  row('cad-new-project', 'workflows/config-roles.md', ['setup(4)'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
-  // new-project.md's section files: one row per reading file and section
-  row('cad-new-project', 'workflows/new-project-setup.md', ['setup(6)'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-new-project', 'workflows/new-project-roadmap.md', ['roadmap'], 1, 'cadence-core/workflows/new-project.md'),
-  // /cad-agile reaches the forge pick without passing new-project.md's Read, so it has its own row
-  row('cad-agile', 'workflows/new-project-setup.md', ['ask'], 1, 'cadence-core/workflows/agile-setup.md'),
   // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
   row('cad-next', 'workflows/build-wave.md', ['wave-workflow'], 1, 'cadence-core/workflows/build.md'),
   row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
@@ -122,28 +84,9 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
   // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
   row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
-  // verify.md's section files: one row per reading file and section
-  row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
-  // the deep pass needs the suite-command rule before the core's walk Read
-  row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
-  row('cad-verify', 'workflows/verify-failures.md', ['route_failures'], 1, 'cadence-core/workflows/verify.md'),
-  row('cad-verify', 'workflows/verify-complete.md', ['complete'], 1, 'cadence-core/workflows/verify.md'),
 ]);`;
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
-  // Two claims in one assertion, because the byte-exact literal carries both:
-  // the rows the v2.5.0 cuts made are untouched, in order, and every row
-  // added since is one this repo's own prose moves account for. A length check
-  // alone passes an edited, reordered or retargeted row. Two `cad-land` rows
-  // left in v3.2.0 with `pre_ship`: the skill fires no review and triages
-  // nothing now, so review-triggers.md and triage-gate.md are consulted from
-  // it at no step at all. Seven came in when config.md's Risk surfaces, Testing
-  // policy and Roles arms moved to cold files: /cad-config Reads each arm's file,
-  // and /cad-new-project and /cad-adopt Read the testing and roles files they reach. One left in Phase 1
-  // (D-14) with the agile-build workflow, the only step that read review-cross-model.md from /cad-agile.
-  // Twelve came in when build.md's steps moved to section files: build.md and the section files that hand off each Read the one they reach.
-  // Four came in when verify.md's steps moved to section files: the core's walk and the deep pass's dispatch each Read the walk, and the core's route_failures and complete each Read theirs.
-  // One left when /cad-plan's chain moved into the plan-phase workflow: plan-prep composes what plan-spawn.md states, so no step Reads it.
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
   // from row() on, since an edit to the builder changes every row while the table's own text stays put
   const start = src.indexOf('function row(');
@@ -153,8 +96,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(src.slice(start, end + 3), REGISTER_SOURCE);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 41 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 41);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 20 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 20);
 });
 
 // --- AC3: a contract skill's own step ------------------------------------------
@@ -219,9 +162,9 @@ test('AC3: the sentence in the WRONG step of the contract does not answer for st
 const workflowRow = {
   skill: 'cad-executor-contract',
   reference: SEAMS,
-  anchors: ['locate'],
+  anchors: ['branch'],
   read_paragraphs: 1,
-  file: 'cadence-core/workflows/execute.md',
+  file: 'cadence-core/workflows/build.md',
 };
 
 test('file: an absent PARENT directory is a partial fixture and reports nothing', (t) => {
@@ -236,19 +179,11 @@ test('file: a present parent with the file absent is one deferred-read-missing-f
   mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
   const issues = deferredReadIssues(root, [workflowRow]);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.missingFile]);
-  assert.equal(issues[0].file, 'cadence-core/workflows/execute.md');
+  assert.equal(issues[0].file, 'cadence-core/workflows/build.md');
   assert.match(issues[0].detail, /cad-executor-contract/);
   assert.match(issues[0].detail, /references\/seams\.md/);
 });
 
-// --- the four shipped rows still denote the regions they always denoted -------
-// A direct snapshot rather than an inference from absence. The "relocated
-// ELSEWHERE", "wrong STEP" and "deleting the ARM" tests in self-verify.test.mjs
-// only establish that SOME qualifying Read is still found; they cannot see an
-// old anchor starting to denote a DIFFERENT region while another sentence
-// happens to satisfy it. This rewrite turned plain tags from transparent into
-// labelled frames and resets item/arm state on every open AND close, so that is
-// exactly the drift worth pinning.
 
 test('grammar: every shipped row\'s Read line still carries that row\'s anchor', () => {
   for (const row of DEFERRED_READS) {
@@ -267,89 +202,72 @@ test('grammar: every shipped row\'s Read line still carries that row\'s anchor',
 
 // --- AC1/AC4: a named step in a real workflow ---------------------------------
 
-const EXECUTE_WF = 'cadence-core/workflows/execute.md';
-// `git_guard`, not `execute_parallel`: that step's numbered body moved to
-// `references/execute-parallel.md`, so its item needles no longer exist and a
-// fixture built on them would silently no-op against an unedited file. The
-// grammar under test is unchanged - a named step whose column-0 items take
-// nested labels - and `git_guard` is the surviving instance of it.
-const GUARD_OPEN = '<step name="git_guard">';
-const GUARD_ITEM_2 = '\n2. "Commit them now';
+const BUILD_WF = 'cadence-core/workflows/build.md';
+const BUILD_OPEN = '<step name="build">';
+const BUILD_ITEM_2 = '\n2. Make the range rule';
 
-/**
- * `skills/cad-execute/SKILL.md` plus `workflows/execute.md`, with one Read
- * sentence placed either in the `git_guard` step body (before its first
- * numbered item), inside its item 1, or nowhere.
- * @param {'body'|'item1'|'none'} where
- */
-function executeRoot(t, where) {
+function buildRoot(t, where) {
   const root = emptyRoot(t);
-  copyReal(root, 'skills/cad-execute/SKILL.md');
-  copyReal(root, EXECUTE_WF, (t) => {
+  copyReal(root, 'skills/cad-next/SKILL.md');
+  copyReal(root, BUILD_WF, (t) => {
     if (where === 'body') {
-      return t.replace(GUARD_OPEN, `${GUARD_OPEN}\n${readSentence(SEAMS)}`);
+      return t.replace(BUILD_OPEN, `${BUILD_OPEN}\n${readSentence(SEAMS)}`);
     }
     if (where === 'item1') {
-      return t.replace(GUARD_ITEM_2, `\n${readSentence(SEAMS)}${GUARD_ITEM_2}`);
+      return t.replace(BUILD_ITEM_2, `\n${readSentence(SEAMS)}${BUILD_ITEM_2}`);
     }
     return t;
   });
   return root;
 }
 
-/** A register row anchored in `workflows/execute.md`. */
-const executeRow = (anchors) => ({
-  skill: 'cad-execute',
+/** A register row anchored in `workflows/build.md`. */
+const buildRow = (anchors) => ({
+  skill: 'cad-next',
   reference: SEAMS,
   anchors,
   read_paragraphs: anchors.length,
-  file: EXECUTE_WF,
+  file: BUILD_WF,
 });
 
 test('AC1: a <step name="..."> anchor is clean while its Read sentence stands', (t) => {
-  const root = executeRoot(t, 'body');
-  const text = readFileSync(join(root, ...EXECUTE_WF.split('/')), 'utf8');
+  const root = buildRoot(t, 'body');
+  const text = readFileSync(join(root, ...BUILD_WF.split('/')), 'utf8');
   assert.ok(text.includes(readSentence(SEAMS)), 'fixture must carry the inserted sentence');
-  assert.deepEqual(deferredReadIssues(root, [executeRow(['git_guard'])]), []);
+  assert.deepEqual(deferredReadIssues(root, [buildRow(['build'])]), []);
 });
 
 test('AC1: deleting that sentence reports exactly one deferred-read-unread', (t) => {
-  const issues = deferredReadIssues(executeRoot(t, 'none'), [executeRow(['git_guard'])]);
+  const issues = deferredReadIssues(buildRoot(t, 'none'), [buildRow(['build'])]);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.equal(issues[0].file, EXECUTE_WF);
-  assert.match(issues[0].detail, /git_guard/);
+  assert.equal(issues[0].file, BUILD_WF);
+  assert.match(issues[0].detail, /build/);
 });
 
 test('AC4: a Read in item 1 of a named step does not satisfy item 3 of the same step', (t) => {
-  // The nested-label precedence rule. `git_guard` puts `1.`-`3.` at column 0
-  // inside a named step; bare numbers there would let this sentence answer for
-  // any `3` anywhere in the file - and `cad-land` really does anchor inside `3`.
-  const root = executeRoot(t, 'item1');
-  const issues = deferredReadIssues(root, [executeRow(['git_guard(3)'])]);
+  // A numbered item belongs to its enclosing step.
+  const root = buildRoot(t, 'item1');
+  const issues = deferredReadIssues(root, [buildRow(['build(3)'])]);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.match(issues[0].detail, /git_guard\(3\)/);
+  assert.match(issues[0].detail, /build\(3\)/);
   // And the sentence really is where the fixture put it - otherwise the
   // falsifier above would be passing on a sentence that landed nowhere.
-  assert.deepEqual(deferredReadIssues(root, [executeRow(['git_guard(1)'])]), []);
+  assert.deepEqual(deferredReadIssues(root, [buildRow(['build(1)'])]), []);
 });
 
 test('AC4: the named step is not a PREFIX match for its own numbered items', (t) => {
-  // `git_guard` and `git_guard(1)` are distinct regions, the same way `3` and
-  // `3(a)` always were.
-  const issues = deferredReadIssues(executeRoot(t, 'item1'), [executeRow(['git_guard'])]);
+  const issues = deferredReadIssues(buildRoot(t, 'item1'), [buildRow(['build'])]);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
 });
 
 test('D-04: a <step name="..."> with NO <process> wrapper is still a region', (t) => {
-  // `workflows/verify-deep.md` carries three `<step name=` tags and no wrapper.
-  // Requiring the wrapper would leave a second unwatchable file behind.
-  const wf = 'cadence-core/workflows/verify-deep.md';
+  const wf = 'cadence-core/workflows/build-wave.md';
   const row = (anchors) => ({
-    skill: 'cad-verify', reference: SEAMS, anchors, read_paragraphs: 1, file: wf,
+    skill: 'cad-next', reference: SEAMS, anchors, read_paragraphs: 1, file: wf,
   });
   const mk = (withRead) => {
     const root = emptyRoot(t);
-    copyReal(root, 'skills/cad-verify/SKILL.md');
+    copyReal(root, 'skills/cad-next/SKILL.md');
     copyReal(root, wf, (t) => (withRead
       ? t.replace('<step name="merge">', `<step name="merge">\n${readSentence(SEAMS)}`)
       : t));
@@ -360,15 +278,11 @@ test('D-04: a <step name="..."> with NO <process> wrapper is still a region', (t
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
   assert.match(issues[0].detail, /merge/);
   // A sibling step is a different region, not a looser one.
-  assert.deepEqual(deferredReadIssues(mk(true), [row(['dispatch'])]).map((i) => i.kind),
+  assert.deepEqual(deferredReadIssues(mk(true), [row(['handed-back'])]).map((i) => i.kind),
     [CODES.unread]);
 });
 
 // --- AC2: a heading-scoped walk step in a tagless workflow --------------------
-// `workflows/config.md` has zero `<process>` and zero `<step name=`, and
-// `debug.md` and `phase.md` are the same style. Without the heading family the
-// largest single move phase 3 declares - `config.md:71-133`, 8,052 B - would
-// ship with no anchorable region at all.
 
 const CONFIG_WF = 'cadence-core/workflows/config.md';
 const WALK_STEP_3 = '\n3. A page whose knobs the user leaves unchanged is a no-op';
@@ -465,11 +379,7 @@ test('grammar: a heading INSIDE an open block does not compete with the frame', 
   assert.equal(labelOf(5), 'Alpha', 'and the in-block heading never touched the path');
 });
 
-// --- D-07: the real uncovered spot is a plain tag block -----------------------
-// `<worktree_mode>` carries no numbered step and no `name=` attribute, so
-// nothing but a tag-name label reaches it - and ROADMAP phase 3 criterion 3
-// moves exactly that block. A `<process>`-step pair alone would pass against an
-// implementation that never grew the plain-tag branch at all.
+// A plain tag block takes its name as its anchor.
 
 test('D-07: a Read inside <worktree_mode> is anchorable at `worktree_mode`', (t) => {
   const root = emptyRoot(t);
@@ -501,17 +411,13 @@ test('D-07: label EXACTNESS, not null-ness, is what blocks a relocation', (t) =>
 });
 
 test('grammar: a nested close does not switch the enclosing frame off', () => {
-  // `execute.md:13` opens `<process>`, `:15` opens `<step name="locate">` and
-  // `:47` closes the step. With the old scalars that close cleared `<process>`
-  // for the rest of the file, so every later step went regionless and the whole
-  // workflow yielded zero labelled lines.
-  const text = readFileSync(join(REPO, ...EXECUTE_WF.split('/')), 'utf8');
+  const text = readFileSync(join(REPO, ...BUILD_WF.split('/')), 'utf8');
   const labelOf = regionLabels(text);
   const labels = new Set(text.split('\n').map((_, i) => labelOf(i)));
-  for (const name of ['locate', 'git_guard', 'choose_path', 'execute_parallel', 'goal_check']) {
+  for (const name of ['branch', 'wave', 'first', 'build', 'report']) {
     assert.ok(labels.has(name), `${name} must be a labelled region`);
   }
-  assert.ok(labels.has('git_guard(3)'), 'nested items take nested labels');
+  assert.ok(labels.has('build(3)'), 'nested items take nested labels');
   assert.ok(!labels.has('3'), 'a nested item must never take a bare number');
 });
 
@@ -586,40 +492,14 @@ function assertPromotedRow(t, skill, reference, anchor) {
   assert.match(issues[0].detail, new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 }
 
-test('AC4: cad-context / templates/CONTEXT.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-context', 'templates/CONTEXT.md', 'write_context');
-});
-
-test('AC4: cad-context / references/recall.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-context', 'references/recall.md', 'spend_gate');
-});
-
 test('AC4: cad-debug / references/recall.md is unread without its one sentence', (t) => {
-  // The other half of the per-COMMAND site rule: one reference, two rows, and
-  // each command's anchor falsified on its own. If these were merged into one
-  // row, deleting either sentence would still leave the other satisfying it.
   assertPromotedRow(t, 'cad-debug', 'references/recall.md', 'The method loop/1');
-});
-
-test('AC4: cad-execute / references/execute-parallel.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-execute', 'references/execute-parallel.md', 'execute_parallel');
-});
-
-test('AC4: cad-execute / references/execute-workflow.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-execute', 'references/execute-workflow.md', 'execute_workflow');
 });
 
 test('AC4: cad-executor-contract / references/worktree-executor.md is unread without its one sentence', (t) => {
   // The first row on a `user-invocable: false` skill, anchored on the row's
   // DEFAULT `file` - the contract's own SKILL.md, no `file` field at all.
   assertPromotedRow(t, 'cad-executor-contract', 'references/worktree-executor.md', 'worktree_mode');
-});
-
-test('AC4: cad-plan / references/plan-revision.md is unread without its one sentence', (t) => {
-  // Anchored at the WHOLE step `check_gate`: the revision's `1.`/`2.`/`3.` are
-  // indented four spaces and take no item label, so `check_gate(1)` names no
-  // region at all. Coarse, and stated as such in the phase's D-08.
-  assertPromotedRow(t, 'cad-plan', 'references/plan-revision.md', 'check_gate');
 });
 
 test('file: still-eager watches the SKILL.md even when the anchor is a workflow', (t) => {
@@ -630,7 +510,7 @@ test('file: still-eager watches the SKILL.md even when the anchor is a workflow'
   copyReal(root, CONTRACT, (t) =>
     `@\${CLAUDE_PLUGIN_ROOT}/cadence-core/${SEAMS}\n${t}`);
   mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
-  copyReal(root, 'cadence-core/workflows/execute.md');
+  copyReal(root, 'cadence-core/workflows/build.md');
   const kinds = deferredReadIssues(root, [workflowRow]).map((i) => i.kind);
   assert.ok(kinds.includes(CODES.stillEager), JSON.stringify(kinds));
   assert.equal(deferredReadIssues(root, [workflowRow])

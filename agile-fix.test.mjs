@@ -100,7 +100,7 @@ test('a slug that is not lowercase letters and digits with single dashes is refu
   }
 });
 
-test('with no release open the fix-branch call still makes the fix from main and the pull-in merges nothing; an old-path project is refused', (t) => {
+test('with no release open the fix-branch call still makes the fix from main and the pull-in merges nothing; an unmarked project is refused', (t) => {
   const bare = project(t, { release_branch_name: null });
   const made = agileCli(bare, 'fix-branch', '--slug', 'x');
   assert.deepEqual([made.ok, made.branch, made.from], [true, 'cadence/fix-x', 'main'], JSON.stringify(made));

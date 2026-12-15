@@ -179,7 +179,7 @@ function ruled(t) {
   return { ...w, base, first: made[0], last: made[1], main: git(root, 'rev-parse', 'main') };
 }
 
-test('a linked lesson citing a commit of the story\'s range is promoted to rules.json, which only that call makes, and it makes no PROJECT.md', (t) => {
+test('promoting a linked lesson with a commit in the story\'s range creates rules.json in the agile folder', (t) => {
   const w = ruled(t);
   const file = rulesFile(agileDir(w.dir));
   assert.equal(existsSync(file), false);

@@ -1,11 +1,5 @@
-// Zero-dep cross-seam config tests (phase 1, AC7). Run:
-// node --test 'tests/*.test.mjs'
-//
-// One question per arm: does the seam act on the value `config.mjs get`
-// reports for a key that seam actually reads? No single config key is read by
-// all seven consuming seams, so each arm picks a key its own seam reads (D-09)
-// and drives BOTH faces over the SAME two layers.
-//
+// Each consumer must use the value reported by config.mjs get for the same layers.
+
 // Hermetic by construction: every seam invocation and every `config.mjs get`
 // runs as a subprocess with CADENCE_GLOBAL_CONFIG pointed at a fixture path
 // (GLOBAL_CONFIG is a module-load const off process.env - D-07), so no row can
@@ -52,7 +46,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isEntryFile } from './planning.test.mjs';
+import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { isEntryFile, writeSprint } from './planning.test.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const CONFIG = join(BIN, 'config.mjs');
@@ -107,13 +102,6 @@ export function layers({ global, repo } = {}, t) {
   return { root, repoFile, globalFile };
 }
 
-/**
- * The effective value `config.mjs get` reports for one key over this fixture's
- * two layers - `values[key]` and nothing else. `source` and `warnings` are
- * deliberately untouched: the warning channel gains entries elsewhere in this
- * phase, and an arm reading it would couple this file to that ordering.
- * @param {string} key @param {{repoFile: string, globalFile: string}} fx
- */
 export function getValue(key, fx) {
   const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile };
   const raw = execFileSync('node', [CONFIG, 'get', '--file', fx.repoFile, key],
@@ -213,10 +201,6 @@ const GLOBAL_ONLY_GLOBAL = {
   workflow: { test_command: 'global-t', lint_command: 'global-l' },
   review: { key_file: '/global/keys.env' },
 };
-/**
- * The same three keys at `null` - the shape `cadence-core/templates/config.json`
- * ships into every scaffolded repo, copied verbatim by new-project and adopt.
- */
 const GLOBAL_ONLY_NULLS = {
   workflow: { test_command: null, lint_command: null },
   review: { key_file: null },
@@ -303,28 +287,11 @@ function refExists(bare, ref) {
   catch { return false; }
 }
 
-/**
- * A `<root>/.planning/PROJECT.md` whose `### Active` section names `version`,
- * which is what `integrationBranchName` derives the branch name from - without
- * it the milestone arm degrades to a naming-problem `ask` for the wrong reason.
- * @param {{root: string}} fx @param {string} version
- */
-function projectProse(fx, version) {
-  writeFileSync(join(fx.root, '.planning', 'PROJECT.md'),
-    `## Requirements\n\n### Active\n\n\`${version}\` - the round\n\n### Out of Scope\n`);
+function storyFiles(fx, files) {
+  const planning = join(fx.root, '.planning');
+  const sprint = join(planning, writeSprint(planning, [{ files }]));
+  return ['--sprint', sprint, '--story', join(planning, 'agile/stories/ST-1.json')];
 }
-
-/** A `<root>/.planning/phases/<phase>/PLAN.md` whose frontmatter declares `files`. */
-function planFiles(fx, phase, files) {
-  const pdir = join(fx.root, '.planning', 'phases', String(phase));
-  mkdirSync(pdir, { recursive: true });
-  writeFileSync(join(pdir, 'PLAN.md'),
-    `---\nphase: ${phase}\nplan: 1\nrequirements:\n  - CFG-02\nfiles:\n${
-      files.map((f) => `  - ${f}\n`).join('')}---\n\n# Plan\n`);
-}
-
-/** The `risk floor:` entries of a route bundle's reason list. */
-const floorReasons = (r) => (r.reason || []).filter((x) => String(x).startsWith('risk floor: '));
 
 // --- route.mjs: the per-role values a layer set -----------------------------
 
@@ -335,11 +302,8 @@ test('route: the rung it routes on is what config.mjs get reports (global layer)
     global: { roles: { 'cad-executor': { effort: 'max' } } },
     repo: { model: { escalate_on_failure: true } },
   }, t);
-  // `--phase 9` names a phase with no PLAN (no phases/ dir at all), so the
-  // computed risk floor (STK-03) cannot fire and this arm stays about config
-  // rather than about surface detection.
   const r = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile, '--phase', '9'], fx);
+    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile], fx);
   assert.equal(r.ok, true);
   assert.equal(r.effort, getValue('roles.cad-executor.effort', fx));
   // ...and the value came from the global layer, not from the schema default:
@@ -354,7 +318,7 @@ test('route: the rung it routes on is what config.mjs get reports (global layer)
     repo: { model: { escalate_on_failure: true } },
   }, t);
   const r2 = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', low.repoFile, '--phase', '9'], low);
+    ['resolve', '--role', 'cad-executor', '--file', low.repoFile], low);
   assert.equal(r2.ok, true);
   assert.equal(r2.effort, getValue('roles.cad-executor.effort', low));
   assert.equal(r2.effort, 'low');
@@ -362,41 +326,20 @@ test('route: the rung it routes on is what config.mjs get reports (global layer)
 
 // --- the three --dir git seams ----------------------------------------------
 
-test('git-branch: the integration_branch mode it DECIDES on is what get reports', (t) => {
-  // git-branch.mjs:43 reads the key off the merged config, feeds it to
-  // decideBranch (`:52`) and also echoes it back as `mode` (`:53`). Comparing
-  // the ECHO to `get` proves nothing about the decision: hardcoding the
-  // decision's `mode` to 'milestone' left the echo - and the whole file - green.
-  //
-  // So both halves run over a REAL git repo parked on the protected base with a
-  // derivable integration name, the one state where the two modes diverge:
-  // trunk stays and names no branch, milestone asks and names `cadence/v9.9.9`.
-  const spec = { branch: 'main', repo: { git: { auto_branch: 'ask' } } };
-
-  const trunk = gitLayers({ ...spec, global: { git: { integration_branch: 'trunk' } } }, t);
-  projectProse(trunk, 'v9.9.9');
-  const td = seam('git-branch.mjs', ['decide', '--dir', trunk.root], trunk);
-  assert.equal(td.ok, true);
-  assert.equal(td.mode, getValue('git.integration_branch', trunk));
-  // Not the `milestone` default and not a repo-layer value: the global layer is
-  // the only place this came from.
-  assert.equal(td.mode, 'trunk');
-  assert.equal(td.currentBranch, 'main', 'the fixture is a real repo on the base');
-  assert.equal(td.action, 'stay');
-  assert.equal(td.branch, null, 'trunk mode names no integration branch');
-  assert.match(td.reason, /trunk mode/);
-
-  // The contrasting value over the identical repo state: only `mode` differs,
-  // so the different decision can have come from nothing else.
-  const milestone = gitLayers({ ...spec, global: { git: { integration_branch: 'milestone' } } }, t);
-  projectProse(milestone, 'v9.9.9');
-  const m = seam('git-branch.mjs', ['decide', '--dir', milestone.root], milestone);
-  assert.equal(m.ok, true);
-  assert.equal(m.mode, getValue('git.integration_branch', milestone));
-  assert.equal(m.mode, 'milestone');
-  assert.equal(m.currentBranch, 'main');
-  assert.equal(m.action, 'ask');
-  assert.equal(m.branch, 'cadence/v9.9.9');
+test('git-branch: the release branch and action agree with config.mjs get', (t) => {
+  for (const [auto_branch, action] of [['ask', 'ask'], ['auto', 'create']]) {
+    const fx = gitLayers({ branch: 'main', global: { git: { auto_branch } },
+      repo: { git: { release_branch_name: 'release/v9.9.9' } } }, t);
+    assert.equal(markAgile(join(fx.root, '.planning')).ok, true);
+    const r = seam('git-branch.mjs', ['decide', '--dir', fx.root], fx);
+    assert.equal(r.ok, true);
+    assert.equal(getValue('git.auto_branch', fx), auto_branch);
+    assert.equal(r.branch, getValue('git.release_branch_name', fx));
+    assert.equal(r.branch, 'release/v9.9.9');
+    assert.equal(r.currentBranch, 'main');
+    assert.equal(r.action, action);
+    assert.match(r.reason, new RegExp(`^${auto_branch}:`));
+  }
 });
 
 test('land-cleanup: the base branch it resolves is what get reports', (t) => {
@@ -634,22 +577,15 @@ test('route: a retired risk.override is named by both faces, and routes nothing'
   // The eight `risk.override.*` keys were retired with the dispatch-time floor
   // in v2.7.0. CER-01 gives the floor back WITHOUT giving them back: an existing
   // config carrying one must WARN, not break, and must not move a single knob.
-  const spec = { granularity: 'coarse', risk: { override: { auth: true } } };
+  const spec = { workflow: { plan_check: true }, risk: { override: { auth: true } } };
   const fx = layers({ global: {}, repo: spec }, t);
-  planFiles(fx, 9, ['README.md', 'src/auth/session.rs']);
   const r = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile, '--phase', '9'], fx);
+    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile, ...storyFiles(fx, ['README.md', 'src/auth/session.rs'])], fx);
   assert.equal(r.ok, true);
-  // The declared `src/auth/session.rs` raises the floor, whose whole effect is
-  // the plan gate and the deep-verify pass - this is the plan-time floor, not
-  // the waiver, and the model and the rung are deliberately not among the
-  // things it moves.
   assert.equal(r.review.plan, 'blocking');
-  assert.equal(r.verify, 'on');
-  const clear = layers({ global: {}, repo: { granularity: 'coarse' } }, t);
-  planFiles(clear, 9, ['README.md']);
+  const clear = layers({ global: {}, repo: { workflow: { plan_check: true } } }, t);
   const q = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', clear.repoFile, '--phase', '9'], clear);
+    ['resolve', '--role', 'cad-executor', '--file', clear.repoFile, ...storyFiles(clear, ['README.md'])], clear);
   assert.equal(q.review.plan, 'advisory', 'the clean fixture is the comparison, so it must be clean');
   assert.equal(r.model, q.model);
   assert.equal(r.effort, q.effort);
@@ -664,9 +600,8 @@ test('route: a retired risk.override is named by both faces, and routes nothing'
   // here as a difference.
   const { risk, ...clean } = spec;
   const noKey = layers({ global: {}, repo: clean }, t);
-  planFiles(noKey, 9, ['README.md', 'src/auth/session.rs']);
   const c = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', noKey.repoFile, '--phase', '9'], noKey);
+    ['resolve', '--role', 'cad-executor', '--file', noKey.repoFile, ...storyFiles(noKey, ['README.md', 'src/auth/session.rs'])], noKey);
   const { warnings: _w1, ...withKey } = r;
   const { warnings: _w2, ...without } = c;
   assert.deepEqual(withKey, without);
@@ -675,17 +610,20 @@ test('route: a retired risk.override is named by both faces, and routes nothing'
 
 // --- the last two seams -----------------------------------------------------
 
-/** A CAPTURE.md the BM25 corpus can be built from (one `## Todos` bullet). */
-const CAPTURE = '# Capture\n\n## Todos\n\n- tokenkiller saturation race in the merge layer\n';
+function taskRecord(fx) {
+  const dir = join(fx.root, '.planning', 'tasks', 'merge');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'RECORD.md'), '## What shipped\n\n- tokenkiller saturation race in the merge layer\n');
+}
 
 test('planning recall: the memory.backend it gates on is what get reports', (t) => {
   // planning.mjs:1233 merges `<dir>/config.json`, and this seam's --dir IS the
   // .planning directory - not the project root the git seams take.
   const off = layers({
     global: { memory: { backend: 'none' } },
-    repo: { workflow: { research: true } },
+    repo: { workflow: { plan_check: true } },
   }, t);
-  writeFileSync(join(off.root, '.planning', 'CAPTURE.md'), CAPTURE);
+  taskRecord(off);
   assert.equal(getValue('memory.backend', off), 'none');
   const r = seam('planning.mjs',
     ['recall', 'tokenkiller', '--dir', join(off.root, '.planning')], off);
@@ -697,8 +635,8 @@ test('planning recall: the memory.backend it gates on is what get reports', (t) 
 
   // The counterpart: no layer sets the key, so `get` answers with the schema
   // default and recall runs on that same default.
-  const on = layers({ repo: { workflow: { research: true } } }, t);
-  writeFileSync(join(on.root, '.planning', 'CAPTURE.md'), CAPTURE);
+  const on = layers({ repo: { workflow: { plan_check: true } } }, t);
+  taskRecord(on);
   assert.equal(getValue('memory.backend', on), 'builtin');
   const r2 = seam('planning.mjs',
     ['recall', 'tokenkiller', '--dir', join(on.root, '.planning')], on);
@@ -782,10 +720,8 @@ test('merge precedence: the repo layer wins the same key, on both read faces', (
     global: { roles: { 'cad-executor': { effort: 'max' } } },
     repo: { roles: { 'cad-executor': { effort: 'low' } } },
   }, t);
-  // `--phase 9` names a phase with no PLAN, so no computed risk floor exists to
-  // make an inverted merge look right.
   const r = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile, '--phase', '9'], fx);
+    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile], fx);
   assert.equal(r.ok, true);
   assert.equal(getValue('roles.cad-executor.effort', fx), 'low', 'get: the repo layer wins');
   assert.equal(r.effort, 'low', 'route: the repo layer wins, on the same fixture');
@@ -926,13 +862,7 @@ test('a repo layer spelling a global-only key with a dot cannot choose it over t
 });
 
 test('git-publish: a repo layer setting a global-only key cannot stop a land (AC4)', (t) => {
-  // D-05's whole reason, as a regression pin. `tornLayerDetail`
-  // (git-publish.mjs:116-118) returns warnings[0] on ANY non-empty array, with
-  // no layer or class discrimination, and both the publish and the reap refuse
-  // to mutate on it - so moving this diagnostic onto `mergeLayers`'s warnings[]
-  // turns this arm red with reason `config-parse-failed`. It would also have
-  // broken /cad-land in THIS repository on the first run after the phase lands,
-  // whose own .planning/config.json sets both command keys.
+  // A global-only setting in the repo leaves both publish and reap available.
   const fx = gitLayers({
     branch: 'cadence/v9.9.9', origin: true,
     repo: { git: { auto_close: true }, ...GLOBAL_ONLY_REPO },

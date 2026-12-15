@@ -50,8 +50,8 @@ function git(args, opts = {}) {
 /** Run the seam; return the parsed JSON line. `globalCfg` sets CADENCE_GLOBAL_CONFIG.
  * The seam mirrors ok into the exit code (ok:false -> exit 1, lib/seam-io.mjs),
  * so a refuse makes execFileSync throw with the JSON still on e.stdout. */
-function seam(args, globalCfg = NO_GLOBAL, extraEnv = {}) {
-  const opts = { encoding: 'utf8', env: { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: globalCfg, ...extraEnv } };
+function seam(args, globalCfg = NO_GLOBAL) {
+  const opts = { encoding: 'utf8', env: { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: globalCfg } };
   let out;
   try { out = execFileSync('node', [SEAM, ...args], opts); }
   catch (e) { out = e.stdout; }
@@ -92,7 +92,7 @@ function repo(t, { branch = 'cadence/v1.1.0-rc.2', origin = true, config = { git
   return { dir, bare };
 }
 
-const INT_REF = 'refs/heads/cadence/v1.1.0-rc.2';
+const RELEASE_REF = 'refs/heads/cadence/v1.1.0-rc.2';
 
 // --- the publish path -------------------------------------------------------
 
@@ -103,10 +103,10 @@ test('publish: auto_close true in BOTH layers on a non-protected branch pushes e
   assert.equal(d.action, 'published');
   assert.equal(d.branch, 'cadence/v1.1.0-rc.2');
   assert.equal(d.remote, 'origin');
-  assert.equal(refExists(bare, INT_REF), true, 'the integration ref landed in the bare origin');
+  assert.equal(refExists(bare, RELEASE_REF), true, 'the release ref landed in the bare origin');
   // Nothing else moved: the bare has only the one branch ref.
   const heads = git(['-C', bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/']).trim();
-  assert.equal(heads, INT_REF);
+  assert.equal(heads, RELEASE_REF);
 });
 
 // --- refuse paths: each pushes nothing --------------------------------------
@@ -116,7 +116,7 @@ test('refuse: auto_close false -> auto-close-off, bare gains no branch', (t) => 
   const d = seam(['publish', '--dir', dir]);
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
-  assert.equal(refExists(bare, INT_REF), false);
+  assert.equal(refExists(bare, RELEASE_REF), false);
 });
 
 test('refuse: HEAD on a protected branch -> protected-branch, no push', (t) => {
@@ -151,7 +151,7 @@ test('refuse: detached HEAD -> no-branch, no push', (t) => {
   const d = seam(['publish', '--dir', dir], GLOBAL_ON_FILE);
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'no-branch');
-  assert.equal(refExists(bare, INT_REF), false);
+  assert.equal(refExists(bare, RELEASE_REF), false);
 });
 
 test('refuse: auto_close ONLY in the global layer (repo omits) -> auto-close-off (D-08)', (t) => {
@@ -162,7 +162,7 @@ test('refuse: auto_close ONLY in the global layer (repo omits) -> auto-close-off
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
   assert.match(d.detail, /this repository's \.planning\/config\.json does not/);
-  assert.equal(refExists(bare, INT_REF), false);
+  assert.equal(refExists(bare, RELEASE_REF), false);
 });
 
 test('refuse: auto_close ONLY in the repo layer -> auto-close-off, detail names the user-global file (D-02)', (t) => {
@@ -174,7 +174,7 @@ test('refuse: auto_close ONLY in the repo layer -> auto-close-off, detail names 
   assert.equal(d.reason, 'auto-close-off');
   assert.match(d.detail, /~\/\.claude\/cadence\/config\.json/);
   assert.match(d.detail, /does not: a committed repository setting cannot authorize/);
-  assert.equal(refExists(bare, INT_REF), false, 'the bare origin gained no branch');
+  assert.equal(refExists(bare, RELEASE_REF), false, 'the bare origin gained no branch');
 });
 
 test('auto-close-off hint: one remedy for every off-state, naming no config.mjs command', (t) => {
@@ -208,7 +208,7 @@ function seamStatus(args, globalCfg = NO_GLOBAL) {
   catch (e) { return { d: JSON.parse(String(e.stdout).trim()), status: e.status }; }
 }
 
-test('reap: a merged integration branch is actually deleted', (t) => {
+test('reap: a merged release branch is actually deleted', (t) => {
   const { dir } = repo(t, { branch: 'main' });
   git(['-C', dir, 'branch', 'cadence/v2.2.0']);
   assert.equal(refExists(dir, REAP_REF), true);
@@ -310,57 +310,12 @@ test('usage: the detail names all three subcommands', () => {
   assert.match(d.detail, /authorized/);
 });
 
-// --- the verification publish: local Git config is the only authorization (D-02) ---
-
-/** Set cadence.publishForVerification=true in the work repo's own .git/config. */
-const authorizeLocally = (dir) => git(['-C', dir, 'config', '--local', 'cadence.publishForVerification', 'true']);
-
-test('verify-publish: a local true pushes a non-protected branch, whatever git.auto_close says', (t) => {
-  const { dir, bare } = repo(t, { config: { git: { auto_close: false } } });
-  authorizeLocally(dir);
-  const d = seam(['verify-publish', '--dir', dir]);
-  assert.equal(d.ok, true);
-  assert.equal(d.action, 'published');
-  assert.equal(refExists(bare, INT_REF), true);
-});
-
-test('verify-publish: unset pushes nothing even with git.auto_close true in both layers', (t) => {
-  const { dir, bare } = repo(t);
-  const d = seam(['verify-publish', '--dir', dir], GLOBAL_ON_FILE);
-  assert.equal(d.ok, false);
-  assert.equal(d.reason, 'publish-not-authorized');
-  assert.match(d.hint, /\/cad-config --testing/);
-  assert.match(d.hint, /\/cad-land/);
-  assert.equal(refExists(bare, INT_REF), false);
-});
-
-test('verify-publish: a protected branch is refused even when authorized', (t) => {
-  const { dir, bare } = repo(t, { branch: 'main' });
-  authorizeLocally(dir);
-  const d = seam(['verify-publish', '--dir', dir]);
-  assert.equal(d.ok, false);
-  assert.equal(d.reason, 'protected-branch');
-  assert.equal(refExists(bare, 'refs/heads/main'), false);
-});
-
-test('verify-publish: GIT_DIR naming a repository that holds true authorizes nothing here', (t) => {
-  const unset = repo(t);
-  const holder = repo(t);
-  authorizeLocally(holder.dir);
-  const d = seam(['verify-publish', '--dir', unset.dir], NO_GLOBAL, { GIT_DIR: join(holder.dir, '.git') });
-  assert.equal(d.ok, false);
-  assert.equal(d.reason, 'publish-not-authorized');
-  assert.equal(refExists(unset.bare, INT_REF), false);
-  assert.equal(refExists(holder.bare, INT_REF), false);
-});
-
 // --- the two halves of the opt-in, and the sentence that names the missing one (D-02)
 
 /** A user-global layer file holding `obj`. */
 function globalJson(t, obj) { return globalText(t, JSON.stringify(obj)); }
 
-/** The config pair this phase exists for: `git.auto_close` true in the user's
- * own home directory, and this repository never setting it. */
+// Only the user layer enables auto_close.
 const GLOBAL_ON = { git: { auto_close: true } };
 
 test('publish refuse: off-everywhere and requested-globally read DIFFERENTLY', (t) => {
@@ -390,7 +345,7 @@ test('authorized: a user-global true is refused - the repository never opted in'
   assert.equal(d.requested, true, 'the merged value is reported, and did not authorize');
   assert.match(d.detail, /user-global setting cannot authorize/);
   assert.match(d.detail, /\.planning\/config\.json/);
-  assert.equal(refExists(bare, INT_REF), false, 'the read-only arm published nothing');
+  assert.equal(refExists(bare, RELEASE_REF), false, 'the read-only arm published nothing');
 });
 
 test('authorized: both layers opting in answers ok:true, and needs no git', (t) => {
@@ -486,7 +441,7 @@ test('publish refuse: a TORN layer that could carry protected_branches pushes NO
   assert.match(d.detail, /failed to parse/);
   assert.equal(d.warnings.length, 1);
   assert.equal(status, 1);
-  assert.equal(refExists(bare, INT_REF), false, 'the ref never reached the remote');
+  assert.equal(refExists(bare, RELEASE_REF), false, 'the ref never reached the remote');
 });
 
 test('reap refuse: a TORN layer leaves the branch it would have protected in place', (t) => {
@@ -522,18 +477,7 @@ test('warnings[] rides the git-publish envelope on the acting AND the skip arms'
   assert.match(skipped.d.warnings[0], /failed to parse/);
 });
 
-// --- no failure detail carries a credential (EXP-01, AC8) --------------------
-//
-// The fixture is `gitLayers` imported from config-seams.test.mjs (D-19) rather
-// than this file's own `repo()`: the hostile-repo scaffolding phase 1 built is
-// what these arms reuse, and a copy of it here is the drift the shared fixture
-// exists to prevent.
-//
-// Both arms point `origin` at a remote whose URL carries userinfo on a
-// transport git does NOT anonymize, measured 2026-08-13 on git 2.55.0 (D-15).
-// The `https://x-access-token:TOKEN@host` form the requirement cites is
-// anonymized by git before the error is emitted, so an arm built on it is green
-// against unpatched code - which is the defect, not the test.
+// Check failure messages against a remote URL containing credentials.
 
 /** The credential planted in the fixture remotes below. */
 const LEAK_USER = 'cad';
@@ -628,7 +572,7 @@ test('source: push-failed goes through redactAndCap, the other details through r
   }
 });
 
-// --- --dir refuses rather than acting on the process cwd (phase 2 D-01) ------
+// --- --dir refuses rather than acting on the process cwd ------
 
 // This seam PUSHES and DELETES, and `--dir` is what names the tree it does that
 // in. Measured 2026-08-18 before the fix, `reap --dir '' --branch

@@ -64,7 +64,7 @@ test('the payload holds went_well, do_better and change_next, Evidence is the sc
   assert.doesNotMatch(RETRO, /\.planning\/agile\/(?!sprints\/<N>|backlog|rules\.json)/);
 });
 
-test('every agile.mjs call the file names is release-branch, step, sprint retro, sprint lessons, sprint retro-write, story show, sprint promote or the one move to closed, and the file names no phases path and no size as a time', () => {
+test('the retrospective uses only its declared agile calls, moves only to closed and never gives a size as a time', () => {
   const named = callsNamed();
   assert.ok(named.length >= 5, 'retrospective.md names too few calls to be read');
   for (const c of named) assert.ok(['release-branch', 'step', 'sprint retro', 'sprint lessons', 'sprint retro-write', 'story show', 'sprint promote', 'sprint move'].includes(c), `not a call the retrospective may make: ${c}`);

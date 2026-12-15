@@ -9,16 +9,7 @@ import {
   HOST_TABLE, classifyOrigin, teaLoginNameForHost, scanIssueRefs, partitionIssues, decideIssueCheck,
 } from '../cadence-core/bin/lib/issue-decision.mjs';
 
-// --- classifyOrigin: a SETUP-TIME DEFAULT BUILDER, not a land-time resolver --
-//
-// Phase 1 D-01 demoted this function. It has ONE caller, `bin/forge.mjs
-// detect`, which offers its verdict and slug as the two defaults the user
-// confirms at project setup; `issue-check.mjs` no longer calls it at all and
-// resolves the persisted `git.forge_*` record instead. So the `teaLogins`
-// parameter and the `forgejo` and `no-login` verdicts it produced are gone -
-// setup probes no login (D-06), so nothing could ever pass a reading again.
-// The `no-login` LINE survives, in decideIssueCheck, asking a different
-// question: does any tea login serve the instance host the user CONFIRMED.
+// Forge detection uses the origin to suggest setup defaults.
 
 /** A `tea login list` reading as `teaLoginNameForHost` takes it: the login
  *  records exactly as tea printed them. Three fields identify a login's forge -
@@ -355,12 +346,7 @@ test('the github and forgejo normalizers read their CLIs own captured shapes', (
   // `--state open`, not `all`: the server clamps the page at 50 rows whatever
   // --limit asks, so `all` filled it on any real tracker and the read was
   // honestly incomplete (D-08).
-  // `--login <name>` is the binding, and it replaced `--remote origin` in phase
-  // 1 (D-01, D-08). tea resolves an unqualified `--repo` in config FILE ORDER,
-  // so SOMETHING has to name the instance; `--remote origin` made that the
-  // checkout's own remote, which a repository that lost its origin no longer
-  // has. The login name comes from the persisted `git.forge_host` by way of
-  // `teaLoginNameForHost`, so the call names an instance with no remote present.
+  // An explicit login selects the configured Forgejo instance even without an origin.
   assert.deepEqual(HOST_TABLE.forgejo.argv('org/repo', 50, 'work'),
     ['issues', 'list', '--repo', 'org/repo', '--login', 'work', '--state', 'open',
       '--fields', 'index,state', '--output', 'json', '--limit', '50']);
@@ -470,10 +456,6 @@ test('a number OUTSIDE the safe-integer range is unreadable, never a neighbour (
 // --- decideIssueCheck: every reason distinct --------------------------------
 
 test('all eight reasons are distinct strings, and only `query` proceeds', () => {
-  // EIGHT, not nine: phase 1 replaced the two origin-classification arms -
-  // `no-remote` and `unrecognized`, which differed only in HOW the origin URL
-  // failed - with one arm that names the forge keys still unset. A degradation
-  // a user cannot act on is not worth a line of its own.
   const forgejo = { provider: 'forgejo', repo: 'org/repo', host: 'git.example.com' };
   const ok = { enabled: true, forge: forgejo, loginName: 'work' };
   const cases = {

@@ -1,22 +1,12 @@
-// Zero-dep tests for `planning.mjs detect-commands`. Run:
-// node --test 'tests/*.test.mjs'
-//
-// Split out of planning.test.mjs in phase 4, verbatim: the arms, their fixture
-// builders and their comments are unchanged, only their home is. The shared
-// harness stays in planning.test.mjs and is imported, never copied - two copies
-// of `makeTree` is how two fixtures drift apart.
-//
-// The `test` binding below is a no-op unless this module IS the entry file, so
-// a sibling that imports a fixture from here registers nothing twice.
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { PLANNING, run, isEntryFile, scratch } from './planning.test.mjs';
+import { PLANNING, isEntryFile, scratch } from './planning.test.mjs';
 
-/** `node:test`'s `test` when run directly, a no-op when imported (see header). */
+/** `node:test`'s `test` when run directly, a no-op when imported. */
 const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
 
 // --- detect-commands: the unconfigured static-analysis path (QW-01) ----------

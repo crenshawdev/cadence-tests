@@ -3,13 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, backlogFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { ROTATION_EVENT } from '../cadence-core/bin/lib/jsonl-rotation.mjs';
-import { CYCLE, MAX_TRACE_BYTES, appendEvent } from '../cadence-core/bin/lib/trace.mjs';
 
 const SPRINT = '.planning/agile/sprints/1/sprint.json';
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
@@ -202,14 +200,6 @@ test('no --id, an --id that is no sprint number, a sprint with no record and a p
   assert.deepEqual([got.ok, got.reason], [false, 'not-agile']);
   assert.equal(existsSync(agileDir(off)), false);
 });
-
-// --- the run record's dispatch figures: made through the two calls build.md's build makes for an executor, never a hand-written line ---
-
-const ROUTE = join(dirname(PLANNING), 'route.mjs');
-const call = (w, script, ...args) => JSON.parse(spawnSync('node', [script, ...args], { cwd: w.root, encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
-const SPRINT_2 = '.planning/agile/sprints/2/sprint.json';
-const STORY_1 = '.planning/agile/stories/ST-1.json';
-const traceFile = (w) => join(w.dir, 'records', 'trace.jsonl');
 
 // --- sprint retro-write (D-18): retro.json and one backlog item for each Change next line, in one journaled write ---
 

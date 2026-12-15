@@ -246,7 +246,7 @@ test('total: a bare call with no args refuses (auto-close-off), no throw', () =>
   assert.equal(d.remote, null);
 });
 
-// --- decideReap: the local reap of a merged integration branch ---------------
+// --- decideReap: the local reap of a merged release branch ---------------
 
 // A well-formed reap call: a safe, non-protected, not-checked-out branch that
 // still exists.
@@ -349,11 +349,7 @@ const TORN_FILE = '/home/u/.claude/cadence/config.json';
 const TORN_SAID = `config layer ${TORN_FILE} failed to parse and was skipped: Unexpected end of JSON input`;
 
 test('torn gate: no torn layer is no refusal, whatever else is on warnings[]', () => {
-  // THE regression this exists for. The shipped rule returned warnings[0] on any
-  // non-empty array with no layer or class discrimination, so every diagnostic
-  // `mergeLayers` might add stopped a land - which is why phase 1 had to route
-  // its global-only-key warning onto a field of its own to keep /cad-land
-  // working in this very repository.
+  // Only a torn layer blocks publishing.
   assert.equal(tornLayerRefusal({ warnings: [], tornLayers: [] }), null);
   assert.equal(tornLayerRefusal({
     warnings: [`ignored the repo layer's workflow.test_command (${TORN_FILE})`,

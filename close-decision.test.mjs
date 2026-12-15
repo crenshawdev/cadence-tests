@@ -1,124 +1,26 @@
-// Zero-dep tests for lib/close-decision.mjs (the pure land-cleanup + close core).
-// Run: node --test 'tests/*.test.mjs'. Only node: builtins, and the
-// functions are pure, so this needs no subprocess or live git.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveReapBranch, decideCleanup, decideGateHalt } from '../cadence-core/bin/lib/close-decision.mjs';
-
-// --- resolveReapBranch ------------------------------------------------------
-
-test('reap: the derived name when it is present in the merged list', () => {
-  assert.equal(
-    resolveReapBranch('cadence/v1.1.0-rc.2',
-      ['main', 'cadence/v1.1.0-rc.2', 'cadence/v1.0.0']),
-    'cadence/v1.1.0-rc.2');
-});
-
-test('reap: null derived + exactly one merged cadence/* -> that branch (fallback)', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'cadence/v1.1.0-rc.2']),
-    'cadence/v1.1.0-rc.2');
-});
-
-test('reap: derived names an unmerged branch but one other cadence/* merged -> the merged one', () => {
-  // cad-milestone evolved ### Active to the next version before cad-land reaps,
-  // so the derived name is the NEXT (unmerged) branch; the just-shipped one is
-  // the sole cadence/* actually merged.
-  assert.equal(
-    resolveReapBranch('cadence/v1.2.0-rc.1', ['main', 'cadence/v1.1.0-rc.2']),
-    'cadence/v1.1.0-rc.2');
-});
-
-test('reap: zero merged cadence/* -> null (reap nothing)', () => {
-  assert.equal(resolveReapBranch(null, ['main', 'develop']), null);
-  assert.equal(resolveReapBranch('cadence/v1.1.0-rc.2', ['main']), null);
-});
-
-test('reap: two merged cadence/* -> null (ambiguous, never guess)', () => {
-  assert.equal(
-    resolveReapBranch(null, ['cadence/v1.1.0-rc.2', 'cadence/v1.0.0']),
-    null);
-});
-
-test('reap: total on a non-array merged list', () => {
-  assert.equal(resolveReapBranch('cadence/x', /** @type {any} */ (undefined)), null);
-});
-
-// the configured name (D-24): its own value, then its namespace, then the derived name, then cadence/* on its own
-
-test('reap, configured: a configured name that is merged is the one reaped', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'seldon/hardin', 'cadence/v1.0.0'], 'seldon/hardin'),
-    'seldon/hardin');
-  assert.equal(resolveReapBranch(null, ['main', 'hardin'], 'hardin'), 'hardin');
-});
-
-test('reap, configured: unmerged with one sibling in its namespace reaps the sibling', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'seldon/foundation', 'other/y'], 'seldon/hardin'),
-    'seldon/foundation');
-});
-
-test('reap, configured: two siblings reap nothing, even with one cadence/* merged', () => {
-  assert.equal(
-    resolveReapBranch('cadence/v1.0.0',
-      ['main', 'seldon/a', 'seldon/b', 'cadence/v1.0.0'], 'seldon/hardin'),
-    null);
-});
-
-test('reap, configured: no sibling and one cadence/* merged falls through to the cadence/* entry', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'other/y', 'cadence/v1.0.0'], 'seldon/hardin'),
-    'cadence/v1.0.0');
-});
-
-test('reap, configured: a name with no slash has no namespace, so other/y is no sibling', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'other/y', 'cadence/v1.0.0'], 'hardin'),
-    'cadence/v1.0.0');
-});
-
-test('reap, configured: the sibling step reads the part before the LAST slash', () => {
-  assert.equal(resolveReapBranch(null, ['main', 'a/b/x', 'a/y'], 'a/b/c'), 'a/b/x');
-});
-
-test('reap, configured unset: one merged cadence/* is still reaped (the default stays)', () => {
-  assert.equal(resolveReapBranch(null, ['main', 'cadence/v1.0.0'], null), 'cadence/v1.0.0');
-  assert.equal(resolveReapBranch(null, ['main', 'cadence/v1.0.0'], undefined), 'cadence/v1.0.0');
-});
-
-test('reap, configured unset: a themed branch merged with no config reaps nothing', () => {
-  assert.equal(resolveReapBranch(null, ['main', 'seldon/hardin'], null), null);
-});
-
-test('reap, no derived match: cadence/phase-1-plan-2 beside cadence/v4.0.0 still reaps nothing', () => {
-  assert.equal(
-    resolveReapBranch(null, ['main', 'cadence/phase-1-plan-2', 'cadence/v4.0.0'], null),
-    null);
-});
+import { decideCleanup, decideGateHalt } from '../cadence-core/bin/lib/close-decision.mjs';
 
 // --- decideCleanup ----------------------------------------------------------
 
 test('cleanup on + merged: cleanup, reap true, return + pull', () => {
-  const r = decideCleanup({ onLandCleanup: true, mergedIntoBase: true, branch: 'cadence/v1.1.0-rc.2' });
+  const r = decideCleanup({ onLandCleanup: true, mergedIntoBase: true, branch: 'release/v1.1.0-rc.2' });
   assert.equal(r.action, 'cleanup');
   assert.equal(r.returnToBase, true);
   assert.equal(r.pull, true);
   assert.equal(r.reap, true);
-  assert.equal(r.branch, 'cadence/v1.1.0-rc.2');
+  assert.equal(r.branch, 'release/v1.1.0-rc.2');
 });
 
 test('cleanup on + not merged: cleanup, reap false (never reap an unmerged branch)', () => {
-  const r = decideCleanup({ onLandCleanup: true, mergedIntoBase: false, branch: 'cadence/v1.1.0-rc.2' });
+  const r = decideCleanup({ onLandCleanup: true, mergedIntoBase: false, branch: 'release/v1.1.0-rc.2' });
   assert.equal(r.action, 'cleanup');
   assert.equal(r.reap, false);
   assert.equal(r.returnToBase, true);
 });
 
 test('cleanup on + merged but null branch -> reap false (never git branch -D a null)', () => {
-  // GitHub auto_close: gh pr merge --delete-branch removes the branch, so the
-  // seam forces --merged true yet resolveReapBranch returns null. Reap must not
-  // fire on a null branch, or the tail `git branch -D <null>` errors.
   const r = decideCleanup({ onLandCleanup: true, mergedIntoBase: true, branch: null });
   assert.equal(r.action, 'cleanup');
   assert.equal(r.reap, false);
@@ -128,7 +30,7 @@ test('cleanup on + merged but null branch -> reap false (never git branch -D a n
 });
 
 test('cleanup off: skip, every flag false', () => {
-  const r = decideCleanup({ onLandCleanup: false, mergedIntoBase: true, branch: 'cadence/v1.1.0-rc.2' });
+  const r = decideCleanup({ onLandCleanup: false, mergedIntoBase: true, branch: 'release/v1.1.0-rc.2' });
   assert.equal(r.action, 'skip');
   assert.equal(r.returnToBase, false);
   assert.equal(r.pull, false);
@@ -240,11 +142,11 @@ test('gate: auto_close on + a non-empty `unruled` -> halt naming unruled-review'
   // happened and nothing ruled it, so its findings are neither fixed nor
   // refuted nor declined. Reading past that is the fail-open LND-02 closes.
   const r = decideGateHalt({ autoClose: true, findings: [],
-    unruled: ['.planning/phases/2/REVIEW-risk_surface-plan-1.md'] });
+    unruled: ['.planning/tasks/review/REVIEW-risk_surface-plan-1.md'] });
   assert.equal(r.action, 'halt');
   assert.deepEqual(r.findings, [], 'nothing is claimed about findings that were never ruled');
   assert.ok(r.reason.includes('unruled-review'), `reason must name the fifth state: ${r.reason}`);
-  assert.ok(r.reason.includes('.planning/phases/2/REVIEW-risk_surface-plan-1.md'),
+  assert.ok(r.reason.includes('.planning/tasks/review/REVIEW-risk_surface-plan-1.md'),
     `reason must name what it holds: ${r.reason}`);
   assert.match(r.reason, /risk_surface/);
 });
@@ -312,25 +214,4 @@ test('gate: stays total on a non-array `unruled` or `overridden`', () => {
   assert.equal(r.action, 'proceed');
   assert.deepEqual(r.overridden, []);
   assert.deepEqual(decideGateHalt({}).overridden, []);
-});
-
-// the configured name stops applying after a confirmed merge (D-23)
-
-test('clear: a name set and a confirmed merge says clear, whether or not cleanup ran', () => {
-  const on = decideCleanup({ onLandCleanup: true, mergedIntoBase: true, branch: 'seldon/hardin', nameSet: true });
-  assert.equal(on.clearIntegrationName, true);
-  const off = decideCleanup({ onLandCleanup: false, mergedIntoBase: true, branch: null, nameSet: true });
-  assert.equal(off.action, 'skip');
-  assert.equal(off.clearIntegrationName, true);
-});
-
-test('clear: a name set but the merge unconfirmed does not clear, with cleanup on or off', () => {
-  assert.equal(decideCleanup({ onLandCleanup: true, mergedIntoBase: false, nameSet: true }).clearIntegrationName, false);
-  assert.equal(decideCleanup({ onLandCleanup: false, mergedIntoBase: false, nameSet: true }).clearIntegrationName, false);
-});
-
-test('clear: no name set never clears, merged or not', () => {
-  assert.equal(decideCleanup({ onLandCleanup: true, mergedIntoBase: true, branch: 'cadence/v1.0.0' }).clearIntegrationName, false);
-  assert.equal(decideCleanup({ onLandCleanup: true, mergedIntoBase: true, nameSet: false }).clearIntegrationName, false);
-  assert.equal(decideCleanup({}).clearIntegrationName, false);
 });

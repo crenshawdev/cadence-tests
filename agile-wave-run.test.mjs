@@ -429,12 +429,11 @@ test('exec-prompt refuses a bad story or out-dir before it runs anything, and an
   assert.equal(existsSync(join(out, 'ST-9-executor-prompt.md')), false);
 });
 
-test('exec-prompt is registered with agile.mjs\'s other commands, and build.md step 9 dispatches from it, not from execute.md', () => {
+test('agile.mjs registers exec-prompt and build.md step 9 dispatches from it', () => {
   assert.deepEqual(Object.keys(CONTRACTS['agile.mjs']['sprint exec-prompt']).sort(), ['--id', '--out-dir', '--story']);
   const build = read('cadence-core/workflows/build.md');
   const step = build.slice(build.indexOf('<step name="build">'), build.indexOf('</step>', build.indexOf('<step name="build">')));
   assert.match(step, /agile\.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch directory>/);
-  assert.doesNotMatch(step, /`execute_sequential` prompt/);
   assert.doesNotMatch(step, /story brief --id <story> --sprint <N> --role executor/);
 });
 

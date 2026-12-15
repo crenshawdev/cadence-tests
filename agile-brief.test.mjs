@@ -2,18 +2,14 @@
 // Run: node --test tests/agile-brief.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { agileCli, agileEnv, fileTree, payloadFile, startedAgile } from './planning.test.mjs';
+import { agileCli, fileTree, payloadFile, startedAgile } from './planning.test.mjs';
 import { agileDir, rulesFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
-const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
 const DONE_WHEN = ['a book is listed', 'every section is done  when its lines hold '];
 const DECISION = { id: 'S-01', title: 'stack', kind: 'decision', text: 'plain node, no packages' };
 const PLAN = (files = 'other/path.mjs') => `---
-phase: 1
 files:
   - ${files}
 ---
@@ -180,13 +176,6 @@ test('with no folder nothing is written, with one the file is where the answer s
   assert.equal(agileCli(dir, 'story', 'brief', '--id', 'ST-1', '--sprint', '1', '--role', 'story', '--out-dir', join(out, 'nope')).reason, 'bad-dir');
   assert.equal(agileCli(dir, 'story', 'brief', '--id', 'ST-1', '--role', 'story').reason, 'missing-flag');
   assert.equal(agileCli(dir, 'story', 'brief', '--id', 'ST-1', '--sprint', '2', '--role', 'story').reason, 'no-record');
-});
-
-test('the old path\'s brief still refuses an agile project', (t) => {
-  const dir = world(t);
-  const r = spawnSync('node', [PLANNING, 'brief', '--phase', '1', '--plan', '1', '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) });
-  const got = JSON.parse(r.stdout);
-  assert.deepEqual([got.ok, got.reason], [false, 'agile-path']);
 });
 
 const STORY_ROLE_FILES = { story: (id) => `${id}-story-input.md`, executor: (id) => `${id}-brief.md` };

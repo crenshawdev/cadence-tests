@@ -182,7 +182,7 @@ test('a finding said no to lands in declined.md and one filed in filed.md, and n
   for (const name of ['DECLINED.md', 'FILED.md']) assert.equal(existsSync(join(dir, 'records', name)), false, name);
 });
 
-test('capture on an agile project is refused and makes no backlog.md, recall finds the backlog items, and --cadence still writes its queue', (t) => {
+test('capture requires a queue file, recall finds backlog items, and --cadence writes its queue', (t) => {
   const { root, dir, top } = taskRun(t);
   const capture = (...args) => planning(root, 'capture', ...args);
   for (const kind of ['todo', 'seed', 'note']) {
@@ -207,15 +207,13 @@ test('capture on an agile project is refused and makes no backlog.md, recall fin
   assert.deepEqual(readdirSync(dir).sort(), top);
 });
 
-test('a project marked with no release refuses each write and makes nothing, ', (t) => {
+test('a marked project with no agile folder refuses task records and issue filing', (t) => {
   const { root, dir, base } = taskRun(t);
   rmSync(join(dir, 'agile'), { recursive: true });
   const top = readdirSync(dir).sort();
   const r = record(root, base);
   assert.deepEqual([r.ok, r.written], [true, false], JSON.stringify(r));
   assert.match(r.reason, /\/cad-agile/);
-  const captured = planning(root, 'capture', '--kind', 'todo', '--text', 'x');
-  assert.deepEqual([captured.ok, captured.reason], [false, 'no-release'], JSON.stringify(captured));
   const { env, log } = fakeForge(root);
   const answers = file(root, 'answers.json', { entries: [{ finding: YES, disposition: 'accept' }] });
   for (const sub of ['file', 'unfixed']) {
@@ -242,8 +240,8 @@ test('a linked release folder or tasks folder is written through by nothing', (t
   }
 });
 
-test('a project marked by a start that died is agile, and an old-path one keeps its own folders', (t) => {
-  const root = scratch('cad-agile-old-', t);
+test('a bare planning folder stores tasks directly and a marker alone identifies an agile project', (t) => {
+  const root = scratch('cad-agile-bare-', t);
   git(root, 'init', '-q');
   git(root, 'commit', '--allow-empty', '-q', '-m', 'root');
   const base = git(root, 'rev-parse', 'HEAD');
@@ -251,7 +249,7 @@ test('a project marked by a start that died is agile, and an old-path one keeps 
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'a');
   mkdirSync(join(root, '.planning'));
-  assert.equal(record(root, base, 'old').record, join('.planning', 'tasks', 'old', 'RECORD.md'));
+  assert.equal(record(root, base, 'fix-typo').record, join('.planning', 'tasks', 'fix-typo', 'RECORD.md'));
   const half = scratch('cad-agile-half-', t);
   mkdirSync(join(half, '.planning'));
   assert.equal(markAgile(join(half, '.planning')).ok, true);

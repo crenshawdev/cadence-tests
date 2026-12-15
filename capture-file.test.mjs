@@ -1,11 +1,6 @@
 // Zero-dep tests for lib/capture-file.mjs - the ONE owner of CAPTURE.md file
 // I/O. Run: node --test tests/capture-file.test.mjs
 // Only node: builtins, per the repo's zero-dep ethos.
-//
-// The rows here are the WRITE side of the recall walk. What they pin is not
-// "a bullet was written" but "a bullet was written where `parseCaptureSnippets`
-// in lib/planning-files.mjs will find it" - the walk-membership round trip
-// itself lives in planning.test.mjs, where a real `recall` can run against it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -69,17 +64,17 @@ const THREE = '## Todos\n\n- None.\n\n## Seeds\n\n- None.\n\n## Notes\n\n- None.
 
 test('appendCapture: a todo lands under ## Todos and under no other heading', (t) => {
   const file = fixture(t, THREE);
-  const r = appendCapture(file, 'todo', 'quarantine the flaky fixture', '2');
+  const r = appendCapture(file, 'todo', 'quarantine the flaky fixture');
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.bullet, '- [ ] (phase 2) quarantine the flaky fixture');
+  assert.equal(r.bullet, '- [ ] quarantine the flaky fixture');
   assert.equal(r.heading, '## Todos');
   onlyUnder(readBack(file), 'todo', r.bullet);
 });
 
-test('appendCapture: an unphased todo carries a checkbox and no tag', (t) => {
+test('appendCapture: a todo carries a checkbox and no tag', (t) => {
   const file = fixture(t, THREE);
-  const r = appendCapture(file, 'todo', 'no cursor to read');
-  assert.equal(r.bullet, '- [ ] no cursor to read');
+  const r = appendCapture(file, 'todo', 'fix the typo');
+  assert.equal(r.bullet, '- [ ] fix the typo');
   onlyUnder(readBack(file), 'todo', r.bullet);
 });
 
@@ -96,14 +91,6 @@ test('appendCapture: a note lands under ## Notes, dated by the seam', (t) => {
   const today = new Date().toISOString().slice(0, 10);
   assert.equal(r.bullet, `- ${today} the queue lost five bullets`);
   onlyUnder(readBack(file), 'note', r.bullet);
-});
-
-test('appendCapture: the phase tag keeps the caller\'s own spelling', (t) => {
-  // `requirePhaseArg` hands the raw string precisely so `1.10` is not
-  // normalized to `1.1` - a different phase's directory and a different tag.
-  const file = fixture(t, THREE);
-  assert.equal(appendCapture(fixture(t, THREE), 'todo', 'x', '1.10').bullet, '- [ ] (phase 1.10) x');
-  assert.equal(appendCapture(file, 'todo', 'y', '08').bullet, '- [ ] (phase 08) y');
 });
 
 test('appendCapture: a kind outside the map is refused, never written somewhere', (t) => {
@@ -149,12 +136,12 @@ test('appendCapture: the target section being LAST pins the end at EOF', (t) => 
 
 test('appendCapture: a target section FOLLOWED by others keeps the boundary', (t) => {
   const file = fixture(t, '## Todos\n\n- [ ] one\n\n## Seeds\n\n- a seed\n\n## Notes\n\n- 2026-01-01 a note\n');
-  const r = appendCapture(file, 'todo', 'the first section', '3');
+  const r = appendCapture(file, 'todo', 'the first section');
   const body = readBack(file);
   onlyUnder(body, 'todo', r.bullet);
   // The blank line separating Todos from Seeds survives - the bullet joined the
   // list, it did not land in the gap or past the next heading.
-  assert.match(body, /- \[ \] one\n- \[ \] \(phase 3\) the first section\n\n## Seeds\n/);
+  assert.match(body, /- \[ \] one\n- \[ \] the first section\n\n## Seeds\n/);
 });
 
 test('appendCapture: an EMPTY section still gets its blank line after the heading', (t) => {
@@ -167,12 +154,12 @@ test('appendCapture: an EMPTY section still gets its blank line after the headin
 test('appendCapture: a heading ABSENT from the file is created WITH the bullet', (t) => {
   // Never an EOF append under whatever heading happens to be last (D-09): the
   // heading is written too, so the bullet is inside the walk either way.
-  const file = fixture(t, '## Todos\n\n- [ ] one\n\n## Debt markers\n\n- None.\n');
+  const file = fixture(t, '## Todos\n\n- [ ] one\n\n## Other\n\n- None.\n');
   const r = appendCapture(file, 'seed', 'a queue with no Seeds section');
   const body = readBack(file);
   assert.match(body, /## Seeds\n\n- a queue with no Seeds section\n/);
   assert.ok(section(body, '## Seeds').includes(r.bullet));
-  assert.ok(!section(body, '## Debt markers').includes(r.bullet), 'must not land in Debt markers');
+  assert.ok(!section(body, '## Other').includes(r.bullet), 'must not land in Other');
 });
 
 test('appendCapture: a FENCED ## line in an earlier section is not the boundary', (t) => {
@@ -182,14 +169,14 @@ test('appendCapture: a FENCED ## line in an earlier section is not the boundary'
   // opener and swallows every heading after it.
   const file = fixture(t, '## Todos\n\n- [ ] the format is:\n\n  ```md\n  ## Seeds\n  - an example\n  ```\n\n'
     + '- [ ] the real last todo\n\n## Seeds\n\n- a real seed\n\n## Notes\n\n- None.\n');
-  const todo = appendCapture(file, 'todo', 'after the fence', '1');
+  const todo = appendCapture(file, 'todo', 'after the fence');
   const seed = appendCapture(file, 'seed', 'under the real heading');
   const body = readBack(file);
   // The fence survived intact and stayed balanced.
   assert.equal((body.match(/```/g) || []).length, 2, 'fence count must stay even');
   assert.match(body, /- an example/);
   // The todo went after the section's real last bullet, past the fence.
-  assert.match(body, /- \[ \] the real last todo\n- \[ \] \(phase 1\) after the fence\n\n## Seeds\n/);
+  assert.match(body, /- \[ \] the real last todo\n- \[ \] after the fence\n\n## Seeds\n/);
   // The seed went under the REAL `## Seeds`, not the fenced one.
   assert.match(body, /- a real seed\n- under the real heading\n/);
   assert.ok(!section(body, '## Todos').includes(seed.bullet), 'the seed must not land in Todos');
@@ -236,18 +223,7 @@ test('capture: a VALUELESS --text is bad-args, never the literal word "true"', (
   assert.ok(!readBack(file).includes('true'));
 });
 
-test('capture: --phase with a seed or a note is bad-args, not a dropped flag', (t) => {
-  // Dropping it silently leaves the caller believing it tagged something.
-  for (const kind of ['seed', 'note']) {
-    const file = fixture(t, THREE);
-    const r = capture(['--kind', kind, '--text', 'x', '--phase', '2', '--file', file]);
-    assert.equal(r.ok, false, `${kind}: ${JSON.stringify(r)}`);
-    assert.equal(r.reason, 'bad-args');
-    assert.equal(readBack(file), THREE);
-  }
-});
-
-test('capture: a VALUELESS --file is bad-args, never silently the --dir default', (t) => {
+test('capture: a valueless --file is refused without writing into --dir', (t) => {
   const dir = scratch(t);
   const r = capture(['--kind', 'todo', '--text', 'x', '--file', '--dir', dir]);
   assert.equal(r.ok, false);
@@ -255,15 +231,7 @@ test('capture: a VALUELESS --file is bad-args, never silently the --dir default'
   assert.equal(existsSync(join(dir, 'CAPTURE.md')), false);
 });
 
-test('capture: a --phase that is not a phase number is bad-args', (t) => {
-  const file = fixture(t, THREE);
-  const r = capture(['--kind', 'todo', '--text', 'x', '--phase', 'two', '--file', file]);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'bad-args');
-  assert.equal(readBack(file), THREE);
-});
-
-test('capture: --file writes THAT path and leaves the --dir queue untouched', (t) => {
+test('capture: --file writes only the named queue, even with --dir', (t) => {
   const dir = scratch(t);
   const elsewhere = join(scratch(t), 'global', 'CAPTURE.md');
   const r = capture(['--kind', 'note', '--text', 'friction with cadence', '--file', elsewhere, '--dir', dir]);
@@ -331,20 +299,12 @@ test('capture: the lock is released on the SUCCESS path too', (t) => {
 });
 
 test('capture: a newline inside --text cannot break the bullet into two lines', (t) => {
-  // A second line that is not a bullet is dropped by the walk in silence -
-  // this phase's headline bug arriving through the front door.
   const file = fixture(t, THREE);
   const r = capture(['--kind', 'seed', '--text', 'first line\n## Notes\nsecond line', '--file', file]);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.bullet, '- first line ## Notes second line');
   assert.equal((readBack(file).match(/^## /gm) || []).length, 3, 'no injected heading');
 });
-
-// ---------------------------------------------------------------------------
-// The risk_surface findings this phase's blocking gate returned. Each row is
-// the failure the reviewer described, run against the real seam - so the fix
-// is proved by a test that could redden, not by reading the patch.
-// ---------------------------------------------------------------------------
 
 test('appendCapture: an UNREADABLE queue is a failure, never an empty one', (t) => {
   // The finding: `read()` caught every error and returned null, so a present
@@ -405,12 +365,8 @@ test('capture: a VALUELESS --text-file is bad-args, never the literal "true"', (
   assert.equal(readBack(file), THREE);
 });
 
-// ---------------------------------------------------------------------------
-// Gap 7 (D-14): the `--cadence` entry carries `host: <origin URL>`, and an origin
-// URL can carry userinfo. The strip is in the seam on its `--file` arm alone.
-// ---------------------------------------------------------------------------
 
-const CRED_ENTRY = 'x (host: https://u:SECRET@github.com/a/b.git, command: /cad-plan)';
+const CRED_ENTRY = 'x (host: https://u:SECRET@github.com/a/b.git, command: /cad-next)';
 
 test('capture --file: URL credentials never reach the entry, from --text-file or --text', (t) => {
   for (const via of ['text-file', 'text']) {
@@ -429,14 +385,4 @@ test('capture --file: URL credentials never reach the entry, from --text-file or
     assert.ok(body.includes('<redacted>'), `${via}: no redaction mark: ${body}`);
     assert.ok(body.includes('github.com/a/b.git'), `${via}: the host was lost too: ${body}`);
   }
-});
-
-test('capture without --file: the project arm writes the same text unchanged', (t) => {
-  const dir = dirname(fixture(t, THREE));
-  const src = join(dir, 'item.txt');
-  writeFileSync(src, CRED_ENTRY);
-  const r = capture(['--kind', 'note', '--text-file', src, '--dir', dir]);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(r.bullet.endsWith(` ${CRED_ENTRY}`), r.bullet);
-  assert.ok(readBack(join(dir, 'CAPTURE.md')).includes(`${CRED_ENTRY}\n`));
 });

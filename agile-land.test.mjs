@@ -37,7 +37,7 @@ function started(t) {
   return { root, dir, git };
 }
 
-test('deferred list on an agile project names a story\'s queued findings in its task folder, and none once a ruling sits beside them', (t) => {
+test('deferred list on an agile project names a task\'s queued findings in its folder, and none once a ruling sits beside them', (t) => {
   const { root, dir, git } = started(t);
   const task = join(dir, 'agile', 'tasks', 'e-01-1');
   mkdirSync(task, { recursive: true });
@@ -67,25 +67,20 @@ function close(dir, version, more) {
   writeFileSync(file, record(version, more));
 }
 
-/** Set the repository layer's `git` block to what `answerSetup` wrote plus `extra`; `name` null drops the release branch name. */
-function setGit(dir, extra, name = 'release/v5.0') {
+// A null name clears the repository's release branch.
+function setReleaseBranch(dir, name) {
   const config = join(dir, 'config.json');
   const c = JSON.parse(readFileSync(config, 'utf8'));
   const { release_branch_name: _drop, ...git } = c.git;
-  writeFileSync(config, JSON.stringify({ ...c, git: { ...git, ...(name === null ? {} : { release_branch_name: name }), ...extra } }));
+  writeFileSync(config, JSON.stringify({ ...c, git: { ...git, ...(name === null ? {} : { release_branch_name: name }) } }));
 }
 
 test('land-cleanup names the release branch from git.release_branch_name, before and after a close', (t) => {
   const { root, dir, git } = started(t);
-  // a second merged cadence/* branch, so the one-branch fallback can't name toolshed for it
   git('branch', 'cadence/other');
   const answer = () => json(LAND, ['cleanup', '--base', 'main'], root);
   assert.deepEqual([answer().branch, answer().reap], ['release/v5.0', true]);
   close(dir, '1.0.0');
-  assert.deepEqual([answer().branch, answer().reap], ['release/v5.0', true]);
-  // the old path's configured name doesn't name it, though a merged branch of that name exists
-  git('branch', 'cadence/mine');
-  setGit(dir, { integration_branch_name: 'cadence/mine' });
   assert.deepEqual([answer().branch, answer().reap], ['release/v5.0', true]);
   // --branch still overrides
   const other = json(LAND, ['cleanup', '--base', 'main', '--branch', 'cadence/other'], root);
@@ -94,11 +89,10 @@ test('land-cleanup names the release branch from git.release_branch_name, before
 
 test('land-cleanup reaps nothing on an agile project when the release branch is not merged, whatever else is', (t) => {
   for (const others of [['cadence/other'], ['cadence/toolshed'], ['cadence/other', 'cadence/mine']]) {
-    const { root, dir, git } = started(t);
+    const { root, git } = started(t);
     for (const b of others) git('branch', b);
     // release/v5.0 moves ahead of main, so it isn't in git branch --merged main
     git('commit', '-q', '--allow-empty', '-m', 'work');
-    setGit(dir, { integration_branch_name: 'cadence/mine' });
     const out = json(LAND, ['cleanup', '--base', 'main'], root);
     assert.deepEqual([out.branch, out.reap], [null, false], JSON.stringify([others, out]));
   }
@@ -107,10 +101,10 @@ test('land-cleanup reaps nothing on an agile project when the release branch is 
 test('land-cleanup never takes a release branch name that fails the grammar or sits only in the user-global layer', (t) => {
   const { root, dir, git } = started(t);
   git('branch', 'cadence/other');
-  setGit(dir, {}, '-D');
+  setReleaseBranch(dir, '-D');
   const bad = json(LAND, ['cleanup', '--base', 'main'], root);
   assert.deepEqual([bad.branch, bad.reap], [null, false], JSON.stringify(bad));
-  setGit(dir, {}, null);
+  setReleaseBranch(dir, null);
   const globalFile = join(scratch('cad-land-global-', t), 'global.json');
   writeFileSync(globalFile, JSON.stringify({ git: { release_branch_name: 'release/v5.0' } }));
   const out = json(LAND, ['cleanup', '--base', 'main'], root, { CADENCE_GLOBAL_CONFIG: globalFile });
@@ -162,7 +156,7 @@ test('land-cleanup names the newest release with a null title for every record i
   }
 });
 
-test('land-cleanup on the old path prints no release', (t) => {
+test('land-cleanup in a bare planning folder prints no release', (t) => {
   const root = join(scratch('cad-land-old-', t), 'repo');
   mkdirSync(join(root, '.planning'), { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main', root], { env });
@@ -170,10 +164,11 @@ test('land-cleanup on the old path prints no release', (t) => {
   assert.equal('release' in json(LAND, ['cleanup', '--base', 'main'], root), false);
 });
 
-test('the land\'s merge gate reads each task\'s rulings on an agile project, and its tag takes the newest closed release', () => {
+test('the land checks story, sprint and task rulings and takes the newest closed release for its tag', () => {
   const land = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
-  assert.ok(land.includes('and on an agile project (`.planning/agile/` there) its one root, each task\'s folder `.planning/agile/tasks/*/`'));
-  assert.ok(land.includes('Then name on `unruled` every `REVIEW-risk_surface*.md` nothing ruled - from those roots'));
+  assert.ok(land.includes("each story's and each sprint's records folder, `.planning/agile/stories/*.records/` and `.planning/agile/sprints/*/*.records/`"));
+  assert.ok(land.includes("each task's folder `.planning/agile/tasks/*/`; anywhere else each task's folder `.planning/tasks/*/`"));
+  assert.ok(land.includes('Then name on `unruled` every `REVIEW-risk_surface*.md` nothing ruled, from those roots'));
   assert.ok(land.includes('shipped version - on an agile project the `release.version` the `cleanup` call above printed'));
   assert.ok(land.includes('else the manifest\'s `version`'));
   const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');

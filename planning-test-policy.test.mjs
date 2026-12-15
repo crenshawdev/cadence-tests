@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PLANNING, ensureRoadmap, scratch } from './planning.test.mjs';
+import { PLANNING, scratch } from './planning.test.mjs';
 import { stub } from './issue-check.test.mjs';
 
 const POLICY = join('.github', 'cadence', 'coverage-policy.json');
@@ -98,21 +98,11 @@ function agreeing(t, { workflow = WORKFLOW, git = { forge_provider: 'github' }, 
   return root;
 }
 
-test('check passes on an agreeing project and reports whether publishing is authorized here', (t) => {
+test('check passes on an agreeing project', (t) => {
   const root = agreeing(t);
   const r = policy(['check'], root);
-  assert.deepEqual([r.ok, r.accepted, r.enforcement, r.gate_found, r.problems, r.publish_authorized],
-    [true, true, 'available', true, [], false]);
-
-  execFileSync('git', ['-C', root, 'config', '--local', 'cadence.publishForVerification', 'true']);
-  assert.equal(policy(['check'], root).publish_authorized, true);
-
-  // Another repository's setting never speaks for this one, even when the
-  // environment points git at it (D-02).
-  const other = agreeing(t);
-  execFileSync('git', ['-C', other, 'config', '--local', 'cadence.publishForVerification', 'true']);
-  execFileSync('git', ['-C', root, 'config', '--local', '--unset', 'cadence.publishForVerification']);
-  assert.equal(policy(['check'], root, { GIT_DIR: join(other, '.git') }).publish_authorized, false);
+  assert.deepEqual([r.ok, r.accepted, r.enforcement, r.gate_found, r.problems],
+    [true, true, 'available', true, []]);
 });
 
 test('check fails on a threshold mismatch between the config and the file', (t) => {
@@ -167,7 +157,7 @@ test('check fails on a policy file git does not track, because CI and --base can
 
 test('check on a project with no accepted policy says so and points at /cad-config --testing', (t) => {
   const r = policy(['check'], project(t, null));
-  assert.deepEqual([r.ok, r.accepted, r.publish_authorized], [true, false, false]);
+  assert.deepEqual([r.ok, r.accepted], [true, false]);
   assert.match(r.hint, /\/cad-config --testing/);
 });
 
@@ -223,15 +213,9 @@ const SHA = 'ace48e6c1f0d';
 /** Recorded `gh api --paginate --jq` output: one compact object per check run. */
 const runs = (...rs) => rs.map(([name, status, conclusion]) => JSON.stringify({ name, status, conclusion })).join('\n');
 
-/** A GitHub project with a phase 1 checklist, and `gh` stubbed on PATH to print `body`. */
 function ciProject(t, body) {
   const root = project(t, { scope: 'focused', required_jobs: ['node-test', 'self-verify'] },
     { forge_provider: 'github', forge_repo: 'o/r' });
-  mkdirSync(join(root, '.planning', 'phases', '1'), { recursive: true });
-  ensureRoadmap(join(root, '.planning'));
-  writeFileSync(join(root, '.planning', 'phases', '1', 'UAT.md'),
-    '---\nstatus: testing\nphase: 1\nupdated: 2026-11-03\n---\n\n## Items\n\n'
-    + '### 1. Gate\nexpected: green\nstatus: pending_ci\njob: node-test\ncommit: ace48e6\n\n## Summary\n\ntotal: 1\n');
   const bin = scratch('cad-ci-bin-', t);
   stub(bin, 'gh', { body });
   const log = join(bin, 'argv.log');
@@ -242,30 +226,21 @@ function ciStatus({ root, env }, extra = []) {
   return policy(['ci-status', '--commit', SHA, '--dir', join(root, '.planning'), ...extra], root, env);
 }
 
-const uatStatus = (root) => JSON.parse(execFileSync('node', [PLANNING, 'uat', 'status', '--phase', '1',
-  '--dir', join(root, '.planning')], { encoding: 'utf8' }));
-
-test('ci-status passes when every required job succeeded, matrix names included, and the phase records the commit', (t) => {
+test('ci-status passes when every required job succeeded, matrix names included, for the requested commit', (t) => {
   const p = ciProject(t, runs(['node-test (22, a)', 'completed', 'success'], ['node-test (24, b)', 'completed', 'success'],
     ['self-verify', 'completed', 'success'], ['node-testing', 'completed', 'failure']));
-  const r = ciStatus(p, ['--phase', '1']);
+  const r = ciStatus(p);
   assert.equal(r.answer, 'pass');
-  assert.equal(r.recorded, true);
   assert.deepEqual(r.jobs.map((j) => [j.job, j.answer]), [['node-test', 'pass'], ['self-verify', 'pass']]);
   const argv = readFileSync(p.log, 'utf8');
   assert.match(argv, new RegExp(`repos/o/r/commits/${SHA}/check-runs`));
-  const after = uatStatus(p.root);
-  assert.equal(after.ci, SHA);
-  assert.equal(after.result, 'partial', 'recording the commit does not settle the pending_ci item');
 });
 
-test('ci-status fails when a required job failed, and records no commit', (t) => {
+test('ci-status fails when a required job failed', (t) => {
   const p = ciProject(t, runs(['node-test (22, a)', 'completed', 'success'], ['node-test (24, b)', 'completed', 'failure'],
     ['self-verify', 'completed', 'success']));
-  const r = ciStatus(p, ['--phase', '1']);
+  const r = ciStatus(p);
   assert.equal(r.answer, 'fail');
-  assert.equal(r.recorded, undefined);
-  assert.equal(uatStatus(p.root).ci, undefined);
 });
 
 test('ci-status stays pending while a job has no finished run, re-reading under --wait', (t) => {

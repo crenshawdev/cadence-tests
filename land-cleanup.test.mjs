@@ -1,14 +1,4 @@
-// Zero-dep tests for land-cleanup.mjs (the close-decision seam). Run:
-// node --test 'tests/*.test.mjs'. Fixture style mirrors
-// git-branch.test.mjs: a temp .planning dir with config/PROJECT/ROADMAP, driven
-// through the seam with explicit --merged/--branch so no live git repo is needed.
-//
-// WHAT `gate` IS PIPED CHANGED IN v3.7.8 (LND-02). `findings` carries
-// ADJUDICATION RECORD ENTRIES now, not the raw findings of a REVIEW file, so
-// every arm below spells a `ruling` - a member carrying only a severity is a raw
-// review finding, and reading one of those as a live blocker is exactly the
-// behaviour this requirement removed. There is deliberately NO severity
-// fallback for a ruling-less member: it is not a survivor, so it does not halt.
+// Test cleanup and the gate over adjudication records and unruled reviews.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -34,9 +24,6 @@ function fixture(t, gitConfig) {
   const dir = tmp(t, 'cad-lc-repo-');
   mkdirSync(join(dir, '.planning'), { recursive: true });
   writeFileSync(join(dir, '.planning', 'config.json'), JSON.stringify({ git: gitConfig }));
-  writeFileSync(join(dir, '.planning', 'PROJECT.md'),
-    '## Requirements\n### Active\n\n`v1.1.0-rc.2` - the round\n\n### Out of Scope\n');
-  writeFileSync(join(dir, '.planning', 'ROADMAP.md'), '# Roadmap: Cadence v1.1.0-rc.2\n');
   return dir;
 }
 
@@ -111,7 +98,7 @@ test('cleanup on a repo with the branch merged into base: reap true, return to b
   assert.equal(r.base, 'main');
 });
 
-test('cleanup on a 4.5.1 agile project skips and reaps nothing, even with the old path\'s branch merged', (t) => {
+test('cleanup on a 4.5.1 agile project skips and reaps nothing, even with a merged branch', (t) => {
   const dir = gitFixture(t, { base_branch: 'main' });
   mkdirSync(join(dir, '.planning', 'records'), { recursive: true });
   writeFileSync(join(dir, '.planning', 'records', 'state.json'), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
@@ -168,76 +155,30 @@ const PUBLISH = join(dirname(SEAM), 'git-publish.mjs');
 const branchesOf = (dir) => execFileSync('git', ['-C', dir, 'branch', '--format=%(refname:short)'],
   { encoding: 'utf8' }).split('\n').filter(Boolean);
 
-test('cleanup with git.integration_branch_name set and merged: reaps that branch, and git-publish reap deletes it', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', integration_branch_name: 'seldon/hardin' }, 'seldon/hardin');
+test('cleanup identifies a merged release branch and git-publish reap deletes it', (t) => {
+  const dir = themedFixture(t, { base_branch: 'main', release_branch_name: 'cadence/hardin' }, 'cadence/hardin');
   const r = seam(['cleanup', '--dir', dir]);
   assert.equal(r.reap, true);
-  assert.equal(r.branch, 'seldon/hardin');
+  assert.equal(r.branch, 'cadence/hardin');
   const out = JSON.parse(execFileSync('node', [PUBLISH, 'reap', '--dir', dir, '--branch', r.branch],
     { encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL } }));
   assert.equal(out.action, 'reaped');
-  assert.ok(!branchesOf(dir).includes('seldon/hardin'));
+  assert.ok(!branchesOf(dir).includes('cadence/hardin'));
 });
 
-test('cleanup with the name set but the merged branch a sibling in its namespace: reaps the sibling', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', integration_branch_name: 'seldon/hardin' }, 'seldon/foundation');
-  const r = seam(['cleanup', '--dir', dir]);
-  assert.equal(r.reap, true);
-  assert.equal(r.branch, 'seldon/foundation');
-});
-
-test('cleanup with no name set and a themed branch merged: reaps nothing', (t) => {
+test('cleanup with a merged branch outside cadence/: reaps nothing', (t) => {
   const dir = themedFixture(t, { base_branch: 'main' }, 'seldon/hardin');
   const r = seam(['cleanup', '--dir', dir]);
   assert.equal(r.reap, false);
   assert.equal(r.branch, null);
 });
 
-test('cleanup with a flag-shaped name in a hand-edited layer: never the branch, named in warnings', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', integration_branch_name: '-D' }, 'cadence/v1.1.0-rc.2');
-  const r = seam(['cleanup', '--dir', dir]);
-  assert.notEqual(r.branch, '-D');
-  assert.equal(r.branch, 'cadence/v1.1.0-rc.2', 'treated as unset, so the cadence/* default applies');
-  assert.ok(r.warnings.some((w) => w.includes('git.integration_branch_name')), JSON.stringify(r.warnings));
-});
-
-test('cleanup --merged true with the named branch already deleted by the host: reaps nothing', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', integration_branch_name: 'seldon/hardin' }, 'seldon/hardin');
-  execFileSync('git', ['-C', dir, 'branch', '-D', 'seldon/hardin'], { stdio: 'ignore' });
+test('cleanup --merged true with the cadence branch already deleted by the host: reaps nothing', (t) => {
+  const dir = themedFixture(t, { base_branch: 'main', release_branch_name: 'cadence/hardin' }, 'cadence/hardin');
+  execFileSync('git', ['-C', dir, 'branch', '-D', 'cadence/hardin'], { stdio: 'ignore' });
   const r = seam(['cleanup', '--dir', dir, '--merged', 'true']);
   assert.equal(r.reap, false);
   assert.equal(r.branch, null);
-});
-
-const GIT_BRANCH = join(dirname(SEAM), 'git-branch.mjs');
-const CONFIG = join(dirname(SEAM), 'config.mjs');
-
-test('the name is cleared after a confirmed merge: cleanup says so, and the next decide is cadence/<version> again', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', integration_branch_name: 'seldon/hardin' }, 'seldon/hardin');
-  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL };
-  const decideName = () => JSON.parse(execFileSync('node',
-    [GIT_BRANCH, 'decide', '--dir', dir, '--branch', 'main'], { encoding: 'utf8', env })).branch;
-  assert.equal(decideName(), 'seldon/hardin', 'the name applies through the land');
-  const r = seam(['cleanup', '--dir', dir]);
-  assert.equal(r.clearIntegrationName, true);
-  execFileSync('node', [CONFIG, 'unset', '--file', join(dir, '.planning', 'config.json'),
-    'git.integration_branch_name'], { encoding: 'utf8', env });
-  assert.equal(decideName(), 'cadence/v1.1.0-rc.2');
-});
-
-test('the name stays when the merge is unconfirmed, and with no name nothing clears', (t) => {
-  const named = themedFixture(t, { base_branch: 'main', integration_branch_name: 'seldon/hardin' }, 'seldon/hardin');
-  assert.equal(seam(['cleanup', '--dir', named, '--merged', 'false']).clearIntegrationName, false);
-  const plain = themedFixture(t, { base_branch: 'main' }, 'cadence/v1.1.0-rc.2');
-  assert.equal(seam(['cleanup', '--dir', plain]).clearIntegrationName, false);
-});
-
-test('with on_land_cleanup off a confirmed merge still clears the name', (t) => {
-  const dir = themedFixture(t, { base_branch: 'main', on_land_cleanup: false, integration_branch_name: 'seldon/hardin' },
-    'seldon/hardin');
-  const r = seam(['cleanup', '--dir', dir]);
-  assert.equal(r.action, 'skip');
-  assert.equal(r.clearIntegrationName, true);
 });
 
 test('a STRING protected_branches resolves base to that branch (#38, COR-01, D-07)', (t) => {
@@ -277,11 +218,7 @@ test('cleanup with git.on_land_cleanup=false: skip, all flags false', (t) => {
   assert.equal(r.reap, false);
 });
 
-// A base that begins with `-` or names no commit is advice to skip, never a
-// cleanup (phase 1 D-01): /cad-land branches on `action` and `returnToBase`,
-// and a forced --merged true must not turn a refused base into a checkout.
-// The assertions are on the envelope, not a written file (D-12):
-// `git branch --merged --output=x` already fails without writing.
+// An invalid base tells the caller to leave HEAD and the branch in place.
 for (const [label, gitConfig, extra, named] of [
   ['git.base_branch shaped like a flag', { base_branch: '--output=x' }, [], '--output=x'],
   ['--base shaped like a flag falls to git.base_branch, which names no commit', { base_branch: 'no-such-branch' }, ['--base', '--output=x'], 'no-such-branch'],
@@ -477,10 +414,10 @@ test('gate: a refuted or downgraded ruling stops no close, at any severity', (t)
 test('gate: `unruled` is read off the same stdin object, and a malformed one fails CLOSED', (t) => {
   const dir = fixture(t, { auto_close: true });
   const named = gateOn(dir,
-    '{"findings":[],"unruled":[".planning/phases/9/REVIEW-risk_surface-plan-1.md"]}');
+    '{"findings":[],"unruled":[".planning/tasks/auth/REVIEW-risk_surface-task-3341ffb0.md"]}');
   assert.equal(named.action, 'halt');
   assert.ok(named.reason.includes('unruled-review'), named.reason);
-  assert.ok(named.reason.includes('.planning/phases/9/REVIEW-risk_surface-plan-1.md'), named.reason);
+  assert.ok(named.reason.includes('.planning/tasks/auth/REVIEW-risk_surface-task-3341ffb0.md'), named.reason);
   // Additive on the way in: an ABSENT key is not an error, and `null` is how
   // JSON spells absent, so an old caller that names nothing still proceeds.
   assert.equal(gateOn(dir, '{"findings":[]}').action, 'proceed');
@@ -492,10 +429,10 @@ test('gate: `unruled` is read off the same stdin object, and a malformed one fai
   // the unattended merge ran. It halts now, and the reason names the value's
   // TYPE rather than quoting an untrusted, unparseable payload onto stdout.
   const bare = gateOn(dir,
-    '{"findings":[],"unruled":".planning/phases/9/REVIEW-risk_surface-plan-1.md"}');
+    '{"findings":[],"unruled":".planning/tasks/auth/REVIEW-risk_surface-task-3341ffb0.md"}');
   assert.equal(bare.action, 'halt', bare.reason);
   assert.ok(bare.reason.includes('unruled-review'), bare.reason);
-  assert.ok(!bare.reason.includes('phases/9'),
+  assert.ok(!bare.reason.includes('tasks/auth'),
     `the payload's own bytes must not ride the reason: ${bare.reason}`);
   const object = gateOn(dir, '{"findings":[],"unruled":{"0":"R.md"}}');
   assert.equal(object.action, 'halt', object.reason);
@@ -551,18 +488,7 @@ test('gate: a genuinely unreadable stdin is the fourth halting state, named', (t
 
 // --- the v3.7.7 close, reproduced from this repository's own history ---------
 
-// The two artifacts below are verbatim, recovered with
-//   git show 220f99d3:.planning/phases/2/REVIEW-risk_surface-plan-1.md
-//   git show 220f99d3:.planning/phases/2/ADJUDICATION-risk_surface-plan-1-r2.json
-// and inlined rather than synthesized, because the SHAPE is the fixture. That
-// fire is round TWO with no round-one sibling, which a handmade pair would not
-// have; the `high` it rules `survived` is the one raised at
-// cadence-core/bin/lib/adjudication-record.mjs:460 and it names the fix commit
-// 3341ffb0, which is in v3.7.6..v3.7.7 - work that had already landed. That
-// finding is what halted the v3.7.7 close under the old raw-findings union,
-// and .planning/config.json sets git.auto_close: true, so this repository is
-// on the halting arm for real. A REVIEW-*.md is JSON holding raw findings; the
-// record beside it holds the rulings.
+// The second round rules a high finding with a fix commit.
 
 const V377_REVIEW = JSON.parse([
   '{ "findings": [',
@@ -576,7 +502,7 @@ const V377_REVIEW = JSON.parse([
   '    "line": 461,',
   '    "severity": "medium",',
   '    "claim": "`overridden: true` is an unverifiable self-assertion that discharges the module\'s strongest refusal, and nothing anywhere requires the corresponding `override` trace receipt - which is the only artifact whose reason is mandatory - so a blocking fire holding an unfixed blocker can settle as a clean `gate_pass` with no reason on file.",',
-  '    "failure_scenario": "Sequence, all local seams: (1) `planning.mjs adjudication --trigger risk_surface --discriminator plan-1 --payload p.json` where p.json holds a `survived` blocker with `overridden:true` and no fix_commit - accepted, record written (planning/adjudication.mjs never checks `fix_commit` or `overridden` against git or the trace; `groundCitations` grounds only `entries[i].file`). (2) `trace append --family outcome --event gate_pass --trigger risk_surface --plan 1 --sha <head> --survivors 1 --downgraded 0 --refuted 0` - `recountReceipt` (planning/trace.mjs:1211-1246) compares only the three derived counts, and 1 survivor matches, so it appends. (3) `risk-check status` accepts `gate_pass` from FIRE_RECEIPTS and applies the mandatory-reason check only to `event === \'override\'` (planning/risk-check.mjs:718-721), so the range reports `state: recorded`, `ok: true`. Net: a blocker documented at :359 as `gate_pass` = \\"nothing blocker/high survived\\" clears with a blocker that survived unfixed and no user reason recorded anywhere." },',
+  '    "failure_scenario": "Sequence, all local seams: (1) `planning.mjs adjudication --phase 0 --task auth --trigger risk_surface --discriminator task-3341ffb0 --payload p.json` where p.json holds a `survived` blocker with `overridden:true` and no fix_commit - accepted, record written (planning/adjudication.mjs never checks `fix_commit` or `overridden` against git or the trace; `groundCitations` grounds only `entries[i].file`). (2) `trace append --phase 0 --family outcome --event gate_pass --trigger risk_surface --plan auth --base <base> --sha <head> --survivors 1 --downgraded 0 --refuted 0` - `recountReceipt` (planning/trace.mjs:1211-1246) compares only the three derived counts, and 1 survivor matches, so it appends. (3) `risk-check status` accepts `gate_pass` from FIRE_RECEIPTS and applies the mandatory-reason check only to `event === \'override\'` (planning/risk-check.mjs:718-721), so the range reports `state: recorded`, `ok: true`. Net: a blocker documented at :359 as `gate_pass` = \\"nothing blocker/high survived\\" clears with a blocker that survived unfixed and no user reason recorded anywhere." },',
   '',
   '  { "file": "cadence-core/bin/lib/adjudication-record.mjs",',
   '    "line": 450,',
@@ -588,9 +514,9 @@ const V377_REVIEW = JSON.parse([
 
 const V377_RECORD = JSON.parse([
   '{',
-  '  "phase": "2",',
+  '  "phase": "0",',
   '  "trigger": "risk_surface",',
-  '  "discriminator": "plan-1",',
+  '  "discriminator": "task-3341ffb0",',
   '  "round": 2,',
   '  "base": "51a61b82",',
   '  "head": "3341ffb0",',
@@ -631,7 +557,7 @@ const V377_RECORD = JSON.parse([
   '      "line": 461,',
   '      "severity": "medium",',
   '      "claim": "`overridden: true` is an unverifiable self-assertion that discharges the module\'s strongest refusal, and nothing anywhere requires the corresponding `override` trace receipt - which is the only artifact whose reason is mandatory - so a blocking fire holding an unfixed blocker can settle as a clean `gate_pass` with no reason on file.",',
-  '      "failure_scenario": "Sequence, all local seams: (1) `planning.mjs adjudication --trigger risk_surface --discriminator plan-1 --payload p.json` where p.json holds a `survived` blocker with `overridden:true` and no fix_commit - accepted, record written (planning/adjudication.mjs never checks `fix_commit` or `overridden` against git or the trace; `groundCitations` grounds only `entries[i].file`). (2) `trace append --family outcome --event gate_pass --trigger risk_surface --plan 1 --sha <head> --survivors 1 --downgraded 0 --refuted 0` - `recountReceipt` (planning/trace.mjs:1211-1246) compares only the three derived counts, and 1 survivor matches, so it appends. (3) `risk-check status` accepts `gate_pass` from FIRE_RECEIPTS and applies the mandatory-reason check only to `event === \'override\'` (planning/risk-check.mjs:718-721), so the range reports `state: recorded`, `ok: true`. Net: a blocker documented at :359 as `gate_pass` = \\"nothing blocker/high survived\\" clears with a blocker that survived unfixed and no user reason recorded anywhere.",',
+  '      "failure_scenario": "Sequence, all local seams: (1) `planning.mjs adjudication --phase 0 --task auth --trigger risk_surface --discriminator task-3341ffb0 --payload p.json` where p.json holds a `survived` blocker with `overridden:true` and no fix_commit - accepted, record written (planning/adjudication.mjs never checks `fix_commit` or `overridden` against git or the trace; `groundCitations` grounds only `entries[i].file`). (2) `trace append --phase 0 --family outcome --event gate_pass --trigger risk_surface --plan auth --base <base> --sha <head> --survivors 1 --downgraded 0 --refuted 0` - `recountReceipt` (planning/trace.mjs:1211-1246) compares only the three derived counts, and 1 survivor matches, so it appends. (3) `risk-check status` accepts `gate_pass` from FIRE_RECEIPTS and applies the mandatory-reason check only to `event === \'override\'` (planning/risk-check.mjs:718-721), so the range reports `state: recorded`, `ok: true`. Net: a blocker documented at :359 as `gate_pass` = \\"nothing blocker/high survived\\" clears with a blocker that survived unfixed and no user reason recorded anywhere.",',
   '      "ruling": "survived",',
   '      "convergent": false,',
   '      "base_id": "51a61b8236183fa50c90132a2b1bb9ab80652da6",',
@@ -713,11 +639,11 @@ test('v3.7.7 (c): the same review with nothing ruling it halts as unruled-review
   const dir = fixture(t, { auto_close: true });
   const r = gateOn(dir, JSON.stringify({
     findings: V377_REVIEW.findings,
-    unruled: ['.planning/phases/2/REVIEW-risk_surface-plan-1.md'],
+    unruled: ['.planning/tasks/auth/REVIEW-risk_surface-task-3341ffb0.md'],
   }));
   assert.equal(r.action, 'halt', r.reason);
   assert.ok(r.reason.includes('unruled-review'), r.reason);
-  assert.ok(r.reason.includes('.planning/phases/2/REVIEW-risk_surface-plan-1.md'), r.reason);
+  assert.ok(r.reason.includes('.planning/tasks/auth/REVIEW-risk_surface-task-3341ffb0.md'), r.reason);
   assert.equal(V377_REVIEW.findings.length, 3);
   assert.equal(V377_REVIEW.findings[0].severity, 'high');
 

@@ -1,4 +1,4 @@
-// Zero-dep tests for /cad-release: the skill's probe, the order of release.md's calls, that the version is typed and never suggested, what the file must not name, and the docs that list the command.
+// /cad-release takes the version from the release branch and runs the release workflow.
 // Run: node --test tests/agile-release-run.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,19 +27,13 @@ const callLines = () => REL.split('\n').filter((l) => l.includes('agile.mjs"')).
   return { call: m[1], flags: [...l.matchAll(/\s(--[a-z-]+)/g)].map((f) => f[1]) };
 });
 
-test('the skill runs the trace ignore --check probe before its workflow, stops on agile-needs-converting with detail and hint, and holds one line naming /cad-milestone for any other answer', () => {
-  const process = SKILL.slice(SKILL.indexOf('<process>'));
-  const probe = process.indexOf('planning.mjs" trace ignore --check --root .');
-  assert.ok(probe > 0, 'the skill names no probe');
-  assert.ok(probe < process.indexOf('Execute the release workflow'), 'the workflow runs before the probe');
-  const text = flat(process);
-  assert.match(text, /On reason `agile-path`, go on/);
-  assert.match(text, /On reason `agile-needs-converting`, stop with the answer's `detail` and `hint`, one line each, and nothing after them/);
-  assert.match(text, /Any other answer is a project that isn't on the agile path: stop with this line and nothing after it: "[^"]*`\/cad-milestone`\.?"/);
+test('the skill runs the release workflow and calls for a notification before a question', () => {
+  const text = flat(SKILL.slice(SKILL.indexOf('<process>')));
+  assert.match(text, /Execute the release workflow end-to-end\./);
   assert.match(SKILL, /^name: cad-release$/m);
   assert.match(SKILL, /^argument-hint: ""$/m);
   assert.match(SKILL, /@\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows\/release\.md/);
-  assert.match(text, /send one `PushNotification`/);
+  assert.match(text, /Before any question to the user, send one `PushNotification`/);
 });
 
 test('the agile.mjs calls the workflow names come in order: release-branch, release gather, release write, release merge, release tag, release close', () => {
@@ -110,8 +104,8 @@ test('release write is named on the resume path only after a release merge refus
   assert.doesNotMatch(flat(step('merge') + step('tag') + step('close')), /release write|re-cut/);
 });
 
-test('the file names no git push, no epic close, no release-bump and no CHANGELOG, and no size as a time, and the close is its only push', () => {
-  for (const [what, re] of [['a push', /git\s+push/], ['an epic close', /epic close/], ['release-bump', /release-bump/], ['a CHANGELOG', /CHANGELOG/], ['a time', /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i]]) {
+test('the file names no git push, no epic close and no CHANGELOG, and no size as a time, and the close is its only push', () => {
+  for (const [what, re] of [['a push', /git\s+push/], ['an epic close', /epic close/], ['a CHANGELOG', /CHANGELOG/], ['a time', /\b\d+\s*(minutes?|hours?|days?|weeks?)\b/i]]) {
     assert.doesNotMatch(REL, re, `release.md names ${what}`);
     assert.doesNotMatch(SKILL, re, `the skill names ${what}`);
   }

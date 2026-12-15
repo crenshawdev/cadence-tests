@@ -1,7 +1,3 @@
-// Zero-dep tests for why.mjs - the `/cad-why` seam (WHY-01, phase 1 plan 1).
-// A real, hermetically-configured git repository the fixture below builds
-// (GIT_CONFIG_GLOBAL/SYSTEM=/dev/null, identity forced in the env, the
-// git-head.test.mjs precedent), never this repository's own history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

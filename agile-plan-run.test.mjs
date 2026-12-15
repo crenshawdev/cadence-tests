@@ -132,7 +132,7 @@ test('plan-wave: the planner\'s returns hand back as planner-unusable, too-big a
   const cases = [
     [null, 'planner-unusable'],
     [{ marker: 'done' }, 'planner-unusable'],
-    [{ marker: '## PHASE TOO BIG', why: 'two stories in one' }, 'too-big', 'two stories in one'],
+    [{ marker: '## STORY TOO BIG', why: 'two stories in one' }, 'too-big', 'two stories in one'],
     [{ ...COMPLETE, files_to_add: 'c.mjs - the shared helper' }, 'files-to-add', 'c.mjs - the shared helper'],
   ];
   for (const [ret, reason, detail] of cases) {

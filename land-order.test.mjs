@@ -1,6 +1,4 @@
-// Zero-dep test for the ORDER of skills/cad-land/SKILL.md: no git command gets
-// the base before the land-cleanup seam answered (phase 1 D-01).
-// Run: node --test tests/land-order.test.mjs
+// Land checks the base with land-cleanup before handing it to git.
 //
 // `land-cleanup.mjs cleanup` refuses a flag-shaped or unresolvable base with
 // `action:"skip"`, `returnToBase:false`. That refusal only protects anything if
@@ -78,14 +76,14 @@ test('cad-land step 1: a refused base withholds the git commands and the tracker
   assert.match(s, /skip the commits-ahead count and the tracker call/, 'a refusal skips the count and the tracker call');
 });
 
-// D-13: old names keep the round rule, range names pair on the range alone; either half lost leaves a review unruled forever
 test('cad-land and risk-surface.md: a review pairs with its record under both grammars', () => {
   const RISK = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'references', 'risk-surface.md');
   for (const [name, body] of [['skills/cad-land/SKILL.md', text], ['risk-surface.md', readFileSync(RISK, 'utf8')]]) {
     const flat = body.replace(/\s+/g, ' ');
-    assert.match(flat, /`plan-<k>(\[-rN\]|`, `plan-<k>-rN)`/, `${name} no longer names the legacy plan-<k> with its -rN round`);
+    assert.match(flat, /`<command>-<(?:short HEAD )?sha>(?:\[-rN\])?`/, name);
+    assert.match(flat, /same trigger, same discriminator, same round/, name);
     assert.match(flat, /a LATER round's record (does )?rules? an earlier review/, `${name} lost the later-round asymmetry`);
-    assert.match(flat, /range-named review.{0,200}?is ruled only by the record with the same trigger and the same range/,
+    assert.match(flat, /[Aa] range-named review.{0,200}?is ruled only by the record with the same trigger and the same range/,
       `${name} states no range pairing`);
   }
 });

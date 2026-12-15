@@ -170,8 +170,6 @@ test('resident: envelope shape, and the legacy invocation is untouched', () => {
     // Reachable is the eager set PLUS one hop, so it can never be smaller.
     assert.ok(c.reachableBytes >= c.eagerBytes, c.command);
   }
-  // The no-subcommand form still emits the surface list `weight-budgets.json`
-  // is regenerated from - the phase's own tooling calls it that way.
   const legacy = run(REPO);
   assert.equal(legacy.checked, 'surface-weight');
   assert.ok(Array.isArray(legacy.surfaces) && legacy.surfaces.length > 0);
@@ -198,9 +196,6 @@ test('AC1: --command eagerBytes is the sum of the files that same envelope lists
   assert.equal(j.commands.length, 1);
   const c = j.commands[0];
   assert.equal(c.command, 'cad-land');
-  // Asserted against the envelope's OWN file list, never a fixed count: the
-  // deferral this phase makes changes which files are eager, and a hardcoded
-  // expectation here would fail on the cut it exists to measure.
   assert.equal(c.eagerBytes, sumBytes(c.eagerFiles));
   assert.equal(c.reachableBytes, sumBytes(c.reachableFiles));
   assert.ok(c.eagerFiles.some((f) => f.surface === 'skills/cad-land/SKILL.md'));
@@ -362,7 +357,6 @@ test('paths: every registered ordinary path is at or under its report baseline (
   const j = paths(REPO);
   assert.equal(j.ok, true, JSON.stringify(j));
   assert.equal(j.checked, 'path-weight');
-  // No row count: each later phase adds its own paths to the register.
   assert.ok(j.paths.length > 0);
   const over = overBaseline(j);
   assert.deepEqual(over, [], `paths over their baseline:\n${over.join('\n')}`);

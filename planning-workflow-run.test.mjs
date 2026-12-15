@@ -1,12 +1,3 @@
-// Tests for `planning.mjs workflow-run` - a finished review-panel run becomes the record's payload and the review input.
-// Run: node --test tests/planning-workflow-run.test.mjs
-//
-// Driven through the CLI on a scratch git repo, because the outcomes are what the REAL `adjudication` and `review-file`
-// seams accept. The fixture is the spike's real run file trimmed (script, paths and previews removed, result replaced).
-// Its three agent rows keep that run's figures, with labels and agent types set as workflows/review-panel.js sets them.
-// Its findings and rulings sit in the journal fixture beside it, in the host's line shape (D-04). A test states a run with
-// each voice's returns on the voice, and `hostFiles` writes them where the host does: the skeleton to the run file and
-// each agent's return to the journal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,10 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
-import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
-import { renderTrace } from '../cadence-core/bin/lib/trace.mjs';
-import { answerSetup, ensureRoadmap, scratch } from './planning.test.mjs';
+import { answerSetup, scratch, writeSprint } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PLANNING = join(ROOT, 'cadence-core', 'bin', 'planning.mjs');
@@ -86,20 +74,17 @@ function hostFiles(t, run, journal) {
   if (typeof lines === 'string') writeFileSync(paths.journal, lines);
   return paths;
 }
-const SIX = ['what_breaks', 'why_care', 'what_triggers', 'what_proves', 'what_uncertain', 'recommendation'];
 const HEADINGS = ['What breaks', 'Why I should care', 'What triggers it', 'What proves it', 'What is still uncertain', 'Your recommendation'];
 // the keys a record entry may carry today, from lib/adjudication-record.mjs and the seam that stores it
 const ENTRY_KEYS = new Set(['voice', 'model', 'file', 'line', 'severity', 'claim', 'failure_scenario', 'ruling', 'convergent',
   'counter_evidence', 'fix_commit', 'fix_file', 'overridden', 'citation_missing', 'base_id', 'head_id']);
 
-/** A scratch repo with two commits, a phase 1 directory and an empty out directory for the seam, gone when `ctx`'s test ends. */
 function tree(ctx) {
   const repo = scratch('cad-wfr-', ctx);
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
   git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 'T');
   const dir = join(repo, '.planning');
-  mkdirSync(join(dir, 'phases', '1'), { recursive: true });
-  ensureRoadmap(dir);
+  mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   writeFileSync(join(repo, 'src.js'), 'let x = 1;\n'); git('add', '-A'); git('commit', '-q', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   writeFileSync(join(repo, 'src.js'), 'let x = 2;\n'); git('add', '-A'); git('commit', '-q', '-m', 'head');
@@ -117,7 +102,7 @@ function cli(t, args) {
 /** Write a run (object or raw text) where the host does and call the seam on it; `answers` is written to its own file when given. */
 function seam(t, run, answers, journal) {
   const { runFile } = hostFiles(t, run, journal);
-  const args = ['workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', t.out];
+  const args = ['workflow-run', '--phase', '0', '--run-file', runFile, '--out-dir', t.out];
   if (answers) {
     const af = join(t.repo, `answers-${readdirSync(t.repo).length}.json`);
     writeFileSync(af, JSON.stringify({ answers }));
@@ -126,7 +111,7 @@ function seam(t, run, answers, journal) {
   return cli(t, args);
 }
 
-const adjudicate = (t, payload) => cli(t, ['adjudication', '--phase', '1', '--trigger', 'diff', '--discriminator', 'abc1234',
+const adjudicate = (t, payload) => cli(t, ['adjudication', '--phase', '0', '--task', 'review', '--trigger', 'diff', '--discriminator', 'abc1234',
   '--base', t.base, '--head', t.head, '--payload', payload]);
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
 
@@ -320,7 +305,7 @@ test('workflow-run: a blocker its checker proves high still needs an answer, and
   assert.deepEqual(over.needs_answer, []);
   const adj = adjudicate(t2, over.payload);
   assert.equal(adj.ok, true, JSON.stringify(adj));
-  const [entry] = readJson(join(t2.dir, 'phases', '1', 'records', 'ADJUDICATION-diff-abc1234.json')).entries;
+  const [entry] = readJson(join(t2.dir, 'tasks', 'review', 'ADJUDICATION-diff-abc1234.json')).entries;
   assert.deepEqual([entry.ruling, entry.overridden], ['survived', true]);
 
   // a blocker proved only medium leaves the halting severities and asks for nothing
@@ -343,7 +328,7 @@ test('workflow-run: a fix_commit, overridden: true and a refuted ruling with cou
   const adj = adjudicate(t, r.payload);
   assert.equal(adj.ok, true, JSON.stringify(adj));
   assert.equal(unfixedFindings(readJson(r.payload)).ok, true);
-  const record = readJson(join(t.dir, 'phases', '1', 'records', 'ADJUDICATION-diff-abc1234.json'));
+  const record = readJson(join(t.dir, 'tasks', 'review', 'ADJUDICATION-diff-abc1234.json'));
   for (const e of record.entries) for (const k of Object.keys(e)) assert.ok(ENTRY_KEYS.has(k), `a new record key: ${k}`);
   assert.deepEqual(record.entries.map((e) => e.ruling), ['survived', 'survived', 'refuted']);
   assert.equal(record.entries[1].overridden, true);
@@ -417,7 +402,7 @@ test('workflow-run: the survivors file passes the review-file seam and yields si
     { voice: 'claude-subagent', index: 3, ruling: 'survived', ...texts() },
   ]);
   assert.equal(r.counts.survived, 3);
-  const rf = cli(t, ['review-file', '--phase', '1', '--trigger', 'diff', '--discriminator', 'abc1234', '--base', t.base, '--head', t.head, '--payload', r.review_input]);
+  const rf = cli(t, ['review-file', '--phase', '0', '--task', 'review', '--trigger', 'diff', '--discriminator', 'abc1234', '--base', t.base, '--head', t.head, '--payload', r.review_input]);
   assert.equal(rf.ok, true, JSON.stringify(rf));
   assert.deepEqual([rf.raised, rf.survivors], [4, 3]);
   const text = readFileSync(join(t.dir, rf.review), 'utf8');
@@ -443,7 +428,7 @@ test('workflow-run: a voice that did not run is named and dropped, and one that 
 test('workflow-run: each refusal gives its own reason and writes no payload or review input', (ctx) => {
   const big = ' '.repeat(8 * 1024 * 1024 + 1);
   const cases = [
-    ['run-unreadable', (t) => cli(t, ['workflow-run', '--phase', '1', '--run-file', join(t.repo, 'nope.json'), '--out-dir', t.out])],
+    ['run-unreadable', (t) => cli(t, ['workflow-run', '--phase', '0', '--run-file', join(t.repo, 'nope.json'), '--out-dir', t.out])],
     ['run-too-large', (t) => seam(t, big)],
     ['run-not-json', (t) => seam(t, '{ not json')],
     ['run-not-completed', (t) => seam(t, { ...clone(FIXTURE), status: 'killed', result: null })],
@@ -483,7 +468,7 @@ test('workflow-run: bad answers are refused naming what is wrong, and nothing is
 
 test('workflow-run: flags it needs are refused at the door', (ctx) => {
   const t = tree(ctx);
-  const all = ['--phase', '1', '--run-file', 'x', '--out-dir', t.out];
+  const all = ['--phase', '0', '--run-file', 'x', '--out-dir', t.out];
   const without = (flag) => { const i = all.indexOf(flag); return all.filter((_, j) => j !== i && j !== i + 1); };
   for (const flag of ['--phase', '--run-file', '--out-dir']) {
     assert.equal(cli(t, ['workflow-run', ...without(flag)]).reason, 'bad-args', flag);
@@ -539,7 +524,7 @@ test('workflow-run: a retyped claim one character off loses to the envelope, lan
   const answered = seam(t, run, [{ voice: 'openai', index: 0, ruling: 'survived', ...texts() }]);
   assert.equal(answered.ready, true, answered.not_ready);
   assert.equal(adjudicate(t, answered.payload).ok, true);
-  const record = readJson(join(t.dir, 'phases', '1', 'records', 'ADJUDICATION-diff-abc1234.json'));
+  const record = readJson(join(t.dir, 'tasks', 'review', 'ADJUDICATION-diff-abc1234.json'));
   assert.equal(record.entries.find((e) => e.voice === 'openai' && e.claim.startsWith('the bound')).claim, 'the bound is off by one');
 });
 
@@ -637,36 +622,7 @@ test('workflow-run: a finding whose severity is not one of the four is refused r
   assert.equal(r.providers[0].source, 'agent-return');
 });
 
-// --- the analyzer arm is gone ---------------------------------------------------------------------------------------------
-
-test('workflow-run: a run holding the analyzer\'s result shape is refused run-bad-result even with --analyzer passed, and writes no payload', (ctx) => {
-  // the contract never refuses an undeclared flag at runtime, so the review arm has to be the one that says no
-  const t = tree(ctx);
-  const run = clone(FIXTURE);
-  run.workflowName = 'analyzer';
-  run.result = { report: '## Assumptions\n\nNone.\n', nulls: [] };
-  const runFile = join(t.repo, 'run.json');
-  writeFileSync(runFile, JSON.stringify(run));
-  const r = cli(t, ['workflow-run', '--phase', '1', '--analyzer', '--run-file', runFile, '--out-dir', t.out]);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'run-bad-result', JSON.stringify(r));
-  assert.deepEqual(emptyOut(t), [], 'no payload, no review input and no report');
-});
-
-// --- the code map has no arm here (Phase 3, D-16): `codemap write` reads its runs --------------------------------------------
-
-test('workflow-run: a code map run is refused run-bad-result like any other run', (ctx) => {
-  const t = tree(ctx);
-  const run = clone(FIXTURE);
-  run.workflowName = 'code-map';
-  run.result = { modules: [{ name: 'src', built_from: {}, entry: null }] };
-  const r = seam(t, run);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'run-bad-result', JSON.stringify(r));
-  assert.deepEqual(emptyOut(t), [], 'no payload and no review input');
-});
-
-// --- two runs of one trigger in one phase keep their records apart (D-02) ---------------------------------
+// Each run uses its own scratch directory.
 
 test('workflow-run: two overlapping runs of one trigger keep scratch files, records and review files apart', (ctx) => {
   const t = tree(ctx);
@@ -684,24 +640,24 @@ test('workflow-run: two overlapping runs of one trigger keep scratch files, reco
   ];
   for (const r of runs) {
     const file = hostFiles(t, r.run).runFile;
-    r.seam = cli(t, ['workflow-run', '--phase', '1', '--run-file', file, '--out-dir', r.out]);
+    r.seam = cli(t, ['workflow-run', '--phase', '0', '--run-file', file, '--out-dir', r.out]);
     assert.equal(r.seam.ok, true, JSON.stringify(r.seam));
     assert.equal(r.seam.ready, true, r.seam.not_ready);
   }
   for (const r of runs) {
-    const common = ['--phase', '1', '--trigger', 'diff', '--discriminator', r.name, '--base', t.base, '--head', t.head];
+    const common = ['--phase', '0', '--task', 'review', '--trigger', 'diff', '--discriminator', r.name, '--base', t.base, '--head', t.head];
     assert.equal(cli(t, ['adjudication', ...common, '--payload', r.seam.payload]).ok, true);
     assert.equal(cli(t, ['review-file', ...common, '--payload', r.seam.review_input]).ok, true);
   }
 
   // each fire has its own record and review file holding only its own finding
-  const phaseDir = join(t.dir, 'phases', '1', 'records');
+  const taskDir = join(t.dir, 'tasks', 'review');
   const [a, b] = runs;
   for (const [mine, other] of [[a, b], [b, a]]) {
     const claim = mine === a ? 'alpha claim' : 'beta claim';
     const otherClaim = mine === a ? 'beta claim' : 'alpha claim';
-    const record = readFileSync(join(phaseDir, `ADJUDICATION-diff-${mine.name}.json`), 'utf8');
-    const review = readFileSync(join(phaseDir, `REVIEW-diff-${mine.name}.md`), 'utf8');
+    const record = readFileSync(join(taskDir, `ADJUDICATION-diff-${mine.name}.json`), 'utf8');
+    const review = readFileSync(join(taskDir, `REVIEW-diff-${mine.name}.md`), 'utf8');
     for (const text of [record, review]) { assert.match(text, new RegExp(claim)); assert.doesNotMatch(text, new RegExp(otherClaim)); }
     // neither scratch directory holds the other's files
     for (const f of readdirSync(mine.out)) {
@@ -712,16 +668,14 @@ test('workflow-run: two overlapping runs of one trigger keep scratch files, reco
   }
 
   // a second write under the same discriminator without --round is refused, not overwritten
-  const again = ['--phase', '1', '--trigger', 'diff', '--discriminator', a.name, '--base', t.base, '--head', t.head];
-  const before = readFileSync(join(phaseDir, `REVIEW-diff-${a.name}.md`), 'utf8');
+  const again = ['--phase', '0', '--task', 'review', '--trigger', 'diff', '--discriminator', a.name, '--base', t.base, '--head', t.head];
+  const before = readFileSync(join(taskDir, `REVIEW-diff-${a.name}.md`), 'utf8');
   assert.equal(cli(t, ['review-file', ...again, '--payload', b.seam.review_input]).reason, 'review-exists');
   assert.equal(cli(t, ['adjudication', ...again, '--payload', b.seam.payload]).ok, false);
-  assert.equal(readFileSync(join(phaseDir, `REVIEW-diff-${a.name}.md`), 'utf8'), before);
+  assert.equal(readFileSync(join(taskDir, `REVIEW-diff-${a.name}.md`), 'utf8'), before);
 });
 
-// --- a wave's run: each executor is billed under its plan number (Phase 5, D-19) ---------------------------------------------
-
-/** One executor row as the host leaves it, labelled the way workflows/execute-wave.js labels its agents. */
+/** An executor row with a numeric worker key. */
 const execRow = (plan, over = {}) => ({
   type: 'workflow_agent', index: plan, label: `plan ${plan}`, agentId: `agent-plan-${plan}`, agentType: 'cadence:cad-executor-high',
   model: 'claude-sonnet-5-5', state: 'done', attempt: 1, tokens: 1000 * plan + 7, toolCalls: 10 * plan + 1, durationMs: 100 * plan + 3, ...over,
@@ -770,14 +724,12 @@ test('workflow-run: a wave whose result lacks its plan list is refused with its 
   assert.equal(killed.reason, 'run-not-completed');
 });
 
-// --- a wave named by --plans: the seam knows the wave from its caller, not from what the run file still holds (Phase 5 fix pass) ---
-
 const GONE = 'gone/wf_wave-0001.json';
 /** The wave seam with --plans; `run` null leaves the file unwritten so `file` names one that does not exist. */
 function waveCall(t, run, { plans = '1,2', file = 'wf_wave-0001.json' } = {}) {
   const runFile = join(t.repo, file);
   if (run !== null) writeFileSync(runFile, typeof run === 'string' ? run : JSON.stringify(run));
-  return cli(t, ['workflow-run', '--phase', '1', '--run-file', runFile, '--out-dir', t.out, '--plans', plans]);
+  return cli(t, ['workflow-run', '--phase', '0', '--run-file', runFile, '--out-dir', t.out, '--plans', plans]);
 }
 
 test('workflow-run --plans: an unreadable or non-JSON run file is still a wave, refused as a run file with nothing written', (ctx) => {
@@ -792,7 +744,7 @@ test('workflow-run --plans: an unreadable or non-JSON run file is still a wave, 
 
 test('workflow-run --plans: the script\'s string result is a wave that started no executor, not a bad review', (ctx) => {
   const t = tree(ctx);
-  const message = 'execute-wave runs one executor per plan for /cad-execute. It needs args and started no agent.';
+  const message = 'The workflow needs args and started no agent.';
   const r = waveCall(t, waveRun({ workflowProgress: [], result: message }), {});
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'run-bad-wave');
@@ -810,27 +762,16 @@ test('workflow-run --plans: a bad plan list is refused before anything is writte
   assert.deepEqual(emptyOut(t), []);
 });
 
-// --- the agile path: a sprint stands where --phase does, and --plans takes story keys --------------------
-
-const SPRINT = '.planning/agile/s1.md';
-const SPRINT_REL = 'agile/s1.md';
-const STORIES = ['agile/s1/t-1.md', 'agile/s1/t-2.md'];
+const SPRINT = '.planning/agile/sprints/1/sprint.json';
 
 /** An agile project with a sprint and two stories and an empty out directory, gone when `ctx`'s test ends. */
 function agileTree(ctx) {
   const repo = scratch('cad-wfr-agile-', ctx);
   const dir = answerSetup(join(repo, '.planning'));
-  assert.equal(markAgile(dir).ok, true);
-  mkdirSync(join(agileDir(dir), 's1'), { recursive: true });
-  writeFileSync(join(agileDir(dir), 's1.md'), '# Sprint\n');
-  for (const s of STORIES) writeFileSync(join(dir, s), '# Story\n');
+  writeSprint(dir, [{}, {}]);
   const out = join(repo, 'scratch'); mkdirSync(out);
   return { repo, dir, out };
 }
-const traceEvents = (t) => {
-  const file = join(recordsDir(t.dir), 'trace.jsonl');
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
-};
 
 test('workflow-run --sprint: a sprint the judge refuses, and one beside --phase, are refused before anything is billed', (ctx) => {
   const t = agileTree(ctx);
@@ -841,8 +782,8 @@ test('workflow-run --sprint: a sprint the judge refuses, and one beside --phase,
   writeFileSync(stray, 'x\n');
   for (const [flags, detail] of [
     [['--sprint', stray], /not inside/],
-    [['--sprint', '.planning/agile/gone.md'], /not a file/],
-    [['--sprint', SPRINT, '--phase', '1'], /--sprint takes the place of --phase/],
+    [['--sprint', '.planning/agile/sprints/9/sprint.json'], /not a file/],
+    [['--sprint', SPRINT, '--phase', '0'], /--sprint takes the place of --phase/],
   ]) {
     const r = cli(t, ['workflow-run', ...flags, '--run-file', runFile, '--out-dir', t.out, '--plans', '1,2']);
     assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
@@ -850,6 +791,5 @@ test('workflow-run --sprint: a sprint the judge refuses, and one beside --phase,
   }
   assert.deepEqual(existsSync(traceFile) ? readFileSync(traceFile) : null, before, 'a refusal billed');
   assert.deepEqual(emptyOut(t), []);
-  // neither flag still gets the old sentence
-  assert.equal(cli(t, ['workflow-run', '--run-file', runFile, '--out-dir', t.out]).detail, 'workflow-run needs --phase <N>');
+  assert.equal(cli(t, ['workflow-run', '--run-file', runFile, '--out-dir', t.out]).detail, 'workflow-run needs --sprint <file>, or --phase 0 for a task\'s work');
 });

@@ -32,9 +32,6 @@ test('the same text plus the relay paragraph is clean', () => {
 });
 
 test('a file that only MENTIONS the resolve inline issues nothing', () => {
-  // references/config-reach.md, workflows/plan.md and workflows/execute.md all
-  // name `route.mjs resolve` while issuing nothing; a rule that could not tell
-  // those apart would demand a relay rule in a reach table.
   const text = 'The `route.mjs resolve` seam picks the cell (see seams.md).\n\n'
     + 'It is delegated to, never issued here.\n';
   assert.deepEqual(relayIssues(text), []);
@@ -87,7 +84,7 @@ test('the brace-less spelling plus the relay paragraph is clean', () => {
 });
 
 test('a plugin-root invocation of a DIFFERENT script is not an issuing site', () => {
-  const other = 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.verifier';
+  const other = 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.plan_check';
   assert.deepEqual(relayIssues(`\`\`\`\n${other}\n\`\`\`\n`), []);
 });
 

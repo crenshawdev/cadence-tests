@@ -159,7 +159,7 @@ test('a project not on the agile path answers ok:false and makes no agile folder
   assert.equal(existsSync(agileDir(dir)), false);
 });
 
-// ---- a result ruled past the story's own last commit (phase 9.1) ----
+// ---- a result ruled past the story's own last commit ----
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
@@ -324,13 +324,13 @@ test('a built the story\'s last commit is not an ancestor of, or that names no c
 
 const CONTRACT = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'cad-verifier-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
 
-test('the verifier contract holds a story form: a ruling for each acceptance line, a line that cannot be checked is a fail, and one file at the dispatch\'s path', () => {
-  assert.match(CONTRACT, /story dispatch/);
+test('the verifier rules each story acceptance line, fails uncheckable lines and writes one file at the dispatch\'s path', () => {
+  assert.match(CONTRACT, /You check one built story against its acceptance lines and nothing else/);
   assert.match(CONTRACT, /Rule each acceptance line pass or fail/);
   assert.match(CONTRACT, /write what the check showed/);
   assert.match(CONTRACT, /A line you can neither run nor see is a fail/);
-  assert.match(CONTRACT, /at the path your dispatch names/);
-  assert.match(CONTRACT, /never under `\.planning\/phases\/` and never a file under `\.planning\/agile\/`/);
+  assert.match(CONTRACT, /Write exactly one file, in a single `Write` call, at the path your dispatch names/);
+  assert.match(CONTRACT, /That path is never a file under `\.planning\/agile\/`/);
   assert.match(CONTRACT, /run no `agile\.mjs` call/);
 });
 
@@ -363,11 +363,6 @@ test('the verifier contract leaves .claude/worktrees/ out of the clean-tree rule
 test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
   assert.match(CONTRACT, /When your dispatch gave no `built` \(the story has no range\), there is no commit to confirm: rule against `HEAD` as it stands and write `built` as an empty string/);
   assert.ok(CONTRACT.indexOf('Before you rule any line') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
-});
-
-test('the verifier contract still names the phase form\'s findings file and uat merge', () => {
-  assert.ok(CONTRACT.includes('.planning/phases/<N>/records/verifier-findings.json'));
-  assert.ok(CONTRACT.includes('`uat merge`'));
 });
 
 test('a file written with the key names the contract states, one pass and one fail, is taken by the result call', (t) => {

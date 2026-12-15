@@ -1192,7 +1192,7 @@ test('the whole landing: the stories go back to ready at the top of the backlog,
 
 const REVIEW = '.planning/agile/stories/ST-3.json.records/REVIEW-1.md';
 const SPRINT_FILE = '.planning/agile/sprints/1/sprint.json';
-/** The sprint's branch also holds a review record under ST-3's records folder and a backlog item captured there with `backlog add`, and drops a note the base held; ST-3's file is one an earlier phase wrote, with no `held`. */
+// The sprint adds a review and a backlog item, drops a note and keeps ST-3 without a held field.
 const captured = (root, dir) => {
   const { held, ...older } = readJson(storyFile(dir, 3));
   writeFileSync(storyFile(dir, 3), json(older));
@@ -1216,7 +1216,7 @@ test('in a project below the repository\'s top, the finish brings the sprint bra
   assert.deepEqual([again.ok, again.merged, again.commit], [true, false, null]);
 });
 
-// --- the sprint's own held findings stay off the release branch (phase 8 review finding 7) ---
+// The sprint's own held findings stay off the release branch.
 
 const OWN_DIR = '.planning/agile/sprints/1/sprint.json.records';
 const OWN_HELD = `${OWN_DIR}/DEFERRED-diff-sprint-1.json`;

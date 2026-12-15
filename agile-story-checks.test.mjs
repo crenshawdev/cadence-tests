@@ -1,4 +1,4 @@
-// Zero-dep tests for the risk check on the agile path: a sprint and a story stand where it takes a phase and a plan.
+// Zero-dep tests for risk checks and story leases.
 // Run: node --test tests/agile-story-checks.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ const STORY = '.planning/agile/s1/t-1.md';
 const STORY_REL = 'agile/s1/t-1.md';
 const STORY2 = '.planning/agile/s1/t-2.md';
 
-/** A repository with a clean base commit and a head that touches a secrets file; `agile` picks the path. */
+// A repository with a clean base commit and a head that touches a secrets file.
 function repo(t, agile) {
   const root = scratch('cad-story-checks-', t);
   git(root, 'init', '-q', '-b', 'work');
@@ -102,20 +102,21 @@ test('a refused scope appends nothing, one sentence each', (t) => {
   assert.equal(existsSync(traceFile(dir)), false, 'a refusal wrote a trace');
 });
 
-test("an old-path project refuses a sprint, and its --phase and --plan run is the one it always was", (t) => {
+test("a bare planning folder refuses a sprint and records a task risk check under its slug", (t) => {
   const { root, dir, base, head } = repo(t, false);
   const refused = planning(root, 'risk-check', 'run', '--sprint', SPRINT, '--base', base, '--head', head);
   assert.equal(refused.reason, 'bad-args');
   assert.match(refused.detail, /is not on the agile path/);
   assert.equal(existsSync(traceFile(dir)), false);
 
-  const run = planning(root, 'risk-check', 'run', '--phase', '1', '--plan', '2', '--base', base, '--head', head);
+  const run = planning(root, 'risk-check', 'run', '--phase', '0', '--plan', 'fix-login', '--base', base, '--head', head);
   assert.equal(run.ok, true, JSON.stringify(run));
-  assert.deepEqual([String(run.phase), run.plan], ['1', '2']);
+  assert.deepEqual([String(run.phase), run.plan], ['0', 'fix-login']);
   const [rec] = riskRecords(dir);
-  assert.deepEqual([String(rec.phase), rec.plan], ['1', '2']);
+  assert.deepEqual([String(rec.phase), rec.plan], ['0', 'fix-login']);
   const bare = planning(root, 'risk-check', 'run', '--base', base, '--head', head);
-  assert.equal(bare.detail, 'risk-check run needs --phase <N>');
+  assert.deepEqual([bare.ok, bare.reason], [false, 'bad-args']);
+  assert.equal(bare.detail, "risk-check run needs --sprint <file>, or --phase 0 for a task's work");
 });
 
 // --- the lease check: a story's lease is the files list in its JSON record, made through agile.mjs on a marked project ---
@@ -138,18 +139,15 @@ const payload = (dir, body) => {
   return file;
 };
 
-/** A marked project in a repository whose manifest names Cadence: ST-1 leases src/a.mjs and ST-3 a census subject, both ready in sprint 1, and ST-2 nothing. */
+// Sprint 1 has two ready stories with distinct leases.
 function leaseRepo(t) {
   const { root, dir } = repo(t, true);
-  mkdirSync(join(root, '.claude-plugin'));
-  writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{"name":"cadence"}\n');
-  for (const files of [['src/a.mjs'], [], ['cadence-core/bin/lib/arg-contract.mjs']]) {
+  for (const files of [['src/a.mjs'], ['src/b.mjs']]) {
     const made = agile(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files, builds_on: [], size: 'S' }));
     assert.equal(made.ok, true, JSON.stringify(made));
   }
-  // a story with no files can't be ready, so ST-2 stays in the backlog; the lease check reads its record either way
-  for (const id of ['ST-1', 'ST-3']) assert.equal(agile(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, id);
-  const sprint = agile(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-3'] }));
+  for (const id of ['ST-1', 'ST-2']) assert.equal(agile(dir, 'story', 'move', '--id', id, '--to', 'ready').ok, true, id);
+  const sprint = agile(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1', 'ST-2'] }));
   assert.equal(sprint.ok, true, JSON.stringify(sprint));
   return { root, dir };
 }
@@ -173,18 +171,7 @@ test("a story's lease check refuses a staged file its record doesn't declare, an
   assert.deepEqual([passed.ok, passed.staged, passed.declared], [true, 1, 1], JSON.stringify(passed));
 });
 
-test("--plan-time on a story record with no files answers empty-lease, and one declaring a census subject without its holder answers census-at-risk", (t) => {
-  const { root } = leaseRepo(t);
-  const bare = lease(root, '--story', story(2), '--plan-time');
-  assert.deepEqual([bare.ok, bare.reason, bare.plan], [false, 'empty-lease', storyRel(2)], JSON.stringify(bare));
-  const risk = lease(root, '--story', story(3), '--plan-time');
-  assert.deepEqual([risk.ok, risk.reason], [false, 'census-at-risk'], JSON.stringify(risk));
-  assert.ok(JSON.stringify(risk.censuses_at_risk).includes('tests/arg-contract.test.mjs'), JSON.stringify(risk));
-  const clean = lease(root, '--story', story(1), '--plan-time');
-  assert.deepEqual([clean.ok, clean.declared], [true, 1], JSON.stringify(clean));
-});
-
-test("a --story file that isn't a valid story record answers unparsed-lease on both arms, before the staged set is read", (t) => {
+test("a --story file that isn't a valid story record answers unparsed-lease before the staged set is read", (t) => {
   const { root, dir } = leaseRepo(t);
   stage(root, 'src/a.mjs');
   const md = join(agileDir(dir), 's1', 't-1.md');
@@ -192,44 +179,38 @@ test("a --story file that isn't a valid story record answers unparsed-lease on b
   const misplaced = join(agileDir(dir), 'epics', 'ST-1.json');
   mkdirSync(dirname(misplaced), { recursive: true });
   writeFileSync(misplaced, readFileSync(join(agileDir(dir), 'stories', 'ST-1.json')));
-  writeFileSync(join(agileDir(dir), 'stories', 'ST-3.json'), '{ not json');
+  writeFileSync(join(agileDir(dir), 'stories', 'ST-2.json'), '{ not json');
   for (const [file, said] of [
     ['.planning/agile/s1/t-1.md', /no story ID in its name/],
     ['.planning/agile/epics/ST-1.json', /is not .*stories.*ST-1\.json, the record ST-1 has/],
-    [story(3), /isn't JSON/],
+    [story(2), /isn't JSON/],
     [LEASE_SPRINT, /no story ID in its name/],
   ]) {
-    for (const extra of [[], ['--plan-time']]) {
-      const r = lease(root, '--story', file, ...extra);
-      assert.deepEqual([r.ok, r.reason], [false, 'unparsed-lease'], `${file} ${extra}: ${JSON.stringify(r)}`);
-      assert.match(r.detail, said);
-      assert.equal('staged' in r, false, 'the staged set was read');
-    }
+    const r = lease(root, '--story', file);
+    assert.deepEqual([r.ok, r.reason], [false, 'unparsed-lease'], `${file}: ${JSON.stringify(r)}`);
+    assert.match(r.detail, said);
+    assert.equal('staged' in r, false, 'the staged set was read');
   }
 });
 
-test('the --phase form on a marked project still refuses with agile-path, and a refused scope reads nothing', (t) => {
+test('lease-check requires a sprint and story alone and reads no staged files on a refused scope', (t) => {
   const { root } = leaseRepo(t);
   stage(root, 'src/b.mjs');
-  for (const args of [['--phase', '1', '--plan', '1'], ['--phase', '1', '--plan', '1', '--plan-time'], []]) {
-    const r = planning(root, 'lease-check', ...args);
-    assert.deepEqual([r.ok, r.reason], [false, 'agile-path'], JSON.stringify(r));
-    assert.match(r.hint, /\/cad-agile/);
-  }
   const outside = join(root, 'README.md');
   for (const [flags, said] of [
+    [[], /needs --sprint <file> and --story <file>/],
+    [['--phase', '1', '--plan', '1'], /needs --sprint <file> and --story <file>/],
     [['--story', story(1)], /--story needs --sprint/],
-    [['--sprint', LEASE_SPRINT], /--sprint needs --story/],
-    [['--sprint', LEASE_SPRINT, '--story', story(1), '--phase', '1'], /so --phase can't be given/],
-    [['--sprint', LEASE_SPRINT, '--story', story(1), '--plan', '1'], /so --plan can't be given/],
+    [['--sprint', LEASE_SPRINT], /needs --sprint <file> and --story <file>/],
     [['--sprint', LEASE_SPRINT, '--story', outside], /not inside/],
     [['--sprint', LEASE_SPRINT, '--story', story(9)], /not a file/],
   ]) {
     const r = planning(root, 'lease-check', ...flags);
-    assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], JSON.stringify(r));
+    assert.deepEqual([r.ok, r.reason], [false, 'bad-args'], flags.join(' ') + ' ' + JSON.stringify(r));
     assert.match(r.detail, said);
+    assert.equal('staged' in r, false, 'the staged set was read');
   }
-  // an old-path project has no sprint or story to name
+  // An unmarked folder has no sprint or story.
   const old = repo(t, false);
   const r = planning(old.root, 'lease-check', '--sprint', LEASE_SPRINT, '--story', story(1));
   assert.deepEqual([r.reason, /is not on the agile path/.test(r.detail)], ['bad-args', true], JSON.stringify(r));

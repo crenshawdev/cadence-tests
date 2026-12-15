@@ -7,12 +7,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, scratch } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, phaseState, scratch } from './planning.test.mjs';
 import { write45, writeBetween } from './agile-convert.test.mjs';
 import { applyMove, applyWrite, convertPlan, holdList } from '../cadence-core/bin/lib/agile-convert.mjs';
 import { agileDir, convertArchive, convertListFile, oldPathArchive } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { ensureRecordsIgnore } from '../cadence-core/bin/lib/planning-store.mjs';
-import { convertAgile, markAgile, readState, statePath, writeState } from '../cadence-core/bin/lib/project-state.mjs';
+import { convertAgile, markAgile, readState, statePath } from '../cadence-core/bin/lib/project-state.mjs';
 
 const LAYOUT_2 = '{\n  "layout": 2,\n  "path": "agile"\n}\n';
 
@@ -82,7 +82,7 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
 
   assert.equal(readState(dir).reason, 'agile-path');
   assert.equal(readFileSync(statePath(dir), 'utf8'), markerBytes(t));
-  // the marker phase 1's UAT showed 4.5.1 refusing, when that plugin is on this machine
+  // Check the installed 4.5.1 reader when available.
   const old451 = join(homedir(), '.claude', 'plugins', 'cache', 'foundation', 'cadence', '4.5.1', 'cadence-core', 'bin', 'lib', 'project-state.mjs');
   if (existsSync(old451)) assert.equal((await import(pathToFileURL(old451).href)).readState(dir).reason, 'newer-layout');
   else t.diagnostic('4.5.1 is not on this machine, so its own reader was not asked');
@@ -163,7 +163,7 @@ test('two conversions started together each answer with one JSON object, one con
 test('a project that is not a 4.5.x one is refused and left byte for byte, and so is one already converted', (t) => {
   const old = answerSetup(join(scratch('cad-agile-convert-', t), '.planning'));
   writeFileSync(join(old, 'PROJECT.md'), '# Toolshed\n');
-  assert.equal(writeState(old, { cycleOpen: false, cursor: { phase: 1, status: 'ready to plan', next: '/cad-phase add', updated: '2026-11-25' }, phases: [], requirements: [] }).ok, true);
+  phaseState(old);
   const empty = join(scratch('cad-agile-convert-', t), '.planning');
   mkdirSync(empty);
   const started = answerSetup(join(scratch('cad-agile-convert-', t), '.planning'));
@@ -470,28 +470,27 @@ test('/cad-agile on a project that needs converting: its own lines for a stop wr
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no tracked change left');
 });
 
-test('the README, the guide, the command list and the skill say a switch waits for a landed release and copies the open work, and that a 4.5.0 to 4.7.0 project is offered a conversion', () => {
+test('the README, the guide, the command list and the skill say a switch copies open work, and that a 4.5.0 to 4.7.0 project is offered a conversion', () => {
   const read = (...p) => readFileSync(join(PLUGIN_ROOT, ...p), 'utf8');
   const readme = read('README.md');
   const section = readme.slice(readme.indexOf('## The agile path'));
   const agile = section.slice(0, section.indexOf('\n## ', 1) < 0 ? undefined : section.indexOf('\n## ', 1));
   assert.ok(!/isn't built/.test(readme), 'the README says something isn\'t built');
   assert.match(agile, /`\/cadence:cad-agile` offers to convert it/);
-  assert.match(agile, /4\.5\.0 to 4\.7\.0/);
-  assert.match(agile, /waits until[^.]*landed[^.]*`\/cadence:cad-land`/);
-  assert.match(agile, /open captures become backlog items/);
   const guide = read('docs', 'guide', 'reference', 'commands.md').split('\n').find((l) => l.startsWith('| `/cadence:cad-agile` '));
   assert.ok(guide, 'the guide has the cad-agile row');
   assert.match(guide, /offers to convert/);
-  assert.match(guide, /4\.5\.0 to 4\.7\.0/);
-  assert.match(guide, /waits until[^.]*landed[^.]*`\/cadence:cad-land`/);
-  assert.match(guide, /open captures become backlog items/);
+  for (const text of [agile, guide]) {
+    assert.match(text, /4\.5\.0 to 4\.7\.0/);
+    assert.match(text, /each unfinished phase becomes a backlog item with its success criteria as its done-when lines/);
+    assert.match(text, /review findings nobody ruled on become one backlog item naming the archived files/);
+    assert.match(text, /open captures become backlog items/);
+  }
   const row = read('cadence-core', 'references', 'COMMANDS.md').split('\n').find((l) => l.startsWith('| `/cad-agile '));
   const description = read('skills', 'cad-agile', 'SKILL.md').match(/^description: "(.*)"$/m)?.[1];
   for (const [name, text] of [['the COMMANDS row', row], ['the skill description', description]]) {
     assert.ok(text, `${name} is there`);
     assert.match(text, /conversion/, name);
-    assert.match(text, /cop(y|ies|ied)/, name);
-    assert.match(text, /landed/, name);
+    assert.match(text, /project planned in phases.*archived and its open work copied/, name);
   }
 });
