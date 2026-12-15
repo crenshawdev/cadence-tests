@@ -232,7 +232,9 @@ test('a plan that needs a file outside the story\'s files lists it, and the buil
   assert.match(s, /On "Hold the story", take the `## PHASE TOO BIG` arm above/);
   const contract = readFileSync(join(ROOT, 'skills', 'cad-planner-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(contract, /A story's files that fall short are added, never refused/);
-  assert.match(contract, /open the reason with which of the two it is: `Too big` or `Needs a story first`/);
+  assert.match(contract, /`## PHASE TOO BIG` - opens with its reason as the first words, one of: - `Too big`/);
+  assert.match(contract, /- `Missing information` - /);
+  assert.match(contract, /- `Needs <the phase or story> first` - /);
 });
 
 test('no sentence tells the user to split a story at refinement, no phases path is named and no PLAN.md is written', () => {

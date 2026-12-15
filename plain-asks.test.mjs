@@ -139,7 +139,7 @@ const ASK_FILES = [
   // the checker's "No check" ask moved here with check_gate
   ['cadence-core/workflows/plan-checks.md', 1],
   ['cadence-core/workflows/execute.md', 4],
-  ['cadence-core/workflows/execute-checkpoint.md', 1],
+  ['cadence-core/workflows/execute-checkpoint.md', 2],
   ['cadence-core/workflows/task.md', 1],
   ['cadence-core/workflows/verify.md', 1],
   // the Fix and Retest asks moved here with route_failures
