@@ -41,10 +41,10 @@ test('the listing is the first call, the suggestion is checked before the ask, t
   assert.doesNotMatch(PLANNING.slice(0, ask), /sprint add|git add|git commit|--payload/, 'a write is named ahead of the ask');
 });
 
-test('the ask takes only IDs the listing holds, and a pick of zero stories or an unknown ID ends with nothing written', () => {
+test('a pick of zero stories ends with nothing written, and step 6\'s check, not the ask, refuses an ID the listing doesn\'t hold', () => {
   const ask = flat(step('ask'));
-  assert.match(ask, /The free pick takes only IDs the listing holds\. When the answer names any other ID, name that ID, say it isn't in the listing, and end with nothing written/);
-  assert.match(ask, /A pick of zero stories ends the run with nothing written/);
+  assert.match(ask, /A pick of zero stories ends the run with nothing written\. Step 6's check refuses any picked ID the listing doesn't hold, a held story included/);
+  assert.doesNotMatch(ask, /The free pick takes only IDs the listing holds/);
 });
 
 test('the write step checks the pick before sprint add, prints detail and hint and ends on ok:false, and takes the epic from that answer', () => {
@@ -69,11 +69,13 @@ test('the show step names what each story shows: ID, what it delivers, size, epi
   }
 });
 
-test('the commit step is skipped when planning.commit_docs is false, stages the backlog and the sprint folder by path, carries docs: plan sprint and names the guard', () => {
+test('the commit step reads planning.commit_docs and is skipped when it is false, stages the backlog and the whole sprints folder by path, carries docs: plan sprint and names the guard', () => {
   const commit = flat(step('commit'));
-  assert.match(commit, /Unless `planning\.commit_docs` is false/);
-  assert.match(commit, /git add -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/N\//);
-  assert.match(commit, /git commit -m "docs: plan sprint N" -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/N\//);
+  assert.match(commit, /Read `planning\.commit_docs`: ```[^`]*config\.mjs" get planning\.commit_docs ```/);
+  assert.match(commit, /Unless `planning\.commit_docs` is false, stage and commit `\.planning\/agile\/backlog\.json` and `\.planning\/agile\/sprints\/`, by path, which also takes a closed sprint record an earlier stopped run left uncommitted/);
+  assert.match(commit, /git add -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/ git commit/);
+  assert.match(commit, /git commit -m "docs: plan sprint N" -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/ /);
+  assert.doesNotMatch(commit, /sprints\/N\//);
   assert.match(commit, /git-guard\.md` rail 1/);
 });
 

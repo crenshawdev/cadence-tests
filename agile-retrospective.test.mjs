@@ -33,7 +33,10 @@ test('the release-branch call comes first, the switch is made only when on_branc
   assert.equal(callsNamed()[0], 'release-branch');
   const branch = flat(step('branch'));
   assert.match(branch, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's `branch` single-quoted, since git's default writes over an ignored local file the target branch tracks, and if git refuses, print what git said and end/);
-  assert.match(branch, /On `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
+  assert.match(branch, /On `ok:false` with reason `release-version-unanswered`, a release was cut after the sprint's review and no release is open: ask once, in plain prose with no options, and end the turn on the question \(`references\/seam-ask-user\.md`, the open-ended arm\): "What version is the next release\? Type v then the number, such as v1\.2\.0\." Suggest none/);
+  assert.match(branch, /make the call again with it single-quoted: ```[^`]*agile\.mjs" release-branch --version '<version>' ```/);
+  assert.match(branch, /A text holding a single quote, a space or nothing, or, from this `--version` call, an answer with reason `bad-version` or `release-branch-released`, is refused: say its `detail` and ask again/);
+  assert.match(branch, /On any other `ok:false`, print `detail` and `hint`, one line each, and end: that call wrote nothing/);
   assert.match(branch, /After a switch the records are the release branch's, so run the `step` call again/);
   assert.match(branch, /When its answer isn't `retrospective` for sprint N, say what the answer is and end with nothing written/);
   assert.ok(RETRO.indexOf('<step name="branch">') < RETRO.indexOf('<step name="read">'));
@@ -278,7 +281,7 @@ test('the records commit follows the write, names backlog.json and the sprint\'s
 
 test('the commit step holds the line that takes the old capture file\'s removal in, runs the commit only when the quiet diff exits 1, and ends on a git refusal', () => {
   const records = flat(step('records'));
-  assert.match(records, /When `git status --porcelain -- \.planning\/agile\/backlog\.md` prints a line that starts `D ` \(an earlier run staged the removal\) or ` D` \(not staged yet\), the write moved the old capture file: add the path to the commands below, so its removal lands with the backlog/);
+  assert.match(records, /When `git status --porcelain -- \.planning\/agile\/backlog\.md` prints a line that starts `D ` \(an earlier run staged the removal\) or ` D` \(not staged yet\), the write moved the old capture file: run this line, which stages the removal and does nothing when it is already staged, and add the path to the `git diff --cached --quiet` and `git commit` lines below, so its removal lands with the backlog\. Never add it to `git add`, which refuses a path gone from both the index and the tree/);
   assert.match(records, /```\s*git rm --cached --quiet --ignore-unmatch -- \.planning\/agile\/backlog\.md\s*```/);
   assert.doesNotMatch(records, /ls-files --deleted/);
   assert.match(records, /git diff --cached --quiet -- /);

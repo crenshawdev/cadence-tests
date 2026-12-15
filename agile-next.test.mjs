@@ -157,7 +157,8 @@ test('the refinement arm asks for the next version when no release is open, prin
   const arm = flat(NEXT.slice(NEXT.indexOf('- `refinement`:'), NEXT.indexOf('- `sprint-planning`')));
   assert.match(arm, /On `ok:false` with reason `release-version-unanswered`, no release is open: ask once, in plain prose with no options/);
   assert.match(arm, /"What version is the next release\? Type v then the number, such as v1\.2\.0\." Suggest none/);
-  assert.match(arm, /an answer with reason `bad-version` or `release-branch-released`, is refused: say its `detail` and ask again/);
+  // only the --version call's release-branch-released asks again; the first call's ends below
+  assert.match(arm, /A text holding a single quote, a space or nothing, or, from this `--version` call, an answer with reason `bad-version` or `release-branch-released`, is refused: say its `detail` and ask again/);
   assert.match(arm, /On any other `ok:false`, print `detail` and `hint`, one line each, and end, having asked and written nothing/);
   assert.match(arm, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'`/);
   assert.match(arm, /ignored local file the branch tracks/);
@@ -183,7 +184,7 @@ test('next.md reads retrospective.md on retrospective and says nothing is not bu
   assert.doesNotMatch(REFINE, /Refinement is the only step/);
   assert.doesNotMatch(NEXT.slice(NEXT.indexOf('- `review`')), /agile\.mjs/);
   assert.doesNotMatch(act, /built yet/);
-  assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture`, and end/);
+  assert.match(act, /`nothing`: say nothing is waiting, name `\/cad-agile` and `\/cad-capture` for new work and `\/cad-release` to ship what the sprints accepted, and end/);
 });
 
 test('the review arm reads review.md with the sprint number, review.md is named once and after build.md, and the arm makes no agile.mjs call and no node line', () => {
