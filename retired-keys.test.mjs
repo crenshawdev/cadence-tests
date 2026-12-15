@@ -16,7 +16,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-const RETIRED_KEYS_SHA256 = '91297cecfcc385c2c8924f73f2138e460eba9862a6935f3ee7810d432c38e0a5';
+const RETIRED_KEYS_SHA256 = '629056eaf8f655973d5741d2628f107ef31b9f78eeb82784091425257b0856be';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -250,7 +250,7 @@ test('model.overrides.cad-planner is retired in v4.0.0 and names roles.cad-plann
 test('model.overrides.cad-assumptions-analyzer is refused on write and quiet on read', () => {
   const key = 'model.overrides.cad-assumptions-analyzer';
   const error = retiredKeyError(key);
-  assert.match(error, /^retired in v5\.2\.0: /);
+  assert.match(error, /^retired in v6\.0\.0: /);
   assert.ok(error.includes(`config.mjs unset ${key}`));
   assert.ok(error.includes(`config.mjs unset --global ${key}`));
   assert.equal(RETIRED_KEYS[key].replacement, null);
@@ -280,7 +280,7 @@ test('model.effort.cad-planner is retired in v4.0.0 and names roles.cad-planner.
 test('model.effort.cad-assumptions-analyzer is refused on write and quiet on read', () => {
   const key = 'model.effort.cad-assumptions-analyzer';
   const error = retiredKeyError(key);
-  assert.match(error, /^retired in v5\.2\.0: /);
+  assert.match(error, /^retired in v6\.0\.0: /);
   assert.ok(error.includes(`config.mjs unset ${key}`));
   assert.ok(error.includes(`config.mjs unset --global ${key}`));
   assert.equal(RETIRED_KEYS[key].replacement, null);
@@ -290,7 +290,7 @@ test('model.effort.cad-assumptions-analyzer is refused on write and quiet on rea
 test('the three code map settings are refused on write and quiet on read', () => {
   for (const key of ['planning.code_map', 'roles.cad-mapper.model', 'roles.cad-mapper.effort']) {
     const error = retiredKeyError(key);
-    assert.match(error, /^retired in v5\.2\.0: .*code map/);
+    assert.match(error, /^retired in v6\.0\.0: .*code map/);
     assert.ok(error.includes(`config.mjs unset ${key}`));
     assert.ok(error.includes(`config.mjs unset --global ${key}`));
     assert.equal(RETIRED_KEYS[key].replacement, null);
