@@ -68,7 +68,7 @@ const ALLOWED_CALL = /agile\.mjs" (sprint (show|move|review|standing|outcome|mer
 
 test('every agile.mjs call the file names is one the review, its sprint diff review, its accept arm, its send-back and its fix make, and the file names no phases path and no size as a time', () => {
   const calls = agileCalls();
-  assert.equal(calls.length, 19);
+  assert.equal(calls.length, 20);
   for (const line of calls) assert.match(line, ALLOWED_CALL, line);
   assert.doesNotMatch(REVIEW, /phases\//);
   assert.doesNotMatch(REVIEW, /\b(?:hours?|hrs?|days?|weeks?|minutes?)\b/i);
@@ -565,7 +565,7 @@ test("the landing's four calls come in phase 5's order, with the switch to the l
   const s = BACK();
   const order = [at(s, LANDING('start')), at(s, "git switch --no-overwrite-ignore '<landing_branch>'"), at(s, LANDING('pick')), at(s, LANDING('suite')), at(s, "git switch --no-overwrite-ignore '<release_branch>'"), at(s, LANDING('finish'))];
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
-  assert.match(flat(s), /Print the answer's `going_back`, which holds the stories the script added because they build on a named one, and its `accepted`/);
+  assert.match(flat(s), /Print the answer's `going_back`, every story going back, naming apart any the user didn't name \(the script added it because it builds on one going back\), and its `accepted`/);
 });
 
 test('with nothing_to_land the send-back step makes no pick and no suite call, and the stories that are not done are always in --back', () => {
@@ -941,7 +941,9 @@ test("the approved fix stories are one sprint fix-story call holding `stories`, 
   assert.match(s, /A fix story that builds on an earlier one of the set names that story's place in the list, a whole number from 1/);
   assert.match(s, /puts them last in the sprint in that order and moves a sprint in review back to building, which clears its outcome, all in one write \(D-39\)/);
   assert.ok(at(raw, 'Write tool') < at(raw, 'sprint fix-story --id <N>'));
-  assert.doesNotMatch(raw, /sprint move|story add|story move|add-story/);
+  // the one sprint move is the nothing-to-fix path's, before the approval; the approved set's write moves nothing itself
+  assert.doesNotMatch(raw.slice(at(raw, '**The user approves it.**')), /sprint move|story add|story move|add-story/);
+  assert.doesNotMatch(raw, /story add|story move|add-story/);
 });
 
 test("a refused fix-story call wrote nothing: the sprint is in review with no fix story, and the records commit is skipped", () => {
@@ -951,13 +953,17 @@ test("a refused fix-story call wrote nothing: the sprint is in review with no fi
   assert.match(s, /Each story of the answer's `record` with its ID and size/);
 });
 
-test("no done story is reopened and the sprint's done-when lines stay as planned, and every agile.mjs call the step names is the one fix-story call", () => {
+test("no done story is reopened and the sprint's done-when lines stay as planned, and the step's agile.mjs calls are the nothing-to-fix move and the one fix-story call", () => {
   const raw = FIX();
   const s = flat(raw);
   assert.match(s, /No done story is reopened, edited or moved, and the sprint's "done when" lines are not touched \(D-08\)/);
   const calls = raw.split('\n').filter((l) => l.includes('agile.mjs'));
-  assert.equal(calls.length, 1);
-  for (const line of calls) assert.match(line, FIX_CALL, line);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /agile\.mjs" sprint move --id <N> --to building$/, calls[0]);
+  assert.match(calls[1], FIX_CALL, calls[1]);
+  assert.match(s, /\*\*Nothing to fix\.\*\* When the user names nothing to fix, no finding holds the sprint and `not_done` names stories, those are held stories and stories that build on them[^]*The run drafts none and asks nothing more\. It moves the sprint back to building, which clears its outcome/);
+  assert.match(s, /Then it makes the records commit below, and reports that the sprint is building again, that each held story builds once `story unhold --id <story>` lifts its hold, and that the build is the next step/);
+  assert.ok(at(raw, '**Nothing to fix.**') < at(raw, '**The user approves it.**'));
   assert.match(s, /Unless it is false, stage and commit, by path, the backlog's file, the sprint's folder and the stories folder on the sprint's branch, with the message `docs: review sprint <N>`/);
   assert.match(s, /Each story of the answer's `record` with its ID and size, that the sprint is building again and stays open until it's accepted, and that the build is the next step\. The run ends here and starts no build \(D-06\)/);
   assert.doesNotMatch(raw, /isn't written yet/);
@@ -1455,10 +1461,14 @@ test("a finish that answers release-moved or sprint-branch-moved goes to step 7c
   assert.match(s, /A `collision` or `release-moved` asks nothing/);
 });
 
-test("a sprint-branch-moved finish asks the user before the landing is dropped and started again, and a collision or release-moved does not", () => {
+test("a sprint-branch-moved finish asks the user before the landing is dropped and started again, a Stop drops it and chooses again on the sprint's branch, and a collision or release-moved asks nothing", () => {
   const raw = COLLIDED();
   const s = flat(raw);
-  assert.match(s, /A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved"[^]*options "Start again" and "Stop"; on "Stop" end as the refusals do\. Then, with HEAD on the release branch/);
+  assert.match(s, /A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved", question "The sprint's branch has commits you never saw in review, and an accepted story may land with them\. Start the landing again, or stop and choose again between sending stories back and fixing inside the sprint\?", options "Start again" and "Stop"\./);
+  assert.match(s, /On "Stop", make the drop in call 1 below, switch to the sprint's branch \(step 1's `record\.branch`, or the standing answer's `branch` in a run taken up again\), single-quoted, and go to step 7d with the drop's `going_back`/);
+  assert.match(s, /When git refuses the switch, print what git said and end\. Otherwise, with HEAD on the release branch/);
+  assert.doesNotMatch(s, /on "Stop" end as the refusals do/);
+  assert.match(flat(AGAIN()), /The run gets here after a drop in step 7b or on step 7c's "Stop", with the drop's `going_back`/);
   assert.ok(raw.indexOf('A `sprint-branch-moved` asks once first') < raw.indexOf(DROP));
 });
 

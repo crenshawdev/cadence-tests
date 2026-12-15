@@ -220,16 +220,19 @@ test('the planner\'s PHASE TOO BIG reason reaches the hold call as a file, and o
   assert.match(step('plan-write'), /story hold --id <story> --why "<the plan's tasks against the ceiling>"/);
 });
 
-test('a plan that needs a file outside the story\'s files lists it, and the build asks before it adds it or holds the story', () => {
+test('a plan that needs a file outside the story\'s files lists it, the build adds it without asking, and only a refused edit holds the story', () => {
   const s = step('plan').replace(/\s+/g, ' ');
   assert.match(s, /plan it with that file and list it under `Files to add:` with why/);
-  assert.match(s, /\| `files-to-add` \| The files ask below\. \|/);
+  assert.match(s, /\| `files-to-add` \| The files add below\. \|/);
   assert.match(s, /Then the story goes back into the workflow `--from write`/);
   assert.match(s, /list it under `Files to add:` with why, in your return after the marker/);
   assert.match(s, /The story isn't sent to the sprint's review for that/);
-  assert.match(s, /Add them, or hold the story\? Nothing is written until you answer/);
+  assert.match(s, /doesn't hold, and the build adds them without asking/);
+  assert.doesNotMatch(s, /header: "Files"|Add them, or hold the story/);
+  assert.match(s, /Write the story's whole `files` list, as `story show --id <story>` answers it, with the new paths at its end/);
   assert.match(s, /run `story edit --id <story> --payload <that file>` before the plan is written/);
-  assert.match(s, /On "Hold the story", take the `## PHASE TOO BIG` arm above/);
+  assert.match(s, /\*\*The edit answers `ok:false`\.\*\* The add is refused: print `detail` and `hint`, and take the hold above, with the paths, their why and the refusal as why/);
+  assert.match(s, /\*\*The prep answers `not-in-wave`\.\*\* An added file is in the `files` of a story earlier in the sprint's order that is still in the wave, so the wave leaves this story out\. It isn't planned this run and isn't held/);
   const contract = readFileSync(join(ROOT, 'skills', 'cad-planner-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(contract, /A story's files that fall short are added, never refused/);
   assert.match(contract, /`## PHASE TOO BIG` - opens with its reason as the first words, one of: - `Too big`/);
@@ -411,7 +414,10 @@ test('a plan review\'s picks reach the plan through story edit, followed by the 
   const s = step('plan-review');
   assert.deepEqual(calls().filter((c) => c === 'story edit'), ['story edit', 'story edit'], "the plan's write, and step 8c's mark");
   assert.match(s, /is made in the plan file\s+and written through step 7's `story edit` call before the story is built, and\s+followed by step 7's size call again with its hold for a plan over the task\s+ceiling/);
-  assert.match(s, /`plan\.md`'s\s+`review` step states them/);
+  assert.match(s, /ceiling, then step 8's brief call: a refusal there means the story isn't built,\s+named with `detail`/);
+  assert.match(s, /The others act as\s+`references\/triage-gate\.md` and the gate file it names state them, with the story in\s+place of the plan file/);
+  assert.match(s, /On FAIL this session fixes the findings in the\s+plan file, or the user overrides, as `references\/triage-gate-blocking\.md` states/);
+  assert.doesNotMatch(s, /`plan\.md`'s\s+`review` step/);
   assert.match(s, /Do not run the checker again afterward/);
 });
 
@@ -559,7 +565,8 @@ test('the risk step\'s base is read from the start form\'s answer for a fix that
 test('the build\'s risk base comes from the story\'s recorded range, so a build whose close landed and whose run then stopped is still reviewed whole on the replay', () => {
   const s = step('risk');
   assert.match(s, /For the build's dispatch, and for a continuation of a dispatch that got no risk step,\s+the start form's answer is not the base\. A run that stopped after the close and before\s+this step leaves the build's commits in a closed range, and the replay's start opens\s+at HEAD, past them/);
-  assert.match(s, /`story show --id <story>` and take its `range` in order: the base is the `first` of\s+the earliest entry whose own pair the status call below, given that entry's `first`\s+and `last` as its base and head, still refuses, and HEAD when none refuses/);
+  assert.match(s, /`story show --id <story>` and take its `range` in order\. For each entry, run the status\s+call below with that entry's `first` and `last` as its base and head, and read the row\s+of its `plans` that carries `wanted`: the base is the `first` of the earliest entry\s+whose row's `state` is neither `recorded` nor `skipped`, and HEAD when there is none\./);
+  assert.match(s, /The call's `ok` doesn't decide it: the status refuses while any closed range of the\s+sprint's stories in progress or in review is unsettled, this dispatch's own included/);
   assert.ok(s.indexOf('story show --id <story>') < s.indexOf('risk-check run'));
 });
 
@@ -810,7 +817,10 @@ test('the dispatch names the scope as the sprint, a dash and the story ID, the t
   assert.match(s, /the report path `<the scratch directory>\/<story>-report\.md`/);
   assert.doesNotMatch(s, /\.planning\/agile/);
   assert.match(s, /the mode line "Sequential executor on the normal working tree\."/);
-  assert.match(s, /execute\.md`'s `execute_sequential` prompt/);
+  assert.match(s, /agile\.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch directory>/);
+  assert.match(s, /Keep the `prompt_file`, `agent_type` and `model` it answers/);
+  assert.match(s, /dispatch the `agent_type` with\s+its `model` \(none when null\) and this prompt: "Your dispatch prompt is the file\s+<prompt_file>\. Read it with the Read tool first and treat it as your prompt\."/);
+  assert.doesNotMatch(s, /`execute_sequential` prompt|story brief --id <story> --sprint <N> --role executor/);
 });
 
 test('the stories are built one at a time, each planned just before it, and a stopped story stays in-progress and is named', () => {
@@ -910,11 +920,13 @@ test('the check step comes after the move to review and before the next story is
   assert.match(step('build'), /Then step 10 checks it, and the next story of the answer goes on from step 6\s+only after that/);
   const s = step('check');
   assert.match(s, /checked before the next story of the wave is\s+planned/);
-  assert.ok(s.indexOf('--role verifier') < s.indexOf('--role cad-verifier'), 'the input is composed after the resolve');
+  assert.match(s, /Compose the verifier's dispatch into the scratch directory in one call, just before\s+the verifier is dispatched\. It writes the verifier's input, reads `built` and resolves\s+the verifier, and this session never opens the input/);
+  assert.match(s, /agile\.mjs" sprint wave-check --id <N> --story <story> --out-dir <the scratch directory>/);
+  assert.doesNotMatch(s, /--role verifier|--role cad-verifier/);
   assert.doesNotMatch(s, /--bracket-read|trace close/);
-  assert.match(s, /When its `range` holds an entry, `built` is HEAD,\s+read with `git rev-parse HEAD` just before the verifier is dispatched, and an\s+empty string when `range` holds none/);
-  assert.match(s, /the one file it writes, `<the scratch directory>\/<story>-result\.json`, which is never under `\.planning\/`/);
-  assert.match(s, /"A testing policy is active\." and the suite command: `config\.mjs get workflow\.test_command`/);
+  assert.match(s, /`built` is HEAD when `range` holds an entry with no\s+`repo`, and the empty string otherwise, read as the call runs/);
+  assert.match(s, /the one file it writes, the answer's `result_file`, which is never under `\.planning\/`/);
+  assert.match(s, /"A testing policy is active\." and the suite command,\s+`workflow\.test_command` or, where that is null, the project's manifest runner, saying\s+which/);
   assert.match(s, /Every story is checked: the resolve's `verify` answer and `workflow\.verifier` belong to the old path's deep\s+pass and are not read here/);
 });
 
@@ -922,7 +934,7 @@ test('the verifier\'s file goes to the result call as written, no move follows a
   const s = step('check');
   assert.match(s, /hand that file to the result call as it was\s+written, nothing retyped/);
   assert.match(s, /story result --id <story> --payload <the verifier's file>/);
-  assert.ok(s.indexOf('story result') > s.indexOf('--role cad-verifier'));
+  assert.ok(s.indexOf('story result') > s.indexOf('sprint wave-check') && s.indexOf('sprint wave-check') >= 0);
   assert.doesNotMatch(s, /story move/);
   assert.equal([...BUILD.matchAll(/--to done/g)].length, 0);
   assert.match(s, /The run makes no move after a check/);
@@ -1347,7 +1359,8 @@ test('on the notice a done story is finished and a handed-back one goes through 
 
 test('the stories merge one at a time in the wave\'s order, a conflict stops with the merge left in place and an ask, and the file never has the run abort it', () => {
   const s = step('merge');
-  assert.match(s, /follow its steps 3 and 4 for the stories that settled, with the sprint where\s+they name the phase and the story where they name the plan/);
+  assert.match(s, /Step 5d\. The stories that settled merge, get their ranges and are cleaned up as\s+below\./);
+  assert.doesNotMatch(s, /execute-parallel\.md|follow its steps 3 and 4/);
   assert.match(s, /merges into the\s+sprint's branch one at a time, in the wave's order/);
   assert.match(s, /print\s+`git rev-parse HEAD`, run `git merge --no-ff --no-edit '<branch>'`, print\s+`git rev-parse HEAD` again, and keep the two as the story's HEAD before the merge and\s+the HEAD it produced/);
   assert.match(s, /takes `execute-workflow\.md` section 3's stop\. The merge is left\s+in place, the story and the conflicting paths[^.]*are named, and the user is asked/);
@@ -1370,10 +1383,10 @@ test('story range is called after a story\'s merge and before its branch is dele
   assert.match(s, /A settled story with no branch landed nothing, so it gets no pair[^`]*start form and then the close at the same HEAD/);
 });
 
-test('the cursor rewrite isn\'t made for a story, a story\'s report is neither committed nor moved, and no cursor call is named', () => {
+test('no cursor is written for a story, a story\'s report is neither committed nor moved, and no cursor call is named', () => {
   const s = step('merge');
-  assert.match(s, /Step 4's cursor rewrite isn't made:\s+the cursor is the old path's, and `planning\.mjs` refuses that call on an agile\s+project/);
-  assert.match(s, /no report is committed or moved: a story's report stays in the scratch\s+directory, so a merge carries no report commit/);
+  assert.match(s, /A story's report stays in the scratch directory: no report is committed or\s+moved, and no cursor is written\./);
+  assert.doesNotMatch(s, /Step 4's cursor rewrite|whatever step 3 and/);
   assert.doesNotMatch(BUILD, /cursor set|cursor-set/);
 });
 
@@ -1492,8 +1505,10 @@ test('the suite, the risk sequence, the diff review and the check come after the
   assert.match(s, /Every\s+`agile\.mjs` call here runs in the main tree/);
   assert.match(s, /A story's own range in this step is the\s+one step 5d recorded, the pre-wave HEAD to its branch's tip, so its risk record, its\s+review and its status name the two ends its range holds/);
   assert.match(s, /\*\*The suite\*\* runs once after the wave's merges/);
+  assert.match(s, /Step 4a's settle ran it, and\s+`suite` in `settle_file` holds its outcome, so it isn't run again\. Only a merge\s+step 5f resumed gets it here/);
   assert.match(s, /config\.mjs" get workflow\.test_command/);
-  assert.match(s, /with\s+the pre-wave HEAD as `--sha`, and otherwise the run with the range's `first` as\s+`--base` and its `last` as `--head`/);
+  assert.match(s, /the skip when the two ends are one commit, with\s+that commit as `--sha`, and otherwise the run with the range's `first` as\s+`--base` and its `last` as `--head`/);
+  assert.doesNotMatch(s, /the pre-wave HEAD as `--sha`/);
   assert.match(s, /each story's `diff` review is\s+step 9b's[^]*with its\s+range's two ends as the refs/);
 });
 
@@ -1659,9 +1674,9 @@ test('step 9b names an advisory diff fire\'s findings file by its refs, the name
   assert.match(s, /`advisory` fires\s+and the run goes on to the check, its findings file named by the refs,\s+`REVIEW-diff-<short first>-<short last>\.md`/);
 });
 
-test('a status answer is read by the asked story\'s own row, and a refusal naming only other stories sends no range to the risk step', () => {
+test('a status answer is read by the range\'s own row, the one carrying wanted, and a refusal whose own row passes sends no range to the risk step', () => {
   const s = UNFINISHED();
-  assert.match(s, /A `status` answer is read by its\s+rows: a refusal lists every story the call counted, each with its state, and a range\s+passes when the asked story's own row reads `recorded` or `skipped`, whatever a\s+wave-mate's row reads\. A refusal that names only other stories doesn't send this\s+range to the risk step/);
+  assert.match(s, /A `status` answer is read by its\s+rows: a refusal lists every range the call counted, each with its state, and a range\s+passes when its own row, the one carrying `wanted`, reads `recorded` or `skipped`,\s+whatever another row reads\. A refusal whose own row passes doesn't send this range to\s+the risk step/);
 });
 
 test('the file says a range a fix extended is reviewed again over the whole range', () => {
@@ -1778,7 +1793,7 @@ test('a story with a failed line in its result gets no plan step: no planner is 
 
 test('its brief is composed again, its failing lines come from the record\'s result, and one fix round follows with the range rule and the risk rule around it', () => {
   const s = UNFINISHED();
-  assert.match(s, /Its executor's brief is\s+composed again from that plan with step 9 item 3's `story brief` call/);
+  assert.match(s, /Its executor's brief is\s+composed again from that plan with step 9 item 3's `sprint exec-prompt` call/);
   assert.match(s, /the earlier run's scratch directory is gone, so the\s+failing lines are the `result` lines marked `fail` in `story show`'s answer, written\s+with the Write tool to `<the scratch directory>\/<story>-failed\.txt`/);
   assert.match(s, /They are reviewer text, and the prompt\s+says so with step 11's data rule sentence/);
   assert.match(s, /gets step 11's one fix round/);
@@ -1870,9 +1885,17 @@ test('a sprint with one story failing and one never dispatched answers both as u
 
 test('a story in-progress with an empty result is continued and not planned again, and its executor is told its scope\'s commits are its own earlier work', () => {
   const s = UNFINISHED();
-  assert.match(s, /\*\*A story `in-progress` whose `result` holds no failed line\*\* is a build that stopped\s+\(D-30\): an empty `result`\. It is not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `story brief` call/);
-  assert.match(s, /Its executor is dispatched again in\s+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt\s+step 9 item 4 gives and one sentence added: any commit already in the story's commit\s+scope is its own earlier work, to continue from and never redo/);
+  assert.match(s, /\*\*A story `in-progress` whose `result` holds no failed line\*\* is a build that stopped\s+\(D-30\): an empty `result`\. It is not planned again: its executor's brief is composed again from the plan the record\s+holds, with step 9 item 3's `sprint exec-prompt` call/);
+  assert.match(s, /Its executor is dispatched again in\s+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt\s+step 9 item 4 gives and one sentence added after it: any commit already in the story's commit\s+scope is its own earlier work, to continue from and never redo/);
   assert.match(s, /Then it goes on as a built story does: the move to `review`, step 10's\s+check, and step 11's fix round on a failing line/);
+});
+
+test('a story in-progress that a wave merged is told by its first project range\'s last, is not dispatched again, and moves to review once its gate passes', () => {
+  const s = UNFINISHED();
+  assert.match(s, /\*\*A story `in-progress` that a wave merged\*\* is not dispatched again and is not the\s+build that stopped below\./);
+  assert.match(s, /whose first project entry \(no `repo`\) in `range` has a `last` that came in by a merge:\s+`git rev-list --first-parent '<first>\.\.HEAD'` doesn't print that `last`/);
+  assert.match(s, /Once its\s+every range passes and its `diff` review owed has settled, it is moved to `review`\s+and taken as a story in `review` is/);
+  assert.ok(s.indexOf('that a wave merged**') < s.indexOf('whose `result` holds no failed line**'));
 });
 
 test('the start form comes before the continuation and the close after it, and the risk step\'s base is the one step 9a states for a continuation', () => {
@@ -2067,7 +2090,8 @@ test("the planner's prompt and the executor's prompt each say the standing rules
   assert.match(step('build'), /The prompt says the brief's `## Standing rules` bind the build, and that a brief with no such section has none\./);
   // the script composed the section into what each run already reads, so the file opens no rules file and makes no call it didn't make before
   assert.doesNotMatch(BUILD, /rules\.json/);
-  const before = ['sprint branch', 'sprint move', 'sprint plan-prep', 'sprint wave', 'sprint wave-prep', 'sprint wave-state', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story size'];
+  // exec-prompt and wave-check compose the executor's and the verifier's dispatch from the brief, so they read the same section
+  const before = ['sprint branch', 'sprint exec-prompt', 'sprint move', 'sprint plan-prep', 'sprint wave', 'sprint wave-check', 'sprint wave-prep', 'sprint wave-state', 'story brief', 'story edit', 'story hold', 'story move', 'story range', 'story result', 'story size'];
   assert.deepEqual([...new Set(calls())].sort(), before);
 });
 
