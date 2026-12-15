@@ -69,6 +69,16 @@ const payload = (pairs, voice = 'sonnet') => ({
 
 // --- the selection: two fields decide it ------------------------------------
 
+test('one filing per file and claim credits all voices even when their line numbers differ', () => {
+  const f = finding('file.js', 1, 'medium', 'the guard is absent');
+  const voices = ['sonnet', 'openai'].flatMap((v, i) => payload([[{ ...f, line: i + 1 }, 'survived']], v).voices);
+  const out = unfixedFindings({ voices });
+  assert.equal(out.ok, true, out.detail);
+  assert.equal(out.findings.length, 1);
+  assert.deepEqual(out.findings[0].voices, ['sonnet', 'openai']);
+  assert.match(issueBody(out.findings[0]), /by sonnet, openai/);
+});
+
 test('a survived blocker stays behind; a downgraded high and a survived low are the set', () => {
   // The plan's own case, and the one that proves BOTH halves of the rule at
   // once: `ruling` alone would drop the survived low, and `severity` alone

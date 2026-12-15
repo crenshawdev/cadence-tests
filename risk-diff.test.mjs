@@ -453,89 +453,14 @@ test('risk-check run: --base and --head are required, and a flag-shaped ref is r
   assert.deepEqual(traceLines(dir), [], 'a malformed call appended a record anyway');
 });
 
-function stageFile(repo, rel, body) {
-  const file = join(repo, rel);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, body);
-  execFileSync('git', ['add', '--', rel], { cwd: repo });
-}
-
-test('risk-check run: --base <ref> --staged scans the INDEX and records it as staged', (t) => {
+test('risk-check refuses an index request even with a valid commit range', (t) => {
   const { repo, dir } = riskRepo(t);
   const head = commitFile(repo, 'README.md', 'start\n');
-  stageFile(repo, 'src/auth/login.ts', AUTH_MODULE);
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
-  assert.equal(r.staged, true, JSON.stringify(r));
-  assert.equal(r.base_id, head, JSON.stringify(r));
-  assert.equal(r.head_id, null);
-  assert.equal(r.head, null);
-
-  const rec = riskRecords(dir)[0];
-  assert.equal(rec.staged, true, 'the envelope said staged and the record did not');
-  assert.equal(rec.base_id, head);
-  assert.equal(rec.head_id, null);
-  assert.equal(rec.head, null);
-  assert.ok(rec.matches.includes('auth'), JSON.stringify(rec.matches));
-});
-
-test('risk-check run: a staged row carries the INDEX id, the identity its base cannot carry', (t) => {
-  const { repo, dir } = riskRepo(t);
-  const head = commitFile(repo, 'README.md', 'start\n');
-  stageFile(repo, 'docs/notes.md', 'text\n');
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.base_id, head, JSON.stringify(r));
-  const tree = execFileSync('git', ['write-tree'], { cwd: repo, encoding: 'utf8' }).trim();
-  assert.match(r.index_id, /^[0-9a-f]{40,64}$/, JSON.stringify(r));
-  assert.equal(r.index_id, tree, 'the envelope named an index other than the one it read');
-  assert.equal(riskRecords(dir)[0].index_id, tree,
-    'the envelope said one index and the record said another');
-});
-
-test('risk-check run: --staged reads the INDEX alone - an unadded worktree file is outside it', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  writeFileSync(join(repo, 'notes-only.ts'), AUTH_MODULE);
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--base', 'HEAD', '--staged']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(r.matches, [], JSON.stringify(r));
-});
-
-test('risk-check run: an EMPTY index is a completed empty check, not an unchecked one', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--base', 'HEAD', '--staged']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.checked, true, JSON.stringify(r));
-  assert.equal(r.empty, true, JSON.stringify(r));
-  assert.equal(r.staged, true);
-});
-
-test('risk-check run: --head and --staged together are two spellings of one scope, refused', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const r = riskCheck(repo, dir,
-    ['run', '--phase', '0', '--base', 'HEAD', '--head', 'HEAD', '--staged']);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'bad-args', JSON.stringify(r));
-  assert.deepEqual(traceLines(dir), [], 'a malformed call appended a record anyway');
-});
-
-test('risk-check run: a --staged run whose base does not resolve keeps the staged shape', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'no-such-ref', '--staged']);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'no-diff', JSON.stringify(r));
-  assert.equal(r.staged, true, JSON.stringify(r));
-  assert.equal(r.base_id, null);
-  const rec = riskRecords(dir)[0];
-  assert.equal(rec.staged, true);
-  assert.equal(rec.checked, false);
-  assert.match(rec.detail, /^base\b/, rec.detail);
-  assert.equal(rec.index_id, null, JSON.stringify(rec));
+  for (const command of ['run', 'status']) {
+    const r = riskCheck(repo, dir, [command, '--phase', '0', '--plan', '1', '--base', head, '--head', head, '--staged']);
+    assert.equal(r.reason, 'bad-args', JSON.stringify(r));
+  }
+  assert.deepEqual(traceLines(dir), []);
 });
 
 test('risk-check run: a REF-RANGE row carries no `staged` field at all', (t) => {
@@ -614,17 +539,6 @@ test('risk-check run --repo: a directory that is not an ignored nested repositor
   assert.deepEqual(riskRecords(dir), []);
 });
 
-test('risk-check run --repo: --staged scans the clone\'s index against its base', (t) => {
-  const { repo, dir, clone, name } = cloneProject(t);
-  const base = commitFile(clone, 'README.md', 'start\n');
-  stageFile(clone, 'src/auth/login.ts', AUTH_MODULE);
-  const r = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--repo', name, '--base', base, '--staged']);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(r.matches.some((m) => m.category === 'auth'), JSON.stringify(r.matches));
-  assert.deepEqual([r.staged, r.repo, r.base_id], [true, name, base]);
-  assert.equal(riskRecords(dir)[0].repo, name);
-});
-
 test('risk-check run: a call with no --repo leaves a record and an envelope with no `repo` field', (t) => {
   const { repo, dir } = riskRepo(t);
   const base = commitFile(repo, 'README.md', 'start\n');
@@ -684,7 +598,7 @@ const receiptLine = (event, plan, extra = {}) => JSON.stringify({
   ...extra,
 });
 
-const RECEIPTS = ['adjudication', 'rearm', 'gate_pass', 'override'];
+const RECEIPTS = ['adjudication', 'gate_pass', 'override'];
 
 function riskStatus(dir, args, cwd) {
   let stdout;
@@ -723,7 +637,7 @@ test('risk-check status: appending the plan-1 record makes the identical call pa
   assert.equal(r.plans[0].state, 'recorded');
   assert.deepEqual(r.plans[0].records,
     [{
-      base: 'ae5ca09', head: 'HEAD', base_id: ID_A, head_id: ID_B, staged: false, index_id: null,
+      base: 'ae5ca09', head: 'HEAD', base_id: ID_A, head_id: ID_B,
       checked: true, inconclusive: false, matches: [], empty: false,
     }]);
 });
@@ -820,94 +734,6 @@ test('risk-check status: a ref that cannot be resolved is a refusal, never a mat
   assert.equal(r._exit, 1);
 });
 
-test('risk-check status: a STAGED run is the record a staged ask finds', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const run = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(run.ok, true, JSON.stringify(run));
-  const r = riskStatus(dir, ['--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged'], repo);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.plans[0].state, 'recorded', JSON.stringify(r.plans[0]));
-  assert.equal(r.plans[0].wanted.staged, true, JSON.stringify(r.plans[0].wanted));
-  assert.equal(r.plans[0].wanted.head_id, null);
-  const tree = execFileSync('git', ['write-tree'], { cwd: repo, encoding: 'utf8' }).trim();
-  assert.equal(r.plans[0].wanted.index_id, tree, JSON.stringify(r.plans[0].wanted));
-});
-
-test('risk-check status: a staged record does not answer for a LATER index', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  stageFile(repo, 'docs/notes.md', 'text\n');
-  const run = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(run.ok, true, JSON.stringify(run));
-  assert.deepEqual(run.matches, [], JSON.stringify(run.matches));
-  const ask = ['--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged'];
-  const before = riskStatus(dir, ask, repo);
-  assert.equal(before.ok, true, JSON.stringify(before));
-  assert.equal(before.plans[0].state, 'recorded', JSON.stringify(before.plans[0]));
-
-  // The index moves and HEAD does not - no commit, so the base id is unchanged.
-  stageFile(repo, 'src/auth/login.ts', AUTH_MODULE);
-  const after = riskStatus(dir, ask, repo);
-  assert.equal(after.ok, false, JSON.stringify(after));
-  assert.equal(after.reason, 'risk-record-missing', JSON.stringify(after));
-  assert.equal(after.plans[0].state, 'stale', JSON.stringify(after.plans[0]));
-
-  const again = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(again.ok, true, JSON.stringify(again));
-  assert.ok(again.matches.some((m) => m.category === 'auth'), JSON.stringify(again.matches));
-});
-
-test('risk-check status: a staged record carrying NO index id is never a match', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  stageFile(repo, 'docs/notes.md', 'text\n');
-  const run = riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged']);
-  assert.equal(run.ok, true, JSON.stringify(run));
-  const stripped = traceLines(dir).map((e) => {
-    if (e.family === 'outcome' && e.event === 'risk_check') delete e.index_id;
-    return JSON.stringify(e);
-  });
-  mkdirSync(recordsDir(dir), { recursive: true });
-  writeFileSync(join(recordsDir(dir), 'trace.jsonl'), `${stripped.join('\n')}\n`);
-  const r = riskStatus(dir, ['--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged'], repo);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'risk-record-missing', JSON.stringify(r));
-  assert.equal(r.plans[0].state, 'stale', JSON.stringify(r.plans[0]));
-});
-
-test('risk-check status: a REF-RANGE record does not satisfy a STAGED ask', (t) => {
-  const { repo, dir } = riskRepo(t);
-  const base = commitFile(repo, 'README.md', 'start\n');
-  commitFile(repo, 'docs/one.md', 'one\n');
-  riskCheck(repo, dir, ['run', '--phase', '0', '--plan', '1', '--base', base, '--head', 'HEAD']);
-  const r = riskStatus(dir, ['--phase', '0', '--plan', '1', '--base', 'HEAD', '--staged'], repo);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'risk-record-missing', JSON.stringify(r));
-});
-
-test('risk-check status: both scopes together, and a staged ask with no --plan, are refused', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const both = riskStatus(dir,
-    ['--phase', '0', '--plan', '1', '--base', 'HEAD', '--head', 'HEAD', '--staged'], repo);
-  assert.equal(both.ok, false, JSON.stringify(both));
-  assert.equal(both.reason, 'bad-args', JSON.stringify(both));
-  const planless = riskStatus(dir, ['--phase', '0', '--base', 'HEAD', '--staged'], repo);
-  assert.equal(planless.ok, false, JSON.stringify(planless));
-  assert.equal(planless.reason, 'bad-args', JSON.stringify(planless));
-});
-
-test('risk-check status: a staged ask whose base does not resolve refuses, naming `base`', (t) => {
-  const { repo, dir } = riskRepo(t);
-  commitFile(repo, 'README.md', 'start\n');
-  const r = riskStatus(dir, ['--phase', '0', '--plan', '1', '--base', 'no-such-ref', '--staged'], repo);
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.equal(r.reason, 'unresolved-range', JSON.stringify(r));
-  assert.equal(r.staged, true, JSON.stringify(r));
-  assert.match(r.detail, /^base\b/, r.detail);
-});
-
 test('risk-check run: the record carries the resolved commit ids beside the spellings', (t) => {
   const { repo, dir } = riskRepo(t);
   const a = commitFile(repo, 'README.md', 'start\n');
@@ -985,6 +811,24 @@ function cloneStatusProject(t) {
   return made;
 }
 
+test('rearm-count isolates each story, repository, trigger and first range and refuses a damaged trace', (t) => {
+  const { repo, dir, name } = cloneStatusProject(t);
+  writeSprint(dir, [{}, {}]);
+  const args = (story, clone, trigger, base, head) => [...storyArgs(dir, story), ...(clone ? ['--repo', name] : []),
+    '--trigger', trigger, '--base', base, '--sha', head];
+  const first = args('1', true, 'diff', ID_A, ID_B);
+  const append = planningIn(repo, ['trace', 'append', '--family', 'outcome', '--event', 'rearm', ...first]);
+  assert.equal(append.written, true, JSON.stringify(append));
+  const count = (...flags) => planningIn(repo, ['rearm-count', ...flags]);
+  assert.deepEqual(count(...first), { ok: true, spent: 1 });
+  for (const flags of [
+    args('2', true, 'diff', ID_A, ID_B), args('1', false, 'diff', ID_A, ID_B), args('1', true, 'risk_surface', ID_A, ID_B),
+    args('1', true, 'diff', ID_B, ID_B), args('1', true, 'diff', ID_A, ID_A),
+  ]) assert.deepEqual(count(...flags), { ok: true, spent: 0 });
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), '{torn\n');
+  assert.equal(count(...first).reason, 'unreadable-trace');
+});
+
 test('risk-check status --repo: a matched clone range is refused until its fire receipt is recorded, then passes', (t) => {
   const { repo, dir, clone, name } = cloneStatusProject(t);
   const base = commitFile(clone, 'README.md', 'start\n');
@@ -1001,6 +845,8 @@ test('risk-check status --repo: a matched clone range is refused until its fire 
   assert.equal(before.plans[0].records[0].repo, name);
 
   appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${receiptLine('adjudication', '1', { sha: head, base })}\n`);
+  assert.equal(riskStatus(dir, ask, repo).reason, 'risk-fire-missing');
+  appendFileSync(join(recordsDir(dir), 'trace.jsonl'), `${receiptLine('adjudication', '1', { sha: head, base, repo: name })}\n`);
   const after = riskStatus(dir, ask, repo);
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.equal(after.plans[0].state, 'recorded');
@@ -1099,7 +945,7 @@ test('adjudication --repo: the fire settles, so risk-check status --repo passes 
   const detail = join(repo, 'detail.txt');
   writeFileSync(detail, 'risk_surface: 1 survivors; voices openai\n');
   const receipt = planningIn(repo, ['trace', 'append', ...scope, '--family', 'outcome', '--event', 'adjudication',
-    '--trigger', 'risk_surface', '--base', r.base, '--sha', r.head, '--raised', '1', '--survivors', '1',
+    '--trigger', 'risk_surface', '--repo', name, '--base', r.base, '--sha', r.head, '--raised', '1', '--survivors', '1',
     '--downgraded', '0', '--refuted', '0', '--detail-file', detail]);
   assert.equal(receipt.ok, true, JSON.stringify(receipt));
   const after = planningIn(repo, ask);
@@ -1121,26 +967,18 @@ test('adjudication --repo: a directory that is no ignored clone is refused with 
   assert.equal(existsSync(join(repo, '.planning', FIRE_HOME)), false);
 });
 
-// --- build.md runs the risk step for every entry of a story's range -------------
-
-test('build.md makes the risk step for a clone\'s entry with its --repo, and leaves the diff review to the project\'s entries', () => {
-  const file = (name) => ({ build: 'build.md', risk: 'build-review.md', unfinished: 'build-unfinished.md' })[name];
-  const step = (name) => readFileSync(join(HERE, '..', 'workflows', file(name)), 'utf8').match(new RegExp(`<step name="${name}">[\\s\\S]*?</step>`))[0];
-  const risk = step('risk');
-  // 1: a run and a status call form for a clone, each carrying the flag
-  assert.match(risk, /risk-check run [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
-  assert.match(risk, /risk-check status [^\n]*--repo <dir>[^\n]*--base <that clone's base> --head <that clone's head>/);
-  // 2: the unfinished-story gate asks its status for a clone's entry the same way
-  assert.match(step('unfinished'), /risk-check status [^\n]*--repo <dir>[^\n]*--base <first> --head <last>/);
-  // 3: the risk step takes every entry now, and the diff review still only the project's
-  const build = step('build');
-  assert.doesNotMatch(build, /The risk step and the `diff` review,[^.]*take the entries with no `repo`/);
-  assert.match(build, /The risk step, in steps 5e, 5f and 9a,\s+takes every entry, a clone's with `--repo <dir>` naming its `repo`/);
-  assert.match(build, /The `diff` review,\s+in steps 5e, 5f, 9b and 11, takes the entries with no `repo`/);
-  // 4: a clone fire's record is written with the flag, a clean settle included
-  assert.match(risk, /adjudication\s+record is written with `--repo <dir>`, at every settle, a clean one included/);
-  // 5: the clone's diff names both ends
-  assert.match(risk, /git -C <dir> diff <that clone's base> <that clone's head>/);
+test('risk checks, diff reviews and their records use the nested repository and its own range', () => {
+  const read = (path) => readFileSync(join(HERE, '..', path), 'utf8').replace(/\s+/g, ' ');
+  const review = read('workflows/build-review.md');
+  assert.match(review, /--sprint <the sprint file> --story <the story's file>/);
+  assert.match(review, /--repo <dir>` to every call/);
+  assert.match(review, /git -C '<dir>' diff <first>\.\.<last>/);
+  assert.match(review, /risk-check run <story flags> --base <first> --head <last>/);
+  assert.match(review, /risk-check status <story flags> --base <first> --head <last>/);
+  assert.match(review, /fire `diff` over the same ranges/);
+  assert.match(read('workflows/build-unfinished.md'), /<step name="reviews-owed">.*build-review\.md.*risk status of every closed range/);
+  const record = read('references/review-record.md');
+  assert.match(record, /--repo <dir>` to every call.*adjudication <whose>.*--base <base> --head <head>/);
 });
 
 test('risk-check status: a named range is required even when its return never landed', (t) => {
@@ -1862,10 +1700,6 @@ test('risk-check status: a skip answers only for the self-comparing range it des
   const real = riskStatus(dir, [...storyArgs(dir, '1'), '--base', a, '--head', b], repo);
   assert.equal(real.ok, false, JSON.stringify(real));
   assert.equal(real.plans.find((/** @type {any} */ p) => p.plan === storyFile('1')).state, 'missing');
-
-  const staged = riskStatus(dir, [...storyArgs(dir, '1'), '--base', a, '--staged'], repo);
-  assert.equal(staged.ok, false, JSON.stringify(staged));
-  assert.equal(staged.plans.find((/** @type {any} */ p) => p.plan === storyFile('1')).state, 'missing');
 });
 
 test('risk-check status: a record outranks a skip for the same plan', (t) => {

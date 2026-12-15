@@ -105,6 +105,22 @@ test('check passes on an agreeing project', (t) => {
     [true, true, 'available', true, []]);
 });
 
+test('check --commit takes config, coverage, tracked globs and workflows from one tree', (t) => {
+  const root = agreeing(t);
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t',
+    '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  git('add', '-A');
+  git('commit', '-qm', 'policy');
+  const commit = git('rev-parse', 'HEAD');
+  for (const file of ['.planning/config.json', POLICY, '.github/workflows/test.yml']) writeFileSync(join(root, file), '{}');
+  git('rm', '-q', '--cached', 'src/a.js');
+  const index = git('ls-files', '--stage');
+  const r = policy(['check', '--commit', commit, '--base', 'HEAD'], root);
+  assert.deepEqual([r.ok, r.commit, r.gate_found, r.base.changes], [true, commit, true, []]);
+  assert.equal(git('ls-files', '--stage'), index);
+  assert.equal(policy(['check', '--commit', 'missing'], root).reason, 'bad-ref');
+});
+
 test('check fails on a threshold mismatch between the config and the file', (t) => {
   const root = agreeing(t);
   const config = join(root, '.planning', 'config.json');

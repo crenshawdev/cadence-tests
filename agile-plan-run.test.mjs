@@ -18,11 +18,11 @@ const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args],
 
 const ps = (story, from = 'plan') => ({ story, from, planner: { agent_type: 'cadence:cad-planner', model: 'opus', prompt_file: `/tmp/cad-x/${story}-planner-prompt.md` } });
 const ARGS = { sprint: 1, root: '/p', plugin_root: '/plug', scratch: '/tmp/cad-x', plan_check: true, batch_size: 2, stories: [ps('ST-1'), ps('ST-2')] };
-const COMPLETE = { marker: '## PLANNING COMPLETE', tasks: 2, files_to_add: '' };
+const COMPLETE = { marker: '## PLAN READY', tasks: 2 };
 // the planner contract's marker for a revision, the fold included
-const REVISED = { marker: '## REVISION COMPLETE', tasks: 2, files_to_add: '' };
-const PASSED = { marker: '## VERIFICATION PASSED', blockers: 0, warnings: 0, report: '## VERIFICATION PASSED' };
-const BLOCKED = { marker: '## ISSUES FOUND', blockers: 1, warnings: 0, report: '## ISSUES FOUND\nBLOCKER: task 2 verifies nothing' };
+const REVISED = { marker: '## PLAN REVISED', tasks: 2 };
+const PASSED = { marker: '## PLAN HOLDS', blockers: 0, warnings: 0, report: '## PLAN HOLDS' };
+const BLOCKED = { marker: '## PLAN HAS GAPS', blockers: 1, warnings: 0, report: '## PLAN HAS GAPS\nBLOCKER: task 2 verifies nothing' };
 const WRITTEN = { ok: true, tasks: 2, max_tasks: 10, over_tasks: false, bytes: 100, max_bytes: 1000, over_bytes: false, brief_ok: true };
 const ROLE = { check: 'plan-checker', recheck: 'plan-checker', revise: 'planner', fold: 'planner' };
 const resolved = (s, step) => ({ ok: true, story: s, agent_type: `cadence:cad-${ROLE[step]}`, model: 'opus', prompt_file: `/tmp/cad-x/${s}-${step}-prompt.md`, warnings: [] });
@@ -128,12 +128,11 @@ test('plan-wave: with plan_check false no checker runs, and a review at off mark
   assert.deepEqual(agents(h, 'ST-1'), ['plan']);
 });
 
-test('plan-wave: the planner\'s returns hand back as planner-unusable, too-big and files-to-add, and nothing is written for them', async () => {
+test('plan-wave: the planner\'s returns hand back as planner-unusable and too-big, and nothing is written for them', async () => {
   const cases = [
     [null, 'planner-unusable'],
     [{ marker: 'done' }, 'planner-unusable'],
     [{ marker: '## STORY TOO BIG', why: 'two stories in one' }, 'too-big', 'two stories in one'],
-    [{ ...COMPLETE, files_to_add: 'c.mjs - the shared helper' }, 'files-to-add', 'c.mjs - the shared helper'],
   ];
   for (const [ret, reason, detail] of cases) {
     const h = host({ 'ST-1': { plan: ret } });
@@ -186,7 +185,7 @@ test('plan-wave: a BLOCKER gets one revision and a narrowed re-check; one still 
   assert.deepEqual(agents(cleared, 'ST-1'), ['plan', 'check', 'revise', 're-check', 'reviewer']);
   assert.match(cleared.calls.find((c) => c.opts.label === 're-check ST-1').prompt, /BLOCKER: task 2 verifies nothing/);
 
-  const standing = { marker: '## ISSUES FOUND', blockers: 1, warnings: 0, report: '## ISSUES FOUND\nBLOCKER: still unverified' };
+  const standing = { marker: '## PLAN HAS GAPS', blockers: 1, warnings: 0, report: '## PLAN HAS GAPS\nBLOCKER: still unverified' };
   const h = host({ 'ST-1': { 'check-agent': BLOCKED, 'recheck-agent': standing } });
   const out = await run(h, one('plan'));
   assert.deepEqual([out.stories[0].reason, out.stories[0].detail], ['blocker-standing', standing.report]);
@@ -203,13 +202,13 @@ test('plan-wave: an empty or unmarked checker or re-check return hands back as c
 });
 
 test('plan-wave: WARNINGs alone are folded by the planner and written again with no re-check, and its notes reach the warnings', async () => {
-  const warned = { marker: '## ISSUES FOUND', blockers: 0, warnings: 2, report: '## ISSUES FOUND\nWARNING: a\nWARNING: b' };
-  const h = host({ 'ST-1': { 'check-agent': warned, 'fold-agent': { ...REVISED, notes: 'left b: out of scope' } } });
+  const warned = { marker: '## PLAN HAS GAPS', blockers: 0, warnings: 2, report: '## PLAN HAS GAPS\nWARNING: a\nWARNING: b' };
+  const h = host({ 'ST-1': { 'check-agent': warned, fold: { ...resolved('ST-1', 'fold'), warnings: ['fold warning'] }, 'fold-agent': { ...REVISED, notes: 'left b: out of scope' } } });
   const out = await run(h, one('plan'));
   assert.equal(out.stories[0].state, 'planned');
   assert.deepEqual(steps(h, 'ST-1'), ['write', 'check', 'fold', 'write', 'review']);
   assert.equal(agents(h, 'ST-1').includes('re-check'), false);
-  assert.deepEqual(out.warnings, ['ST-1: left b: out of scope']);
+  assert.deepEqual(out.warnings, ['fold warning', 'ST-1: left b: out of scope']);
 });
 
 test('plan-wave: a gate that waits hands back as review-gate unmarked, and a refused mark as mark-refused', async () => {
@@ -366,4 +365,65 @@ test('plan-prep and plan-step refuse bad args before they write anything', (t) =
   ];
   for (const args of bad) assert.equal(cli(dir, ...args).reason, 'bad-args', args.join(' '));
   assert.equal(cli(dir, 'sprint', 'plan-prep', '--id', '1', '--main-root', dirname(dir), '--out-dir', out, '--story', 'ST-9').reason, 'not-in-wave');
+});
+
+test('plan-wave quotes a project with a space and keeps every added path through revision and outside review', async () => {
+  const paths = Array.from({ length: 450 }, (_, i) => 'lib/added-' + i + '.js');
+  const story = 'ST-1';
+  const h = host({ [story]: {
+    write: [{ ...WRITTEN, added: paths }, { ...WRITTEN, added: ['final.js'] }],
+    'check-agent': BLOCKED,
+    'revise-agent': { ...REVISED, notes: 'Already covered by the first task.' },
+    recheck: { ...resolved(story, 'recheck'), warnings: ['recheck warning'] },
+    review: { ...reviewed(story), reviewer: null, findings: '/r/ST-1/REVIEW-plan.md', outside: true },
+    outside: { ok: true, ran: ['openai'], dropped: [{ voice: 'other', reason: 'timeout' }] },
+  } });
+  const out = await run(h, one('plan', { root: '/project path' }));
+  assert.deepEqual(out.stories, [{ story, state: 'planned', findings: '/r/ST-1/REVIEW-plan.md', added: [...paths, 'final.js'] }]);
+  assert.match(h.calls.find((c) => c.opts.label === 're-check ST-1').prompt, /Already covered by the first task/);
+  assert.match(h.calls.find((c) => c.opts.label === 'outside ST-1').prompt, /cd '\/project path' .*--step outside/);
+  assert.deepEqual(out.warnings, ['recheck warning', 'ST-1: other: timeout']);
+  assert.equal(agents(h, story).includes('reviewer'), false);
+});
+
+test('plan-wave saves a long blocker report intact and returns its path', async () => {
+  const standing = { ...BLOCKED, report: BLOCKED.report + 'x'.repeat(5000) + 'end' };
+  const h = host({ 'ST-1': { 'check-agent': BLOCKED, 'recheck-agent': standing } });
+  const respond = h.agent;
+  let save;
+  h.agent = (prompt, opts) => {
+    if (opts.label !== 'save blockers ST-1') return respond(prompt, opts);
+    save = prompt;
+    return 'saved';
+  };
+  const [entry] = (await run(h, one('plan'))).stories;
+  assert.equal(entry.detail_file, '/tmp/cad-x/ST-1-blockers.md');
+  assert.ok(save.includes(entry.detail_file));
+  assert.ok(save.endsWith(standing.report));
+  assert.equal(entry.detail, standing.report);
+});
+
+test('plan-step write adds every missing path once and the plan reviewer sees main_tree immediately', (t) => {
+  const dir = project(t);
+  const out = scratchOut(t);
+  const call = (step) => cli(dir, 'sprint', 'plan-step', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--step', step);
+  assert.equal(cli(dir, 'sprint', 'plan-prep', '--id', '1', '--main-root', dirname(dir), '--out-dir', out).side_by_side, true);
+  const plan = '---\nfiles: [a.mjs, lock.json]\nmain_tree: true\n---\n## Tasks\n### Task 1: first\n- **Files:** `a.mjs`, lib/a.mjs,\n  lib/b.mjs\n### Task 2: tests\n**Files:** lock.json, tests/a.mjs\n';
+  const file = join(out, 'ST-1-plan.md');
+  writeFileSync(file, plan);
+  const wrote = call('write');
+  assert.deepEqual(wrote.added, ['lock.json', 'lib/a.mjs', 'lib/b.mjs', 'tests/a.mjs'], JSON.stringify(wrote));
+  const read = () => agileCli(dir, 'story', 'show', '--id', 'ST-1').record;
+  const saved = read();
+  assert.deepEqual(saved.files, ['a.mjs', ...wrote.added]);
+  assert.equal(saved.plan, plan.trim());
+  assert.deepEqual(call('write').added, []);
+  const check = readFileSync(call('check').prompt_file, 'utf8');
+  assert.ok(check.indexOf('ST-1-story-input.md') < check.indexOf('ST-1.json'));
+  assert.match(readFileSync(join(out, 'ST-1-story-input.md'), 'utf8'), /lib\/b.mjs/);
+  writeFileSync(file, plan.replace('lib/a.mjs', '../bad'));
+  assert.equal(call('write').reason, 'edit-refused');
+  assert.deepEqual(read(), saved);
+  writeFileSync(file, plan);
+  assert.match(readFileSync(call('review').reviewer.prompt_file, 'utf8'), /^Build: in the main tree/m);
 });

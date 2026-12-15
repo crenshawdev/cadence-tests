@@ -73,27 +73,6 @@ test('planning calls run on an agile project, the run is recorded, and the marke
   assert.equal(git(root, 'status', '--porcelain', '--', '.planning'), '');
 });
 
-test("a task's deferred fire queues its findings in the task folder and the land lists them", (t) => {
-  const { root, dir, base, head } = started(t);
-  const tasks = join(dir, 'agile', 'tasks', 'E-01-1');
-  mkdirSync(tasks, { recursive: true });
-  const payload = join(root, 'payload.json');
-  writeFileSync(payload, JSON.stringify({ findings: [{ file: 'src/login.mjs', line: 1, severity: 'high', claim: 'a plain compare', failure_scenario: 'timing tells' }] }));
-  const r = call(root, 'planning.mjs', 'deferred', 'record', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', `${base.slice(0, 7)}-${head.slice(0, 7)}`,
-    '--base', base, '--head', head, '--payload', payload, '--task', 'E-01-1');
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.record, `agile/tasks/E-01-1/DEFERRED-risk_surface-${base.slice(0, 7)}-${head.slice(0, 7)}.json`);
-  assert.equal(JSON.parse(readFileSync(join(dir, r.record), 'utf8')).findings.length, 1);
-  // forgetting --task is told to pass it, and --phase 0 reads as the task number only
-  const bare = call(root, 'planning.mjs', 'deferred', 'record', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', 'x-y',
-    '--base', base, '--head', head, '--payload', payload);
-  assert.equal(bare.reason, 'bad-args');
-  assert.match(bare.hint, /pass --task <slug>/);
-  assert.doesNotMatch(bare.hint, /agile story/);
-  const listed = call(root, 'planning.mjs', 'deferred', 'list');
-  assert.deepEqual([listed.ok, listed.members.map((m) => m.path)], [true, [r.record]], JSON.stringify(listed));
-});
-
 test('a trace on a marked project with no agile folder is recorded', (t) => {
   const root = scratch('cad-agile-half-', t);
   const dir = answerSetup(join(root, '.planning'));

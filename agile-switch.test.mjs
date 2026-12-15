@@ -379,50 +379,34 @@ test('a held switch lock, an archive that is a link or a file, and a path in bot
 });
 
 
-/** The lines agile.md's commit step runs, its stage-switch paths put where it says. @param {string[]} paths */
-function commitStep(paths) {
+// Run the workflow's git lines so a broad pathspec cannot silently stage unrelated work.
+function commitStep(root, paths) {
   const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const block = md.split('```').find((b) => b.includes('commit -m "docs: move to the agile path"'));
-  assert.ok(block, 'agile.md has the commit step');
-  assert.match(block, / '<each path stage-switch named>'\n$/, 'its paths go on the commit line alone');
-  return block.replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
+  const status = md.match(/^git status .+$/m)[0];
+  const result = spawnSync('sh', ['-c', status], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const listed = result.stdout.split('\n').filter(Boolean).map(line => line.slice(3));
+  const block = md.split('```').find(b => b.includes('git --literal-pathspecs commit'));
+  assert.match(block, /git add -- <each listed file>\ngit --literal-pathspecs commit -m "<message>" -- <each listed file> <each of paths>/);
+  const quote = files => files.map(p => "'" + p.replaceAll("'", "'\\''") + "'").join(' ');
+  const message = md.match(/"(docs: move[^"]+)"/)[1].replace(/\s+/g, ' ');
+  return block.replace('<message>', message).replaceAll('<each listed file>', quote(listed)).replace('<each of paths>', quote(paths));
 }
 
-test('/cad-agile has no "isn\'t built yet" line, and runs the setup ask before the start, the setup write and git init before the commit, and the epic after it', () => {
-  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
-  const block = md.split('```').find((b) => b.includes('Switched: {N of start\'s switched.archive}'));
-  assert.ok(block, 'agile.md has the report step');
-  for (const [name, text] of [['the report', block], ['agile.md', md], ['the skill', skill]]) assert.ok(!/isn't built yet/.test(text), `${name} says adding an epic isn't built yet`);
-  const at = (needle) => { const i = md.indexOf(needle); assert.ok(i >= 0, `agile.md has ${needle}`); return i; };
-  const start = at('<step name="start">');
-  const commit = at('<step name="commit">');
-  const askRead = md.search(/agile-setup\.md` and run its ask\s+step/);
-  const writeRead = md.search(/agile-setup\.md`'s write step/);
-  assert.ok(askRead > 0 && askRead < start, 'the setup ask is read before the start step');
-  assert.ok(writeRead > start && writeRead < commit, 'the setup write is run after the start and before the commit step');
-  assert.ok(at('agile-epic.md') > commit, 'the epic workflow is read after the commit step');
-  assert.equal((md.match(/git init/g) ?? []).length, 1, 'git init is named once');
-  assert.ok(at('git init') > start && at('git init') < commit, 'the git init line is after the start and before the commit step');
-  assert.ok(!md.slice(commit, at('<step name="report">')).includes('git init'), 'the commit step holds no git init');
-  assert.match(skill, /argument-hint: "\[--brief <design folder>\]"/);
+const workflow = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+
+test('the guard and setup questions precede writes, the epic follows the commit', () => {
+  assert.match(workflow, /git-guard\.md[^]*agile-setup\.md[^]*git init[^]*start --expect <the check's digest>[^]*setup --save-base[^]*write step[^]*stage-switch[^]*agile-epic\.md/);
+  assert.equal(workflow.match(/git init/g).length, 1);
+  assert.match(readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8'), /argument-hint: "\[--brief <design folder>\]"/);
 });
 
-test('/cad-agile shows the copy list after the leave list and before the Switch question, and the report counts what was copied', () => {
-  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const ask = md.slice(md.indexOf('<step name="ask">'), md.indexOf('<step name="start">'));
-  const at = (needle) => { const i = ask.indexOf(needle); assert.ok(i >= 0, `the ask step has ${needle}`); return i; };
-  assert.ok(at('switch.leave') < at('switch.copy') && at('switch.copy') < at('header: "Switch"'), 'the copy list comes between the leave list and the question');
-  assert.match(ask.slice(at('switch.copy'), at('header: "Switch"')), /left out when\s+that list is empty/);
-  const report = md.slice(md.indexOf('<step name="report">'), md.indexOf('<step name="epic">'));
-  assert.match(report, /switched\.copy/);
+test('the user sees the archive, retained files and copies before deciding to switch', () => {
+  assert.match(workflow, /switch\.archive[^]*switch\.leave[^]*switch\.copy[^]*header: "Switch"[^]*"Stop[^]*On Stop, end/);
 });
 
-test('a switch commit that was refused ends the run at the report, so no epic is added on top of it', () => {
-  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const commit = md.slice(md.indexOf('<step name="commit">'), md.indexOf('<step name="report">'));
-  assert.match(commit, /`stage-switch`'s `ok:false`, a guard stop or a git refusal, go to `report` with the reason and end the run: no epic is added\./);
-  assert.ok(md.indexOf('agile-epic.md') > md.indexOf('<step name="report">'), 'the epic step follows the report');
+test('a disabled commit skips staging and a refused switch commit stops before intake', () => {
+  assert.match(workflow, /`commit` false, commit nothing[^]*stage-switch[^]*stage-switch` or git refuses[^]*end[^]*agile-epic\.md/);
 });
 
 test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
@@ -453,7 +437,7 @@ test('a switch commits each file git tracked at its archived place and the marke
   assert.ok(staged.paths.includes('.planning/_archive-old-path') && staged.paths.includes('.planning/records/state.json'), JSON.stringify(staged.paths));
   assert.ok(!staged.paths.includes('.planning/records'), 'records/ is named by the entries that moved, never whole');
 
-  const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
+  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
   assert.equal(committed.status, 0, committed.stderr);
   const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
   const moved = tracked.filter((p) => existsSync(join(oldPathArchive(dir), p.slice('.planning/'.length))));
@@ -502,7 +486,7 @@ test('a switch whose staged copies the user committed by hand still commits the 
   assert.equal(git('commit', '-q', '-m', 'mine').status, 0);
   const again = run(dir, ['stage-switch']);
   assert.ok(again.paths.includes('.planning/PROJECT.md'), JSON.stringify(again));
-  assert.equal(spawnSync('sh', ['-c', commitStep(again.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  assert.equal(spawnSync('sh', ['-c', commitStep(root, again.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no old place is left deleted and uncommitted');
   // a design the user writes under a name the switch archived is theirs, not a move
   put(dir, 'PROJECT.md', '# my own notes\n');
@@ -515,7 +499,7 @@ test('a tracked name holding a glob character stages that file alone, never an u
   put(dir, 'tasks/fix-typo/NOTE-x.md', 'untracked\n');
   assert.equal(start(dir).ok, true);
   const staged = run(dir, ['stage-switch']);
-  assert.equal(spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
   const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n');
   assert.ok(files.includes('.planning/_archive-old-path/tasks/fix-typo/NOTE*.md'));
   assert.ok(!files.includes('.planning/_archive-old-path/tasks/fix-typo/NOTE-x.md'));
@@ -565,20 +549,20 @@ test('a project already on this path is left unchanged by a second start, and a 
   assert.equal(lstatSync(join(dir, 'agile')).isDirectory(), true);
 });
 
-test('planning calls except capture refuse a phase project until it switches, and only why.mjs reads the archive', (t) => {
+test('planning calls except setup scans, policy rendering and capture refuse a phase project until it switches, and only why.mjs reads the archive', (t) => {
   const dir = phaseProject(t);
   const planning = join(HERE, '..', 'cadence-core', 'bin', 'planning.mjs');
   const call = (args) => JSON.parse(spawnSync('node', [planning, ...args, '--dir', dir], { encoding: 'utf8' }).stdout);
   const commands = call([]).detail.match(/subcommand: (.*) \(got/)[1].split(' | ');
   const before = tree(dir);
-  for (const name of commands.filter((n) => n !== 'capture')) {
+  for (const name of commands.filter((n) => !['capture', 'detect-surfaces', 'detect-commands'].includes(n))) {
     const r = call([name]);
     assert.deepEqual([r.ok, r.reason], [false, 'old-path'], `${name}: ${JSON.stringify(r)}`);
     assert.match(r.hint, /\/cad-agile/);
   }
   assert.deepEqual(tree(dir), before);
   assert.equal(start(dir).ok, true);
-  assert.equal(call(['deferred', 'list']).ok, true);
+  assert.equal(call(['trace', 'render', '--phase', '0']).ok, true);
   // the archive has one reader: oldPathArchive is called in the module that spells it, in this script and in why.mjs, and no other file spells the folder
   const bin = join(HERE, '..', 'cadence-core', 'bin');
   const sources = readdirSync(bin, { recursive: true }).map(String).filter((f) => f.endsWith('.mjs'));
@@ -609,7 +593,7 @@ test('a switch whose commit never happened is committed by the commit step\'s ne
   assert.deepEqual([again.ok, again.action], [true, 'already'], JSON.stringify(again));
   const staged = run(dir, ['stage-switch']);
   assert.ok(staged.paths.includes('.planning/PROJECT.md') && staged.paths.includes('.planning/_archive-old-path'), JSON.stringify(staged.paths));
-  const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
+  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
   assert.equal(committed.status, 0, committed.stderr);
   const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
   for (const p of ['.planning/PROJECT.md', '.planning/_archive-old-path/PROJECT.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
@@ -621,7 +605,7 @@ test('a tracked link among the old path\'s files is committed at its archived pl
   assert.equal(start(dir).ok, true);
   const staged = run(dir, ['stage-switch']);
   assert.ok(staged.paths.includes('.planning/REQUIREMENTS.md'), JSON.stringify(staged));
-  assert.equal(spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
   assert.equal(git('ls-tree', 'HEAD', '.planning/_archive-old-path/REQUIREMENTS.md').stdout.split(' ')[0], '120000', 'committed as a link');
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no old place is left deleted');
 });
@@ -830,7 +814,7 @@ test('the switch commit holds the five files the copy wrote, and stage-switch as
   const again = run(dir, ['stage-switch']);
   assert.deepEqual([again.staged, again.paths], [staged.staged, staged.paths]);
   assert.equal(git('diff', '--cached', '--name-only').stdout, index, 'a second call leaves the index as it was');
-  const committed = spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env });
+  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
   assert.equal(committed.status, 0, committed.stderr);
   const held = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n');
   for (const p of AGILE_FILES) assert.ok(held.includes(p), `HEAD holds ${p}`);
@@ -842,7 +826,7 @@ test('an agile file written after the switch landed is never taken into a move-t
   const { dir, root, env } = carryTracked(t, (d) => rmSync(join(d, 'records', 'FILED.md')));
   assert.equal(start(dir).ok, true);
   const staged = run(dir, ['stage-switch']);
-  assert.equal(spawnSync('sh', ['-c', commitStep(staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
+  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
   put(dir, 'agile/filed.md', 'written later\n');
   assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
 });

@@ -16,7 +16,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-const RETIRED_KEYS_SHA256 = '77ba811ebc921ef71f0530ffa00cdb34d6379c8fdf101d878cfb2a55cbc1093f';
+const RETIRED_KEYS_SHA256 = '91297cecfcc385c2c8924f73f2138e460eba9862a6935f3ee7810d432c38e0a5';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -97,10 +97,15 @@ test('model.auto.max_escalations reads as a removal, naming no replacement key',
   assert.doesNotMatch(e, /use "/);
 });
 
-test('a live key is not retired: review.mode and workflow.plan_check both return null', () => {
+test('review.mode is quiet on read and refused on write', () => {
+  assert.deepEqual(retiredKeysIn({ review: { mode: 'panel' } }), []);
+  assert.match(retiredKeyError('review.mode'), /checked separately/);
+});
+
+test('a live key is not retired: review.consult.tier and workflow.plan_check both return null', () => {
   // `stakes` was this row's first sample until v3.7.12 retired it; the row still
   // needs a key the schema DOES hold, or it stops distinguishing anything.
-  assert.equal(retiredKeyError('review.mode'), null);
+  assert.equal(retiredKeyError('review.consult.tier'), null);
   assert.equal(retiredKeyError('workflow.plan_check'), null);
 });
 

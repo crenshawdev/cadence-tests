@@ -85,7 +85,7 @@ test('every refusal names its next step and leaves the tree exactly as it was', 
 test('a bare planning folder gets an empty stamp and starts fresh, while an open cycle switches', (t) => {
   const dir = planning(t);
   mkdirSync(join(dir, 'seldon'), { recursive: true });
-  const probe = spawnSync('node', [join(dirname(AGILE), 'planning.mjs'), 'deferred', 'list', '--dir', dir], { encoding: 'utf8' });
+  const probe = spawnSync('node', [join(dirname(AGILE), 'planning.mjs'), 'trace', 'render', '--phase', '0', '--dir', dir], { encoding: 'utf8' });
   assert.equal(JSON.parse(probe.stdout).ok, true, probe.stdout);
   assert.deepEqual(readState(dir), { kind: 'valid', state: { layout: 1, cycleOpen: false, cursor: null, phases: [], requirements: [] } });
   assert.equal(start(dir).action, 'mark');

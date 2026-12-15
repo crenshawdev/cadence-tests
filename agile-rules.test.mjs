@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch } from './planning.test.mjs';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -47,7 +47,7 @@ function accepted(dir, n, id, { building = true } = {}) {
   if (agileCli(dir, 'story', 'show', '--id', id).record.status === 'ready') move(dir, 'story', id, 'in-progress');
   move(dir, 'story', id, 'review');
   const { range } = agileCli(dir, 'story', 'show', '--id', id).record;
-  const got = agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: range.at(-1)?.last ?? '', lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
+  const got = agileCli(dir, 'story', 'result', '--id', id, '--payload', payloadFile(dir, { built: range.findLast((r) => !r.repo)?.last ?? '', lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
   assert.equal(got.ok, true, JSON.stringify(got));
   move(dir, 'sprint', n, 'in-review');
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', String(n), '--to', 'accepted').ok, true);
@@ -62,7 +62,9 @@ function earlier(t, { last = true } = {}) {
     if (n === 2 && !last) continue;
     const done = retroWrite(w.dir, n, words(`lesson ${n}a`, `lesson ${n}b`));
     assert.equal(done.ok, true, JSON.stringify(done));
-    move(w.dir, 'sprint', n, 'closed');
+    const closed = agileCli(w.dir, 'sprint', 'move', '--id', String(n), '--to', 'closed');
+    assert.equal(closed.ok, true, JSON.stringify(closed));
+    assert.deepEqual(closed.paths, [`.planning/agile/sprints/${n}/sprint.json`]);
   }
   if (last) assert.equal(planned(w.dir, 'ST-3'), 3);
   return w;
@@ -148,7 +150,7 @@ const LINKS = [{ sprint: 1, lesson: 1 }, null, { sprint: 2, lesson: 1 }, { sprin
  * Sprint 1 written with two lessons and closed, no branch of its own. Sprint 2 builds on a branch: its story's recorded range holds two commits, made through the real `story range` call,
  * and its retrospective's five lessons link to sprint 1's lesson 1, to nothing, to sprint 2 itself, to a sprint with no retrospective and to a position sprint 1 doesn't hold.
  */
-function ruled(t) {
+function ruled(t, { nested = false } = {}) {
   const w = project(t);
   const { root, dir } = w;
   assert.equal(planned(dir, 'ST-1'), 1);
@@ -171,6 +173,16 @@ function ruled(t) {
   move(dir, 'story', 'ST-2', 'in-progress');
   const ranged = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--first', base, '--last', made[1]);
   assert.equal(ranged.ok, true, JSON.stringify(ranged));
+  if (nested) {
+    const clone = join(root, 'docs');
+    mkdirSync(clone);
+    git(clone, 'init', '-q', '-b', 'main');
+    git(clone, 'commit', '--allow-empty', '-qm', 'base');
+    git(clone, 'commit', '--allow-empty', '-qm', 'document ST-2');
+    writeFileSync(join(root, '.git', 'info', 'exclude'), '/docs/\n', { flag: 'a' });
+    const got = agileCli(dir, 'story', 'range', '--id', 'ST-2', '--repo', 'docs', '--first', git(clone, 'rev-parse', 'HEAD^'), '--last', 'HEAD');
+    assert.equal(got.ok, true, JSON.stringify(got));
+  }
   accepted(dir, 2, 'ST-2', { building: false });
   assert.equal(agileCli(dir, 'sprint', 'merge-back', '--id', '2').merged, true);
   const lines = ['rule a', 'rule b', 'rule c', 'rule d', 'rule e'];
@@ -178,6 +190,18 @@ function ruled(t) {
   assert.equal(done.ok, true, JSON.stringify(done));
   return { ...w, base, first: made[0], last: made[1], main: git(root, 'rev-parse', 'main') };
 }
+
+test('promotion resolves a nested citation only in its named repository', (t) => {
+  const { dir, root } = ruled(t, { nested: true });
+  const sha = git(join(root, 'docs'), 'rev-parse', 'HEAD');
+  assert.equal(promote(dir, 2, 1, sha).reason, 'commit-outside');
+  const call = (repo) => agileCli(dir, 'sprint', 'promote', '--id', '2', '--lesson', '1', '--commit', sha, '--repo', repo);
+  assert.equal(call('../docs').reason, 'bad-repo');
+  const got = call('docs');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual([got.rule.repo, got.rule.commit], ['docs', sha]);
+  assert.deepEqual(call('docs').paths, []);
+});
 
 test('promoting a linked lesson with a commit in the story\'s range creates rules.json in the agile folder', (t) => {
   const w = ruled(t);
@@ -189,12 +213,14 @@ test('promoting a linked lesson with a commit in the story\'s range creates rule
   const rule = { text: 'rule a', sprint: 2, lesson: 1, repeats: { sprint: 1, lesson: 1 }, commit: w.first };
   assert.deepEqual(JSON.parse(bytes(file)), { rules: [rule] });
   assert.deepEqual(got.rule, rule);
+  assert.deepEqual(got.paths, ['.planning/agile/rules.json']);
   assert.equal(readdirSync(w.dir).includes('PROJECT.md'), false);
   assert.equal(agileCli(w.dir, 'check').action, 'already');
   // the same promotion again adds nothing and leaves the file's bytes
   const held = bytes(file);
   const again = promote(w.dir, 2, 1, w.last);
   assert.deepEqual([again.ok, again.added], [true, false], JSON.stringify(again));
+  assert.deepEqual(again.paths, []);
   assert.equal(bytes(file), held);
 });
 
@@ -261,9 +287,9 @@ const landingJson = (dir) => join(agileDir(dir), 'sprints', '2', 'landing.json')
 /**
  * Sprint 1 written and closed as `ruled` has it. Sprint 2 was sent back: ST-2 built one commit, whose range was recorded, and ST-3 was held and went back. The release branch had moved on since the sprint's branch was made, so the landing's
  * copy of that commit is a commit of its own, landed through the real calls and merged, the records committed and sprint 2's retrospective written, its first lesson linked to sprint 1's and its second to nothing.
- * With `settled` the landing branch's copy was cherry-picked by hand with -x and taken with `landing-pick --settled`, where the script's own pick leaves no such line.
+ * With `settled` the landing branch's copy is cherry-picked by hand with -x and verified by `landing-pick --settled`.
  */
-function sentBack(t, { settled = false } = {}) {
+function sentBack(t, { settled = false, built = false } = {}) {
   const w = project(t);
   const { root, dir } = w;
   assert.equal(planned(dir, 'ST-1'), 1);
@@ -279,6 +305,8 @@ function sentBack(t, { settled = false } = {}) {
   git(root, 'add', 'one.txt');
   git(root, 'commit', '-q', '-m', 'one');
   const original = git(root, 'rev-parse', 'HEAD');
+  if (built) git(root, 'commit', '--allow-empty', '-qm', 'ST-3 failed twice');
+  const failed = git(root, 'rev-parse', 'HEAD');
   git(root, 'switch', '-q', 'release/v5.0');
   writeFileSync(join(root, 'moved.txt'), 'moved\n');
   git(root, 'add', 'moved.txt');
@@ -288,7 +316,17 @@ function sentBack(t, { settled = false } = {}) {
   move(dir, 'story', 'ST-2', 'review');
   const result = agileCli(dir, 'story', 'result', '--id', 'ST-2', '--payload', payloadFile(dir, { built: original, lines: [{ line: 'a', ruling: 'pass', showed: 'saw it' }] }));
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-3', '--why', 'too big').ok, true);
+  if (built) {
+    move(dir, 'story', 'ST-3', 'in-progress');
+    assert.equal(agileCli(dir, 'story', 'range', '--id', 'ST-3', '--first', original, '--last', failed).ok, true);
+    for (let round = 0; round < 2; round++) {
+      move(dir, 'story', 'ST-3', 'review');
+      const check = agileCli(dir, 'story', 'result', '--id', 'ST-3', '--payload', payloadFile(dir, { built: failed, lines: [{ line: 'a', ruling: 'fail', showed: 'missing' }] }));
+      assert.equal(check.ok, true, JSON.stringify(check));
+    }
+  } else {
+    assert.equal(agileCli(dir, 'story', 'hold', '--id', 'ST-3', '--why', 'too big').ok, true);
+  }
   move(dir, 'sprint', 2, 'in-review');
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '2', '--to', 'sent-back').ok, true);
   writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'true' } }));
@@ -307,8 +345,18 @@ function sentBack(t, { settled = false } = {}) {
   git(root, 'commit', '-q', '-m', 'docs: send sprint 2 back', '--', '.planning/agile/');
   const done = retroWrite(dir, 2, words({ line: 'rule a', repeats: { sprint: 1, lesson: 1 } }, 'rule b'));
   assert.equal(done.ok, true, JSON.stringify(done));
-  return { ...w, original, copy: picked.tip, merge: git(root, 'rev-parse', 'release/v5.0') };
+  return { ...w, original, failed, copy: picked.tip, merge: git(root, 'rev-parse', 'release/v5.0') };
 }
+
+test('promotion accepts the archived commit of a story sent back after failing its check', (t) => {
+  const w = sentBack(t, { built: true });
+  const story = agileCli(w.dir, 'story', 'show', '--id', 'ST-3').record;
+  assert.deepEqual(story.range, []);
+  assert.equal(story.went_back[0].range[0].last, w.failed);
+  const got = promote(w.dir, 2, 1, w.failed);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.rule.commit, w.failed);
+});
 
 test('the release branch\'s copy of a landed story\'s commit is promoted, and the landing\'s merge commit, which is no story\'s, is refused for the commit', (t) => {
   const w = sentBack(t);

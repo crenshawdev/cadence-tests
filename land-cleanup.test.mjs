@@ -157,13 +157,36 @@ const branchesOf = (dir) => execFileSync('git', ['-C', dir, 'branch', '--format=
 
 test('cleanup identifies a merged release branch and git-publish reap deletes it', (t) => {
   const dir = themedFixture(t, { base_branch: 'main', release_branch_name: 'cadence/hardin' }, 'cadence/hardin');
-  const r = seam(['cleanup', '--dir', dir]);
+  assert.equal(seam(['cleanup', '--dir', dir]).reap, false);
+  const r = seam(['cleanup', '--dir', dir, '--branch', 'cadence/hardin']);
   assert.equal(r.reap, true);
   assert.equal(r.branch, 'cadence/hardin');
   const out = JSON.parse(execFileSync('node', [PUBLISH, 'reap', '--dir', dir, '--branch', r.branch],
     { encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL } }));
   assert.equal(out.action, 'reaped');
   assert.ok(!branchesOf(dir).includes('cadence/hardin'));
+});
+
+test('cleanup --sync halts on failed checkout or pull before any tag or reap', (t) => {
+  const dir = gitFixture(t, { base_branch: 'main' });
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  const source = 'cadence/v1.1.0-rc.2';
+  const sync = () => seam(['cleanup', '--dir', dir, '--branch', source, '--merged', 'true', '--sync']);
+  assert.equal(sync().remote, null);
+  git('remote', 'add', 'origin', join(dir, 'absent'));
+  git('switch', '-q', source);
+  git('branch', 'missing-content', 'main~1');
+  writeFileSync(join(dir, 'work.txt'), 'unsaved');
+  const checkout = seam(['cleanup', '--dir', dir, '--branch', source, '--base', 'missing-content', '--merged', 'true', '--sync']);
+  assert.deepEqual([checkout.action, checkout.reap, git('branch', '--show-current')], ['halt', false, source]);
+  assert.match(checkout.reason, /checkout/);
+  const pull = sync();
+  assert.deepEqual([pull.action, pull.reap, git('tag'), git('branch', '--show-current')], ['halt', false, '', 'main']);
+  assert.match(pull.reason, /pull/);
+  assert.ok(branchesOf(dir).includes(source));
+  git('remote', 'set-url', 'origin', dir);
+  const done = sync();
+  assert.deepEqual([done.synced, done.reap, done.branch], [true, true, source]);
 });
 
 test('cleanup with a merged branch outside cadence/: reaps nothing', (t) => {
@@ -277,6 +300,33 @@ test('cleanup still refuses a flag-shaped base even when origin/<base> exists', 
 });
 
 // --- gate -------------------------------------------------------------------
+
+test('gate --base reads only the current branch and ignores advisory records', (t) => {
+  const dir = gitFixture(t, { auto_close: true });
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  const other = git('rev-parse', 'main');
+  git('switch', '-q', '-c', 'topic');
+  git('commit', '-q', '--allow-empty', '-m', 'work');
+  const head = git('rev-parse', 'HEAD');
+  const folder = join(dir, '.planning', 'agile', 'stories', 'ST-1.json.records');
+  mkdirSync(folder, { recursive: true });
+  const gate = () => seam(['gate', '--dir', dir, '--base', 'main'], '', GLOBAL_ON);
+  const entries = [{ ruling: 'survived', severity: 'blocker' }];
+  writeFileSync(join(folder, 'ADJUDICATION-risk_surface-' + other + '.json'), JSON.stringify({ head_id: other, entries }));
+  const review = join(folder, 'REVIEW-risk_surface-' + head + '.md');
+  writeFileSync(review, JSON.stringify({ findings: entries }));
+  assert.equal(gate().action, 'proceed');
+  writeFileSync(review, 'Range: ' + other + '..' + head);
+  assert.equal(gate().action, 'halt');
+  const ruling = join(folder, 'ADJUDICATION-risk_surface-' + head + '.json');
+  writeFileSync(ruling, JSON.stringify({ head_id: head, entries }));
+  const result = gate();
+  assert.equal(result.action, 'halt');
+  assert.ok(result.reason);
+  assert.equal(result.findings.length, 1);
+  writeFileSync(ruling, '{');
+  assert.equal(gate().action, 'halt');
+});
 
 test('gate with a blocker on stdin + git.auto_close=true: halt', (t) => {
   const dir = fixture(t, { auto_close: true });

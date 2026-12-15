@@ -110,3 +110,24 @@ test('a worktree of the repository reads the same snapshot', (t) => {
   const r = spawnSync('node', [AGILE_BIN, 'story', 'tree-check', '--id', 'ST-1', '--dir', join(wt, '.planning')], { encoding: 'utf8', env: agileEnv(dir), cwd: wt });
   assert.deepEqual(JSON.parse(r.stdout), { ok: true, snapshot: true, tracked: [], untracked: ['new.txt'] });
 });
+
+test('tree-check compares every reached clone to its own starting files and skips unrelated clones', (t) => {
+  const { dir, root } = world(t);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  write(file, { ...JSON.parse(readFileSync(file, 'utf8')), files: ['tests/a', 'docs/'] });
+  writeFileSync(join(root, '.gitignore'), 'tests/\ndocs/\nother/\n');
+  for (const folder of ['tests', 'docs', 'other']) {
+    const clone = join(root, folder);
+    git(root, 'init', '-q', clone);
+    writeFileSync(join(clone, 'a'), 'base');
+    git(clone, 'add', 'a');
+    git(clone, 'commit', '-qm', 'base');
+    writeFileSync(join(clone, 'mine'), 'user');
+  }
+  assert.equal(move(dir, 'ST-1').ok, true);
+  assert.deepEqual(check(dir, 'ST-1'), { ok: true, snapshot: true, tracked: [], untracked: [] });
+  writeFileSync(join(root, 'tests', 'a'), 'changed');
+  writeFileSync(join(root, 'docs', 'mine'), 'also changed');
+  writeFileSync(join(root, 'other', 'a'), 'unrelated');
+  assert.deepEqual(check(dir, 'ST-1'), { ok: true, snapshot: true, tracked: ['tests/a'], untracked: ['docs/mine'] });
+});

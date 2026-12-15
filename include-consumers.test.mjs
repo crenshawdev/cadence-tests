@@ -52,18 +52,18 @@ const includeLine = (rel) => `@\${CLAUDE_PLUGIN_ROOT}/${rel}`;
 
 const TASK_SKILL = 'skills/cad-task/SKILL.md';
 const TASK_WF = 'cadence-core/workflows/task.md';
-const PLAN_INCLUDE = 'cadence-core/templates/PLAN.md';
+const DESIGN_INCLUDE = 'cadence-core/templates/design.md';
 const WF_INCLUDE = 'cadence-core/workflows/task.md';
 
 const ONE_ROW = Object.freeze([
-  Object.freeze({ skill: 'cad-task', surface: 'templates/PLAN.md' }),
+  Object.freeze({ skill: 'cad-task', surface: 'templates/design.md' }),
 ]);
 
 function taskRoot(t, { withInclude = true } = {}) {
   const root = emptyRoot(t);
   copyReal(root, TASK_SKILL, (t) => (withInclude
     ? t.replace(`${includeLine(WF_INCLUDE)}\n`,
-      `${includeLine(WF_INCLUDE)}\n${includeLine(PLAN_INCLUDE)}\n`)
+      `${includeLine(WF_INCLUDE)}\n${includeLine(DESIGN_INCLUDE)}\n`)
     : t));
   copyReal(root, TASK_WF);
   return root;
@@ -72,11 +72,11 @@ function taskRoot(t, { withInclude = true } = {}) {
 test('AC5: adding an unnamed template to cad-task reports exactly one unnamed include', (t) => {
   const root = taskRoot(t);
   assert.ok(readFileSync(join(root, ...TASK_SKILL.split('/')), 'utf8')
-    .includes(includeLine(PLAN_INCLUDE)), 'fixture must carry the include line');
+    .includes(includeLine(DESIGN_INCLUDE)), 'fixture must carry the include line');
   const issues = includeConsumerIssues(root, []);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.neverNamed]);
   assert.equal(issues[0].file, TASK_SKILL);
-  assert.match(issues[0].detail, /cadence-core\/templates\/PLAN\.md/);
+  assert.match(issues[0].detail, /cadence-core\/templates\/design\.md/);
 });
 
 test('AC5: the same bytes report nothing under a one-row WAIVED', (t) => {
@@ -180,7 +180,7 @@ test('a waiver cannot outlive its `@`-include line', (t) => {
   const issues = includeConsumerIssues(root, ONE_ROW);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.staleWaiver]);
   assert.equal(issues[0].file, TASK_SKILL);
-  assert.match(issues[0].detail, /templates\/PLAN\.md/);
+  assert.match(issues[0].detail, /templates\/design\.md/);
 });
 
 test('a waiver row whose skill is absent from the root reports nothing', (t) => {

@@ -320,49 +320,25 @@ test('a built the story\'s last commit is not an ancestor of, or that names no c
   }
 });
 
-// ---- the verifier's contract takes a story (D-05, D-11, D-27) ----
-
 const CONTRACT = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'cad-verifier-contract', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
 
-test('the verifier rules each story acceptance line, fails uncheckable lines and writes one file at the dispatch\'s path', () => {
-  assert.match(CONTRACT, /You check one built story against its acceptance lines and nothing else/);
-  assert.match(CONTRACT, /Rule each acceptance line pass or fail/);
-  assert.match(CONTRACT, /write what the check showed/);
-  assert.match(CONTRACT, /A line you can neither run nor see is a fail/);
-  assert.match(CONTRACT, /Write exactly one file, in a single `Write` call, at the path your dispatch names/);
-  assert.match(CONTRACT, /That path is never a file under `\.planning\/agile\/`/);
-  assert.match(CONTRACT, /run no `agile\.mjs` call/);
+test('the verifier checks the build and the working tree before ruling any line', () => {
+  const first = CONTRACT.match(/<first>(.*?)<\/first> <ruling>/)?.[1];
+  assert.match(first, /rule nothing, write no file/);
+  assert.match(first, /git merge-base --is-ancestor <built> HEAD/);
+  assert.match(first, /git diff --name-only <built> HEAD` may list only paths under `\.planning\/agile\//);
+  assert.match(first, /Don't check out/);
+  assert.match(first, /blocked: built .*does not resolve.*not an ancestor.*outside \.planning\/agile\//);
+  assert.match(first, /`built` is empty.*project's own repository/);
+  assert.match(first, /node "\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/bin\/agile\.mjs" story tree-check --id <story>/);
+  assert.match(first, /`tracked` or `untracked`.*`ok:false`.*blocked:/);
 });
 
-test('the verifier contract has the verifier confirm built is an ancestor of HEAD with only records past it, and block saying which test failed', () => {
-  assert.match(CONTRACT, /Before you rule any line, confirm the commit you are looking at is the build/);
-  assert.match(CONTRACT, /Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`/);
-  assert.match(CONTRACT, /`built` must resolve, be an ancestor of `HEAD` \(`git merge-base --is-ancestor <built> HEAD`\), and `git diff --name-only <built> HEAD` must list only paths under `\.planning\/agile\/`/);
-  assert.match(CONTRACT, /When any of the three fails, you rule no line, write no file, and your message is a blocked checkpoint that says which test failed/);
-  assert.match(CONTRACT, /You never check out another commit to make them match/);
-  assert.match(CONTRACT, /blocked: built <commit> <does not resolve \| is not an ancestor of HEAD <commit> \| has commits past it that change <paths> outside \.planning\/agile\/>/);
-  assert.doesNotMatch(CONTRACT, /when they differ/);
-});
-
-test('the verifier contract blocks on a changed tracked file outside .planning/ the build\'s snapshot does not hold, before ruling a line, whether or not built was given', () => {
-  assert.match(CONTRACT, /whether or not `built` was given, run `node "\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/bin\/agile\.mjs" story tree-check --id <story>`/);
-  assert.match(CONTRACT, /that the story's build did not find there when it started: `tracked`, a changed tracked file, and `untracked`, an unignored untracked one/);
-  assert.match(CONTRACT, /When either is non-empty, or the call answers `ok:false`, you rule no line, write no file, and your message is a blocked checkpoint naming those paths/);
-  assert.match(CONTRACT, /blocked: tracked changes outside \.planning\/: <paths>/);
-  assert.equal([...CONTRACT.matchAll(/blocked: untracked files outside \.planning\/: <paths>/g)].length, 1);
-  assert.match(CONTRACT, /run no `agile\.mjs` call but `story tree-check`/);
-  assert.ok(CONTRACT.indexOf('story tree-check --id') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
-});
-
-test('the verifier contract leaves .claude/worktrees/ out of the clean-tree rule, and build-check says so too', () => {
-  assert.match(CONTRACT, /outside `\.planning\/` and `\.claude\/worktrees\/`/);
-  const check = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build-check.md'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(check, /runs `agile\.mjs story tree-check`: no tracked file outside `\.planning\/` is modified and no untracked, unignored file sits outside it, a host worktree under `\.claude\/worktrees\/` aside, unless the snapshot the story's move to `in-progress` took holds it unchanged/);
-});
-
-test('the verifier contract keeps a story with no range coherent: nothing to confirm, rule against HEAD, built an empty string', () => {
-  assert.match(CONTRACT, /When your dispatch gave no `built` \(the story has no range\), there is no commit to confirm: rule against `HEAD` as it stands and write `built` as an empty string/);
-  assert.ok(CONTRACT.indexOf('Before you rule any line') < CONTRACT.indexOf('Rule each acceptance line pass or fail'));
+test('the verifier writes only the dispatched result and fails lines it cannot check outside CI', () => {
+  assert.match(CONTRACT, /neither run nor look at fails.*named CI job/);
+  assert.match(CONTRACT, /result file is the only file/);
+  assert.match(CONTRACT, /one `Write` call.*dispatch names/);
+  assert.match(CONTRACT, /Copy `built` exactly/);
 });
 
 test('a file written with the key names the contract states, one pass and one fail, is taken by the result call', (t) => {

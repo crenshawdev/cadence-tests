@@ -137,11 +137,8 @@ const HELPERS = [
   {
     name: 'the land-seam base check (refuseBase)',
     home: 'lib/base-ref.mjs',
-    // The commit-peeled base as the verify spawn builds it. planning/core.mjs's
-    // resolveRef peels a caller's `ref` and git-publish.mjs verifies a branch
-    // under refs/heads, and riskRef's dash test is a different contract, so
-    // none of them matches.
-    re: new RegExp('[$][{]base[}][\\^][{]commit[}]', 'g'),
+    // The refusal checks the exit status of a quiet probe.
+    re: new RegExp("'--verify',\\s*'--quiet',\\s*`[$][{]base[}][\\^][{]commit[}]`", 'g'),
     note: 'Import { refuseBase } from ./lib/base-ref.mjs. issue-check and '
       + 'land-cleanup both spend a RESOLVED base in a git argv, and a base '
       + 'that begins with - is an option to git rather than a ref. A second '
@@ -281,3 +278,10 @@ for (const helper of HELPERS) {
       + `A second copy is what silently drifts. ${helper.note}`);
   });
 }
+
+test('the branch gate refuses unsafe bases before resolving a commit hash', () => {
+  const gate = SOURCE.get('land-cleanup.mjs').split('function branchFindings(')[1].split('\n}')[0];
+  const lookup = gate.indexOf("runGit(dir, 'rev-parse'");
+  assert.ok(lookup >= 0);
+  assert.match(gate.slice(0, lookup), /const (\w+) = refuseBase\(dir, base\);\s*if \(\1\) return failed\(\1\)/);
+});

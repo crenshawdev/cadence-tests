@@ -337,16 +337,16 @@ function itemWith(dir, requirements) {
   return made.item.id;
 }
 
-test('a cut gives each story the item\'s requirement IDs, unless its entry names its own list, and an item with none cuts into stories with none', (t) => {
+test('a multi-story cut carries only the requirements named on each story', (t) => {
   const dir = started(t);
   const both = itemWith(dir, ['LEND-01', 'LEND-02']);
   const got = cut(dir, both, { stories: [part('a'), part('b')] });
   assert.equal(got.ok, true, JSON.stringify(got));
-  assert.deepEqual(got.record.map((r) => r.requirements), [['LEND-01', 'LEND-02'], ['LEND-01', 'LEND-02']]);
-  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').record.requirements, ['LEND-01', 'LEND-02']);
+  assert.deepEqual(got.record.map((r) => r.requirements), [[], []]);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-2').record.requirements, []);
   const own = itemWith(dir, ['LEND-01', 'LEND-02']);
   const named = cut(dir, own, { stories: [{ ...part('c'), requirements: ['LEND-01'] }, part('d')] });
-  assert.deepEqual(named.record.map((r) => r.requirements), [['LEND-01'], ['LEND-01', 'LEND-02']], JSON.stringify(named));
+  assert.deepEqual(named.record.map((r) => r.requirements), [['LEND-01'], []], JSON.stringify(named));
   const none = itemWith(dir, []);
   assert.deepEqual(cut(dir, none, { stories: [part('e'), part('f')] }).record.map((r) => r.requirements), [[], []]);
 });
@@ -698,6 +698,17 @@ const combined = (release, sprint, base = baseTwo) => {
   return r;
 };
 
+test('combine keeps the side that edited an existing item and refuses conflicting done-when lines', () => {
+  const edited = (line) => ({ ...baseTwo, items: [{ ...baseTwo.items[0], done_when: [line] }, baseTwo.items[1]] });
+  const release = grown(baseTwo, [item('BL-3', 'release')]);
+  assert.deepEqual(combined(release, edited('new')).backlog.items[0].done_when, ['new']);
+  assert.deepEqual(combined(edited('new'), release).backlog.items[0].done_when, ['new']);
+  assert.deepEqual(combined(edited('same'), edited('same')).backlog.items[0].done_when, ['same']);
+  const clash = combineBacklogs(baseTwo, edited('one'), edited('different'));
+  assert.equal(clash.reason, 'records-collision');
+  assert.match(clash.detail, /BL-1/);
+});
+
 test('combine: an item new on each branch under one number keeps the release\'s number and renumbers the sprint\'s', () => {
   const r = combined(grown(baseTwo, [item('BL-3', 'release')]), grown(baseTwo, [item('BL-3', 'sprint')]));
   assert.deepEqual(r.backlog.items.map((i) => [i.id, i.name]), [['BL-1', 'one'], ['BL-2', 'two'], ['BL-3', 'release'], ['BL-4', 'sprint']]);
@@ -772,6 +783,26 @@ const sprintWith = (dir, n, done_when, status = 'planned') => {
 };
 const sprintLines = (file) => JSON.parse(readFileSync(file, 'utf8')).done_when;
 
+test('the first done-when line reaches an open sprint and unchanged edits and moves write nothing', (t) => {
+  const dir = started(t);
+  assert.equal(add(dir, { name: 'one' }).ok, true);
+  const file = backlogFile(agileDir(dir));
+  const before = lstatSync(file).mtimeMs;
+  assert.equal(cli(dir, 'backlog', 'move', '--id', 'BL-1', '--to', 'top').changed, false);
+  assert.equal(lstatSync(file).mtimeMs, before);
+  assert.equal(cut(dir, 'BL-1', { stories: [{ ...part('first'), size: 'S' }] }).ok, true);
+  assert.equal(cli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'ready').ok, true);
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: ['ST-1'] })).ok, true);
+  const sprint = sprintFile(agileDir(dir), 1);
+  assert.deepEqual(sprintLines(sprint), []);
+  assert.equal(edit(dir, 'BL-1', { done_when: ['new'] }).changed, true);
+  assert.deepEqual(sprintLines(sprint), [{ item: 'BL-1', lines: ['new'] }]);
+  const times = () => [file, sprint].map((f) => lstatSync(f).mtimeMs);
+  const written = times();
+  assert.equal(edit(dir, 'BL-1', { done_when: ['new'] }).changed, false);
+  assert.deepEqual(times(), written);
+});
+
 test('backlog edit rewrites an item\'s done-when lines and the copy in every sprint file that holds them, and leaves the rest (BL-46)', (t) => {
   const dir = started(t);
   assert.equal(add(dir, { name: 'one', done_when: ['old a', 'old b'] }).ok, true);
@@ -822,4 +853,24 @@ test('backlog edit leaves a closed sprint\'s copy as it was judged and rewrites 
   assert.equal(edit(dir, 'BL-1', { done_when: [] }).ok, true);
   assert.equal(readFileSync(closed, 'utf8'), closedBefore);
   for (const file of open) assert.deepEqual(sprintLines(file), []);
+});
+
+test('split validates the resulting graph and changes only the named dependencies with the split', (t) => {
+  const dir = started(t);
+  add(dir, { name: 'one' });
+  assert.equal(cut(dir, 'BL-1', { stories: [part('whole'), part('other'), part('uses', [1, 2])] }).ok, true);
+  const rev = revOf(dir, 'ST-1');
+  const before = ['ST-1', 'ST-2', 'ST-3'].map((id) => storyBytes(dir, id));
+  const run = (stories, parts) => cli(dir, 'story', 'split', '--id', 'ST-1', '--payload',
+    payload(dir, { rev, stories, repoint: [{ story: 'ST-3', parts }] }));
+  const parts = [part('first'), part('second', [1])];
+  assert.equal(run([parts[0], part('second', ['ST-3'])], [2]).reason, 'builds-cycle');
+  assert.equal(run(parts, [3]).ok, false);
+  assert.deepEqual(listing(dir), ['ST-1.json', 'ST-2.json', 'ST-3.json']);
+  assert.deepEqual(['ST-1', 'ST-2', 'ST-3'].map((id) => storyBytes(dir, id)), before);
+  const changed = run(parts, [2]);
+  assert.deepEqual(changed.repointed, ['ST-3'], JSON.stringify(changed));
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-3').record.builds_on, ['ST-4', 'ST-2']);
+  assert.deepEqual(cli(dir, 'story', 'show', '--id', 'ST-4').built_on_by, ['ST-3']);
+  assert.equal(run(parts, [2]).reason, 'stale');
 });

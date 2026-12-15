@@ -324,7 +324,7 @@ test('brief ceiling: a plan whose parts pad past it is refused naming the plan a
   assert.match(r.detail, new RegExp(`\\b${CEILING}\\b`));
   assert.match(r.detail, /brief is (\d+) bytes/);
   assert.ok(Number(/brief is (\d+) bytes/.exec(r.detail)[1]) > CEILING);
-  assert.match(r.hint, /split/);
+  assert.match(r.hint, /shorten/);
   assert.deepEqual(listing(out), []);
 });
 

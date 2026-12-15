@@ -142,7 +142,7 @@ test('wave-prep: each missing condition answers side_by_side false with its why 
   setConfig(dir, (cfg) => { cfg.parallelization.max_concurrent_agents = 0; });
   const went = prep(dir);
   assert.deepEqual([went.side_by_side, went.args?.batch_size], [true, 3], JSON.stringify(went));
-  no(/the wave answer is unfinished, so it resumes as build\.md step 5f says/);
+  no(/the wave answer is unfinished, so its stories are finished through build-unfinished\.md/);
 });
 
 test('wave-prep: a repository with no commit yet has no HEAD for the worktrees to start from', (t) => {
@@ -182,7 +182,7 @@ test('wave-prep: each prompt says what the config and the tree hold, each config
   assert.ok(got.warnings.some((w) => /surfaces resolves to no category/.test(w)));
   for (const s of got.args.stories) {
     assert.match(s.prompt, new RegExp(`Read first: ${join(dirname(dir), 'CLAUDE.md')}`));
-    assert.match(s.prompt, /No layer answered the risk surfaces, so all of the table's categories stand\./);
+    assert.match(s.prompt, /No layer answered the risk surfaces, so all apply: auth, migrations, billing, concurrency, destructive, secrets, api_contract, untrusted_input\./);
     assert.doesNotMatch(s.prompt, /testing policy/);
   }
 });
@@ -212,10 +212,10 @@ test('wave-prep: a scratch folder inside the agile folder refuses every brief, s
   for (const id of ['ST-1', 'ST-2']) assert.equal(status(dir, id), 'in-progress');
 });
 
-test('wave-settle: a kept worktree is removed with its branch, a story with no branch is handed back, the suite\'s failure is reported, and the check and state follow the story', async (t) => {
+test('wave-settle: a kept worktree is removed with its branch, a story with no branch is handed back, a passing suite is reported, and the check and state follow the story', async (t) => {
   const dir = project(t);
   setConfig(dir, (cfg) => { delete cfg.testing; });
-  useGlobal(t, dir, { workflow: { test_command: 'exit 3' } });
+  useGlobal(t, dir, { workflow: { test_command: 'exit 0' } });
   git(dir, 'commit', '-q', '-am', 'no testing policy');
   const pre = git(dir, 'rev-parse', 'HEAD');
   for (const s of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', s, '--to', 'in-progress').ok, true);
@@ -227,7 +227,7 @@ test('wave-settle: a kept worktree is removed with its branch, a story with no b
   const got = await waveSettle(dir, 1, { pre, stories: ['ST-1', 'ST-2'], outDir: out });
   assert.deepEqual(got.cleared.map((c) => c.story), ['ST-1']);
   assert.deepEqual(got.back.map((b) => [b.story, b.reason]), [['ST-2', 'no-commit']]);
-  assert.deepEqual(got.suite, { ran: true, command: 'exit 3', passed: false, code: 3, log: join(out, 'wave-suite.log') });
+  assert.deepEqual(got.suite, { ran: true, command: 'exit 0', passed: true, code: 0, log: join(out, 'wave-suite.log') });
   assert.equal(existsSync(wt), false);
   assert.throws(() => git(dir, 'rev-parse', '--verify', '-q', 'refs/heads/cadence/sprint-1-ST-1'));
   assert.doesNotMatch(readFileSync(got.cleared[0].reviewer.prompt_file, 'utf8'), /completion rule/);
@@ -290,7 +290,7 @@ test('wave-check and wave-state: a story with no range is checked against an emp
   assert.equal(check.ok, true, JSON.stringify(check));
   assert.equal(check.built, '');
   const prompt = readFileSync(check.prompt_file, 'utf8');
-  assert.match(prompt, /built: \(empty: the story has no range\)/);
+  assert.match(prompt, /built: \(empty: no project range\)/);
   assert.match(prompt, /A testing policy is active\.\nThe suite command is workflow\.test_command: npm test/);
   assert.equal(waveCheck(dir, 1, 'ST-9', out).reason, 'check-unusable');
 
@@ -301,4 +301,24 @@ test('wave-check and wave-state: a story with no range is checked against an emp
   ]);
   assert.equal(state.stories[2].status, null);
   assert.match(state.stories[2].detail, /ST-9\.json is not there/);
+});
+
+test('a red merged suite hands every merged story back with the log and leaves it in progress', async (t) => {
+  const dir = project(t);
+  useGlobal(t, dir, { workflow: { test_command: 'exit 3' } });
+  const pre = git(dir, 'rev-parse', 'HEAD');
+  const stories = ['ST-1', 'ST-2'];
+  for (const id of stories) {
+    assert.equal(agileCli(dir, 'story', 'move', '--id', id, '--to', 'in-progress').ok, true);
+    branchWith(dir, id, pre, id + '.mjs');
+  }
+  const outDir = temp();
+  const got = await waveSettle(dir, 1, { pre, stories, outDir });
+  const log = join(outDir, 'wave-suite.log');
+  assert.deepEqual(got.suite, { ran: true, command: 'exit 3', passed: false, code: 3, log });
+  assert.equal(existsSync(log), true);
+  assert.deepEqual(got.cleared, []);
+  assert.deepEqual(got.back, stories.map((story) => ({ story, reason: 'suite-red', detail: log })));
+  assert.deepEqual(JSON.parse(readFileSync(join(outDir, 'wave-settle.json'), 'utf8')), got);
+  for (const id of stories) assert.equal(status(dir, id), 'in-progress');
 });

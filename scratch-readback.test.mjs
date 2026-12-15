@@ -1,153 +1,104 @@
-// Zero-dep tests that the per-run scratch READ-BACKS this repository's prose
-// prescribes actually refuse. Run:
-//   node --test tests/scratch-readback.test.mjs
-// Only node: builtins, per the repo's zero-dep ethos.
-//
-// WHY THIS EXISTS BESIDE scratch-path.test.mjs. That file proves a claim about
-// TEXT: every read-back carries a `console.error` and a non-zero exit.
-// `lib/scratch-path.mjs` cannot tell a guard that fires from a guard that is
-// merely present, and a guard that never runs is exactly the shape SCR-01 was
-// filed against - `(r.outcomes||[])` was "handling" a missing array by
-// answering `0`. So this file EXTRACTS each `node -e` script out of the prose
-// that ships it and EXECUTES it as a child process against a truncated file
-// and a well-formed file of the wrong shape.
-//
-// The scripts are never copied in as literals. A fixture-only test is a green
-// test that cannot go red: it would keep passing over prose that lost its
-// guard, which is the defect class this repository has already named. What IS
-// written down here is the fixture and the ARGUMENTS each script takes -
-// facts about how the surrounding step calls it, not a copy of the script.
+// Bad input must not look like a fresh review or a successful count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tracePath } from '../cadence-core/bin/lib/trace.mjs';
+import { scratch } from './planning.test.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-/** A shell-single-quoted `node -e` script. A single quote cannot appear inside one. */
-const NODE_E_RE = /node -e '([^']*)'/g;
+const core = join(import.meta.dirname, '..', 'cadence-core');
+const bin = join(core, 'bin');
+const read = (file) => readFileSync(join(core, file), 'utf8');
 
-/** Every `node -e` script one prose surface ships. */
-const scriptsIn = (surface) =>
-  [...readFileSync(join(ROOT, surface), 'utf8').matchAll(NODE_E_RE)].map((m) => m[1]);
-
-/**
- * One row per prose read-back, with how its own step calls it and the two
- * fixtures it must refuse. `setup` writes into a fresh directory and returns
- * the argv the step would pass.
- */
-const READBACKS = [
-  {
-    surface: 'cadence-core/references/triage-gate-blocking.md',
-    cases: [
-      {
-        name: 'a render truncated mid-object', reason: 'scratch-unreadable',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"corr":"c1","outcomes":[{"event":"rear');
-          return [join(d, 'render.json'), 'risk_surface'];
-        },
-      },
-      {
-        name: 'a well-formed render with no outcomes array', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"corr":"c1"}');
-          return [join(d, 'render.json'), 'risk_surface'];
-        },
-      },
-      {
-        name: 'a render that parses to literal null', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), 'null');
-          return [join(d, 'render.json'), 'risk_surface'];
-        },
-      },
-      {
-        name: 'an outcomes array holding a non-object entry', reason: 'scratch-shape',
-        setup: (d) => {
-          writeFileSync(join(d, 'render.json'), '{"corr":"c1","outcomes":[42]}');
-          return [join(d, 'render.json'), 'risk_surface'];
-        },
-      },
-    ],
-  },
-  {
-    // The composer reads TEXT, not JSON, so its two refusals are both
-    // `scratch-unreadable`: a file it cannot open, and an artifact that is
-    // EMPTY - which is what a failed or colliding redirect leaves behind, and
-    // is this script's equivalent of a wrong-shaped file.
-    surface: 'cadence-core/references/review-cross-model.md',
-    cases: [
-      {
-        name: 'a brief path that does not resolve', reason: 'scratch-unreadable',
-        setup: (d) => {
-          writeFileSync(join(d, 'artifact.txt'), 'diff --git a/x b/x\n');
-          return [join(d, 'absent-brief.md'), 'review this range',
-            join(d, 'artifact.txt'), join(d, 'payload.json')];
-        },
-      },
-      {
-        name: 'an artifact left empty by a failed redirect', reason: 'scratch-unreadable',
-        setup: (d) => {
-          writeFileSync(join(d, 'brief.md'), 'the reviewer brief\n');
-          writeFileSync(join(d, 'artifact.txt'), '');
-          return [join(d, 'brief.md'), 'review this range',
-            join(d, 'artifact.txt'), join(d, 'payload.json')];
-        },
-      },
-    ],
-  },
-];
-
-test('both prose surfaces ship exactly one read-back script each', () => {
-  // Pinned the way bulk-output.test.mjs pins its row count: a site that loses
-  // its read-back turns this file RED rather than quietly shrinking the set
-  // the assertions below prove.
-  const counts = READBACKS.map((r) => scriptsIn(r.surface).length);
-  assert.deepEqual(counts, [1, 1], JSON.stringify(counts));
-  assert.equal(counts.reduce((a, b) => a + b, 0), 2);
-});
-
-for (const { surface, cases } of READBACKS) {
-  for (const c of cases) {
-    test(`${surface} refuses ${c.name}`, () => {
-      const [script] = scriptsIn(surface);
-      const dir = mkdtempSync(join(tmpdir(), 'cad-readback-'));
-      try {
-        const argv = c.setup(dir);
-        const run = spawnSync(process.execPath, ['-e', script, ...argv], { encoding: 'utf8' });
-        assert.notEqual(run.status, 0, `exited 0: ${run.stdout}${run.stderr}`);
-        assert.ok(run.stderr.includes(c.reason),
-          `stderr must name ${c.reason}, got: ${run.stderr}`);
-        // Not merely "no answer": a site that printed `{}` read as a clean
-        // successful answer, which is the shape this assertion exists for.
-        assert.equal(run.stdout.trim(), '', `stdout must be empty, got: ${run.stdout}`);
-        assert.doesNotMatch(run.stdout, /\{\}/);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-  }
+function command(file, name) {
+  const lines = read(file).split('\n').filter((l) => l.startsWith('node "') && l.includes(name));
+  assert.equal(lines.length, 1, file);
+  assert.ok(lines[0].startsWith('node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/' + name + ' '), lines[0]);
+  return lines[0];
 }
 
-test('a read-back that lost its guard fails this file, naming its surface', () => {
-  // The negative control: strip one guard out of the shipped script the way a
-  // prose edit would, and a fixture the guarded form refuses now answers.
-  const [script] = scriptsIn('cadence-core/references/triage-gate-blocking.md');
-  const at = script.indexOf('if(!r.outcomes.every(');
-  assert.notEqual(at, -1, 'the script holds the entry guard this control strips');
-  const unguarded = script.slice(0, at) + script.slice(script.indexOf('}', at) + 1);
-  const dir = mkdtempSync(join(tmpdir(), 'cad-readback-control-'));
-  try {
-    writeFileSync(join(dir, 'render.json'), '{"corr":"x","outcomes":[1]}');
-    const guarded = spawnSync(process.execPath, ['-e', script, join(dir, 'render.json'), 'diff', '1'], { encoding: 'utf8' });
-    assert.notEqual(guarded.status, 0, 'the guarded form refuses a non-object entry');
-    const run = spawnSync(process.execPath, ['-e', unguarded, join(dir, 'render.json'), 'diff', '1'], { encoding: 'utf8' });
-    assert.equal(run.status, 0, 'the unguarded form answers instead of refusing');
-    // The defect: a malformed record reads as zero re-arms, a clean answer.
-    assert.equal(run.stdout.trim(), '0');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+const count = () => command('references/triage-gate.md', 'planning.mjs" rearm-count');
+const outside = () => command('references/review-inline.md', 'outside-review.mjs" run');
+
+test('the gate and the inline reviewer each name one command with the required inputs', () => {
+  assert.match(count(), /rearm-count <whose> --trigger <trigger> --base <base> --sha <head> \[--repo <dir>\]$/);
+  assert.match(outside(), /--range <base>\.\.<head> \[--repo <dir>\] \| --path <plan> --against <file>\) --instruction-file <file> --out /);
+});
+
+function refused(cwd, args, reason) {
+  const result = spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.stderr, '');
+  const answer = JSON.parse(result.stdout);
+  assert.equal(answer.ok, false);
+  assert.equal(answer.reason, reason, result.stdout);
+  assert.ok(answer.detail);
+  assert.ok(!('spent' in answer || 'ran' in answer));
+  return answer;
+}
+
+for (const [name, data] of [
+  ['a truncated event', '{"event":"rear'],
+  ['an array instead of an event', '[]'],
+  ['literal null', 'null'],
+  ['a non-object among valid events', '{"family":"outcome","event":"rearm","trigger":"risk_surface","base":"abc1234","sha":"def5678"}\n42'],
+]) {
+  test(`rearm-count refuses ${name}`, (t) => {
+    const cwd = scratch('cad-count-', t);
+    const file = tracePath(join(cwd, '.planning'));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data + '\n');
+    const args = count().split('" ')[1].replace('<whose>', '--phase 0').replace('<trigger>', 'risk_surface')
+      .replace('<base>', 'abc1234').replace('<head>', 'def5678').replace(' [--repo <dir>]', '').split(' ');
+    refused(cwd, [join(bin, 'planning.mjs'), ...args], 'unreadable-trace');
+  });
+}
+
+function review(cwd, entry, reason) {
+  writeFileSync(join(cwd, 'instruction'), 'Review this plan.');
+  writeFileSync(join(cwd, 'input'), 'The plan must run.');
+  const args = outside().split('" ')[1].replace('<trigger>', 'plan').replace('<whose review it is>', '--phase 0')
+    .replace(/\(--range .*? \| --path <plan> --against <file>\)/, '--path plan --against input')
+    .replace('<file>', 'instruction').replace('<a file in the scratch folder>', 'out').split(' ');
+  const answer = refused(cwd, ['--preserve-symlinks-main', entry, ...args], reason);
+  assert.equal(existsSync(join(cwd, 'out')), false);
+  return answer;
+}
+
+test('outside review refuses a missing reviewer brief', (t) => {
+  const cwd = scratch('cad-brief-', t);
+  // Load the real entry point from an installation missing only its references.
+  const local = join(cwd, 'bin');
+  mkdirSync(local);
+  for (const file of ['outside-review.mjs', 'lib', 'planning', 'route.mjs', 'review-provider.mjs']) {
+    symlinkSync(join(bin, file), join(local, file));
   }
+  writeFileSync(join(cwd, 'plan'), 'Apply the change.');
+  const answer = review(cwd, join(local, 'outside-review.mjs'), 'internal');
+  assert.match(answer.detail, /ENOENT.*reviewer-brief\.md/);
+});
+
+test('outside review refuses an empty artifact', (t) => {
+  const cwd = scratch('cad-empty-', t);
+  writeFileSync(join(cwd, 'plan'), '');
+  const answer = review(cwd, join(bin, 'outside-review.mjs'), 'bad-args');
+  assert.match(answer.detail, /plan.*empty/);
+});
+
+test('a stale menu token cannot return settings from another run', (t) => {
+  const cwd = scratch('cad-catalog-', t);
+  writeFileSync(join(cwd, 'run-token'), 'other');
+  writeFileSync(join(cwd, 'catalog.json'), JSON.stringify({ settings: [{ key: 'one', value: 1 }] }));
+  writeFileSync(join(cwd, 'terms.json'), '["one"]');
+  const [, body] = read('workflows/config-menu.md').match(/^node -e '([^']+)'/m);
+  const run = (script) => spawnSync(process.execPath, ['-e', script, cwd, 'mine'], { encoding: 'utf8' });
+  const guarded = run(body);
+  assert.equal(guarded.status, 1);
+  assert.match(guarded.stderr, /scratch-stale/);
+  assert.equal(guarded.stdout, '');
+  // The same input leaks the other run's result when the token check is removed.
+  const unguarded = run(body.replace(/if\(tok!==process\.argv\[2\]\)\{[^}]+\}/, ''));
+  assert.equal(unguarded.status, 0, unguarded.stderr);
+  assert.match(unguarded.stdout, /^one\t/);
 });

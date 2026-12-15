@@ -181,7 +181,7 @@ test('story edit --plan-file writes the file\'s text as the plan and answers onl
   const file = join(dir, 'ST-1-plan.md');
   writeFileSync(file, `\n${plan}\n\n`);
   const got = cli(dir, 'story', 'edit', '--id', 'ST-1', '--plan-file', file);
-  assert.deepEqual(got, { ok: true, id: 'ST-1', changed: ['plan'], planned: false });
+  assert.deepEqual(got, { ok: true, id: 'ST-1', changed: ['files', 'plan'], added: ['a.mjs'], planned: false });
   assert.equal(cli(dir, 'story', 'show', '--id', 'ST-1').record.plan, plan.trim());
   writeFileSync(file, 'q');
   const both = cli(dir, 'story', 'edit', '--id', 'ST-1', '--plan-file', file, '--payload', payload(dir, 'm.json', { planned: true }));

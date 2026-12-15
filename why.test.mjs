@@ -87,6 +87,47 @@ test('a tracked path returns ok:true, a non-empty text, and the newest commit fi
   assert.equal(env.entries[1].sha, first);
 });
 
+test('a story range resolves to the embedded plan, decisions and review records', (t) => {
+  const { dir, first, second } = repo(t);
+  const agile = join(dir, '.planning/agile');
+  const story = join(agile, 'stories/ST-1.json');
+  plantFile(story, JSON.stringify({ id: 'ST-1', delivers: 'Change line two', item: 'BL-1',
+    plan: '# Change\n### Task 1: change\n- **Files:** f.txt\n- **Decisions:** S-01\n', range: [{ first, last: second }] }));
+  plantFile(join(agile, 'backlog.json'), JSON.stringify({ items: [{ id: 'BL-1',
+    spine_decisions: [{ id: 'S-01', title: 'Format', text: 'Use capitals' }] }] }));
+  plantFile(story + '.records/REVIEW-plan.md', '{"findings":[]}');
+  plantFile(story + '.records/ADJUDICATION-diff-a-b.json', JSON.stringify({ base_id: first, head_id: second, entries: [] }));
+  plantFile(join(agile, 'stories/ST-2.json'), '{');
+  const env = oneJsonLine(run(['--top', '1', 'f.txt', '--dir', dir]).stdout);
+  assert.equal(env.shown, 1);
+  assert.equal(env.entries[0].join.story, 'ST-1');
+  for (const text of ['ST-1.json#plan', 'S-01', 'Use capitals', 'REVIEW-plan.md', 'ADJUDICATION-diff-a-b.json', 'ST-2.json']) {
+    assert.ok(env.text.includes(text), env.text);
+  }
+});
+
+test('a nested file and line use only the clone history and the project story range for that clone', (t) => {
+  const { dir } = repo(t);
+  const clone = repo(t);
+  renameSync(clone.dir, join(dir, 'tests'));
+  for (const [id, repo] of [['ST-1', null], ['ST-2', 'tests']]) {
+    plantFile(join(dir, '.planning/agile/stories', id + '.json'), JSON.stringify({ id, delivers: 'two',
+      range: [{ first: clone.first, last: clone.second, repo }] }));
+  }
+  const home = join(dir, '.planning/agile/stories/ST-2.json.records');
+  plantFile(join(home, 'REVIEW-diff-parent.md'), '{"findings":[]}');
+  plantFile(join(home, 'REVIEW-diff-nested.md'), '{"findings":[],"repo":"tests"}');
+  for (const query of ['tests/f.txt', 'tests/f.txt:2']) {
+    const env = oneJsonLine(run([query, '--dir', dir]).stdout);
+    assert.equal(env.repo, 'tests');
+    assert.match(env.text, /Repository tests\//);
+    assert.equal(env.entries[0].sha, clone.second);
+    assert.equal(env.entries[0].join.story, 'ST-2');
+    assert.deepEqual(env.entries[0].join.review.files, ['REVIEW-diff-nested.md']);
+    assert.equal(env.entries[1].join.state, 'unresolved');
+  }
+});
+
 test('<path>:<line> on a line only one of two commits touched returns a strict subset of the bare chain', (t) => {
   const { dir, first } = repo(t);
   const bare = oneJsonLine(run(['f.txt', '--dir', dir]).stdout);

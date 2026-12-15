@@ -48,7 +48,8 @@ test('an append naming a link, a file outside the agile folder, or an unmarked f
   withStory(dir);
   writeFileSync(join(dir, 'outside.md'), '# Not in the agile folder\n');
   symlinkSync(join(agileDir(dir), 's1', 't-1.md'), join(agileDir(dir), 's1', 'link.md'));
-  assert.equal(planning(root, 'trace', 'append', '--sprint', SPRINT, '--story', STORY, '--family', 'outcome', '--event', 'rearm').written, true);
+  const append = ['--family', 'outcome', '--event', 'rearm', '--trigger', 'diff', '--base', 'aaaaaaa', '--sha', 'bbbbbbb'];
+  assert.equal(planning(root, 'trace', 'append', '--sprint', SPRINT, '--story', STORY, ...append).written, true);
   const bytes = readFileSync(traceFile(dir), 'utf8');
   const refused = (re, sub, ...flags) => {
     const out = planning(root, 'trace', sub, ...flags);
@@ -57,16 +58,16 @@ test('an append naming a link, a file outside the agile folder, or an unmarked f
     assert.match(out.detail, re);
     assert.equal(readFileSync(traceFile(dir), 'utf8'), bytes);
   };
-  const append = ['--family', 'outcome', '--event', 'rearm'];
   refused(/is a link/, 'append', ...append, '--sprint', SPRINT, '--story', '.planning/agile/s1/link.md');
   refused(/is not inside/, 'append', ...append, '--sprint', join(dir, 'outside.md'));
   refused(/is not a file/, 'append', ...append, '--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md');
   refused(/needs --sprint/, 'append', ...append, '--story', STORY);
+  refused(/can't be given with them/, 'append', ...append, '--sprint', SPRINT, '--phase', '0');
   refused(/can't be given with them/, 'append', ...append, '--sprint', SPRINT, '--phase', '2');
   refused(/can't be given with them/, 'append', ...append, '--sprint', SPRINT, '--story', STORY, '--plan', '1');
   const old = scratch('cad-agile-runs-old-', t);
   const oldDir = answerSetup(join(old, '.planning'));
-  const out = planning(old, 'trace', 'append', '--sprint', SPRINT, '--family', 'outcome', '--event', 'rearm');
+  const out = planning(old, 'trace', 'append', '--sprint', SPRINT, ...append);
   assert.equal(out.ok, false);
   assert.equal(out.reason, 'bad-args');
   assert.match(out.detail, /is not on the agile path/);
@@ -160,4 +161,3 @@ test('an outside reviewer on an agile project given no sprint records nothing', 
   assert.equal(provider(root).reason, 'no-key');
   assert.equal(existsSync(traceFile(dir)), false);
 });
-

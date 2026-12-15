@@ -439,3 +439,56 @@ test('lease-check: a staged set over 1 MiB is read, not refused as no-staged-set
   assert.equal(r.staged, 6000);
   assert.equal(r._exit, 0);
 });
+
+test('lease-check --add extends before checking, including an ignored clone whose range opens once', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  const clone = join(repo, 'tests');
+  execFileSync('git', ['-C', clone, '-c', 'user.name=Tester', '-c', 'user.email=a@b.c', 'commit', '-qm', 'base', '--allow-empty']);
+  const first = execFileSync('git', ['-C', clone, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  stage(repo, 'b.txt');
+  stage(clone, 'a.txt');
+  stage(clone, 'c.txt');
+  const args = [...scope(), '--add', 'b.txt', '--add', 'tests/c.txt', '--add', 'b.txt'];
+  const got = leaseCheck(repo, dir, args);
+  assert.deepEqual([got.ok, got.added, got.opened, got.staged], [true, ['b.txt', 'tests/c.txt'], ['tests'], 3], JSON.stringify(got));
+  const read = () => JSON.parse(readFileSync(join(repo, STORY), 'utf8'));
+  const rec = read();
+  assert.deepEqual(rec.files, ['tests/a.txt', 'b.txt', 'tests/c.txt']);
+  assert.match(rec.range[0].token, /^[a-f0-9]{16}$/);
+  assert.deepEqual(rec.range, [{ repo: 'tests', first, last: '', token: rec.range[0].token }]);
+  const again = leaseCheck(repo, dir, args);
+  assert.deepEqual([again.ok, again.added, again.opened, read()], [true, [], [], rec]);
+  stage(repo, 'other.txt');
+  const bad = leaseCheck(repo, dir, [...scope(), '--add', 'another.txt']);
+  assert.deepEqual([bad.reason, bad.added, bad.undeclared], ['undeclared-files', ['another.txt'], ['other.txt']]);
+});
+
+test('lease-check --add refuses another active lease as a unit and names its owner', (t) => {
+  const { repo, dir } = leaseRepo({}, t);
+  for (const status of ['in-progress', 'review', 'ready', 'done']) {
+    writeSprint(dir, [{ files: ['own'] }, { status, files: ['lib/'] }]);
+    const before = readFileSync(join(repo, STORY), 'utf8');
+    const got = leaseCheck(repo, dir, [...scope(), '--add', 'free', '--add', 'lib/part.js']);
+    if (status === 'ready' || status === 'done') assert.deepEqual(got.added, ['free', 'lib/part.js']);
+    else {
+      assert.deepEqual([got.reason, got.story, got.path], ['claimed-by', 'ST-2', 'lib/part.js']);
+      assert.equal(readFileSync(join(repo, STORY), 'utf8'), before);
+    }
+  }
+});
+
+test('a worktree checks its own index and extends the main record but waits for a clone', (t) => {
+  const { repo, dir } = nestedLeaseRepo(t);
+  execFileSync('git', ['-C', repo, 'commit', '-qm', 'root', '--allow-empty']);
+  const wt = join(repo, 'copy');
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', wt]);
+  const args = ['--sprint', join(repo, SPRINT), '--story', join(repo, STORY)];
+  const before = readFileSync(join(repo, STORY), 'utf8');
+  const wait = leaseCheck(wt, dir, [...args, '--add', 'free', '--add', 'tests/extra']);
+  assert.equal(wait.reason, 'needs-main-tree', JSON.stringify(wait));
+  assert.equal(readFileSync(join(repo, STORY), 'utf8'), before);
+  stage(wt, 'extra');
+  const added = leaseCheck(wt, dir, [...args, '--add', 'extra']);
+  assert.deepEqual([added.ok, added.staged, added.added], [true, 1, ['extra']]);
+  assert.deepEqual(JSON.parse(readFileSync(join(repo, STORY), 'utf8')).files, ['tests/a.txt', 'extra']);
+});

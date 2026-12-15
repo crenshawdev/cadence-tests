@@ -63,8 +63,17 @@ function agileFixture(t, gitConfig, release = '# Release: Tool Shed\n\n## Goal\n
   return dir;
 }
 
-/** The one setting an agile project's branch is named from. */
+/** An existing project's saved release branch. */
 const RB = { release_branch_name: 'release/v5.0' };
+
+test('branch advice recognizes the open release and tells a refused switch to stop', (t) => {
+  const dir = agileFixture(t, RB);
+  execFileSync('git', ['init', '-q', dir], { env: GIT_ENV });
+  execFileSync('git', ['-C', dir, 'config', '--local', 'cadence.releaseBranch', 'release/v6.0'], { env: GIT_ENV });
+  const r = decide(dir, 'main');
+  assert.equal(r.branch, 'release/v6.0');
+  assert.match(r.switch_refused, /stop before staging or committing/i);
+});
 
 test('agile: on a protected base the release branch name names the branch, and only auto changes what is done about it', (t) => {
   for (const [gitConfig, action, branch] of [

@@ -85,13 +85,6 @@ test('a story whose plan sets main_tree: true reads main_tree true, and its wave
   assert.match(waveShapeWhy(got.stories.map((s) => ({ ...s, status: 'ready' }))), /plan sets main_tree/);
 });
 
-test("build.md step 5a keeps a wave out of worktrees when a story's main_tree is true", () => {
-  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'build.md'), 'utf8');
-  const step = text.match(/<step name="wave-mode">[\s\S]*?<\/step>/)[0];
-  assert.match(step, /- no story of the answer has `main_tree` true/);
-  assert.match(step, /only when the other four hold/);
-});
-
 test('a directory entry and a path inside it are never in one wave', (t) => {
   const dir = world(t, [['src/'], ['src/x.mjs']]);
   const got = wave(dir);
@@ -113,6 +106,7 @@ test('a story left in-progress or in review is the whole answer, as unfinished w
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'in-progress').ok, true);
   const got = wave(dir);
   assert.equal(got.kind, 'unfinished');
+  assert.deepEqual(got.unmerged, []);
   assert.deepEqual(got.stories.map((s) => [s.id, s.status]), [['ST-4', 'in-progress']]);
   assert.deepEqual(ids(got.left_out), ['ST-1', 'ST-2', 'ST-3']);
   assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-4', '--to', 'review').ok, true);

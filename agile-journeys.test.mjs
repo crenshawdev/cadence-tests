@@ -38,33 +38,33 @@ const lines = (out) => out.split('\n').filter((l) => l && !l.startsWith('{'));
 const gitIn = (root) => (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: root, encoding: 'utf8', env: agileEnv(join(root, '.planning')) });
 const tracked = (git) => git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??'));
 
-/** agile.md's check step, run: what it printed besides the JSON, the check's answer and the setup's. */
 function runCheck(root) {
-  const got = sh(root, blocksOf(stepOf(workflow('agile.md'), 'check'))[0]);
+  const got = sh(root, blocksOf(stepOf(workflow('agile.md'), 'look'))[0]);
   const json = objects(got.stdout);
   return { check: json[0], setup: json[json.length - 1], extra: lines(got.stdout), raw: got.stdout + got.stderr };
 }
 
-/** agile.md's start and commit steps for a yes, run in order; the commit block's message is the step's own for the path taken. */
 function runStartAndCommit(root, digest, convert) {
   const md = workflow('agile.md');
-  const [convertBlock, startBlock, initBlock] = blocksOf(stepOf(md, 'start'));
+  const [convertBlock, startBlock] = blocksOf(stepOf(md, 'start'));
   if (convert) {
     const converted = sh(root, convertBlock);
     assert.equal(objects(converted.stdout)[0]?.ok, true, converted.stdout + converted.stderr);
   }
   const started = sh(root, startBlock.replace(' --expect <the check\'s digest>', digest === undefined ? '' : ` --expect ${digest}`));
-  const start = objects(started.stdout)[0];
-  assert.equal(start?.ok, true, started.stdout + started.stderr);
-  assert.equal(sh(root, initBlock).status, 0);
+  const [start, setup] = objects(started.stdout);
+  assert.equal(started.status, 0, started.stderr);
+  assert.deepEqual([start?.ok, setup?.ok], [true, true], started.stdout);
   const commit = stepOf(md, 'commit');
   const [stageBlock, commitBlock] = blocksOf(commit);
   const staged = sh(root, stageBlock);
-  const paths = objects(staged.stdout).pop()?.paths;
-  assert.ok(paths?.length, staged.stdout + staged.stderr);
-  const message = convert ? commit.match(/"(docs: convert[^"]*)"/)?.[1] : 'docs: move to the agile path';
-  assert.ok(message, 'the commit step gives a message for this path');
-  const committed = sh(root, commitBlock.replace('"docs: move to the agile path"', `"${message}"`).replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' ')));
+  const [{ ok, paths }] = objects(staged.stdout);
+  assert.equal(ok, true, staged.stdout);
+  assert.ok(paths.length, staged.stdout);
+  const listed = lines(staged.stdout).map(line => line.slice(3));
+  const message = commit.match(convert ? /"(docs: convert[^"]+)"/ : /"(docs: move[^"]+)"/)[1].replace(/\s+/g, ' ');
+  const committed = sh(root, commitBlock.replace('<message>', message)
+    .replaceAll('<each listed file>', listed.join(' ')).replace('<each of paths>', paths.map(p => `'${p}'`).join(' ')));
   assert.equal(committed.status, 0, committed.stderr);
   return { start, paths, message };
 }
@@ -112,7 +112,7 @@ test('switch journey: a project with unruled findings is checked, switched, comm
   const { check, setup, extra } = runCheck(root);
   assert.deepEqual([check.ok, check.action], [true, 'switch'], JSON.stringify(check));
   assert.deepEqual(extra.filter((l) => /^(IGNORED|NO_COMMITS)$/.test(l)), [], 'a committed project that git does not ignore');
-  assert.deepEqual(setup.open, [], 'the setup is answered');
+  assert.deepEqual([setup.open, setup.commit, setup.ignored], [[], true, []], 'the setup permits commits');
   assert.equal(check.switch.copy.length, 6, JSON.stringify(check.switch.copy));
   assert.match(check.switch.copy.find((l) => l.startsWith('CAPTURE.md')), /^CAPTURE\.md: 2 items/);
 
@@ -121,7 +121,9 @@ test('switch journey: a project with unruled findings is checked, switched, comm
   assert.deepEqual(start.switched.copy, check.switch.copy);
   assert.notEqual(git('rev-parse', 'HEAD').stdout, head, 'the switch is a new commit');
   assert.deepEqual(tracked(git), [], 'nothing tracked under .planning is left changed');
-  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
+  const expected = JSON.parse(config);
+  expected.git.base_branch = 'main';
+  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), JSON.stringify(expected, null, 2) + '\n');
   assert.equal(readFileSync(join(dir, CODEMAP), 'utf8'), codemap);
   for (const rel of OLD_FILES) assert.equal(readFileSync(join(dir, '_archive-old-path', rel), 'utf8'), old[rel], `${rel} archived`);
   const held45 = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n');
@@ -134,7 +136,7 @@ test('switch journey: a project with unruled findings is checked, switched, comm
   const intake = (folder) => {
     const block = blocksOf(stepOf(workflow('agile-epic.md'), 'add'))[0];
     assert.match(block, /--brief '<folder>'/);
-    return objects(sh(root, block.replace("'<folder>'", `'${folder}'`).replace('<at>', 'bottom')).stdout)[0];
+    return objects(sh(root, block.replace("'<folder>'", `'${folder}'`).replace('<top|bottom>', 'bottom')).stdout)[0];
   };
   const own = join(designs, 'own');
   cpSync(join(HERE, 'fixtures', 'seldon-design'), own, { recursive: true });
@@ -175,13 +177,13 @@ test('conversion journey: a 4.5.x agile project is checked, converted, committed
   const step = agileCli(dir, 'step');
   assert.equal(step.ok, false, JSON.stringify(step));
   assert.match(step.hint, /\/cad-agile/);
-  const probe = JSON.parse(spawnSync('node', [PLANNING, 'deferred', 'list'], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
+  const probe = JSON.parse(spawnSync('node', [PLANNING, 'trace', 'render', '--phase', '0'], { cwd: root, encoding: 'utf8', env: agileEnv(dir) }).stdout);
   assert.deepEqual([probe.ok, probe.reason], [false, 'agile-needs-converting'], JSON.stringify(probe));
   assert.match(probe.hint, /\/cad-agile/);
 
   const { check, setup } = runCheck(root);
   assert.deepEqual([check.ok, check.reason, check.digest], [false, 'agile-needs-converting', undefined], JSON.stringify(check));
-  assert.deepEqual(setup.open, [], 'the setup is answered');
+  assert.deepEqual([setup.open, setup.commit, setup.ignored], [[], true, []], 'the setup permits commits');
 
   runStartAndCommit(root, undefined, true);
   assert.notEqual(git('rev-parse', 'HEAD').stdout, head, 'the conversion is a new commit');

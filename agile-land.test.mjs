@@ -1,5 +1,4 @@
-// Zero-dep tests for /cad-land's reads on the agile path - the deferred queue in each task's folder, and the branch the
-// release was built on, named from the release's config and its closed record.
+// Zero-dep tests for /cad-land on the agile path.
 // Run: node --test tests/agile-land.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +10,6 @@ import { agileDir, releaseFile, releaseRecord, releasesDir } from '../cadence-co
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = import.meta.dirname;
-const PLANNING = join(HERE, '..', 'cadence-core', 'bin', 'planning.mjs');
 const LAND = join(HERE, '..', 'cadence-core', 'bin', 'land-cleanup.mjs');
 const RELEASE = '# Release: Toolshed\n\n## Epics\n\n- E-01: Lend tools\n';
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
@@ -21,15 +19,17 @@ const json = (cmd, args, cwd, more) => {
   return { ...JSON.parse(r.stdout), _exit: r.status };
 };
 
-/** An open release, written as the file the land reads, in a repository on its release branch, with main at the same commit. */
-function started(t) {
+// Keep main at the starting commit so later reviews belong only to the work branch.
+function started(t, agile = true) {
   const root = join(scratch('cad-agile-land-', t), 'repo');
   mkdirSync(root, { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'release/v5.0', root], { env });
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(markAgile(dir).ok, true);
-  mkdirSync(agileDir(dir));
-  writeFileSync(releaseFile(agileDir(dir)), RELEASE);
+  if (agile) {
+    assert.equal(markAgile(dir).ok, true);
+    mkdirSync(agileDir(dir));
+    writeFileSync(releaseFile(agileDir(dir)), RELEASE);
+  }
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env });
   git('add', '-A');
   git('commit', '-q', '-m', 'docs: start the release');
@@ -37,25 +37,7 @@ function started(t) {
   return { root, dir, git };
 }
 
-test('deferred list on an agile project names a task\'s queued findings in its folder, and none once a ruling sits beside them', (t) => {
-  const { root, dir, git } = started(t);
-  const task = join(dir, 'agile', 'tasks', 'e-01-1');
-  mkdirSync(task, { recursive: true });
-  const payload = join(root, '..', 'payload.json');
-  writeFileSync(payload, JSON.stringify({ findings: [{ file: 'src.js', line: 1, severity: 'high', claim: 'x', failure_scenario: 'y' }] }));
-  const base = git('rev-parse', '--short', 'HEAD').trim();
-  const recorded = json(PLANNING, ['--dir', dir, 'deferred', 'record', '--phase', '0', '--trigger', 'risk_surface', '--discriminator', 'a-b',
-    '--base', base, '--head', 'HEAD', '--payload', payload, '--task', 'e-01-1'], root);
-  assert.equal(recorded.ok, true, JSON.stringify(recorded));
-  const listed = json(PLANNING, ['--dir', dir, 'deferred', 'list'], root);
-  assert.deepEqual([listed.ok, listed.findings, listed.members.map((m) => [m.phase, m.trigger, m.discriminator])],
-    [true, 1, [['0', 'risk_surface', 'a-b']]], JSON.stringify(listed));
-  assert.match(listed.members[0].path, /^agile\/tasks\/e-01-1\//);
-  writeFileSync(join(task, 'ADJUDICATION-risk_surface-a-b.json'), '{}\n');
-  assert.deepEqual(json(PLANNING, ['--dir', dir, 'deferred', 'list'], root).members, []);
-});
-
-/** The record `release write` leaves for `version`, in the shape D-11 gives it; `more` replaces fields of it. */
+// The tag decision reads the version from a closed release.
 function record(version, more = {}) {
   return JSON.stringify({ version, title: `Release ${version}`, cut_at: 'a'.repeat(40), epics: [], ...more });
 }
@@ -75,14 +57,13 @@ function setReleaseBranch(dir, name) {
   writeFileSync(config, JSON.stringify({ ...c, git: { ...git, ...(name === null ? {} : { release_branch_name: name }) } }));
 }
 
-test('land-cleanup names the release branch from git.release_branch_name, before and after a close', (t) => {
+test('land-cleanup only reaps the named source, even with a merged release branch before and after a close', (t) => {
   const { root, dir, git } = started(t);
   git('branch', 'cadence/other');
   const answer = () => json(LAND, ['cleanup', '--base', 'main'], root);
-  assert.deepEqual([answer().branch, answer().reap], ['release/v5.0', true]);
+  assert.deepEqual([answer().branch, answer().reap], [null, false]);
   close(dir, '1.0.0');
-  assert.deepEqual([answer().branch, answer().reap], ['release/v5.0', true]);
-  // --branch still overrides
+  assert.deepEqual([answer().branch, answer().reap], [null, false]);
   const other = json(LAND, ['cleanup', '--base', 'main', '--branch', 'cadence/other'], root);
   assert.deepEqual([other.branch, other.reap], ['cadence/other', true]);
 });
@@ -164,40 +145,78 @@ test('land-cleanup in a bare planning folder prints no release', (t) => {
   assert.equal('release' in json(LAND, ['cleanup', '--base', 'main'], root), false);
 });
 
-test('the land checks story, sprint and task rulings and takes the newest closed release for its tag', () => {
-  const land = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
-  assert.ok(land.includes("each story's and each sprint's records folder, `.planning/agile/stories/*.records/` and `.planning/agile/sprints/*/*.records/`"));
-  assert.ok(land.includes("each task's folder `.planning/agile/tasks/*/`; anywhere else each task's folder `.planning/tasks/*/`"));
-  assert.ok(land.includes('Then name on `unruled` every `REVIEW-risk_surface*.md` nothing ruled, from those roots'));
-  assert.ok(land.includes('shipped version - on an agile project the `release.version` the `cleanup` call above printed'));
-  assert.ok(land.includes('else the manifest\'s `version`'));
-  const skill = readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8');
-  assert.match(skill, /^ {2}- SlashCommand$/m);
+const skill = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8');
+const workflow = name => readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'land-' + name + '.md'), 'utf8');
+
+test('the unattended gate checks the branch before opening a request and merging', () => {
+  assert.match(skill, /git-publish\.mjs" authorized[^]*ok:true[^]*land-unattended\.md/);
+  const chain = workflow('unattended');
+  assert.match(chain, /land-cleanup\.mjs" gate --dir <root> --base <base>[^]*action: "halt"[^.]*stop/);
+  assert.match(chain, /gate --dir[^]*git-publish\.mjs" open[^]*test-policy check .* --commit <sha>[^]*ci-status .* --commit <sha> --wait 540[^]*git-publish\.mjs" merge/);
+  assert.match(readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8'), /^ {2}- SlashCommand$/m);
 });
 
-test('the land\'s release-tag block leaves the agile path\'s tag to /cad-release and offers it for pushing only once main\'s merge is on the remote', () => {
-  const land = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
-  const block = land.slice(land.indexOf('**Release tag on the pulled base'), land.indexOf('Then compute the reap decision'));
-  assert.ok(block.length > 0 && land.includes('Then compute the reap decision'));
-  const agile = block.slice(block.indexOf('On an agile project `/cad-release`'), block.indexOf('Skip silently'));
-  assert.ok(agile.includes('`/cad-release` has already made that tag'), agile);
-  // a missing tag names /cad-release, and no tag is cut on this arm
-  assert.ok(agile.includes('With no such tag, say in one line that `/cad-release` finishes the release'), agile);
-  assert.ok(!agile.includes('git tag'), agile);
-  // the arm for a tag held here and not on the remote asks "Push tag" once the merge-base check has passed
-  const ask = block.indexOf('header: "Push tag"');
-  assert.ok(agile.includes("git ls-remote --tags origin '<version>'"));
-  const ancestor = block.indexOf('git merge-base --is-ancestor');
-  assert.ok(ancestor > 0 && ancestor < ask, 'the ancestry read comes before the question');
-  assert.ok(block.indexOf('git ls-remote') < ancestor);
-  // the commit is read against the main /cad-release merged into (the first protected branch), never land's base
-  const guard = block.slice(ancestor, ask);
-  assert.ok(guard.includes("'origin/<main>'") && guard.includes('first `git.protected_branches` entry'), guard);
-  assert.ok(!guard.includes('origin/<base>'), guard);
-  // never a push before the question, and the arm is outside the git.create_tag condition
-  assert.ok(!block.slice(0, ask).includes('git push'));
-  assert.ok(block.indexOf('`git.create_tag`') < block.indexOf('On an agile project `/cad-release`'));
-  assert.ok(!agile.includes('when `git.create_tag` is true'), agile);
-  // the skip no longer covers every existing tag
-  assert.match(block.slice(block.indexOf('Skip silently')), /^Skip silently when .*the tag is already on the remote/);
+test('only a matching ruling clears each story, sprint or task review on the branch', (t) => {
+  for (const agile of [true, false]) {
+    const { root, dir, git } = started(t, agile);
+    const global = join(root, '..', 'global.json');
+    for (const file of [global, join(dir, 'config.json')]) writeFileSync(file, JSON.stringify({ git: { auto_close: true } }));
+    const base = git('rev-parse', 'main').trim();
+    git('commit', '-q', '--allow-empty', '-m', 'work');
+    const head = git('rev-parse', 'HEAD').trim();
+    const gate = () => json(LAND, ['gate', '--dir', root, '--base', 'main'], root, { CADENCE_GLOBAL_CONFIG: global }).action;
+    const range = base.slice(0, 16) + '-' + head.slice(0, 16);
+    const command = 'task-' + head.slice(0, 16);
+    const paths = agile ? ['stories/ST-1.json.records', 'sprints/1/sprint.json.records', 'tasks/fix'] : ['tasks/fix'];
+    for (const path of paths) {
+      const folder = join(agile ? agileDir(dir) : dir, path);
+      mkdirSync(folder, { recursive: true });
+      const review = key => writeFileSync(join(folder, 'REVIEW-risk_surface-' + key + '.md'), `Range: ${base}..${head}`);
+      const rule = key => writeFileSync(join(folder, 'ADJUDICATION-risk_surface-' + key + '.json'), JSON.stringify({ head_id: head, entries: [] }));
+      review(range);
+      rule(head.slice(0, 16) + '-' + head.slice(0, 16));
+      rule(command);
+      assert.equal(gate(), 'halt', path);
+      rule(range);
+      assert.equal(gate(), 'proceed', path);
+      review(command + '-r2');
+      const other = 'debug-' + head.slice(0, 16);
+      rule(other + '-r2');
+      assert.equal(gate(), 'halt', path);
+      rule(command + '-r2');
+      assert.equal(gate(), 'proceed', path);
+      review(other);
+      assert.equal(gate(), 'proceed', path);
+    }
+  }
+});
+
+test('land publishes the closed release tag only after rechecking the remote and asking', (t) => {
+  assert.match(skill, /release\.version[^]*git-publish\.mjs" release --dir <root> --version <version>[^]*land-release\.md/);
+  assert.match(workflow('after'), /\/cad-release[^]*land-release\.md[^]*git\.create_tag[^]*manifest/);
+  const release = workflow('release');
+  assert.doesNotMatch(release, /git tag\b/);
+  const tag = release.slice(release.indexOf('action: "tag"'));
+  assert.match(tag, /git fetch origin[^]*`release`[^]*`tag`[^]*header: "Push tag"[^]*git push origin '<refspec>'/);
+  assert.doesNotMatch(tag.slice(0, tag.indexOf('header:')), /git push/);
+
+  // A different landing target can have the tagged commit before the release base does.
+  const { root, dir, git } = started(t);
+  git('commit', '--allow-empty', '-qm', 'release');
+  git('branch', 'staging');
+  const origin = join(root, '..', 'origin.git');
+  git('clone', '--bare', '-q', root, origin);
+  git('remote', 'add', 'origin', origin);
+  git('switch', '-q', 'main');
+  git('merge', '--ff-only', 'staging');
+  close(dir, '1.0.0');
+  const publish = join(HERE, '..', 'cadence-core', 'bin', 'git-publish.mjs');
+  const plan = () => json(publish, ['release', '--dir', root, '--version', '1.0.0'], root);
+  assert.equal(plan().reason, 'missing-tag');
+  git('tag', '1.0.0');
+  assert.equal(plan().action, 'request');
+  const call = skill.match(/git-publish\.mjs" (release .+)/)[1];
+  const values = { '<root>': root, '<version>': '1.0.0', '<base>': 'staging', '<main>': 'main' };
+  const result = json(publish, call.split(' ').map(arg => values[arg] ?? arg), root);
+  assert.equal(result.action, 'request', JSON.stringify(result));
 });

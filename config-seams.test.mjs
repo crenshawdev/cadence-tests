@@ -877,7 +877,7 @@ test('git-publish: a repo layer setting a global-only key cannot stop a land (AC
 
   // The reap reaches its own mutation, not the idempotent `already-absent`
   // skip: that arm returns BEFORE the torn-layer gate and so would pin nothing.
-  const r = seam('git-publish.mjs', ['reap', '--dir', fx.root, '--branch', 'stale-branch'], fx);
+  const r = seam('git-publish.mjs', ['reap', '--dir', fx.root, '--base', 'cadence/v9.9.9', '--branch', 'stale-branch'], fx);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.action, 'reaped');
 

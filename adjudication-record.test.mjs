@@ -364,8 +364,7 @@ test('the marker added no fourth RULING - a survived high with neither is still 
   assert.equal(res.ok, false);
   assert.deepEqual([...RULINGS], ['survived', 'downgraded', 'refuted'],
     'the override is a MARKER on a survived ruling, never a fourth value - a fourth would need '
-    + 'a fourth receipt flag in planning/trace.mjs and would break the "no fourth ruling" '
-    + 'invariant lib/deferred-queue.mjs states');
+    + 'a fourth receipt flag in planning/trace.mjs');
 });
 
 test('a survived MEDIUM or LOW with no fix commit is ACCEPTED, and stores no such key', () => {
@@ -527,7 +526,7 @@ test('RSK-08: the entries face and the payload face answer identically over one 
     // that precedence to the order two filters happen to run in is how exactly
     // this entry becomes a permanent unfixed override at every close.
     finding({ severity: 'high', line: 6 }),
-  ];
+  ].map((f) => ({ ...f, file: `src/file-${f.line}.js` }));
   const pl = payload(voice('openai', 'gpt-5', findings, [
     { ruling: 'survived', overridden: true },
     { ruling: 'survived', fix_commit: '1b34563' },

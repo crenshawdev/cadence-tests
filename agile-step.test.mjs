@@ -334,3 +334,48 @@ test('with the records committed, a sent-back outcome the user cleared with a fi
   const at = cli(dir, 'sprint', 'standing', '--id', '1');
   assert.deepEqual([at.standing, at.outcome], ['no-outcome', '']);
 });
+
+test('an empty planned wave reaches review once the build starts the sprint', (t) => {
+  const dir = project(t);
+  const id = addStoryTo(dir);
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [id] })).ok, true);
+  assert.equal(cli(dir, 'story', 'hold', '--id', id, '--why', 'too many tasks').ok, true);
+  const wave = cli(dir, 'sprint', 'wave', '--id', '1');
+  assert.deepEqual([wave.sprint_status, wave.stories], ['planned', []]);
+  move(dir, 'sprint', 1, 'building');
+  assert.equal(stepOf(dir).step, 'review');
+  move(dir, 'sprint', 1, 'in-review');
+});
+
+test('two failed checks hold the build and its dependents through review, and unhold resumes its fix', (t) => {
+  const dir = project(t);
+  const id = addStoryTo(dir);
+  const dependent = addStoryTo(dir, [id]);
+  const free = addStoryTo(dir);
+  assert.equal(cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [id, dependent, free] })).ok, true);
+  move(dir, 'sprint', 1, 'building');
+  move(dir, 'story', id, 'in-progress');
+  const check = () => {
+    move(dir, 'story', id, 'review');
+    return cli(dir, 'story', 'result', '--id', id, '--payload', payload(dir, { built: '', lines: [{ line: 'a', ruling: 'fail', showed: 'missing' }] }));
+  };
+  const wave = () => cli(dir, 'sprint', 'wave', '--id', '1');
+  assert.equal(check().record.held, '');
+  assert.equal(wave().kind, 'unfinished');
+  const second = check();
+  assert.deepEqual([second.record.held, second.after], ['failed its check twice: lines 1', 'in-progress']);
+  assert.deepEqual(wave().stories.map((s) => s.id), [free]);
+  assert.deepEqual(wave().left_out.map((s) => [s.id, s.held, s.held_on]), [[id, true, []], [dependent, false, [id]]]);
+  move(dir, 'story', free, 'in-progress');
+  move(dir, 'story', free, 'review');
+  assert.equal(pass(dir, free).ok, true);
+  assert.equal(stepOf(dir).step, 'review');
+  move(dir, 'sprint', 1, 'in-review');
+  move(dir, 'sprint', 1, 'building');
+  assert.equal(cli(dir, 'story', 'unhold', '--id', id).record.result, second.record.result);
+  assert.equal(stepOf(dir).step, 'build');
+  assert.equal(wave().kind, 'unfinished');
+  move(dir, 'story', id, 'review');
+  assert.equal(pass(dir, id).after, 'done');
+  assert.deepEqual(wave().stories.map((s) => s.id), [dependent]);
+});

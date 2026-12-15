@@ -81,7 +81,7 @@ test('a task\'s review and rulings land beside its plan, and a receipt is counte
   const review = file(root, 'review.json', { raised: 1, survivors: [{ file: 'ladder.txt', line: 1, severity: 'low', voices: ['opus'],
     what_breaks: 'Two ladders read the same.', why_care: 'A wrong loan.', what_triggers: 'A second ladder.', what_proves: 'Add one.',
     what_uncertain: 'Nothing.', recommendation: 'Number it.' }] });
-  // no folder for the task yet, which is the inline path
+  // A review must refuse an unreserved task folder.
   for (const [cmd, payload] of [['adjudication', rulings], ['review-file', review]]) {
     const r = planning(root, cmd, ...fire, '--payload', payload);
     assert.deepEqual([r.ok, r.reason], [false, 'no-task-dir'], JSON.stringify(r));
@@ -91,7 +91,8 @@ test('a task\'s review and rulings land beside its plan, and a receipt is counte
     const r = planning(root, 'adjudication', '--phase', '0', ...args, ...fire.slice(4), '--payload', rulings);
     assert.deepEqual([r.ok, /\.planning\/agile\/tasks\/<slug>\//.test(`${r.detail} ${r.hint}`)], [false, true], `${name}: ${JSON.stringify(r)}`);
   }
-  mkdirSync(join(dir, 'agile', 'tasks', 'lend-ladder'), { recursive: true });
+  const start = planning(root, 'task-record', '--start', 'task', '--slug', 'lend-ladder');
+  assert.equal(start.path, join('.planning', 'agile', 'tasks', 'lend-ladder'));
   const ruled = planning(root, 'adjudication', ...fire, '--payload', rulings);
   assert.equal(ruled.ok, true, JSON.stringify(ruled));
   const reviewed = planning(root, 'review-file', ...fire, '--payload', review);
@@ -115,28 +116,36 @@ test('an on-demand review opens no run on an agile project', () => {
   }
 });
 
-test('each debug fix opens its own run before its risk check, so one session can\'t spend another\'s re-arm', () => {
-  const prose = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'debug.md'), 'utf8');
-  const anchor = prose.indexOf('--event phase_start');
-  assert.ok(anchor > prose.indexOf('## Resolve') && anchor < prose.indexOf('risk-check run'));
+test('debug approves and checks the fix before committing, then reviews the committed range under the session slug', () => {
+  const debug = readFileSync(join(BIN, '..', 'workflows', 'debug.md'), 'utf8');
+  assert.match(debug, /task-record --start debug --slug <name>[^]*Status: diagnosed[^]*end[^]*ask before applying[^]*git-guard\.md/);
+  assert.match(debug, /workflow\.test_command[^]*undo exactly[^]*Commit it[^]*--repo <dir>[^]*risk-check run --phase 0 --base <before> --head <after>[^]*this slug[^]*Status: resolved/);
+  assert.doesNotMatch(debug, /--staged|git push/);
+  const gate = readFileSync(join(BIN, '..', 'references', 'triage-gate.md'), 'utf8');
+  assert.match(gate, /rearm-count <whose> --trigger <trigger> --base <base> --sha <head> \[--repo <dir>\]/);
 });
 
-test('a debug session\'s staged fix is reviewed under its slug, and its receipt is counted there', (t) => {
+test('a debug session\'s committed fix is reviewed under its slug, and its receipt is counted there', (t) => {
   const { root, dir } = taskRun(t);
+  const session = planning(root, 'task-record', '--start', 'debug', '--slug', 'login-fails');
+  assert.equal(session.path, join('.planning', 'agile', 'debug', 'login-fails.md'));
   writeFileSync(join(root, 'login.mjs'), 'export function login(password) { return password === process.env.SECRET; }\n');
   git(root, 'add', 'login.mjs');
-  const staged = planning(root, 'risk-check', 'run', '--phase', '0', '--base', 'HEAD', '--staged');
-  assert.ok(staged.matches.length > 0, JSON.stringify(staged));
+  const base = git(root, 'rev-parse', 'HEAD');
+  git(root, 'commit', '-q', '-m', 'fix login');
   const head = git(root, 'rev-parse', 'HEAD');
+  const checked = planning(root, 'risk-check', 'run', '--phase', '0', '--base', base, '--head', head);
+  assert.ok(checked.matches.length > 0, JSON.stringify(checked));
+  const range = `${base.slice(0, 16)}-${head.slice(0, 16)}`;
   mkdirSync(join(dir, 'agile', 'tasks', 'login-fails'), { recursive: true });
-  const fire = ['--phase', '0', '--task', 'login-fails', '--trigger', 'risk_surface', '--discriminator', `debug-${head.slice(0, 7)}`, '--base', head, '--head', head];
+  const fire = ['--phase', '0', '--task', 'login-fails', '--trigger', 'risk_surface', '--discriminator', range, '--base', base, '--head', head];
   const rulings = file(root, 'rulings.json', { voices: [{ voice: 'claude-subagent', model: 'opus', returned: { findings: [
     { file: 'login.mjs', line: 1, severity: 'low', claim: 'plain compare', failure_scenario: 'a timing guess' }] },
   rulings: [{ finding: 0, ruling: 'survived', claim: 'plain compare', failure_scenario: 'a timing guess' }] }] });
   const ruled = planning(root, 'adjudication', ...fire, '--payload', rulings);
-  assert.equal(ruled.record.split(/[/\\]/).join('/'), `agile/tasks/login-fails/ADJUDICATION-risk_surface-debug-${head.slice(0, 7)}.json`, JSON.stringify(ruled));
+  assert.equal(ruled.record.split(/[/\\]/).join('/'), `agile/tasks/login-fails/ADJUDICATION-risk_surface-${range}.json`, JSON.stringify(ruled));
   const receipt = (survivors) => planning(root, 'trace', 'append', '--phase', '0', '--family', 'outcome', '--event', 'gate_pass',
-    '--trigger', 'risk_surface', '--sha', head, '--survivors', survivors, '--downgraded', '0', '--refuted', '0');
+    '--trigger', 'risk_surface', '--base', base, '--sha', head, '--survivors', survivors, '--downgraded', '0', '--refuted', '0');
   assert.equal(receipt('9').reason, 'count-disagreement');
   assert.equal(receipt('1').ok, true);
 });
@@ -256,59 +265,38 @@ test('a bare planning folder stores tasks directly and a marker alone identifies
   assert.equal(planning(half, 'recall', 'anything').total, 0);
 });
 
-test('task.md\'s agile arm makes the fix\'s branch before the guard, merges after the record, then finds the open release\'s branch and pulls in', () => {
-  const at = (needle) => {
-    const i = TASK.indexOf(needle);
-    assert.ok(i > -1, `task.md has no ${needle}`);
-    return i;
-  };
-  const order = [at('agile.mjs" fix-branch'), at('<step name="git_guard">'), at('<step name="record">'),
-    at('git merge --no-ff'), at('agile.mjs" release-branch'), at('agile.mjs" pull-in'), at('<step name="done">')];
-  assert.doesNotMatch(taskStep('agile_branch'), /release-branch/, 'a fix makes no release branch');
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the arm\'s lines are out of order');
-  assert.match(taskStep('agile_branch'), /fix-branch --slug '\{slug\}'/);
-  assert.match(flat(taskStep('agile_branch')), /Run `git switch --no-overwrite-ignore '<the fix's branch>'`, and if git refuses, print what git said and end/);
+test('the urgent fix starts on its own branch and is reviewed before recording and merging', () => {
+  const start = flat(taskStep('start'));
+  assert.match(start, /task-record --start task --slug <name>/);
+  assert.match(start, /git branch --show-current[^]*agile\.mjs" fix-branch --slug <slug>/);
+  assert.match(start, /fix-branch[^]*ok:false[^]*detail[^]*hint[^]*end[^]*git switch --no-overwrite-ignore '<branch>'[^]*end if git refuses[^]*git-guard\.md/);
+  assert.match(start, /\/cad-capture/);
+  assert.doesNotMatch(start, /release-branch|- header:/);
+  assert.match(TASK, /fix-branch[^]*header: "Still red"[^]*risk-check run --phase 0 --base <start> --head <HEAD>[^]*--repo <dir>[^]*task-record --slug <slug> --base <start> --head HEAD --text-file <that file>[^]*git merge --no-ff/);
 });
 
-test('a refused branch call ends the run with detail and hint and nothing written, and non-urgent work goes to /cad-capture', () => {
-  const arm = flat(taskStep('agile_branch'));
-  assert.match(arm, /On `ok:false`, print `detail` and `hint`, one line each, and end, having written\s+nothing/);
-  assert.match(arm, /Work that isn't urgent goes to \/cad-capture/);
-  assert.doesNotMatch(arm, /- header:/, 'every task here is a fix, so nothing is asked');
-});
-
-test('a merge that is refused, declined or stopped is aborted when git stopped it, and the pull-in runs after any of them', () => {
-  const ship = flat(taskStep('agile_ship'));
-  assert.match(ship, /When the hook refuses, the user says no, or git stops the merge, say the fix is on its branch, unmerged/);
-  assert.match(ship, /git diff --name-only --diff-filter=U`, run `git merge --abort` so no merge is left in progress on main/);
-  assert.match(ship, /Every one of these goes on to step 2/);
-  assert.match(ship, /Pull main into the open release's branch whether or not step 1 merged/);
-  assert.match(ship, /On `ok:false` with reason `release-version-unanswered`, no release is open: say main holds whatever step 1 merged and the next release's branch is made from it, and go on to step 3/);
-  assert.match(ship, /a surviving blocking finding, or no commit, merges nothing/);
-  assert.match(ship, /Nothing is pushed/);
+test('a declined or failed merge still leads to pull-in and a return to the starting branch', () => {
+  const ship = flat(taskStep('ship'));
+  assert.match(ship, /done and has commits[^]*git switch --no-overwrite-ignore '<main>'[^]*git merge --no-ff/);
+  assert.match(ship, /refuses the switch[^]*user says no[^]*git diff --name-only --diff-filter=U[^]*git merge --abort[^]*whether or not[^]*agile\.mjs" release-branch/);
+  assert.match(ship, /release-version-unanswered[^]*part 3[^]*git switch --no-overwrite-ignore '<its branch>'[^]*agile\.mjs" pull-in[^]*git switch --no-overwrite-ignore '<branch>'/);
   assert.doesNotMatch(TASK, /git push/);
-  assert.match(ship, /Run `git switch --no-overwrite-ignore '<the start branch>'`/);
 });
 
-test('every switch the arm runs refuses to write over an ignored file, and a refused switch to main merges nothing and goes on to the pull-in', () => {
-  const arm = taskStep('agile_branch') + taskStep('agile_ship');
-  const switches = arm.match(/`git switch [^`]*`/g);
-  assert.deepEqual(switches.filter((c) => !c.includes('--no-overwrite-ignore')), [`\`git switch '<the release branch>'\``], 'only the by-hand command for the user goes without');
-  assert.equal(switches.filter((c) => c.includes('--no-overwrite-ignore')).length, 4);
-  assert.match(flat(taskStep('agile_ship')), /Run `git switch --no-overwrite-ignore '<main>'`\. If git refuses, print what git said, merge nothing, say the fix is on its branch, unmerged, and go on to step 2/);
+test('every automated task switch preserves ignored local files', () => {
+  const switches = [...TASK.matchAll(/`git switch ([^`]+)`/g)].map(m => m[1]);
+  assert.equal(switches.filter(args => args === "'<the release branch>'").length, 1);
+  const automated = switches.filter(args => args !== "'<the release branch>'");
+  assert.ok(automated.length >= 4);
+  for (const args of automated) assert.match(args, /--no-overwrite-ignore\b/);
 });
 
-test('the collision ask is one block with an option for an agent and one for the user, and the agent\'s fix is followed by the risk_check sequence', () => {
-  const ship = taskStep('agile_ship');
-  assert.equal(ship.split('\n').filter((l) => /^\s*- header:/.test(l)).length, 1);
-  const options = ship.split('\n').filter((l) => /^\s{5}- "/.test(l));
-  assert.deepEqual(options.map((l) => /"(An agent|I will) - /.exec(l)?.[1]), ['An agent', 'I will']);
-  assert.deepEqual(options.filter((l) => /recommended/i.test(l)), []);
-  const agent = flat(ship.slice(ship.indexOf('An agent: note')));
-  assert.match(agent, /^An agent: note .*run the `risk_check` step's own sequence over the range from that tip to HEAD/);
-  assert.match(agent, /write `\.planning\/tasks\/\{slug\}\/PLAN-2\.md`, beside any PLAN\.md this run wrote/);
-  assert.match(agent, /Dispatch `cad-executor` with that plan through the spawn-agent seam, resolved with `--role cad-executor` under worker key `2`/);
-  assert.match(agent, /a FAIL there goes to a continuation `cad-executor` with `PLAN-2\.md`, under the same key/);
-  assert.match(flat(ship), /print `git switch '<the release branch>'` and `git merge '<main>'`/);
-  assert.match(flat(ship), /run `git rev-parse -q --verify MERGE_HEAD`: a sha means its merge is still open, so run `git merge --abort`, say the collision is unresolved, print the two commands below and skip the review/);
+test('a pull-in collision gives the user a choice and reviews only a completed agent merge', () => {
+  const ship = flat(taskStep('ship'));
+  assert.equal(ship.match(/- header:/g).length, 1);
+  assert.doesNotMatch(ship, /recommended/i);
+  assert.match(ship, /collision[^]*`files`[^]*"An agent -[^]*"I will -[^]*note HEAD[^]*<path>\/PLAN-2\.md[^]*cad-executor[^]*reports\/plan-2\.md/);
+  assert.match(ship, /git rev-parse -q --verify MERGE_HEAD[^]*git merge --abort[^]*Otherwise[^]*risk step[^]*git switch '<the release branch>'[^]*git merge '<main>'/);
+  assert.match(flat(taskStep('risk')), /executor does when it did the work[^]*triage-gate\.md/);
+  assert.match(taskStep('work'), /--role cad-executor[^]*Cut off[^]*send it again[^]*checkpoint[^]*send it again/);
 });

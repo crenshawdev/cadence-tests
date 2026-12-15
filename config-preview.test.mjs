@@ -63,7 +63,7 @@ test('pure: a key lands in the global file only for src: global', () => {
 
 test('pure: roles.<role>.* resolves that role and any review.* resolves the reviewer, once each', () => {
   assert.deepEqual(rolesFor(['roles.cad-planner.model', 'roles.cad-planner.effort', 'git.create_tag']), ['cad-planner']);
-  assert.deepEqual(rolesFor(['review.mode', 'review.request_timeout_ms']), ['cad-reviewer']);
+  assert.deepEqual(rolesFor(['review.consult.tier', 'review.request_timeout_ms']), ['cad-reviewer']);
   assert.deepEqual(rolesFor(['workflow.test_command']), []);
 });
 

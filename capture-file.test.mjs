@@ -231,6 +231,15 @@ test('capture: a valueless --file is refused without writing into --dir', (t) =>
   assert.equal(existsSync(join(dir, 'CAPTURE.md')), false);
 });
 
+test('capture refuses a relative user config even when the caller expanded the queue path', (t) => {
+  const cwd = scratch(t);
+  const queue = join(cwd, 'CAPTURE.md');
+  assert.throws(() => execFileSync('node', [PLANNING, 'capture', '--kind', 'note', '--text', 'x', '--file', queue], {
+    cwd, encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: './config.json' },
+  }), (e) => JSON.parse(e.stdout).reason === 'bad-args');
+  assert.equal(existsSync(queue), false);
+});
+
 test('capture: --file writes only the named queue, even with --dir', (t) => {
   const dir = scratch(t);
   const elsewhere = join(scratch(t), 'global', 'CAPTURE.md');

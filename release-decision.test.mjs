@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeTargetVersion, newerRelease } from '../cadence-core/bin/lib/release-decision.mjs';
+import { normalizeTargetVersion, newerRelease, releaseTag } from '../cadence-core/bin/lib/release-decision.mjs';
+
+test('the tag follows the existing version prefix or a release workflow trigger', () => {
+  assert.equal(releaseTag('5.1.2', ['v5.1.1'], []), 'v5.1.2');
+  assert.equal(releaseTag('5.1.2', [], ['on:\n  push:\n    tags:\n      - "v*"']), 'v5.1.2');
+  assert.equal(releaseTag('5.1.2', ['5.1.1'], []), '5.1.2');
+  assert.equal(releaseTag('v5.1.2', ['v5.1.1'], []), 'v5.1.2');
+});
 
 // --- normalizeTargetVersion -------------------------------------------------
 

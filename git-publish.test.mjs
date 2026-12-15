@@ -220,10 +220,7 @@ test('reap: a merged release branch is actually deleted', (t) => {
   assert.equal(refExists(dir, REAP_REF), false, 'the local branch is gone');
 });
 
-test('reap: an UNMERGED branch is deleted too - land-cleanup owns the merged verdict', (t) => {
-  // Deliberate: the auto_close arm's merge lands on the PLATFORM, so a local
-  // merged check would refuse exactly the case the seam exists for. Pinned so
-  // the omission reads as a decision rather than a missing gate.
+test('reap refuses an unmerged branch even after cleanup advice', (t) => {
   const { dir } = repo(t, { branch: 'main' });
   git(['-C', dir, 'checkout', '-q', '-b', 'cadence/v2.2.0']);
   writeFileSync(join(dir, 'g.txt'), 'y');
@@ -231,9 +228,16 @@ test('reap: an UNMERGED branch is deleted too - land-cleanup owns the merged ver
   git(['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'ahead']);
   git(['-C', dir, 'checkout', '-q', 'main']);
   const d = seam(['reap', '--dir', dir, '--branch', 'cadence/v2.2.0']);
-  assert.equal(d.ok, true);
-  assert.equal(d.action, 'reaped');
-  assert.equal(refExists(dir, REAP_REF), false);
+  assert.equal(d.ok, false);
+  assert.equal(d.reason, 'not-merged');
+  assert.equal(refExists(dir, REAP_REF), true);
+});
+
+test('cleanup off keeps a merged branch even if reap is called directly', (t) => {
+  const { dir } = repo(t, { branch: 'main', config: { git: { on_land_cleanup: false } } });
+  git(['-C', dir, 'branch', 'cadence/v2.2.0']);
+  assert.equal(seam(['reap', '--dir', dir, '--branch', 'cadence/v2.2.0']).action, 'skip');
+  assert.ok(refExists(dir, REAP_REF));
 });
 
 test('reap: an already-absent branch SKIPS with ok:true and exit 0 (idempotent close)', (t) => {
@@ -604,7 +608,19 @@ for (const [sub, rest] of [['publish', []], ['reap', ['--branch', 'cadence/v2.2.
 /** Run `open` or `merge` with stub gh, glab and tea first on PATH; the argv log lines, or [] when none ran. */
 function requestRun(t, args, globalCfg, stubOpts = {}) {
   const stubDir = tmp(t, 'cad-pub-req-stub-');
-  for (const name of ['gh', 'glab', 'tea']) stub(stubDir, name, { body: 'https://forge.test/req/7', ...stubOpts });
+  for (const name of ['gh', 'glab', 'tea']) {
+    stub(stubDir, name, { body: 'https://forge.test/req/7', ...stubOpts });
+    if (stubOpts.code) continue;
+    const file = join(stubDir, name);
+    const sha = stubOpts.sha || git(['-C', args[args.indexOf('--dir') + 1], 'rev-parse', 'HEAD']).trim();
+    const base = stubOpts.base || 'main';
+    const row = name === 'gh' ? { number: 12, headRefName: BRANCH, baseRefName: base, headRefOid: sha }
+      : name === 'glab' ? { iid: 12, source_branch: BRANCH, target_branch: base, sha }
+        : stubOpts.namesOnly ? { index: '12', head: BRANCH, base } : { index: '12', head: { ref: BRANCH, sha }, base: { ref: base } };
+    const list = stubOpts.existing || args[0] === 'merge' ? '' : 'if ! grep -q create "$CAD_ARGV_LOG"; then echo "[]"; exit 0; fi';
+    writeFileSync(file, readFileSync(file, 'utf8').replace('echo \'https://forge.test/req/7\'',
+      `if [ "$2" = list ]; then\n${list}\necho '${JSON.stringify([row])}'\nelse echo 'https://forge.test/req/7'; fi`));
+  }
   const log = join(tmp(t, 'cad-pub-req-log-'), 'argv.log');
   const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: globalCfg, PATH: `${stubDir}:${process.env.PATH}`, CAD_ARGV_LOG: log };
   let out; let status = 0;
@@ -616,17 +632,18 @@ function requestRun(t, args, globalCfg, stubOpts = {}) {
 
 const BRANCH = 'cadence/v1.1.0-rc.2';
 
-test('open and merge: each forge runs its own CLI with the argv cad-land ran in Bash', (t) => {
+test('open and merge confirm the request and never ask the forge to delete the branch', (t) => {
   const { dir } = repo(t);
+  const sha = git(['-C', dir, 'rev-parse', 'HEAD']).trim();
   const rows = [
     [['open', '--forge', 'github', '--base', 'main'], `gh pr create --base main --head ${BRANCH} --fill`, 'opened'],
     [['open', '--forge', 'gitlab', '--base', 'main'],
       `glab mr create --source-branch ${BRANCH} --target-branch main --fill`, 'opened'],
     [['open', '--forge', 'forgejo', '--base', 'main'], `tea pr create --base main --head ${BRANCH}`, 'opened'],
-    [['merge', '--forge', 'github'], `gh pr merge ${BRANCH} --merge --delete-branch`, 'merged'],
-    [['merge', '--forge', 'github', '--sha', 'abc1234'],
-      `gh pr merge ${BRANCH} --merge --delete-branch --match-head-commit abc1234`, 'merged'],
-    [['merge', '--forge', 'gitlab'], `glab mr merge ${BRANCH} --yes --remove-source-branch --auto-merge=false`, 'merged'],
+    [['merge', '--forge', 'github'], `gh pr merge 12 --merge --match-head-commit ${sha}`, 'merged'],
+    [['merge', '--forge', 'github', '--sha', sha.slice(0, 9)],
+      `gh pr merge 12 --merge --match-head-commit ${sha}`, 'merged'],
+    [['merge', '--forge', 'gitlab'], `glab mr merge 12 --yes --auto-merge=false --sha ${sha}`, 'merged'],
     [['merge', '--forge', 'forgejo', '--index', '12'], 'tea pr merge --style merge 12', 'merged'],
   ];
   for (const [args, argv, action] of rows) {
@@ -635,8 +652,79 @@ test('open and merge: each forge runs its own CLI with the argv cad-land ran in 
     assert.equal(d.action, action);
     assert.equal(d.branch, BRANCH);
     assert.equal(d.output, 'https://forge.test/req/7', 'the forge CLI printed the request, and the envelope carries it');
-    assert.deepEqual(ran, [argv]);
+    assert.deepEqual([d.base, d.sha, d.index], ['main', sha, '12']);
+    assert.match(ran[0], new RegExp('^' + argv.split(' ')[0] + ' (pr|mr) list '));
+    assert.deepEqual(ran, action === 'merged' ? [ran[0], argv] : [ran[0], argv, ran[0]]);
+    assert.ok(refExists(dir, RELEASE_REF));
   }
+});
+
+test('a Forgejo listing with only branch names needs a matching pull request ref', (t) => {
+  const { dir } = repo(t);
+  const open = () => requestRun(t, ['open', '--dir', dir, '--forge', 'forgejo', '--base', 'main'],
+    GLOBAL_ON_FILE, { existing: true, namesOnly: true }).d;
+  assert.equal(open().reason, 'head-mismatch');
+  git(['-C', dir, 'push', 'origin', 'HEAD:refs/pull/12/head']);
+  assert.equal(open().action, 'reused');
+});
+
+test('each forge pushes a lagging source before reuse and refuses a different target or head on both calls', (t) => {
+  for (const forge of ['github', 'gitlab', 'forgejo']) {
+    const { dir, bare } = repo(t);
+    git(['-C', dir, 'push', 'origin', BRANCH]);
+    const stale = git(['-C', dir, 'rev-parse', 'HEAD']).trim();
+    git(['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'next']);
+    const tip = git(['-C', dir, 'rev-parse', 'HEAD']).trim();
+    for (const op of ['open', 'merge']) {
+      const args = [op, '--forge', forge, '--dir', dir, '--base', 'main',
+        ...(forge === 'forgejo' && op === 'merge' ? ['--index', '12'] : [])];
+      for (const [extra, reason] of [[{ base: 'other' }, 'target-mismatch'], [{ sha: stale }, 'head-mismatch']]) {
+        const result = requestRun(t, args, GLOBAL_ON_FILE, { ...extra, existing: true });
+        assert.equal(result.d.reason, reason);
+        assert.equal(result.ran.some((c) => / (merge|create) /.test(c)), false);
+      }
+      assert.equal(git(['-C', bare, 'rev-parse', RELEASE_REF]).trim(), tip);
+      const result = requestRun(t, args, GLOBAL_ON_FILE, { existing: true });
+      assert.equal(result.d.action, op === 'open' ? 'reused' : 'merged');
+    }
+  }
+});
+
+test('an accepted policy refuses unattended merges without a CI result on GitLab and Forgejo', (t) => {
+  const { dir } = repo(t, { config: { git: { auto_close: true }, testing: { scope: 'focused' } } });
+  for (const forge of ['gitlab', 'forgejo']) {
+    const { d, ran } = requestRun(t, ['merge', '--forge', forge, '--dir', dir,
+      ...(forge === 'forgejo' ? ['--index', '12'] : [])], GLOBAL_ON_FILE);
+    assert.equal(d.reason, 'ci-unavailable');
+    assert.match(d.detail, /cannot read CI/);
+    assert.deepEqual(ran, []);
+  }
+});
+
+test('release publishes the tagged commit before the tag and asks for a request when direct publication is unsuitable', (t) => {
+  for (const config of [{ git: { protected_branches: [] } }, {}, { git: { protected_branches: [], auto_close: true } },
+    { git: { protected_branches: [] }, testing: { scope: 'focused' } }]) {
+    const { dir, bare } = repo(t, { branch: 'main', config });
+    git(['-C', dir, 'tag', 'v1.0.0']);
+    git(['-C', dir, 'tag', 'v1.1.0']);
+    const sha = git(['-C', dir, 'rev-parse', 'HEAD']).trim();
+    git(['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'later']);
+    const plan = () => seam(['release', '--version', '1.1.0', '--base', 'main', '--dir', dir]);
+    const r = plan();
+    assert.deepEqual([r.tag, r.sha], ['v1.1.0', sha]);
+    if (config.testing || config.git?.auto_close || !config.git) {
+      assert.deepEqual([r.action, r.branch], ['request', 'cadence/publish-v1.1.0']);
+      git(['-C', dir, 'push', 'origin', sha + ':refs/heads/main']);
+    } else {
+      assert.equal(r.action, 'push');
+      git(['-C', dir, 'push', 'origin', r.refspec]);
+    }
+    assert.equal(git(['-C', bare, 'rev-parse', 'refs/heads/main']).trim(), sha);
+    assert.equal(plan().action, 'tag');
+    git(['-C', dir, 'push', 'origin', plan().refspec]);
+    assert.equal(plan().action, 'published');
+  }
+  assert.equal(seam(['release', '--version', '1.1.0', '--dir', repo(t, { origin: false }).dir]).action, 'local');
 });
 
 test('open and merge refuse with nothing run: auto_close in one layer, or a protected head', (t) => {

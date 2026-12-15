@@ -209,14 +209,16 @@ test('adjudication: an unresolvable --head is refused with no file created', (t)
 });
 
 test('adjudication: a re-arm passes --round 2 and round one survives byte for byte', (t) => {
-  const { repo, dir, base } = adjRepo(t);
+  const { repo, dir, headFull } = adjRepo(t);
+  const name = `plan-review-${headFull.slice(0, 16)}-1234abcd`;
   const payload = adjPayloadFile(repo, adjPayload());
-  const args = (extra) => ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', 'plan-1',
-    '--base', base, '--head', 'HEAD', '--payload', payload, ...extra];
+  const args = (extra) => ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', name,
+    '--base', 'HEAD', '--head', 'HEAD', '--payload', payload, ...extra];
 
   const first = adjRun(repo, dir, args(['--round', '1']));
   assert.equal(first.ok, true, JSON.stringify(first));
-  assert.equal(first.record, 'tasks/review/ADJUDICATION-plan-plan-1.json');
+  assert.equal(first.record, `tasks/review/ADJUDICATION-plan-${name}.json`);
+  assert.deepEqual([first.base_id, first.head_id], [headFull, headFull]);
   const roundOne = readFileSync(join(dir, first.record), 'utf8');
 
   const second = adjPayload();
@@ -228,23 +230,24 @@ test('adjudication: a re-arm passes --round 2 and round one survives byte for by
     counter_evidence: { file: 'src.js', line: 1, note: 'the binding is const at head' },
   };
   const payload2 = adjPayloadFile(repo, second, 'payload-2.json');
-  const r2 = adjRun(repo, dir, ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', 'plan-1',
-    '--base', base, '--head', 'HEAD', '--payload', payload2, '--round', '2']);
+  const r2 = adjRun(repo, dir, ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', name,
+    '--base', 'HEAD', '--head', 'HEAD', '--payload', payload2, '--round', '2']);
   assert.equal(r2.ok, true, JSON.stringify(r2));
-  assert.equal(r2.record, 'tasks/review/ADJUDICATION-plan-plan-1-r2.json');
+  assert.equal(r2.record, `tasks/review/ADJUDICATION-plan-${name}-r2.json`);
   assert.deepEqual(r2.counts, { raised: 1, survived: 0, downgraded: 0, refuted: 1 });
 
   assert.deepEqual(adjFiles(dir),
-    ['ADJUDICATION-plan-plan-1-r2.json', 'ADJUDICATION-plan-plan-1.json']);
+    [`ADJUDICATION-plan-${name}-r2.json`, `ADJUDICATION-plan-${name}.json`]);
   assert.equal(readFileSync(join(dir, first.record), 'utf8'), roundOne,
     'round one\'s rulings are unchanged byte for byte');
 });
 
 test('adjudication: a second fire that forgot --round is REFUSED, not merged and not overwritten', (t) => {
-  const { repo, dir, base } = adjRepo(t);
+  const { repo, dir, headFull } = adjRepo(t);
+  const name = `plan-review-${headFull.slice(0, 16)}-1234abcd`;
   const payload = adjPayloadFile(repo, adjPayload());
-  const args = ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', 'plan-1',
-    '--base', base, '--head', 'HEAD', '--payload', payload];
+  const args = ['--phase', '0', '--task', 'review', '--trigger', 'plan', '--discriminator', name,
+    '--base', 'HEAD', '--head', 'HEAD', '--payload', payload];
 
   const first = adjRun(repo, dir, args);
   assert.equal(first.ok, true, JSON.stringify(first));
@@ -253,10 +256,10 @@ test('adjudication: a second fire that forgot --round is REFUSED, not merged and
   const again = adjRun(repo, dir, args);
   assert.equal(again.ok, false, JSON.stringify(again));
   assert.equal(again.reason, 'record-exists');
-  assert.match(again.detail, /tasks\/review\/ADJUDICATION-plan-plan-1\.json/);
+  assert.ok(again.detail.includes(first.record));
   assert.match(again.hint, /--round 2/);
   assert.equal(again._exit, 1);
-  assert.deepEqual(adjFiles(dir), ['ADJUDICATION-plan-plan-1.json']);
+  assert.deepEqual(adjFiles(dir), [`ADJUDICATION-plan-${name}.json`]);
   assert.equal(readFileSync(join(dir, first.record), 'utf8'), before,
     'the existing record is untouched byte for byte');
 });
@@ -270,6 +273,7 @@ test('adjudication: a second fire on a range-named discriminator is refused with
     '--base', base, '--head', 'HEAD', '--payload', payload];
   assert.equal(adjRun(repo, dir, args).ok, true);
 
+  assert.equal(adjRun(repo, dir, [...args, '--round', '2']).reason, 'bad-args');
   const again = adjRun(repo, dir, args);
   assert.equal(again.reason, 'record-exists', JSON.stringify(again));
   assert.match(again.hint, /do not pass --round/);
@@ -515,8 +519,8 @@ test('adjudication: a citation pointing outside the repository is marked, never 
   assert.equal(rec.entries[0].citation_missing, true);
 });
 
-function deferralRepo(t) {
-  const repo = scratch('cad-deferral-', t);
+function receiptRepo(t) {
+  const repo = scratch('cad-receipt-', t);
   const git = (...args) => execFileSync('git', ['-C', repo, ...args],
     { encoding: 'utf8', stdio: 'pipe' }).trim();
   git('init', '-q');
@@ -548,14 +552,14 @@ function plRun(repo, dir, args) {
     stdout = execFileSync('node', [PLANNING, '--dir', dir, ...args], {
       encoding: 'utf8',
       cwd: repo,
-      env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(tmpdir(), 'cad-deferral-no-global.json') },
+      env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(tmpdir(), 'cad-receipt-no-global.json') },
     });
   } catch (e) { stdout = e.stdout; code = e.status; }
   return { ...JSON.parse(stdout), _exit: code };
 }
 
-test('risk-check status: a `deferral` receipt settles the range it names', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+test('risk-check status: a stopped re-check spends the round without settling the range', (t) => {
+  const { repo, dir, base, head } = receiptRepo(t);
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
   const recorded = plRun(repo, dir, ['risk-check', 'run', ...range]);
@@ -570,10 +574,16 @@ test('risk-check status: a `deferral` receipt settles the range it names', (t) =
   assert.equal(before.plans[0].state, 'unfired');
 
   const receipt = plRun(repo, dir, ['trace', 'append', '--phase', '0',
-    '--family', 'outcome', '--event', 'deferral', '--trigger', 'risk_surface',
+    '--family', 'outcome', '--event', 'rearm', '--trigger', 'risk_surface',
     '--plan', '1', '--base', base, '--sha', head]);
   assert.equal(receipt.ok, true, JSON.stringify(receipt));
 
+  const spent = plRun(repo, dir, ['rearm-count', '--phase', '0', '--trigger', 'risk_surface', '--base', base, '--sha', head]);
+  assert.deepEqual(spent, { ok: true, spent: 1, _exit: 0 });
+  assert.equal(plRun(repo, dir, ['risk-check', 'status', ...range]).reason, 'risk-fire-missing');
+  const done = plRun(repo, dir, ['trace', 'append', '--phase', '0', '--family', 'outcome', '--event', 'gate_pass',
+    '--trigger', 'risk_surface', '--plan', '1', '--base', base, '--sha', head, '--survivors', '0']);
+  assert.equal(done.written, true);
   const after = plRun(repo, dir, ['risk-check', 'status', ...range]);
   assert.equal(after.ok, true, JSON.stringify(after));
   assert.equal(after._exit, 0);
@@ -581,12 +591,12 @@ test('risk-check status: a `deferral` receipt settles the range it names', (t) =
 });
 
 test('risk-check status: the acceptance is FIRE_RECEIPTS membership, not any outcome event', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
   assert.equal(plRun(repo, dir, ['risk-check', 'run', ...range]).ok, true);
 
   const receipt = plRun(repo, dir, ['trace', 'append', '--phase', '0',
-    '--family', 'outcome', '--event', 'deferred', '--trigger', 'risk_surface',
+    '--family', 'outcome', '--event', 'other', '--trigger', 'risk_surface',
     '--plan', '1', '--base', base, '--sha', head]);
   assert.equal(receipt.ok, true, 'the trace takes any event name - it is the READER that judges');
 
@@ -594,7 +604,7 @@ test('risk-check status: the acceptance is FIRE_RECEIPTS membership, not any out
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.reason, 'risk-fire-missing');
   assert.equal(r.plans[0].state, 'unfired');
-  assert.match(r.hint, /deferral/, 'the hint no longer names the receipt vocabulary it demands');
+  assert.match(r.hint, /adjudication, gate_pass, override/, 'the hint no longer names the receipt vocabulary it demands');
 });
 
 function survivedPayload(severity, over) {
@@ -622,7 +632,7 @@ function survivedPayloadFile(repo, name, payload) {
 }
 
 test('GH-159: a blocking fire whose highest finding is a survived MEDIUM settles end to end', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -695,7 +705,7 @@ function mixedRulingPayload(overDowngraded) {
 }
 
 test('RSK-08: both refusals land where they are stated, over a mixed-ruling fixture end to end', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   const taskDir = join(dir, 'tasks', 'review');
   mkdirSync(taskDir, { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
@@ -763,7 +773,7 @@ function traceLines(dir) {
 }
 
 test('RSK-08: a REASONLESS receipt over a record holding a cleared halt is refused', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -785,7 +795,7 @@ test('RSK-08: a REASONLESS receipt over a record holding a cleared halt is refus
   assert.match(receipt.detail, new RegExp(rec.record.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
     'the refusal names the RECORD it read, so a caller can open the thing that contradicts it');
   assert.match(receipt.detail, /blocker or high/);
-  assert.doesNotMatch(receipt.detail, /gate_pass|override|rearm|deferral|adjudication/,
+  assert.doesNotMatch(receipt.detail, /gate_pass|override|rearm|adjudication/,
     'the refusal is a record/receipt CONTRADICTION and is never keyed to an event name - this '
     + 'seam states it carries no runtime refusal keyed to an event, and the first one would be '
     + 'read as drift and deleted');
@@ -804,7 +814,7 @@ test('RSK-08: a REASONLESS receipt over a record holding a cleared halt is refus
 });
 
 test('LND-02: a cleared halt that ALSO names a fix commit takes a reasonless receipt', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -832,7 +842,7 @@ test('LND-02: a cleared halt that ALSO names a fix commit takes a reasonless rec
 });
 
 test('RSK-08: a FIGURELESS receipt cannot settle the range at all', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -877,7 +887,7 @@ test('RSK-08: a FIGURELESS receipt cannot settle the range at all', (t) => {
 });
 
 test('RSK-08: the guard cannot be discharged by dropping one settled figure', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -900,7 +910,7 @@ test('RSK-08: the guard cannot be discharged by dropping one settled figure', (t
 });
 
 test('RSK-08: an UNREADABLE record over a partial settle line is refused, never passed', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -925,13 +935,13 @@ test('RSK-08: an UNREADABLE record over a partial settle line is refused, never 
   assert.equal(receipt.reason, 'bad-record');
   assert.match(receipt.detail, new RegExp(rec.record.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
     'the refusal names the FILE it could not read, which is what a caller acts on here');
-  assert.doesNotMatch(receipt.detail, /gate_pass|override|rearm|deferral|adjudication/,
+  assert.doesNotMatch(receipt.detail, /gate_pass|override|rearm|adjudication/,
     'still a record/receipt contradiction, never keyed to an event name');
   assert.equal(traceLines(dir).length, before, 'a refused append writes nothing');
 });
 
 test('RSK-08: a record holding NO cleared halt takes a reasonless receipt unchanged', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -953,7 +963,7 @@ test('RSK-08: a record holding NO cleared halt takes a reasonless receipt unchan
 });
 
 test('an OVERRIDDEN blocking fire settles end to end, with the record present rather than absent', (t) => {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   mkdirSync(join(dir, 'tasks', 'review'), { recursive: true });
   const range = ['--phase', '0', '--plan', '1', '--base', base, '--head', head];
 
@@ -1031,7 +1041,7 @@ test('D-04: the figures the seam returned settle the same task fire', (t) => {
 });
 
 function reAnchoredFire(t) {
-  const { repo, dir, base, head } = deferralRepo(t);
+  const { repo, dir, base, head } = receiptRepo(t);
   const anchor = head.slice(0, 7);
   const recorded = plRun(repo, dir, ['risk-check', 'run', '--phase', '0', '--plan', '1',
     '--base', base, '--head', head]);

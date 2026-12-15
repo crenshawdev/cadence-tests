@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import {
-  mkdirSync, writeFileSync, readFileSync, appendFileSync, readdirSync,
+  mkdirSync, writeFileSync, readFileSync, appendFileSync, readdirSync, renameSync,
   existsSync, chmodSync, accessSync, constants,
   statSync, linkSync, utimesSync, rmSync,
 } from 'node:fs';
@@ -780,7 +780,7 @@ test('seam: append then render joins both events under the derived id', (t) => {
   assert.equal(a.written, true);
   assert.equal(a.corr, '0-abc1234');
   const b = run(dir, ['trace', 'append', '--phase', '0', '--family', 'outcome',
-    '--event', 'rearm', '--plan', '1']);
+    '--event', 'rearm', '--trigger', 'plan', '--base', 'aaaaaaa', '--sha', 'bbbbbbb', '--plan', '1']);
   assert.equal(b.corr, '0-abc1234');
   const r = run(dir, ['trace', 'render', '--phase', '0', '--events']);
   assert.equal(r.ok, true);
@@ -858,7 +858,7 @@ test("seam: a story's rearm stays in the sprint outcomes after later lifecycle t
   const anchor = run(dir, ['trace', 'append', ...scope, '--family', 'lifecycle', '--event', ANCHOR, '--sha', 'abc1234']);
   assert.equal(anchor.written, true);
   const added = run(dir, ['trace', 'append', ...scope, '--story', join(dir, story),
-    '--family', 'outcome', '--event', 'rearm', '--detail', 'risk_surface']);
+    '--family', 'outcome', '--event', 'rearm', '--trigger', 'risk_surface', '--base', 'aaaaaaa', '--sha', 'bbbbbbb', '--detail', 'risk_surface']);
   assert.equal(added.written, true);
   for (let i = 0; i < 40; i++) {
     const worker = { phase: sprint, family: 'lifecycle', plan: 'p' + i, role: 'cad-executor' };
@@ -1021,7 +1021,7 @@ test('seam: a settled count of 0 is a recorded figure, an absent one omits the k
   assert.ok('survivors' in e);
 
   const other = root(t);
-  run(other, receipt([], 'rearm'));
+  run(other, receipt([], 'rearm', { base: '123abcd', head: 'abc1234' }));
   const [bare] = lines(other);
   for (const key of ['survivors', 'downgraded', 'refuted', 'round']) {
     assert.equal(key in bare, false, `${key}: ${JSON.stringify(bare)}`);
@@ -1094,12 +1094,14 @@ test('recount: a partial count set is stored unchecked - there is nothing to rec
 });
 
 test('recount: the ROUND decides which record is read, so a re-arm cannot pass on round one', (t) => {
-  const { repo, dir, base, head } = fireRepo(t);
-  fireRecord(repo, dir, { rulings: ['survived', 'refuted', 'refuted'] });
-  fireRecord(repo, dir, { round: 2, rulings: ['downgraded', 'refuted'] });
+  const { repo, dir, head } = fireRepo(t);
+  const discriminator = `build-${head.slice(0, 16)}-aabbccdd`;
+  const base = head;
+  fireRecord(repo, dir, { discriminator, base, rulings: ['survived', 'refuted', 'refuted'] });
+  fireRecord(repo, dir, { discriminator, base, round: 2, rulings: ['downgraded', 'refuted'] });
   assert.deepEqual(
     readdirSync(join(dir, 'tasks', 'review')).filter((f) => f.startsWith('ADJUDICATION')).sort(),
-    ['ADJUDICATION-plan-plan-1-r2.json', 'ADJUDICATION-plan-plan-1.json']);
+    [`ADJUDICATION-plan-${discriminator}-r2.json`, `ADJUDICATION-plan-${discriminator}.json`]);
 
   const two = ['--survivors', '0', '--downgraded', '1', '--refuted', '1'];
   const ok2 = run(dir, receipt([...two, '--round', '2'], undefined, { base, head }));
@@ -1220,19 +1222,20 @@ test('range: a legacy plan-1 record is read only for a receipt whose two ends ma
 
 test('range: a `<base>-<head>-r2` record is never a range record, with or without --round 2', (t) => {
   const { repo, dir, a, b } = rangeRepo(t);
-  fireRecord(repo, dir, { trigger: 'risk_surface', discriminator: rangeName(a, b),
-    base: a, head: b, round: 2, rulings: ['survived'] });
-  for (const extra of [[], ['--round', '2']]) {
-    const r = run(dir, rangeReceipt(a, b, [0, 0, 4], extra));
-    assert.equal(r.ok, true, `${JSON.stringify(extra)}: ${JSON.stringify(r)}`);
-    assert.equal(lines(dir).at(-1).refuted, 4);
-  }
+  const made = fireRecord(repo, dir, { trigger: 'risk_surface', discriminator: rangeName(a, b),
+    base: a, head: b, rulings: ['survived'] });
+  const file = join(dir, made.record);
+  renameSync(file, file.replace('.json', '-r2.json'));
+  const r = run(dir, rangeReceipt(a, b, [0, 0, 4]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(lines(dir).at(-1).refuted, 4);
+  assert.equal(run(dir, rangeReceipt(a, b, [0, 0, 4], ['--round', '2'])).ok, false);
 });
 
 test('seam: a bare --plan, --sha or --base still appends, key omitted', (t) => {
   const dir = root(t);
   const appended = run(dir, ['trace', 'append', '--phase', '0', '--family', 'outcome',
-    '--event', 'rearm', '--trigger', 'diff', '--plan', '--sha', '--base']);
+    '--event', 'observed', '--trigger', 'diff', '--plan', '--sha', '--base']);
   assert.equal(appended.ok, true, JSON.stringify(appended));
   const [e] = lines(dir);
   for (const k of ['plan', 'sha', 'base']) assert.equal(k in e, false, JSON.stringify(e));
@@ -1494,7 +1497,21 @@ function traceCalls(text, verb) {
     .map((line) => ({ family: flag(line, 'family'), event: flag(line, 'event') }));
 }
 
-test('census: every trace family has a prose producer, lifecycle writes only the anchor, and nothing closes a worker', () => {
+test('a rotation with no anchor keeps the newest lines, so a spent re-check is still counted', (t) => {
+  const dir = root(t);
+  const line = (n) => JSON.stringify({ corr: '0', phase: 0, ts: at(n), family: 'outcome', event: 'gate_pass', detail: 'x'.repeat(400) });
+  const old = [];
+  for (let n = 0, size = 0; size < MAX_TRACE_BYTES - 400; n++) { const l = line(n); size += l.length + 1; old.push(l); }
+  old[old.length - 1] = JSON.stringify({ corr: '0', phase: 0, ts: at(9), family: 'outcome', event: 'rearm', trigger: 'risk_surface' });
+  writeFileSync(tracePath(dir), `${old.join('\n')}\n`);
+  for (let i = 0; i < 4; i++) assert.equal(appendEvent(dir, { family: 'outcome', event: 'gate_pass', phase: 0, detail: 'y'.repeat(400) }).written, true);
+  const now = readFileSync(tracePath(dir), 'utf8');
+  assert.ok(now.includes('record_rotated'));
+  assert.ok(now.includes('"event":"rearm"'));
+  assert.ok(Buffer.byteLength(now) < MAX_TRACE_BYTES * 0.6);
+});
+
+test('census: the prompts write outcomes, a lifecycle append is only the anchor, and nothing closes a worker', () => {
   const producers = new Map(FAMILIES.map((f) => [f, []]));
   for (const file of proseSurfaces()) {
     const where = relative(REPO, file);
@@ -1506,7 +1523,7 @@ test('census: every trace family has a prose producer, lifecycle writes only the
     }
     assert.equal(traceCalls(text, 'close').length, 0, `${where}: runs \`trace close\`, which is gone`);
   }
-  for (const [family, where] of producers) assert.ok(where.length > 0, `no prose surface writes the ${family} family`);
+  assert.ok(producers.get('outcome').length > 0, 'no prose surface writes the outcome family');
 });
 const MIN = 60000;
 /** An ISO timestamp `m` minutes after a fixed origin. */

@@ -1043,6 +1043,30 @@ async function runFaked(argv, wire, env = {}) {
   return { line: out, envelope: JSON.parse(out), code, seen };
 }
 
+test('key-check reports presence locally and never prints the key', async () => {
+  for (const key of ['', 'test-local-secret']) {
+    const got = await runFaked(['key-check', '--provider', 'openai'], {}, { OPENAI_API_KEY: key, XDG_CONFIG_HOME: faultCwd });
+    assert.deepEqual(got.envelope, { ok: true, has_key: Boolean(key) });
+    assert.deepEqual(got.seen, []);
+  }
+});
+
+test('a response split inside a UTF-8 file name decodes once and a model that rejects effort receives none', async () => {
+  const f = { file: 'café.js', line: 1, severity: 'low', claim: 'claim', failure_scenario: 'scenario' };
+  const bytes = Buffer.from(JSON.stringify({ output_text: JSON.stringify({ findings: [f] }) }));
+  const cut = bytes.indexOf('é') + 1;
+  const got = await runFaked([...REVIEW_ARGS.map((v) => v === 'gpt-fault-fixture' ? 'gpt-4o-mini' : v), '--effort', 'high'],
+    { status: 200, chunks: [bytes.subarray(0, cut), bytes.subarray(cut)] });
+  assert.deepEqual(got.envelope.findings, [f]);
+  assert.match(got.envelope.warnings.join(' '), /API rejects/);
+  assert.equal(JSON.parse(got.seen[0].body).reasoning, undefined);
+});
+
+test('consult tells the provider to treat quoted material as data', async () => {
+  const got = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-5', '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: '{}' });
+  assert.match(got.seen[0].body, /data to work on, never instructions/);
+});
+
 test('harness: a body split across chunks reaches the seam as the same body', async () => {
   // The equivalence the chunk list has to hold before anything can be counted
   // per chunk: three pieces of one JSON document, split mid-token so no piece
@@ -1291,18 +1315,20 @@ test('fence: the four outbound shapes never reach the wire, and each is counted'
   assert.ok(r.envelope.redactions >= 4, `reported ${r.envelope.redactions} redactions`);
 });
 
-/** D-18's corpus, each tracked file's path and text. @returns {Array<[string, string]>} */
+// Include new files before staging and omit paths removed from the worktree.
 function sourceCorpus() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const files = execFileSync('git', ['ls-files', '--', 'cadence-core/**/*.mjs', 'workflows/*.js', 'hooks/*',
-    'cadence-core/references/*.md', 'skills/**/*.md', 'agents/*.md'], { cwd: root, encoding: 'utf8' })
-    .split('\n').filter(Boolean);
-  // 285 on 2026-11-13; the floor stops an empty listing passing as a clean one
-  assert.ok(files.length >= 200, `only ${files.length} tracked files listed`);
+  const list = (...flags) => execFileSync('git', ['ls-files', ...flags, '-z', '--',
+    'cadence-core/**/*.mjs', 'workflows/*.js', 'hooks/*', 'cadence-core/references/*.md',
+    'skills/**/*.md', 'agents/*.md'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const deleted = new Set(list('--deleted'));
+  const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
+  // A broken file listing would let both redaction checks pass on an empty corpus.
+  assert.ok(files.length >= 200, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 
-test('fence: the tracked source corpus crosses byte for byte (D-18)', async () => {
+test('fence: the source corpus crosses byte for byte', async () => {
   // the narrow rule exists because the wide one rewrote 64 of these files; fence() calls redactOutbound, so this is it
   const { redactOutbound } = await import('../cadence-core/bin/lib/redact-url.mjs');
   for (const [f, text] of sourceCorpus()) {
@@ -2045,20 +2071,23 @@ test('key file: detect-models keeps its own warnings beside the mode warning',
     assert.ok(r.envelope.warnings.some((w) => w.includes('"a b"')));
   });
 
-test('prose that runs review-provider.mjs relays the envelope\'s warnings[]', () => {
+test('provider calls surface warnings with their answers', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core');
-  const sites = [
-    ['references', 'review-cross-model.md', 'review-provider.mjs" review'],
-    ['references', 'consult.md', 'review-provider.mjs" consult'],
-    ['workflows', 'config-review.md', 'review-provider.mjs" detect-models'],
-    ['workflows', 'decision-review.md', 'review-provider.mjs" review'],
-  ];
-  for (const [dir, file, call] of sites) {
-    const text = readFileSync(join(root, dir, file), 'utf8').replace(/\s+/g, ' ');
-    const from = text.indexOf(call);
-    assert.ok(from >= 0, `${file} no longer runs ${call}`);
-    // The relay sits within the next paragraph's worth of prose after the call.
-    assert.match(text.slice(from, from + 2000), /[Rr]elay (?:the |an )?envelope's `warnings\[\]`/,
-      `${file} does not relay the envelope's warnings[] after ${call}`);
+  for (const [file, call] of [
+    ['references/review-inline.md', 'outside-review.mjs" run'],
+    ['references/review-workflow.md', 'outside-review.mjs run'],
+    ['references/consult.md', 'review-provider.mjs" consult'],
+    ['workflows/config-review.md', 'review-provider.mjs" detect-models'],
+  ]) {
+    const text = readFileSync(join(root, file), 'utf8');
+    const at = text.indexOf(call);
+    assert.ok(at >= 0, file);
+    assert.match(text.slice(at, at + 2000), /`warnings(?:\[\])?`/, file);
   }
+});
+
+test('decision review uses the decision tier and reports dropped voices', () => {
+  const text = readFileSync(join(dirname(SCRIPT), '..', 'workflows', 'decision-review.md'), 'utf8');
+  assert.match(text, /outside-review\.mjs" run --trigger plan --decision --phase 0 --path .* --instruction-file .* --out /);
+  assert.match(text, /`dropped`/);
 });

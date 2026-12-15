@@ -38,10 +38,10 @@ test('the register is frozen, rows and all', () => {
   }
 });
 
-// CADENCE-CENSUS: text-transport-register | asserts: the register is 5 rows, 2 of them derived
+// CADENCE-CENSUS: text-transport-register | asserts: the register is 3 rows, 3 of them derived
 test('the register pins its row count', () => {
-  assert.equal(TEXT_TRANSPORT.length, 5);
-  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 2);
+  assert.equal(TEXT_TRANSPORT.length, 3);
+  assert.equal(TEXT_TRANSPORT.filter((r) => r.derived).length, 3);
 });
 
 test('every out-of-scope row carries a reason, and every row is well formed', () => {

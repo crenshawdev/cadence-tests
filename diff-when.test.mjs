@@ -49,35 +49,26 @@ test('config.mjs accepts phase_end and refuses any other string', () => {
   }
 });
 
-test('the build reads diff.when and only phase_end postpones the review', () => {
+test('only phase_end skips story diffs, including fixes and resumed reviews', () => {
   assert.match(workflow('build'), /config\.mjs" get [^\n]*review\.triggers\.diff\.when/);
-  assert.match(buildReview, /`review\.triggers\.diff\.when` at `phase_end`.*no story's diff review fires in a build/);
-  assert.match(buildReview, /Any other value, `null` included, means `per_plan`, and the review fires for every story/);
+  const diff = slice(buildReview, '<step name="diff-review">', '</step>');
+  assert.match(diff, /`review\.triggers\.diff\.when` is `phase_end`, skip.*Otherwise fire `diff`.*REVIEW-diff-/);
+  for (const [file, step] of [['build-check', 'fix'], ['build-unfinished', 'reviews-owed'], ['build-wave', 'reviews']]) {
+    assert.match(slice(workflow(file), `<step name="${step}">`, '</step>'), /build-review\.md/, file);
+  }
+  const risk = slice(buildReview, '<step name="risk">', '</step>');
+  assert.doesNotMatch(risk, /diff\.when|phase_end/);
+  assert.match(risk, /`risk_surface`.*`blocking`/);
 });
 
-test('phase_end fires once before showing the sprint and uses the sprint range and records', () => {
-  assert.match(buildReview, /A build never fires the sprint's review itself/);
-  assert.match(sprintDiff, /At `phase_end` the run fires one `diff` review over the sprint's branch now, before the sprint is shown/);
-  assert.match(sprintDiff, /At any other value, `null` included, it fires nothing/);
-  assert.match(sprintDiff, /The range\*\* is the sprint's start to its tip/);
-  assert.match(sprintDiff, /`--sprint <the sprint's file>` alone.*with no `--story`/);
-  assert.match(sprintDiff, /Its records go to the sprint's own records folder/);
-});
-
-test('under phase_end a wave still runs blocking risk checks and omits the story diff reviews', () => {
-  const after = slice(workflow('build-wave'), '<step name="after-merge">', '</step>');
-  assert.match(after, /Each `risk_surface` fire a run called for is blocking/);
-  assert.match(after, /each story's `diff` review is .*sent only when `review\.triggers\.diff\.when` isn't `phase_end`/);
-  assert.match(after, /Then each story's `risk-check status`/);
-});
-
-test('the diff trigger names both the per-story and sprint-wide fires and their ranges', () => {
-  const row = TRIGGERS.split('\n').find((line) => line.startsWith('| `diff` |'));
-  assert.match(row, /per story in a build at `per_plan`, one at the sprint's review over the sprint's branch at `review\.triggers\.diff\.when: phase_end`/);
-  assert.match(row, /the story's range, or the sprint's start to its tip/);
-});
-
-test('unfinished builds and fix rounds also honor phase_end', () => {
-  assert.match(flat(workflow('build-unfinished')), /unless `review\.triggers\.diff\.when` is `phase_end`: then no range owes one, no settled record is tested for it/);
-  assert.match(flat(workflow('build-check')), /`review\.triggers\.diff\.when` isn't `phase_end`, and at `phase_end` the risk step alone/);
+test('the sprint diff uses sprint records and runs before showing the sprint', () => {
+  const review = workflow('review');
+  assert.ok(review.indexOf('<step name="sprint-diff">') < review.indexOf('<step name="show">'));
+  assert.match(sprintDiff, /config\.mjs" get review\.triggers\.diff\.when review\.triggers\.diff\.gate/);
+  assert.match(sprintDiff, /gate `off`, no.*`phase_end`, yes/);
+  assert.match(sprintDiff, /git merge-base .*sprint's tip.*--repo <dir>/);
+  assert.match(sprintDiff, /sprint\.json\.records\/.*ADJUDICATION-diff-<base>-<head>\.json.*REVIEW-diff-<base>-<head>\.md.*fire `diff`/);
+  const row = TRIGGERS.split('\n').find((line) => line.startsWith('| a sprint |'));
+  assert.match(row, /--sprint <sprint file>/);
+  assert.doesNotMatch(row, /--story/);
 });

@@ -103,7 +103,7 @@ test('the story input of a standalone story composes and names no item and no ep
   const dir = world(t);
   const text = written(dir, 'ST-3', 'story');
   assert.ok(text.includes('alone delivers') && text.includes('1. alone line') && text.includes('- alone.mjs'));
-  assert.doesNotMatch(text, /## Item|## Epic|E-01|backlog\.json/);
+  assert.doesNotMatch(text, /## The item this story is part of|## Epic|E-01|backlog\.json/);
 });
 
 test("the executor's brief holds both tasks, takes its lease from the record, and starts its paths at the main root", (t) => {
@@ -116,7 +116,7 @@ test("the executor's brief holds both tasks, takes its lease from the record, an
   assert.ok(text.includes('List the books.') && text.includes('- the list shows each book') && text.includes('Follow the catalog'));
   assert.doesNotMatch(text, /Left out of the brief/);
   assert.ok(text.includes('files:\n  - one.mjs\n  - lib/\n'), text);
-  assert.doesNotMatch(text, /other\/path\.mjs/);
+  assert.match(text, /  - other\/path\.mjs\n  - catalog\.mjs/);
   const head = text.split('\n').find((l) => l.startsWith('This brief stands in for'));
   assert.ok(head.startsWith(`This brief stands in for \`${root}/`), head);
   assert.ok(head.includes('.planning/agile/stories/ST-1.json'), head);
@@ -228,4 +228,26 @@ test("a plan whose brief fits under the ceiling only without the standing rules 
   const got = brief(dir, 'ST-1', 'executor');
   assert.equal(got.ok, false);
   assert.match(got.detail, /over the 32768-byte ceiling/);
+});
+
+test('story show and the planner input distinguish shared item criteria from this story’s acceptance', (t) => {
+  const dir = world(t);
+  const { item } = agileCli(dir, 'story', 'show', '--id', 'ST-2');
+  assert.deepEqual([item.outcome, item.spine_decisions, item.done_when], ['the shelf is listed', [DECISION], DONE_WHEN]);
+  assert.equal(agileCli(dir, 'story', 'show', '--id', 'ST-3').item, null);
+  const text = written(dir, 'ST-2', 'story');
+  const [own, shared] = text.split('## The item this story is part of');
+  assert.match(own, /## Acceptance lines\n\n1\. two first line/);
+  assert.match(shared, /stories meet .* together.*own acceptance lines/);
+  assert.ok(shared.includes(DONE_WHEN[0]));
+  assert.ok(shared.includes(DECISION.text));
+});
+
+test('a verifier knows which clone holds each range', (t) => {
+  const dir = world(t);
+  const file = storyRecord(agileDir(dir), 'ST-1');
+  const range = ['tests', 'docs'].map((repo) => ({ first: 'a'.repeat(40), last: 'b'.repeat(40), repo }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), range }));
+  const text = written(dir, 'ST-1', 'verifier');
+  for (const r of range) assert.ok(text.includes(`repository ${r.repo}, first ${r.first}, last ${r.last}`));
 });

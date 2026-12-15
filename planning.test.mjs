@@ -195,8 +195,8 @@ const BLANK_DIRS = [
 ];
 
 for (const row of BLANK_DIRS) {
-  test(`deferred list: ${row.name} is bad-args naming the flag, and stderr stays empty`, () => {
-    const r = spawnSync('node', [PLANNING, 'deferred', 'list', ...row.args], { encoding: 'utf8' });
+  test(`trace render: ${row.name} is bad-args naming the flag, and stderr stays empty`, () => {
+    const r = spawnSync('node', [PLANNING, 'trace', 'render', ...row.args], { encoding: 'utf8' });
     const body = JSON.parse(r.stdout);
     assert.equal(body.ok, false, r.stdout);
     assert.equal(body.reason, 'bad-args', r.stdout);
@@ -206,10 +206,13 @@ for (const row of BLANK_DIRS) {
   });
 }
 
-test('deferred list: an absent --dir still defaults to ./.planning', (t) => {
+test('trace render: an absent --dir still defaults to ./.planning', (t) => {
   const dir = makeTree({}, t);
-  const r = spawnSync('node', [PLANNING, 'deferred', 'list'], { encoding: 'utf8', cwd: dirname(dir) });
-  assert.deepEqual(JSON.parse(r.stdout), { ok: true, members: [], findings: 0, unreadable: [] });
+  const r = spawnSync('node', [PLANNING, 'trace', 'render'], { encoding: 'utf8', cwd: dirname(dir) });
+  const trace = JSON.parse(r.stdout);
+  assert.equal(trace.ok, true);
+  assert.deepEqual(trace.outcomes, []);
+  assert.equal(trace.file, join('.planning', 'records', 'trace.jsonl'));
   assert.equal(r.status, 0);
 });
 
@@ -229,7 +232,7 @@ for (const [name, spec] of [
     if (spec.stamp) phaseState(dir);
     if (spec.text) { mkdirSync(join(dir, 'records')); writeFileSync(join(dir, 'records', 'state.json'), spec.text); }
     const before = treeOf(dir);
-    const r = run(['deferred', 'list'], dir);
+    const r = run(['trace', 'render'], dir);
     assert.equal(r.reason, 'old-path', JSON.stringify(r));
     assert.match(r.hint, /\/cad-agile/);
     assert.deepEqual(treeOf(dir), before);
@@ -244,10 +247,22 @@ test('a capture goes to Cadence\'s own queue, so it runs in a phase project too'
   assert.equal(run(['capture', '--kind', 'note', '--text', 'a thing'], dir).reason, 'bad-args');
 });
 
+test('setup can scan surfaces and commands before moving a phase project', (t) => {
+  const dir = makeTree({ roadmap: [{ n: 1, name: 'One' }] }, t);
+  const before = treeOf(dir);
+  for (const cmd of ['detect-surfaces', 'detect-commands']) {
+    assert.equal(run([cmd, '--root', dirname(dir)], dir).ok, true);
+  }
+  assert.deepEqual(treeOf(dir), before);
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ testing: { scope: 'focused' } }));
+  assert.equal(run(['test-policy', 'render', '--root', dirname(dir)], dir).ok, true);
+  assert.equal(run(['test-policy', 'check', '--root', dirname(dir)], dir).reason, 'old-path');
+});
+
 test('an agile folder whose marker is gone is refused, never stamped as an empty project', (t) => {
   const dir = makeTree({}, t);
   mkdirSync(join(dir, 'agile'));
-  assert.equal(run(['deferred', 'list'], dir).reason, 'agile-path');
+  assert.equal(run(['trace', 'render'], dir).reason, 'agile-path');
   assert.equal(existsSync(join(dir, 'records')), false);
 });
 
@@ -256,7 +271,7 @@ test('a newer layout and a state file that does not parse are refused by name', 
     const dir = makeTree({}, t);
     mkdirSync(join(dir, 'records'));
     writeFileSync(join(dir, 'records', 'state.json'), text);
-    const r = run(['deferred', 'list'], dir);
+    const r = run(['trace', 'render'], dir);
     assert.equal(r.reason, 'invalid-state');
     assert.match(r.hint, hint);
   }

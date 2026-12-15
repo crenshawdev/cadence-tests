@@ -109,6 +109,35 @@ test('task-record: a second identical run leaves the file byte-identical', (t) =
   assert.equal(readFileSync(file, 'utf8'), before);
   // And the envelope too: only the appended trace LINE differs between runs.
   assert.deepEqual(second, first);
+  const collision = runIn(root, [...args.slice(0, -1), 'Another task.'], dir);
+  assert.equal(collision.reason, 'collision');
+  assert.deepEqual(collision.files, ['RECORD.md']);
+  assert.equal(readFileSync(file, 'utf8'), before);
+});
+
+test('starting a task, debug session or spike reserves a distinct slug that fits', (t) => {
+  const { root, dir } = taskRepo([], {}, t);
+  for (const kind of ['task', 'debug', 'spike']) {
+    const start = () => runIn(root, ['task-record', '--start', kind, '--slug', 'ab-'.repeat(30) + 'z'], dir);
+    const first = start();
+    assert.equal(first.slug.length, 64);
+    const file = kind === 'debug' ? first.path : join(first.path, 'notes');
+    writeFileSync(file, 'keep');
+    const second = start();
+    assert.match(second.slug, /^[a-z0-9-]{1,62}-2$/);
+    assert.equal(second.collisions[0].path, first.path);
+    assert.ok(existsSync(second.path));
+    assert.equal(readFileSync(file, 'utf8'), 'keep');
+  }
+});
+
+test('capture refuses a relative config path even when given a resolved destination', (t) => {
+  const { root, dir } = taskRepo([], {}, t);
+  const queue = join(root, 'CAPTURE.md');
+  const r = runIn(root, ['capture', '--kind', 'note', '--text', 'private', '--file', queue], dir,
+    { CADENCE_GLOBAL_CONFIG: 'config.json' });
+  assert.equal(r.reason, 'bad-args');
+  assert.equal(existsSync(queue), false);
 });
 
 test('task-record: no planning root means nothing is created and written:false says why', (t) => {

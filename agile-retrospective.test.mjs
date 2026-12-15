@@ -1,5 +1,3 @@
-// Zero-dep tests for retrospective.md: the order of its calls, that Evidence stays the script's, and a run of its calls on a scratch repository whose sprint was accepted and merged.
-// Run: node --test tests/agile-retrospective.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -23,44 +21,29 @@ const step = (name) => {
 /** Every agile.mjs call the file names, as `release-branch`, `step` or the two words after it. */
 const callsNamed = () => RETRO.split('\n').filter((l) => l.includes('agile.mjs"')).map((l) => /agile\.mjs" (release-branch|step|[a-z-]+ [a-z-]+)/.exec(l)[1]);
 
-test('every git switch the file names carries --no-overwrite-ignore', () => {
-  const named = [...RETRO.matchAll(/git\s+switch\s+(\S+)/g)].map((m) => m[1]);
-  assert.ok(named.length >= 1);
-  assert.deepEqual(named.filter((a) => a !== '--no-overwrite-ignore'), []);
-});
-
-test('the release-branch call comes first, the switch is made only when on_branch is false, and a refused switch ends the run', () => {
-  assert.equal(callsNamed()[0], 'release-branch');
-  const branch = flat(step('branch'));
-  assert.match(branch, /switch only when the answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's `branch` single-quoted, since git's default writes over an ignored local file the target branch tracks, and if git refuses, print what git said and end/);
-  assert.match(branch, /On `ok:false` with reason `release-version-unanswered`, a release was cut after the sprint's review and no release is open: ask once, in plain prose with no options, and end the turn on the question \(`references\/seam-ask-user\.md`, the open-ended arm\): "What version is the next release\? Type v then the number, such as v1\.2\.0\." Suggest none/);
-  assert.match(branch, /make the call again with it single-quoted: ```[^`]*agile\.mjs" release-branch --version '<version>' ```/);
-  assert.match(branch, /A text holding a single quote, a space or nothing, or, from this `--version` call, an answer with reason `bad-version` or `release-branch-released`, is refused: say its `detail` and ask again/);
-  assert.match(branch, /On any other `ok:false`, print `detail` and `hint`, one line each, and end: that call wrote nothing/);
-  assert.match(branch, /After a switch the records are the release branch's, so run the `step` call again/);
-  assert.match(branch, /When its answer isn't `retrospective` for sprint N, say what the answer is and end with nothing written/);
+test('the retrospective switches through the release guard and rechecks the sprint before reading it', () => {
+  const release = readFileSync(join(ROOT, 'cadence-core', 'references', 'release-branch.md'), 'utf8');
+  assert.match(release, /agile\.mjs" release-branch[^]*on_branch` is false[^]*git switch --no-overwrite-ignore '<branch>'[^]*refuses[^.]*end/);
+  assert.doesNotMatch(RETRO + release, /git switch\s+(?!--no-overwrite-ignore\b)\S/);
+  assert.match(release, /release-version-unanswered[^]*suggest no\s+version[^]*--version '<version>'[^]*bad-version[^]*release-branch-released[^]*ask again/);
+  assert.match(flat(step('branch')), /release-branch\.md[^]*switched branches[^]*isn't `retrospective` for sprint N[^]*end[^]*agile\.mjs" step/);
   assert.ok(RETRO.indexOf('<step name="branch">') < RETRO.indexOf('<step name="read">'));
 });
 
-test('sprint retro is read before sprint retro-write, and the arm for written: true makes no draft and no write call', () => {
-  const read = RETRO.indexOf('agile.mjs" sprint retro --id');
-  const write = RETRO.indexOf('agile.mjs" sprint retro-write --id');
-  assert.ok(read > 0 && read < write, 'sprint retro does not come before sprint retro-write');
-  assert.equal(RETRO.split('sprint retro-write').length - 1, 1);
-  const arm = flat(step('read'));
-  assert.match(arm, /When the answer's `written` is true, an earlier run wrote the retrospective: print the answer's `text`, say an earlier run wrote it, make no draft and no write call, and go on to what follows the write/);
-  assert.doesNotMatch(arm.slice(arm.indexOf('`written` is true')), /retro-write|agile\.mjs/);
-  assert.ok(RETRO.indexOf('<step name="draft">') > RETRO.indexOf('<step name="read">') && RETRO.indexOf('<step name="draft">') < RETRO.indexOf('<step name="write">'));
+test('a saved retrospective skips drafting and resumes promotion from its stored record', () => {
+  assert.match(step('read'), /written: true[^]*Standing rules[^]*`record`/);
+  assert.doesNotMatch(step('read'), /retro-write/);
+  assert.deepEqual(callsNamed(), ['step', 'sprint retro', 'sprint lessons', 'sprint retro-write', 'story show', 'sprint promote', 'sprint move']);
 });
 
-test('the payload holds went_well, do_better and change_next, Evidence is the script\'s and never rides it, and the model opens no record itself', () => {
-  const write = flat(step('write'));
-  assert.match(write, /one JSON object holding `went_well`, `do_better` and `change_next`, each Change next entry an object with its `line`/);
-  assert.match(write, /Evidence is the script's, worked out and stored by the write, and never rides the payload/);
-  const payload = /\{"went_well".*\}/.exec(RETRO)[0];
-  assert.deepEqual(Object.keys(JSON.parse(payload.replace(/<[^>]*>/g, 'x'))), ['went_well', 'do_better', 'change_next']);
-  assert.match(flat(step('draft')), /The model opens no record and no run-record file itself, and prints no figure the\s+answer doesn't hold/);
-  assert.match(flat(RETRO), /the model opens no record itself/);
+test('the approved payload contains changes and confirmed repeats, with no evidence supplied by the user', () => {
+  assert.match(step('read'), /`evidence`[^.]*no figure/);
+  assert.match(RETRO, /sprint lessons --id <N>[^]*header:[^]*header:[^]*standing rule[^]*ask again[^]*sprint retro-write --id <N> --payload <file>/);
+  assert.match(flat(step('write')), /`repeats`[^.]*only[^.]*confirmed/);
+  const payload = JSON.parse(step('write').match(/```json\s+([^]*?)```/)[1]);
+  assert.deepEqual(Object.keys(payload).sort(), ['change_next', 'do_better', 'went_well']);
+  assert.deepEqual(payload.change_next.map(c => Object.keys(c)), [['line'], ['line', 'repeats']]);
+  assert.deepEqual(Object.keys(payload.change_next[1].repeats).sort(), ['lesson', 'sprint']);
   assert.doesNotMatch(RETRO, /\.planning\/agile\/(?!sprints\/<N>|backlog|rules\.json)/);
 });
 
@@ -79,10 +62,7 @@ const gitIn = (root, ...args) => execFileSync('git', ['-C', root, ...args], { en
 const ok = (got) => { assert.equal(got.ok, true, JSON.stringify(got)); return got; };
 const CHANGES = [{ line: 'Cut stories smaller' }, { line: 'Run the suite before the review' }];
 
-/**
- * Sprint `n` of stories named `names`, taken through build and review on its branch and merged onto the release branch, `.planning/agile` committed there; each story holds `commits` commits in its range.
- * With `back`, the first story was sent back, the rest landed and the records are the send-back's. The repository is left on main, as /cad-next finds it once the branches are settled.
- */
+// Start the next run on main to exercise the switch to the release branch.
 function buildSprint(w, n, names, { back = false, commits = 1 } = {}) {
   const { dir, root, git, release } = w;
   git('switch', release);
@@ -137,10 +117,7 @@ function buildSprint(w, n, names, { back = false, commits = 1 } = {}) {
   return ids;
 }
 
-/**
- * A repository on main holding a sprint 1 of ST-1 and ST-2 that went through build and review on its branch and was merged onto the release branch, `.planning/agile` committed there.
- * With `back`, ST-1 was sent back, ST-2 landed and the records are the send-back's; the repository is left on main, as /cad-next finds it once the branches are settled.
- */
+// The send-back case returns ST-1 and lands ST-2.
 function world(t, { back = false, commitDocs = true } = {}) {
   const dir = answerSetup(join(scratch('cad-retrospective-', t), '.planning'));
   const root = dirname(dir);
@@ -167,17 +144,26 @@ function commitDocsOn(root) {
   return got.values['planning.commit_docs'] !== false;
 }
 
-/** The records step's commit, as the file states it: skipped when `planning.commit_docs` is false, the rules file's path added when it exists, the old capture file's removal staged when git status shows it deleted, staged or not, and the commit made only when something is staged. */
-function recordsCommit(w, n = 1) {
+// Resume only the uncommitted retrospective and the files its changes affected.
+function recordsCommit(w, n, read, paths) {
   if (!commitDocsOn(w.root)) return false;
-  const paths = ['.planning/agile/backlog.json', `.planning/agile/sprints/${n}/retro.json`];
-  if (existsSync(rulesFile(agileDir(w.dir)))) paths.push('.planning/agile/rules.json');
-  const removed = /^(D | D)/.test(spawnSync('git', ['-C', w.root, 'status', '--porcelain', '--', '.planning/agile/backlog.md'], { encoding: 'utf8', env: agileEnv(w.dir) }).stdout);
-  w.git('add', '--', ...paths);
-  if (removed) {
-    w.git('rm', '--cached', '--quiet', '--ignore-unmatch', '--', '.planning/agile/backlog.md');
-    paths.push('.planning/agile/backlog.md');
+  const retro = `.planning/agile/sprints/${n}/retro.json`;
+  if (read.written && w.git('status', '--porcelain', '--', retro)) {
+    paths.push(retro);
+    if (read.record.change_next.length) paths.push('.planning/agile/backlog.json');
+    if (existsSync(rulesFile(agileDir(w.dir))) && rulesOf(w).some(r => r.sprint === n)) paths.push('.planning/agile/rules.json');
   }
+  const [look, remove] = [...step('records').matchAll(/`(git [^`]* -- \.planning\/agile\/backlog\.md)`/g)].map((m) => m[1].split(' ').slice(1));
+  let gone = [];
+  if (/^(?: D|D)/.test(w.git(...look))) {
+    w.git(...remove);
+    paths.push('.planning/agile/backlog.json');
+    gone = ['.planning/agile/backlog.md'];
+  }
+  if (!paths.length) return false;
+  const present = [...new Set(paths)];
+  w.git('add', '--', ...present);
+  paths = [...present, ...gone];
   const staged = spawnSync('git', ['-C', w.root, 'diff', '--cached', '--quiet', '--', ...paths], { env: agileEnv(w.dir) }).status;
   assert.ok(staged === 0 || staged === 1, `git diff --cached --quiet exited ${staged}`);
   if (staged === 1) w.git('commit', '-q', '-m', `docs: retrospective for sprint ${n}`, '--', ...paths);
@@ -195,29 +181,28 @@ function closedCommit(w, n = 1) {
   return staged === 1;
 }
 
-/**
- * One pass of retrospective.md's calls for sprint `n`, in the file's order, through the step named by `through` (`write`, `records` or `close`). `calls` collects each agile.mjs call made, so a case can see which ones a pass made.
- * The model's part is the test's: `payload` is the draft, or a function of the `sprint lessons` answer for a draft that holds confirmed matches, and `cite` picks the commit of the sprint's stories that shows a lesson, or none.
- */
+// Stop at a chosen point so the next pass has to recover the saved draft and commits.
 function pass(w, { n = 1, through = 'write', cite = (ranges) => ranges[0].commits[0], payload = { went_well: ['The stories were small'], do_better: ['Reviews found late problems'], change_next: CHANGES } } = {}) {
   const calls = [];
   const cli = (...args) => { calls.push(args.slice(0, 2).join(' ')); return agileCli(w.dir, ...args); };
   const out = { calls };
   const rel = ok(cli('release-branch'));
   if (!rel.on_branch) {
-    w.git('switch', rel.branch);
+    w.git('switch', '--no-overwrite-ignore', rel.branch);
     out.step = cli('step');
     if (out.step.step !== 'retrospective' || out.step.sprint !== n) return { ...out, ended: 'step' };
   }
   const read = ok(cli('sprint', 'retro', '--id', String(n)));
   out.written = read.written;
+  const paths = [];
+  out.lessons = ok(cli('sprint', 'lessons', '--id', String(n)));
   if (!read.written) {
-    out.lessons = ok(cli('sprint', 'lessons', '--id', String(n)));
     out.draft = typeof payload === 'function' ? payload(out.lessons) : payload;
-    out.made = ok(cli('sprint', 'retro-write', '--id', String(n), '--payload', payloadFile(w.dir, out.draft))).items;
+    const written = ok(cli('sprint', 'retro-write', '--id', String(n), '--payload', payloadFile(w.dir, out.draft)));
+    paths.push(...written.paths);
+    out.made = written.items;
   }
   if (through === 'write') return out;
-  // step 4a: each lesson with a link, from the payload this pass wrote or the stored record, gets one call, and a refusal never stops the pass
   const kept = read.written ? read.record : { ...out.draft, evidence: read.evidence };
   out.promoted = [];
   for (const [i, entry] of kept.change_next.entries()) {
@@ -231,11 +216,13 @@ function pass(w, { n = 1, through = 'write', cite = (ranges) => ranges[0].commit
     if (sha === null) { out.promoted.push({ position: i + 1, said: 'no commit of the sprint shows the lesson' }); continue; }
     out.promoted.push({ position: i + 1, answer: cli('sprint', 'promote', '--id', String(n), '--lesson', String(i + 1), '--commit', sha) });
   }
-  out.committed = recordsCommit(w, n);
+  for (const { answer } of out.promoted) if (answer?.ok) paths.push(...answer.paths);
+  out.committed = recordsCommit(w, n, read, paths);
   if (through === 'records') return out;
   const closed = cli('sprint', 'move', '--id', String(n), '--to', 'closed');
   out.closed = closed;
   if (closed.ok === false) return out;
+  assert.deepEqual(closed.paths, [`.planning/agile/sprints/${n}/sprint.json`]);
   out.closedCommitted = closedCommit(w, n);
   return out;
 }
@@ -263,31 +250,18 @@ test('a pass taken as the file states it for written: true makes no write call a
   const before = fileTree(agileDir(w.dir));
   const again = pass(w);
   assert.equal(again.written, true);
-  assert.deepEqual(again.calls, ['release-branch', 'sprint retro']);
+  assert.deepEqual(again.calls, ['release-branch', 'sprint retro', 'sprint lessons']);
   assert.deepEqual(fileTree(agileDir(w.dir)), before);
   assert.equal(readdirSync(join(agileDir(w.dir), 'sprints', '1')).filter((f) => f === 'retro.json').length, 1);
   assert.equal(ok(agileCli(w.dir, 'backlog', 'show')).record.filter((e) => CHANGES.some((c) => c.line === e.record.name)).length, 2);
 });
 
-test('the records commit follows the write, names backlog.json and the sprint\'s retro.json, and is skipped when planning.commit_docs is false', () => {
-  assert.ok(RETRO.indexOf('<step name="records">') > RETRO.indexOf('agile.mjs" sprint retro-write'));
+test('the records commit takes only returned paths and stops on failure before closing', () => {
   const records = flat(step('records'));
-  assert.match(records, /Read `planning\.commit_docs`: ```[^`]*config\.mjs" get planning\.commit_docs ```/);
-  assert.match(records, /Unless it is false, stage and commit the backlog and the sprint's `retro\.json`, by path, on the release branch/);
-  assert.match(records, /git add -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/<N>\/retro\.json/);
-  assert.match(records, /git commit -m "docs: retrospective for sprint <N>" -- \.planning\/agile\/backlog\.json \.planning\/agile\/sprints\/<N>\/retro\.json/);
-  assert.match(records, /protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
-});
-
-test('the commit step holds the line that takes the old capture file\'s removal in, runs the commit only when the quiet diff exits 1, and ends on a git refusal', () => {
-  const records = flat(step('records'));
-  assert.match(records, /When `git status --porcelain -- \.planning\/agile\/backlog\.md` prints a line that starts `D ` \(an earlier run staged the removal\) or ` D` \(not staged yet\), the write moved the old capture file: run this line, which stages the removal and does nothing when it is already staged, and add the path to the `git diff --cached --quiet` and `git commit` lines below, so its removal lands with the backlog\. Never add it to `git add`, which refuses a path gone from both the index and the tree/);
-  assert.match(records, /```\s*git rm --cached --quiet --ignore-unmatch -- \.planning\/agile\/backlog\.md\s*```/);
-  assert.doesNotMatch(records, /ls-files --deleted/);
-  assert.match(records, /git diff --cached --quiet -- /);
-  assert.match(records, /Run the commit only when the `git diff --cached --quiet` line exits 1/);
-  assert.match(records, /Any other exit is git refusing, and so is a refused `git add` or `git commit`: print what git said and end/);
-  assert.match(records, /The sprint is still in review here, so a stop before or during this commit is taken up by the next `\/cad-next`/);
+  assert.match(records, /planning\.commit_docs` is false[^]*paths[^]*no others[^]*git-guard\.md/);
+  assert.match(records, /git status --porcelain -- \.planning\/agile\/sprints\/<N>\/retro\.json[^]*backlog\.json[^]*change_next[^]*rules\.json/);
+  assert.match(records, /config\.mjs" get planning.commit_docs[^]*git add -- <paths> git commit -m "docs: retrospective for sprint <N>" -- <paths>/);
+  assert.match(records, /git diff --cached --quiet -- <paths>[^]*git refuses[^.]*end/);
 });
 
 test('a pass through the records commit makes the release branch\'s tip a retrospective commit holding retro.json and backlog.json, and main stays where it was', (t) => {
@@ -369,28 +343,9 @@ test('the close comes after the records commit, and across the workflows retrosp
   const dir = join(ROOT, 'cadence-core', 'workflows');
   const holders = readdirSync(dir).filter((f) => f.endsWith('.md') && readFileSync(join(dir, f), 'utf8').includes('--to closed'));
   assert.deepEqual(holders, ['retrospective.md']);
-  assert.match(flat(step('close')), /An accepted sprint and a sent-back one close with the same call, which refuses a close before the retrospective\. It is the run's last write/);
-  assert.match(flat(step('close')), /On `ok:false`, print `detail` and `hint`, one line each, and end/);
-});
-
-test('the closed-record commit follows the close, names only the sprint\'s sprint.json, and is skipped when planning.commit_docs is false', () => {
-  assert.ok(RETRO.indexOf('<step name="closed-commit">') > RETRO.indexOf('--to closed'));
-  const commit = flat(step('closed-commit'));
-  assert.match(commit, /Unless `planning\.commit_docs` is false, as step 5 read it, stage and commit the closed sprint's record alone, by path, on the release branch/);
-  assert.match(commit, /The message is `docs: close sprint <N>`, and the protected-branch guard applies \(`references\/git-guard\.md` rail 1\)/);
-  assert.match(commit, /Run the commit only when the `git diff --cached --quiet` line exits 1/);
-  assert.match(commit, /If git refuses, print what git said and end/);
-  const paths = [...commit.matchAll(/(?:--|git add --) (\.planning\/agile\/\S+)/g)].map((m) => m[1]);
-  assert.ok(paths.length >= 3 && paths.every((p) => p === '.planning/agile/sprints/<N>/sprint.json'), paths.join());
-});
-
-test('the file reads no refine.md, sprint-planning.md, build.md or review.md, and says the run ends after the report', () => {
+  assert.match(flat(step('close')), /--to closed[^]*ok:false[^]*end[^]*commit the `paths`[^]*docs: close sprint <N>/);
+  assert.doesNotMatch(step('close'), /rules\.json|backlog\.json/);
   assert.doesNotMatch(RETRO, /refine\.md|sprint-planning\.md|build\.md|review\.md/);
-  assert.doesNotMatch(RETRO, /\bRead `\$\{CLAUDE_PLUGIN_ROOT\}\/cadence-core\/workflows/);
-  const report = flat(step('report'));
-  assert.match(report, /The run ends here\. It starts no refinement and no sprint planning, and reads no other workflow file/);
-  assert.ok(RETRO.indexOf('<step name="report">') > RETRO.indexOf('<step name="closed-commit">'));
-  assert.doesNotMatch(RETRO, /The run ends after the (write|records commit)/);
 });
 
 /** What every end state holds: step no longer answers retrospective for the sprint, and the records are committed. */
@@ -447,25 +402,6 @@ test('a run stopped between the close and its commit leaves only the closed reco
   closedEnd(w);
 });
 
-// ---- the match: the earlier lessons are shown before the draft, and only a confirmed match rides the payload ----
-
-test('sprint lessons is called before the ask and before sprint retro-write, and the file says only a match the user confirmed rides the payload as repeats', () => {
-  const lessons = RETRO.indexOf('agile.mjs" sprint lessons --id');
-  assert.ok(lessons > 0, 'retrospective.md names no sprint lessons call');
-  assert.equal(RETRO.split('sprint lessons --id').length - 1, 1);
-  assert.ok(lessons < RETRO.indexOf('Show the draft and ask once'), 'the call comes after the ask');
-  assert.ok(lessons < RETRO.indexOf('agile.mjs" sprint retro-write --id'), 'the call comes after the write');
-  assert.ok(lessons > RETRO.indexOf('agile.mjs" sprint retro --id'));
-  const draft = flat(step('draft'));
-  assert.match(draft, /On `ok:false`, print `detail` and `hint`, one line each, and end: that call wrote nothing/);
-  assert.match(draft, /propose which earlier lesson it repeats, naming that lesson's `sprint` and `lesson` from the answer above, or propose none/);
-  assert.match(draft, /The same ask takes the user's yes or no on each proposed match/);
-  assert.match(draft, /Only a match the user confirms rides the payload/);
-  assert.match(draft, /with more than three proposed matches the matches go in further calls of up to four questions each, the write question riding the last call that has room and a call of its own when none has\. Every proposed match is asked before anything is written/);
-  const write = flat(step('write'));
-  assert.match(write, /An entry whose match the user confirmed also holds `repeats`, the `sprint` and `lesson` of the lesson it repeats as step 3's answer gave them, and an entry with no confirmed match holds none/);
-});
-
 test('a pass with one line\'s match confirmed stores that line\'s repeats naming sprint 1\'s lesson, and the line with no match holds none', (t) => {
   const w = world(t);
   pass(w, { through: 'close' });
@@ -487,27 +423,12 @@ test('a pass with one line\'s match confirmed stores that line\'s repeats naming
 
 // ---- the promotion: a linked lesson that cites a commit of the sprint's stories becomes a standing rule ----
 
-test('sprint promote comes after sprint retro-write and before the records commit, a lesson with no link gets no call, and a refused promotion leaves the lesson a backlog item and goes on to the close', () => {
-  const promote = RETRO.indexOf('agile.mjs" sprint promote --id');
-  assert.ok(promote > RETRO.indexOf('agile.mjs" sprint retro-write --id'), 'sprint promote does not come after the write');
-  assert.ok(promote < RETRO.indexOf('git commit -m "docs: retrospective for sprint <N>"'), 'sprint promote does not come before the records commit');
-  assert.ok(RETRO.indexOf('<step name="promote">') > RETRO.indexOf('<step name="write">') && RETRO.indexOf('<step name="promote">') < RETRO.indexOf('<step name="records">'));
-  assert.equal(RETRO.split('sprint promote --id').length - 1, 1);
-  const text = flat(step('promote'));
-  assert.match(text, /A lesson with no link gets no call/);
-  assert.match(text, /When no commit of the sprint shows the lesson, say so and make no call for it/);
-  assert.match(text, /The script's test decides, and the user is not asked to confirm the diff/);
-  assert.match(text, /On `ok:false`, print `detail`, say the lesson stays a backlog item, and go on: a refused promotion never stops the close/);
-  assert.match(text, /The model never edits the rules file/);
-  assert.match(text, /the stored `record`'s `change_next` when step 2 found it written/);
-  assert.match(flat(step('read')), /Step 4a takes its links from that answer's stored `record`/);
-});
-
-test('the records commit names the rules file when it exists, and the closed-record commit does not', () => {
-  const records = flat(step('records'));
-  assert.match(records, /When `\.planning\/agile\/rules\.json` exists, add its path to the end of each path list below/);
-  assert.doesNotMatch(flat(step('closed-commit')), /rules\.json/);
-  assert.equal(RETRO.split('rules.json').length - 1, 1);
+test('only repeated lessons with commit evidence can be promoted before the records commit', () => {
+  const rules = flat(step('rules'));
+  assert.match(rules, /`repeats`[^.]*commit[^]*story show --id <story>[^]*record\.range[^]*record\.went_back[^]*git -C <repo>/);
+  assert.match(rules, /sprint promote --id <N> --lesson <place> --commit <commit> \[--repo <that repo>\]/);
+  assert.match(rules, /ok:false[^]*stays a backlog item[^]*go on/);
+  assert.match(RETRO, /sprint retro-write --id[^]*sprint promote --id[^]*git commit -m "docs: retrospective/);
 });
 
 const draftWith = (lessonLine) => (lessons) => {

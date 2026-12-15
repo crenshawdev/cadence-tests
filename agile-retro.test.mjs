@@ -95,29 +95,30 @@ const ruledPayload = (findings, rulings) => ({ voices: [{ voice: 'openai', model
 const fireFlags = (w, discriminator, body) => ['--sprint', SPRINT, '--story', '.planning/agile/stories/ST-1.json', '--trigger', 'risk_surface', '--discriminator', discriminator,
   '--base', w.base, '--head', w.head, '--payload', payloadFile(w.dir, body)];
 
-test('a story\'s findings read by mark: a fixed, a refuted and a survived one, and a queue member with no record beside it deferred', (t) => {
+test('fixed, refuted and surviving findings count separately and a retired queue adds nothing', (t) => {
   const w = world(t);
   const findings = [raised(1, 'high'), raised(2, 'medium'), raised(3, 'medium')];
   const adjudged = planning(w.root, 'adjudication', ...fireFlags(w, 'rs-1', ruledPayload(findings, [{ ruling: 'survived', fix_commit: 'abcdef1' }, { ruling: 'refuted', counter_evidence: { file: 'src.js', line: 1 } }, { ruling: 'survived' }])));
   assert.equal(adjudged.ok, true, JSON.stringify(adjudged));
-  const queued = planning(w.root, 'deferred', 'record', ...fireFlags(w, 'rs-2', { findings: [raised(4, 'low'), raised(5, 'low')] }));
-  assert.equal(queued.ok, true, JSON.stringify(queued));
+  writeFileSync(join(dirname(join(w.dir, adjudged.record)), 'DEFERRED-risk_surface-rs-2.json'), JSON.stringify({ findings: [raised(4, 'low'), raised(5, 'low')] }));
   const [one, two] = seen(w.dir, 1).evidence.stories;
-  assert.deepEqual(one.findings, { own: { refuted: 1, fixed: 1, survived: 1, deferred: 2 }, other_sprints: { refuted: 0, fixed: 0, survived: 0, deferred: 0 } });
-  assert.deepEqual(two.findings.own, { refuted: 0, fixed: 0, survived: 0, deferred: 0 });
+  assert.deepEqual(one.findings, { own: { refuted: 1, fixed: 1, survived: 1, open: 0, advisory: 0 }, other_sprints: { refuted: 0, fixed: 0, survived: 0, open: 0, advisory: 0 } });
+  assert.deepEqual(two.findings.own, { refuted: 0, fixed: 0, survived: 0, open: 0, advisory: 0 });
   // a fire another sprint filed for the story is counted apart
   const file = join(w.dir, adjudged.record);
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), phase: 'agile/sprints/2/sprint.json' }));
-  assert.deepEqual(seen(w.dir, 1).evidence.stories[0].findings, { own: { refuted: 0, fixed: 0, survived: 0, deferred: 2 }, other_sprints: { refuted: 1, fixed: 1, survived: 1, deferred: 0 } });
+  assert.deepEqual(seen(w.dir, 1).evidence.stories[0].findings, { own: { refuted: 0, fixed: 0, survived: 0, open: 0, advisory: 0 }, other_sprints: { refuted: 1, fixed: 1, survived: 1, open: 0, advisory: 0 } });
 });
 
-test('an advisory review\'s findings file, which has no ruling, leaves the four counts as they were', (t) => {
+test('a review with no ruling counts as advisory and leaves all other counts unchanged', (t) => {
   const w = world(t);
   const adjudged = planning(w.root, 'adjudication', ...fireFlags(w, 'rs-1', ruledPayload([raised(1, 'high')], [{ ruling: 'survived', fix_commit: 'abcdef1' }])));
   assert.equal(adjudged.ok, true, JSON.stringify(adjudged));
   const without = seen(w.dir, 1).evidence;
   writeFileSync(join(dirname(join(w.dir, adjudged.record)), 'REVIEW-plan.md'), JSON.stringify({ findings: [raised(7, 'high'), raised(8, 'low')] }));
   const withFile = seen(w.dir, 1).evidence;
+  assert.equal(without.stories[0].findings.own.advisory, 0);
+  without.stories[0].findings.own.advisory = 2;
   assert.deepEqual(withFile.stories.map((s) => s.findings), without.stories.map((s) => s.findings));
   assert.deepEqual([withFile.sprint_findings, withFile.unreadable], [without.sprint_findings, []]);
 });
@@ -260,6 +261,7 @@ test('a write on an accepted sprint whose review finished stores the Evidence th
   assert.deepEqual(made.map((e) => [e.record.name, e.record.epic, e.record.done_when]), LINES.map((line) => [line, '', []]));
   assert.deepEqual(stored.change_next, LINES.map((line, i) => ({ line, item: made[i].id })));
   assert.deepEqual(got.items.map((i) => i.id), made.map((e) => e.id));
+  assert.deepEqual(got.paths, ['.planning/agile/sprints/1/retro.json', '.planning/agile/backlog.json']);
   assert.deepEqual(readdirSync(sprintFolder(dir)).sort(), [...folder, 'retro.json'].sort());
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.status, 'in-review');
 });
@@ -304,6 +306,7 @@ test('a payload with an empty change_next is written and adds no item', (t) => {
   const got = write(dir, 1, { ...WORDS, change_next: [] });
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual([got.items, JSON.parse(bytes(sprintRetroFile(agileDir(dir), 1))).change_next], [[], []]);
+  assert.deepEqual(got.paths, ['.planning/agile/sprints/1/retro.json']);
   assert.equal(bytes(backlogFile(agileDir(dir))), backlog);
 });
 

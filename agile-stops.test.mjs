@@ -18,7 +18,7 @@ test('every kind of caller refuses a layout-2 agile project with a hint that nam
   const root = scratch('cad-stop-converting-', t);
   mkdirSync(join(root, '.planning', 'records'), { recursive: true });
   writeFileSync(statePath(join(root, '.planning')), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
-  const calls = [['planning.mjs', 'deferred', 'list'], ['agile.mjs', 'step'], ['agile.mjs', 'backlog', 'show'], ['agile.mjs', 'check']];
+  const calls = [['planning.mjs', 'trace', 'render', '--phase', '0'], ['agile.mjs', 'step'], ['agile.mjs', 'backlog', 'show'], ['agile.mjs', 'check']];
   for (const [script, ...args] of calls) {
     const before = tree(root);
     const r = JSON.parse(spawnSync('node', [join(CORE, 'bin', script), ...args], { cwd: root, encoding: 'utf8' }).stdout);
@@ -46,7 +46,7 @@ test('planning calls leave an agile project with a missing or damaged marker unt
     symlinkSync(dir, link);
     const before = tree(dir);
     const append = ['trace', 'append', '--phase', '0', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'abc1234'];
-    for (const args of [['deferred', 'list'], ['recall', 'tool'], append]) {
+    for (const args of [['trace', 'render', '--phase', '0'], ['recall', 'tool'], append]) {
       for (const at of [dir, link]) {
         const r = seam('planning.mjs', ...args, '--dir', at);
         assert.deepEqual([r.ok, r.reason], [false, 'agile-path'], `${name}: ${args.join(' ')} at ${at}: ${JSON.stringify(r)}`);
@@ -68,7 +68,7 @@ test('phase files take precedence over a user-owned agile folder when the state 
       writeFileSync(statePath(dir), '<<<<\n');
     }
     const before = tree(dir);
-    const r = seam('planning.mjs', 'deferred', 'list', '--dir', dir);
+    const r = seam('planning.mjs', 'trace', 'render', '--phase', '0', '--dir', dir);
     assert.deepEqual([r.ok, r.reason], [false, 'old-path'], JSON.stringify(r));
     assert.match(r.hint, /\/cad-agile/);
     assert.deepEqual(tree(dir), before);

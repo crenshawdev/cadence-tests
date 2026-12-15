@@ -214,20 +214,22 @@ function templateFixture(global) {
   return f;
 }
 
-test('layers: auto_close set in only the repo reads off with no winner; a repo test_command reads ignored', () => {
-  const f = repoFixture({ git: { auto_close: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
-  const { json } = cli(f, ['layers', '--key', 'git.auto_close']);
-  assert.deepEqual([json.row.value, json.row.winner], [false, null]);
-  assert.equal(json.row.repo.state, 'set');
+test('layers: auto_close and guard_bypass need both layers and a repo test_command reads ignored', () => {
+  const f = repoFixture({ git: { auto_close: true, guard_bypass: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
+  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+    const { json } = cli(f, ['layers', '--key', key]);
+    assert.deepEqual([json.row.value, json.row.winner], [false, null]);
+    assert.equal(json.row.repo.state, 'set');
+  }
   const t = cli(f, ['layers', '--key', 'workflow.test_command']).json.row;
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: a fresh template repo sets 40, 39 of them the shipped default', () => {
+test('layers: a fresh template repo sets 39, 38 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 79);
-  assert.equal(json.totals.repo, 40);
-  assert.equal(json.totals.at_default, 39);
+  assert.equal(json.totals.settings, 77);
+  assert.equal(json.totals.repo, 39);
+  assert.equal(json.totals.at_default, 38);
   assert.equal(json.totals.global, 0);
   assert.equal(json.groups.length, 6);
 });
@@ -238,7 +240,7 @@ test('layers: a corrupt global file is named as unreadable and no global count s
   assert.deepEqual(json.unreadable, [{ layer: 'global', file: f.g }]);
   assert.equal(json.totals.global, 'unreadable');
   assert.ok(json.groups.every((g) => g.global === 'unreadable'));
-  assert.equal(json.totals.repo, 40);
+  assert.equal(json.totals.repo, 39);
 });
 
 test('layers: each row value equals config.mjs get, group totals sum, and the selectors cover every key once', () => {

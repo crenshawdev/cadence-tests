@@ -52,7 +52,7 @@ const GROUPS = Object.freeze({
     'publish-decision', 'close-decision', 'release-decision',
     'land-cleanup', 'redact-url', 'issue-check', 'issue-decision'],
   // Include every planning-* test so the planning group covers all subcommands.
-  planning: ['planning', 'planning-adjudication', 'planning-deferred', 'planning-detect',
+  planning: ['planning', 'planning-adjudication', 'planning-detect',
     'planning-files', 'planning-lease-check', 'planning-recall', 'planning-recall-fold', 'planning-review-file', 'planning-store',
     'planning-task-record', 'planning-test-policy', 'planning-workflow-run', 'planning-writers',
     'trace', 'bm25'],
@@ -60,7 +60,7 @@ const GROUPS = Object.freeze({
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
     'include-consumers'],
   // The cross-model call seam.
-  review: ['review-provider'],
+  review: ['review-provider', 'outside-review'],
 });
 
 const stems = readdirSync(HERE)

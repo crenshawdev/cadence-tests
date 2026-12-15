@@ -1068,13 +1068,13 @@ test('a VALID agreeing gate still emits no warning', () => {
 test('an injected schema decides the gate - route.mjs reads the file, not a copy', () => {
   // The whole of what moving these answers into config.schema.json means: the
   // resolver holds no hand-kept vocabulary and no hand-kept default, so a schema
-  // whose plan gate defaults to `deferred` resolves `deferred`.
+  // whose plan gate defaults to `blocking` resolves `blocking`.
   const sch = shippedSchema();
-  sch.keys['review.triggers.plan.gate'].default = 'deferred';
-  const r = resolve('cad-reviewer', cfg({}, 'sch-deferred.json'), [],
-    { schema: writeSchema(sch, 'schema-deferred.json') });
+  sch.keys['review.triggers.plan.gate'].default = 'blocking';
+  const r = resolve('cad-reviewer', cfg({}, 'sch-blocking.json'), [],
+    { schema: writeSchema(sch, 'schema-blocking.json') });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.review.plan, 'deferred');
+  assert.equal(r.review.plan, 'blocking');
 });
 
 test('the schema injection is GATED behind CADENCE_TEST_SEAM, like the table', () => {
@@ -1368,10 +1368,8 @@ test('nothing fires `deferred` on its own - no schema default names it', () => {
   const keys = shippedSchema().keys;
   for (const [key, spec] of Object.entries(keys)) {
     if (!/^review\.triggers\.[^.]+\.gate$/.test(key)) continue;
-    assert.notEqual(spec.default, 'deferred',
-      `${key} defaults to deferred. Nothing fires it on its own this cycle (D-03): it is `
-      + 'reachable by a config-set review.triggers.<t>.gate alone, and moving a default '
-      + 'carries README.md, docs/METHOD.md, docs/WORKFLOW.md and .planning/DOCS-CLAIMS.md with it.');
+    assert.notEqual(spec.default, 'deferred');
+    assert.ok(!spec.values.includes('deferred'), key);
   }
 
   // 2. What a resolve actually RETURNS with no config layer pinning a gate -
@@ -1385,11 +1383,12 @@ test('nothing fires `deferred` on its own - no schema default names it', () => {
       `an unconfigured resolve answers ${trigger} with deferred`);
   }
 
-  // 3. And the door it IS reachable through still opens, or this arm would be
-  //    pinning a dead value rather than holding a live one.
-  const pinned = rawCfg({ review: { triggers: { diff: { gate: 'deferred' } } } },
+  const pinned = rawCfg({ review: { mode: 'single', triggers: { diff: { gate: 'deferred' }, plan: { gate: 'deferred' } } } },
     'gate-deferred-pin.json');
-  assert.equal(resolve('cad-reviewer', pinned).review.diff, 'deferred');
+  const old = resolve('cad-reviewer', pinned);
+  assert.deepEqual([old.review.diff, old.review.plan], ['blocking', 'blocking']);
+  assert.equal(old.warnings.filter((w) => w.includes('deferred')).length, 1);
+  assert.ok(!old.warnings.some((w) => w.includes('review.mode')));
 });
 
 const storyArgs = (planning, id = 'ST-1') => [

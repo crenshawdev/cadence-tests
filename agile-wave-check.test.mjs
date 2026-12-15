@@ -1,4 +1,4 @@
-// sprint wave-check for build-check.md's one-at-a-time check: step 10's verifier dispatch, and --round 2 for step 11's check after the fix
+// A second check must leave the first verifier file intact.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -49,7 +49,7 @@ function built(t) {
   return dir;
 }
 
-test('wave-check answers step 10\'s dispatch for one story: the prompt file, the agent, built at HEAD and <story>-result.json', (t) => {
+test('wave-check answers the verifier dispatch for one story: the prompt file, the agent, built at HEAD and <story>-result.json', (t) => {
   const dir = built(t);
   const out = temp();
   const got = cli(dir, 'sprint', 'wave-check', '--id', '1', '--story', 'ST-1', '--out-dir', out);
@@ -68,7 +68,7 @@ test('wave-check answers step 10\'s dispatch for one story: the prompt file, the
   assert.equal(cli(dir, 'sprint', 'wave-check', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--round', '1').result_file, join(out, 'ST-1-result.json'));
 });
 
-test('wave-check --round 2 names <story>-result-2.json, the file step 11\'s second check writes, in the answer and the prompt', (t) => {
+test('wave-check --round 2 names <story>-result-2.json, the file the second check writes, in the answer and the prompt', (t) => {
   const dir = built(t);
   const out = temp();
   const got = cli(dir, 'sprint', 'wave-check', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--round', '2');
@@ -91,13 +91,13 @@ test('wave-check refuses a --round other than 1 or 2, and an unknown story comes
   assert.ok(unknown.detail && unknown.hint);
 });
 
-test('--round is registered on wave-check, and build-check.md steps 10 and 11 dispatch from wave-check instead of composing the verifier by hand', () => {
+test('--round is registered on wave-check, and both checks dispatch from wave-check instead of composing the verifier by hand', () => {
   assert.ok('--round' in CONTRACTS['agile.mjs']['sprint wave-check']);
   const check = read('cadence-core/workflows/build-check.md');
-  const ten = step(check, 'check');
-  assert.match(ten, /agile\.mjs" sprint wave-check --id <N> --story <story> --out-dir <the scratch directory>/);
-  assert.doesNotMatch(ten, /story brief --id <story> --sprint <N> --role verifier/);
-  assert.doesNotMatch(ten, /route\.mjs" resolve --role cad-verifier/);
-  assert.doesNotMatch(ten, /git rev-parse HEAD/);
-  assert.match(step(check, 'fix'), /`sprint wave-check` call with `--round 2` added/);
+  const first = step(check, 'check');
+  assert.match(first, /agile\.mjs" sprint wave-check --id <N> --story <story> --out-dir <the scratch folder>/);
+  assert.doesNotMatch(first, /story brief --id <story> --sprint <N> --role verifier/);
+  assert.doesNotMatch(first, /route\.mjs" resolve --role cad-verifier/);
+  assert.doesNotMatch(first, /git rev-parse HEAD/);
+  assert.match(step(check, 'fix'), /`--round 2` on\s+the `sprint wave-check`/);
 });

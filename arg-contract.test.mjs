@@ -129,7 +129,7 @@ test('subcommandKey: the words a script was invoked with, resolved to its table 
   // the same key for a spelling it finds in a workflow, and an adopting
   // dispatch has to reach the same row for the same words.
   const ROWS = [
-    [['deferred', 'record'], 'deferred record', 'a declared two-word key consumes its second word'],
+    [['risk-check', 'run'], 'risk-check run', 'a declared two-word key consumes its second word'],
     [['trace', 'append'], 'trace append', 'an event is appended'],
     [['risk-check', 'run'], 'risk-check run', 'a hyphenated first word is still one word'],
     [['capture'], 'capture', 'a one-word subcommand takes no second word'],
@@ -240,12 +240,9 @@ const PRESENCE_ROWS = [
   ['override + --refuted', receipt('--event', 'override', '--refuted', '0'), 'trace append', CLEAR,
     'and off the third, so no one flag is secretly the only one that counts'],
 
-  // --- the two receipt names that settle nothing ----------------------------
+  // --- rearm settles nothing ----------------------------
   ['rearm is unbound', receipt('--event', 'rearm'), 'trace append', CLEAR,
     "references/triage-gate.md's fenced re-arm receipt carries no figures by contract; binding it would refuse a documented line"],
-  ['deferral is unbound', receipt('--event', 'deferral'), 'trace append', CLEAR,
-    'the same, on the fifth receipt name: a deferral queues its findings and settles none of them'],
-
   // --- EVERY occurrence of the conditioning flag is judged ------------------
   ['a settle event in the LAST --event', receipt('--event', 'rearm', '--event', 'gate_pass'), 'trace append',
     owed('gate_pass'),
@@ -287,7 +284,7 @@ test('the settle-receipt presence rule is declared, and every flag it names is o
     'the three receipts that SETTLE a fire - their figures are what trace.mjs recounts against the record');
   assert.deepEqual(rule.requires, ['--survivors', '--downgraded', '--refuted'],
     'the settled figures of that fire, any ONE of which arms the recount this door leaves to the seam');
-  for (const settlesNothing of ['rearm', 'deferral']) {
+  for (const settlesNothing of ['rearm']) {
     assert.equal(rule.is.includes(settlesNothing), false,
       `${settlesNothing} settles nothing and its fenced command in references/triage-gate.md carries no `
       + 'figures by contract, so arming on it would refuse a documented line');
@@ -402,9 +399,9 @@ test('every flag in every row declares a complete grammar', () => {
     }
   }
   // The walk reached the whole table, so no arm above is vacuous.
-  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 278 flag entries across 21 top-level rows
-  assert.equal(entries, 278, `the table declares ${entries} flag entries`);
-  assert.equal(Object.keys(CONTRACTS).length, 21, 'one row per top-level bin script');
+  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 304 flag entries across 22 top-level rows
+  assert.equal(entries, 304, `the table declares ${entries} flag entries`);
+  assert.equal(Object.keys(CONTRACTS).length, 22, 'one row per top-level bin script');
 });
 
 test('the shipped flags keep their refusal and fallback rules', () => {
@@ -434,18 +431,10 @@ test('the shipped flags keep their refusal and fallback rules', () => {
       assert.equal(spec[field], value, `${script} ${sub} ${flag} ${field} - ${why}`);
     }
   }
-  // Required-ness is per subcommand, and this pair is the case that proves it.
-  // `run`'s `--head` is optional NOT because a head is - `--base` still is not -
-  // but because exactly one of `--head <ref>` and `--staged` names the scope,
-  // and an either-or is not one of the four fields a row can state. Declaring
-  // it required would refuse the staged spelling at the door, before the seam's
-  // own both-or-neither check is ever reached.
-  assert.equal(CONTRACTS['planning.mjs']['risk-check run']['--base'].required, true,
-    'a defaulted base is a scope the caller never stated');
-  assert.equal(CONTRACTS['planning.mjs']['risk-check run']['--head'].required, false,
-    'exactly one of --head/--staged is the seam\'s own check, not a bound this table can state');
-  assert.equal(CONTRACTS['planning.mjs']['risk-check run']['--staged'].type, 'boolean',
-    'presence is the staged flag\'s whole grammar - it names no value');
+  const run = CONTRACTS['planning.mjs']['risk-check run'];
+  assert.equal(run['--base'].required, true);
+  assert.equal(run['--head'].required, true);
+  assert.equal(run['--staged'], undefined);
   assert.equal(CONTRACTS['planning.mjs']['risk-check status']['--head'].required, false,
     "status takes its named range all-or-none, so requiring --head would state a bound that face does not hold");
 });

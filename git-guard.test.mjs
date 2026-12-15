@@ -426,11 +426,12 @@ test('a well-formed config on a non-protected branch is still silent', (t) => {
   assert.equal(guard('git commit -m x', project(t, 'feature/x')), null);
 });
 
-test('the push rail is unchanged by a torn layer', (t) => {
+test('a torn layer still asks about a push and names the failed config', (t) => {
   const dir = tornProject(t, 'feature/x');
   const d = guard('git push', dir);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /publishing is/);
+  assert.match(d.permissionDecisionReason, /\/cad-land/);
+  assert.ok(d.permissionDecisionReason.includes(join(dir, '.planning', 'config.json')));
 });
 
 /** Feed the hook a commit payload with a chosen user-global config layer. */

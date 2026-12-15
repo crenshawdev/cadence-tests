@@ -230,16 +230,21 @@ function fullFixture(t) {
   return root;
 }
 
-// The load-bearing assertion: the shipped repo itself is drift-free. This is
-// the CI gate - a prose edit that invents a key, flag, or path fails here.
-test('the repo itself passes self-verification', () => {
-  const r = run();
-  assert.equal(r.ok, true);
-  assert.deepEqual(r.problems, []);
+// Report documentation drift separately so it cannot hide a broken prompt.
+const isDoc = (problem) => problem.file?.startsWith('docs/');
+
+test('the plugin passes self-verification', () => {
+  const result = run();
+  assert.equal(result.ok, result.problems.length === 0);
+  assert.deepEqual(result.problems.filter((p) => !isDoc(p)), []);
+});
+
+test('the documentation passes self-verification', () => {
+  assert.deepEqual(run().problems.filter(isDoc), []);
 });
 
 test('an invented config key is flagged', (t) => {
-  const root = fixture(t, 'Read `workflow.nonexistent_key` and `review.mode`.\n');
+  const root = fixture(t, 'Read `workflow.nonexistent_key` and `review.consult.tier`.\n');
   const kinds = run(['--root', root]).problems.map((p) => p.kind);
   assert.ok(kinds.includes('unknown-config-key'));
 });
@@ -333,7 +338,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
   const root = fixture(t,
     '`review.triggers.<t>.gate` `review.triggers.<t>.tier` `review.triggers.<t>.effort`\n' +
     '`review.triggers.<t>.surfaces` `review.triggers.<t>.when` `review.triggers.<t>.waive_routing_floor`\n' +
-    '`review.providers.<name>.tiers` `review.mode` `review.reviewers` `review.key_file`\n' +
+    '`review.providers.<name>.tiers` `review.consult.tier` `review.reviewers` `review.key_file`\n' +
     '`review.request_timeout_ms` `review.max_prompt_tokens`\n' +
     '`review.consult.enabled` `review.consult.tier` `review.consult.effort`\n' +
     '`review.consult.attempt_threshold` `review.decision_review.tier`\n' +
@@ -349,7 +354,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`git.protected_branches` `git.on_protected`\n' +
     '`git.auto_branch` `git.base_branch` `git.create_tag`\n' +
     '`git.on_land_cleanup` `git.auto_close` `git.issue_check` `git.guard_bypass`\n' +
-    '`git.forge_provider` `git.forge_repo` `git.forge_host` `git.release_branch_name`\n' +
+    '`git.forge_provider` `git.forge_repo` `git.forge_host`\n' +
     '`planning.commit_docs` `memory.backend`\n' +
     '`testing.scope` `testing.coverage` `testing.strong_areas` `testing.required_jobs`\n' +
     '`risk.override.<surface>`\n');
@@ -1133,7 +1138,7 @@ test('check 8e: a role listing the shared skill before its contract is named', (
 test('check 8e: the live table files none, and the CLI names both new checks in `checked`', () => {
   assert.deepEqual(roleTableIssues(RUNG_FILES), []);
   const r = run();
-  assert.equal(r.ok, true);
+  assert.deepEqual(r.problems.filter((p) => ['shared-skill-lacks-rule', 'role-lacks-shared-rule'].includes(p.kind)), []);
   const checked = r.checked.split(', ');
   assert.ok(checked.includes('shared-rule') && checked.includes('role-table'), r.checked);
 });
@@ -1629,8 +1634,8 @@ test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) =>
   assert.deepEqual(mergeProblems(binFixture(t, { 'seam.test.mjs': BARE_CALL })), []);
 });
 
-// CADENCE-CENSUS: self-verify-merge-layers | asserts: 17 mergeLayers callsites over 13 files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is 17 callsites over 13 files, each in an arm', () => {
+// CADENCE-CENSUS: self-verify-merge-layers | asserts: 19 mergeLayers callsites over 14 files, each in one of the two warning-surfacing arms
+test('check 12: the live tree is 19 callsites over 14 files, each in an arm', () => {
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
   /** @param {string} dir @returns {string[]} */
@@ -1663,8 +1668,8 @@ test('check 12: the live tree is 17 callsites over 13 files, each in an arm', ()
       }
     }
   }
-  assert.equal(total, 17, `callsites: ${files.join(', ')}`);
-  assert.equal(files.length, 13, files.join(', '));
+  assert.equal(total, 19, `callsites: ${files.join(', ')}`);
+  assert.equal(files.length, 14, files.join(', '));
   // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
   const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');
   assert.deepEqual(files.map((f) => f.split('\\').join('/')).filter((f) => !row?.subjects.includes(f)), [],
@@ -1739,42 +1744,25 @@ function deferredFixture(t, skills) {
   return root;
 }
 
-/**
- * A cad-land body satisfying its one register row, both anchors.
- *
- * The shape is structural, not decorative: the rule anchors each required Read
- * to a REGION, and a region is a top-level `<n>. ` step inside `<process>`,
- * narrowed by an indented `**(<x>)` arm. Step 4 carries no anchor and exists so
- * the wrong-STEP falsifier below has a real second region to relocate into.
- * `<guardrails>` is deliberately present and deliberately regionless - it is
- * where the relocation attack below puts the sentence it deleted from an arm.
- */
+const PUBLISH = 'workflows/land-publish.md';
 const CLEAN_LAND = [
   '<process>',
-  '3. Publish.',
-  '   **(a)** Ask the mechanism.', readSentence('references/git-publish.md'),
-  '   **(b)** Autonomous close.', readSentence('references/git-publish.md'),
-  '4. Terminal cleanup.',
+  '2. Release.', readSentence('workflows/land-release.md'),
+  '5. Publish.', readSentence('workflows/land-unattended.md'), readSentence(PUBLISH),
+  '6. Cleanup.', readSentence('workflows/land-after.md'),
   '</process>',
-  '<guardrails>',
-  '- Land nothing the user did not choose.',
-  '</guardrails>',
 ].join('\n');
 const CLEAN_PLAN_REVIEW = ['<process>', '2. Fire the plan trigger.',
   readSentence('references/review-triggers.md'), '</process>'].join('\n');
 
 test('check 13: the live tree satisfies every register row', () => {
   assert.deepEqual(deferredReadIssues(REPO), []);
-  // And the register is the stated table it claims to be, not something
-  // derived: git-publish.md is TWO anchors against ONE consult site.
-  const gp = DEFERRED_READS.find((r) => r.reference === 'references/git-publish.md');
-  assert.deepEqual([...gp.anchors], ['3(a)', '3(b)']);
-  assert.equal(gp.read_paragraphs, gp.anchors.length);
-  // Every row's count agrees with its anchor list, so the two can never drift.
-  for (const r of DEFERRED_READS) assert.equal(r.read_paragraphs, r.anchors.length);
-  assert.equal(DEFERRED_READS.length, 20);
+  const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
+  assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
+  for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
+  assert.equal(DEFERRED_READS.length, 26);
   assert.throws(() => DEFERRED_READS.push({}));
-  assert.throws(() => gp.anchors.push('3(c)'));
+  assert.throws(() => roles.anchors.push('elsewhere'));
 });
 
 test('check 13: a clean pair passes', (t) => {
@@ -1794,78 +1782,54 @@ test('check 13: deferred-read-unread when a Read sentence is missing', (t) => {
   assert.match(issues[0].detail, /references\/review-triggers\.md/);
 });
 
-test('check 13: the unit is the ARM - one arm of a two-anchor row is not enough', (t) => {
-  // The whole point of two anchors. A block-level rule passes here, because
-  // the other arm's Read and the path both survive elsewhere in the file - and
-  // step 3(b)'s arm has silently lost its rails.
-  const root = deferredFixture(t, {
-    'cad-land': CLEAN_LAND.replace(
-      `   **(b)** Autonomous close.\n${readSentence('references/git-publish.md')}`,
-      '   **(b)** Autonomous close.'),
-    'cad-plan-review': CLEAN_PLAN_REVIEW,
-  });
-  const issues = deferredReadIssues(root);
+const rolesRead = readSentence('workflows/config-roles.md');
+
+function rolesIssues(t, migration) {
+  const root = deferredFixture(t, { 'cad-config': '' });
+  const workflow = join(root, 'cadence-core', 'workflows');
+  mkdirSync(workflow, { recursive: true });
+  writeFileSync(join(workflow, 'config.md'), [
+    '## Roles interview (`--roles`)', rolesRead, migration,
+    '## Risk surfaces (`--surfaces`)', readSentence('workflows/config-surfaces.md'),
+    '## Testing policy (`--testing`)', readSentence('workflows/config-testing.md'),
+    '## Review provider setup', readSentence('workflows/config-review.md'),
+  ].join('\n'));
+  return deferredReadIssues(root);
+}
+
+test('check 13: both routes into the roles workflow need a read', (t) => {
+  const migration = '## Stakes migration\n';
+  assert.deepEqual(rolesIssues(t, migration + rolesRead), []);
+  const issues = rolesIssues(t, migration);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /3\(b\)/);
+  assert.match(issues[0].detail, /Stakes migration/);
   assert.match(issues[0].detail, /1 of 2/);
 });
 
-test('check 13: an arm\'s Read relocated ELSEWHERE in the file does not answer for it', (t) => {
-  // The reproduced hole this rule was rewritten to close. The old check counted
-  // qualifying sentences FILE-WIDE, so deleting step 3(b)'s Read and moving an
-  // equivalent sentence into <guardrails> kept the count at 2 of 2 and left
-  // self-verify ok:true - with the auto_close arm reaching its publish bullets
-  // and the reference never loaded. The count is unchanged here; only WHERE the
-  // sentence sits has changed, and that is now the whole test.
-  const body = CLEAN_LAND
-    .replace(`   **(b)** Autonomous close.\n${readSentence('references/git-publish.md')}`,
-      '   **(b)** Autonomous close.')
-    .replace('<guardrails>', `<guardrails>\n${readSentence('references/git-publish.md')}`);
-  // The file still holds exactly as many qualifying sentences as before.
-  const count = (t) => t.split(readSentence('references/git-publish.md')).length - 1;
-  assert.equal(count(body), count(CLEAN_LAND));
-  const issues = deferredReadIssues(deferredFixture(t, {
-    'cad-land': body, 'cad-plan-review': CLEAN_PLAN_REVIEW,
-  }));
+test('check 13: moving a read into a different block leaves the migration uncovered', (t) => {
+  const issues = rolesIssues(t, `## Stakes migration\n<guardrails>\n${rolesRead}\n</guardrails>`);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /3\(b\)/);
+  assert.match(issues[0].detail, /Stakes migration/);
 });
 
-test('check 13: a Read in the wrong STEP does not answer for the right one', (t) => {
-  // Same rule, the in-process spelling: step 4 is inside <process> and is a
-  // real region, so this is not about tag blocks - it is about the arm.
-  const body = CLEAN_LAND
-    .replace(`   **(b)** Autonomous close.\n${readSentence('references/git-publish.md')}`,
-      '   **(b)** Autonomous close.')
-    .replace('4. Terminal cleanup.',
-      `4. Terminal cleanup.\n${readSentence('references/git-publish.md')}`);
-  const issues = deferredReadIssues(deferredFixture(t, {
-    'cad-land': body, 'cad-plan-review': CLEAN_PLAN_REVIEW,
-  }));
+test('check 13: a read in the wrong step does not answer for the right one', (t) => {
+  const body = CLEAN_LAND.replace(readSentence(PUBLISH), '')
+    .replace('6. Cleanup.', `6. Cleanup.\n${readSentence(PUBLISH)}`);
+  const issues = deferredReadIssues(deferredFixture(t, { 'cad-land': body }));
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /3\(b\)/);
+  assert.match(issues[0].detail, /land-publish\.md.*step\(s\) 5 /);
 });
 
-test('check 13: deleting the ARM itself is reported, not silently satisfied', (t) => {
-  // A missing region must fail closed. Dropping step 3(b) entirely leaves no
-  // lines carrying that label, and an anchor with no region is unsatisfied.
-  const body = CLEAN_LAND.replace(
-    `   **(b)** Autonomous close.\n${readSentence('references/git-publish.md')}\n`, '');
-  const issues = deferredReadIssues(deferredFixture(t, {
-    'cad-land': body, 'cad-plan-review': CLEAN_PLAN_REVIEW,
-  }));
+test('check 13: deleting the migration itself is reported', (t) => {
+  const issues = rolesIssues(t, '');
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /3\(b\)/);
+  assert.match(issues[0].detail, /Stakes migration/);
 });
 
 test('check 13: restating a reference inline instead of Reading it is caught', (t) => {
-  // The failure mode this exists for: someone "simplifies" the step by
-  // summarising the reference in place, the Read sentence goes, and nothing
-  // else in the tree notices that the de-preloaded file is now unreachable.
-  // Accepted cost, stated: a sentence spelling `do NOT Read <path>` carries
-  // both tokens and would satisfy the row. Deleting the real one still fails.
+  // A summary cannot load the instructions the step depends on.
   const root = deferredFixture(t, {
-    'cad-land': CLEAN_LAND.replace(readSentence('references/git-publish.md'),
+    'cad-land': CLEAN_LAND.replace(readSentence(PUBLISH),
       'The publish rails are restated inline here.'),
     'cad-plan-review': CLEAN_PLAN_REVIEW,
   });
@@ -1874,7 +1838,7 @@ test('check 13: restating a reference inline instead of Reading it is caught', (
 
 test('check 13: deferred-read-still-eager when the include comes back', (t) => {
   const root = deferredFixture(t, {
-    'cad-land': `${includeLine('references/git-publish.md')}\n${CLEAN_LAND}`,
+    'cad-land': `${includeLine(PUBLISH)}\n${CLEAN_LAND}`,
     'cad-plan-review': CLEAN_PLAN_REVIEW,
   });
   const issues = deferredReadIssues(root);
@@ -1883,11 +1847,10 @@ test('check 13: deferred-read-still-eager when the include comes back', (t) => {
 });
 
 test('check 13: deferred-read-missing-skill when the SKILL.md is gone', (t) => {
-  // The skill DIRECTORY exists and its SKILL.md does not - a real break, as
-  // distinct from a fixture that simply has no cad-land at all.
+  // Only installed skills need a readable entry point.
   const root = deferredFixture(t, { 'cad-land': null, 'cad-plan-review': CLEAN_PLAN_REVIEW });
   const issues = deferredReadIssues(root);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
+  assert.equal(issues.length, 4, JSON.stringify(issues));
   assert.ok(issues.every((i) => i.kind === 'deferred-read-missing-skill'));
 });
 
@@ -1901,7 +1864,7 @@ test('check 13: a root with no skills/ contributes nothing', (t) => {
 });
 
 test('check 13: self-verify files the issue and names the check in `checked`', (t) => {
-  const root = fixtureWith(t, { skills: { 'cad-land': 'nothing reads anything here\n' } });
+  const root = fixtureWith(t, { skills: { 'cad-land': CLEAN_LAND.replace(readSentence(PUBLISH), '') } });
   const j = run(['--root', root]);
   assert.match(j.checked, /deferred-reads/);
   const kinds = j.problems.map((p) => p.kind);
@@ -1920,16 +1883,16 @@ function workflowAnchoredRoot(t, { withRead }) {
     join(root, 'cadence-core', 'config.schema.json'));
   cpSync(join(REPO, 'skills', 'cad-next', 'SKILL.md'),
     join(root, 'skills', 'cad-next', 'SKILL.md'));
-  const open = '<step name="wave-workflow">';
+  const open = '<step name="side-by-side">';
   const text = readFileSync(join(REPO, ...rel.split('/')), 'utf8');
   writeFileSync(join(root, ...rel.split('/')), withRead
-    ? text.replace(open, `${open}\n${readSentence('references/seams.md')}`)
+    ? text.replace(open, `${open}\n${readSentence('references/recall.md')}`)
     : text);
   const rows = join(root, 'rows.json');
   writeFileSync(rows, JSON.stringify([{
     skill: 'cad-next',
-    reference: 'references/seams.md',
-    anchors: ['wave-workflow'],
+    reference: 'references/recall.md',
+    anchors: ['side-by-side'],
     read_paragraphs: 1,
     file: rel,
   }]));
@@ -1942,7 +1905,7 @@ test('check 13: the CLI files a workflow-anchored row when its Read sentence goe
   const unread = p.filter((x) => x.kind === 'deferred-read-unread');
   assert.equal(unread.length, 1, JSON.stringify(p));
   assert.equal(unread[0].file, 'cadence-core/workflows/build.md');
-  assert.match(unread[0].detail, /wave-workflow/);
+  assert.match(unread[0].detail, /side-by-side/);
 });
 
 test('check 13: the CLI files nothing while that sentence stands', (t) => {
@@ -2027,11 +1990,11 @@ test('check 16: the CLI reports an unnamed template added to the task skill', (t
   const rel = 'skills/cad-task/SKILL.md';
   const text = readFileSync(join(REPO, ...rel.split('/')), 'utf8');
   const wf = '@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/task.md\n';
-  const plan = '@${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md\n';
-  assert.ok(!text.includes(plan), 'the live task skill must not include the template');
+  const design = '@${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/design.md\n';
+  assert.ok(!text.includes(design), 'the live task skill must not include the template');
   assert.ok(text.includes(wf), 'the fixture inserts after the workflow include');
   const root = includeRoot(t, {
-    [rel]: text.replace(wf, wf + plan),
+    [rel]: text.replace(wf, wf + design),
     'cadence-core/workflows/task.md':
       readFileSync(join(REPO, 'cadence-core', 'workflows', 'task.md'), 'utf8'),
   });
@@ -2039,7 +2002,7 @@ test('check 16: the CLI reports an unnamed template added to the task skill', (t
   const named = p.filter((x) => x.kind === 'include-never-named');
   assert.equal(named.length, 1, JSON.stringify(p.map((x) => x.kind)));
   assert.equal(named[0].file, rel);
-  assert.match(named[0].detail, /templates\/PLAN\.md/);
+  assert.match(named[0].detail, /templates\/design\.md/);
 });
 
 // --- check 18: the schema's nine trigger rows as DEFAULTS ------------------
@@ -2059,14 +2022,14 @@ const GATE_KINDS = ['gate-default-invalid', 'gate-prose-missing',
 
 /** The `values` enum each of the three fields is judged against. */
 const GATE_VALUES = {
-  gate: ['off', 'advisory', 'deferred', 'blocking', 'adjudicated'],
+  gate: ['off', 'advisory', 'blocking', 'adjudicated'],
   tier: ['flagship', 'balanced', 'cheap'],
   effort: ['minimal', 'low', 'medium', 'high'],
 };
 
 /** Synthetic defaults: valid members, and unlike the shipped rows. */
 const FIXTURE_DEFAULTS = {
-  plan: { gate: 'deferred', tier: 'flagship', effort: 'high' },
+  plan: { gate: 'blocking', tier: 'flagship', effort: 'high' },
   diff: { gate: 'adjudicated', tier: 'balanced', effort: 'medium' },
   risk_surface: { gate: 'off', tier: 'flagship', effort: 'minimal' },
 };
@@ -2208,7 +2171,7 @@ test('the contract table is ONE table, and this file is not its home (D-06)', ()
   for (const f of scripts) assert.ok(CONTRACTS[f], `${f} has no row in lib/arg-contract.mjs`);
   // The prose lint reads flag NAMES through the accessor rather than spreading
   // a row, which is what keeps check 2 working once a row carries a grammar.
-  assert.deepEqual(flagNames(CONTRACTS['planning.mjs']['lease-check']), ['--sprint', '--story']);
+  assert.deepEqual(flagNames(CONTRACTS['planning.mjs']['lease-check']), ['--sprint', '--story', '--add']);
 });
 
 test('check 14: a bin script with no CONTRACTS row is reported, not silently unlinted', (t) => {
@@ -2293,8 +2256,11 @@ test('entry: a valueless or empty --root refuses instead of linting the cwd', ()
     assert.equal(stdout.trimEnd().split('\n').length, 1, `one stdout line: ${stdout}`);
   }
   // A genuinely ABSENT --root still falls through to the plugin's own tree.
-  assert.equal(run([]).ok, true);
-  assert.equal(run(['--root', '.']).ok, true);
+  const explicit = run(['--root', REPO]);
+  assert.ok(explicit.checked.includes('config-keys'));
+  assert.equal(explicit.ok, explicit.problems.length === 0);
+  assert.deepEqual(run([]), explicit);
+  assert.deepEqual(run(['--root', '.']), explicit);
 });
 
 // --- check 2: the BARE form -------------------------------------------------
@@ -2374,9 +2340,7 @@ test('check 19: a prescribed value no register row classifies is reported', (t) 
 });
 
 test('check 19: a registered caller-derived site reports the inline form', (t) => {
-  // Synthetic prose at a REGISTERED path: the row is the shipped one, so this
-  // proves the register the CLI reads is the register the module ships - not a
-  // fixture's own copy of it.
+  // The review detail can contain shell metacharacters.
   assertRegisteredInline(t, 'cadence-core/references/review-record.md',
     'record the outcome with --detail "<trigger>: <n> survivors; voices <the reviewers that actually ran>"\n', 'text-transport-inline');
 });
@@ -2401,11 +2365,9 @@ test('check 19: the LIVE tree is clean of all three text-transport codes', () =>
 // does not classify comes back as a problem rather than as silence.
 
 test('check 20: a registered site back on the transcript reports the inline kind', (t) => {
-  // Synthetic prose at a REGISTERED path: the row is the shipped one, so this
-  // proves the register the CLI reads is the register the module ships - not a
-  // fixture's own copy of it.
-  assertRegisteredInline(t, 'cadence-core/references/triage-gate-blocking.md',
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render (--sprint <sprint> | --phase 0)\n', 'bulk-output-inline');
+  // Removing the redirect would print the entire catalog.
+  assertRegisteredInline(t, 'cadence-core/workflows/config-menu.md',
+    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog\n', 'bulk-output-inline');
 });
 
 test('check 20: a prescribed bulk call no register row classifies is reported', (t) => {
@@ -2440,13 +2402,13 @@ test('check 21: a fixed shared scratch path reaches problems, naming the surface
   // the line carries the redirect that check demands and shares the fixed name
   // this one refuses, which is exactly the pair the two checks split.
   const root = fixture(t, 'nothing to see\n');
-  writeFileSync(join(root, 'cadence-core', 'references', 'triage-gate-blocking.md'),
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase 0 > "${TMPDIR:-/tmp}/cad-rearm.json"\n');
+  writeFileSync(join(root, 'cadence-core', 'workflows', 'config-menu.md'),
+    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog > "${TMPDIR:-/tmp}/cad-catalog.json"\n');
   const j = run(['--root', root]);
   assert.match(j.checked, /scratch-path/);
   const hits = j.problems.filter((p) => p.kind === 'scratch-shared-path');
   assert.equal(hits.length, 1, JSON.stringify(j.problems));
-  assert.equal(hits[0].file, 'cadence-core/references/triage-gate-blocking.md');
+  assert.equal(hits[0].file, 'cadence-core/workflows/config-menu.md');
   assert.match(hits[0].detail, /mktemp/);
   assert.deepEqual(j.problems.filter((p) => p.kind === 'bulk-output-inline'), []);
 });
@@ -2697,7 +2659,7 @@ test('check 26: the git arm counts a folder that holds only folders', (t) => {
 
 test('check 26: the LIVE tree is within both limits, and `checked` names the check', () => {
   const j = run([]);
-  assert.equal(j.ok, true, JSON.stringify(j.problems));
+  assert.deepEqual(j.problems.filter((p) => LIMIT_KINDS.includes(p.kind)), []);
   assert.match(j.checked, /\bdirectory-limits\b/);
 });
 

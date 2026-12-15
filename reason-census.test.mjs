@@ -16,7 +16,7 @@ const REASON_TOKENS = Object.freeze([
   'bad-shape',
   'config-parse-failed', 'create-failed',
   'git-failed', 'http', 'invalid', 'line-count-drift', 'missing-file', 'no-diff',
-  'no-key', 'no-output', 'no-payload', 'no-planning-dir',
+  'no-key', 'no-output', 'no-payload',
   'no-range', 'no-record', 'no-root',
   'no-staged-set',
   'over-cap', 'push-failed',
@@ -25,8 +25,7 @@ const REASON_TOKENS = Object.freeze([
   'this create was not confirmed: no repository is created without the user answering the question first',
   'undeclared-census-files', 'undeclared-files',
   'unknown-key', 'unknown-role',
-  'unprovable-queue',
-
+  'unreadable-trace',
   'unrepresentable-paths', 'unresolved', 'unresolved-range',
   'unsupported-extension',
 ]);

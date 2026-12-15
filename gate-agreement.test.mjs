@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gateAgreementIssues, gateTriggers } from '../cadence-core/bin/lib/gate-agreement.mjs';
 
-const GATES = ['off', 'advisory', 'deferred', 'blocking', 'adjudicated'];
+const GATES = ['off', 'advisory', 'blocking', 'adjudicated'];
 const TIERS = ['flagship', 'balanced', 'cheap'];
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 

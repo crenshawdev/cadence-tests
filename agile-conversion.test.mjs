@@ -404,20 +404,13 @@ function stepOf(md, name) {
 /** A step's fenced blocks, in order. @param {string} step */
 const blocksOf = (step) => step.split('```').filter((_, i) => i % 2 === 1).map((b) => b.replace(/^\n/, ''));
 
-test('/cad-agile lets a project that needs converting through to one Convert-or-Stop question, converts after the setup ask and before the start, and reports it', () => {
+test('conversion requires consent before setup, convert and start without a digest', () => {
   const md = agileMd();
-  assert.match(stepOf(md, 'check'), /stop, except for reason `agile-needs-converting`, which goes on to the ask/);
-  const ask = stepOf(md, 'ask');
-  assert.equal((ask.match(/header: "Convert"/g) ?? []).length, 1, 'one convert question');
-  const question = ask.slice(ask.indexOf('header: "Convert"'));
-  assert.match(question, /- "Convert - /);
-  assert.match(question, /- "Stop - nothing is written"/);
-  assert.match(ask.slice(0, ask.indexOf('header: "Convert"')), /one epic[^]*not yet cut into stories, becomes a backlog item[^]*archived inside\s+`\.planning\/agile\/`/);
-  const setupAsk = md.search(/agile-setup\.md` and run its ask\s+step/);
-  const convertAt = md.indexOf('agile.mjs" convert');
-  const startAt = md.indexOf('agile.mjs" start');
-  assert.ok(setupAsk > 0 && setupAsk < convertAt && convertAt > 0 && convertAt < startAt, 'the setup ask, then convert, then start');
-  assert.match(stepOf(md, 'report'), /^Converted: epic \{convert's epic\}, \{convert's items\} backlog items, \{N of convert's archived\} paths archived/m);
+  assert.match(stepOf(md, 'look'), /except for `agile-needs-converting`/);
+  const move = stepOf(md, 'move');
+  assert.equal(move.match(/header: "Convert"/g).length, 1);
+  assert.match(move, /agile-needs-converting[^]*one epic[^]*backlog items[^]*archived[^]*"Convert -[^]*"Stop -[^]*On Stop, end/);
+  assert.match(md, /header: "Convert"[^]*agile-setup\.md[^]*agile\.mjs" convert[^]*leaving out `--expect`[^]*agile\.mjs" start/);
 });
 
 /** The workflow's lines for one step, run in the project's folder as the session runs them. @param {string} dir @param {string} block */
@@ -437,28 +430,33 @@ test('/cad-agile on a project that needs converting: its own lines for a stop wr
   // the check alone is the stop path: the answer is the refusal's, and nothing is written
   const before = fileTree(dir);
   const status = git('status', '--porcelain').stdout;
-  const checked = sh(dir, blocksOf(stepOf(md, 'check'))[0]);
+  const checked = sh(dir, blocksOf(stepOf(md, 'look'))[0]);
   const answer = JSON.parse(checked.stdout.split('\n')[0]);
   assert.deepEqual([answer.ok, answer.reason], [false, 'agile-needs-converting'], checked.stdout);
   assert.deepEqual(fileTree(dir), before);
   assert.equal(git('status', '--porcelain').stdout, status);
 
   // a yes: convert, then the start without the digest the check never gave, then the commit step
-  const [convertBlock, startBlock, initBlock] = blocksOf(stepOf(md, 'start'));
+  const [convertBlock, startBlock] = blocksOf(stepOf(md, 'start'));
   const converted = sh(dir, convertBlock);
   assert.equal(JSON.parse(converted.stdout).ok, true, converted.stdout + converted.stderr);
   const started = sh(dir, startBlock.replace(" --expect <the check's digest>", ''));
-  assert.deepEqual([JSON.parse(started.stdout).ok, JSON.parse(started.stdout).action], [true, 'already'], started.stdout);
-  assert.equal(sh(dir, initBlock).status, 0);
+  const [start, setup] = started.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual([start.ok, start.action, setup.ok], [true, 'already', true], started.stdout);
+  assert.equal(started.status, 0, started.stderr);
   const commit = stepOf(md, 'commit');
   const [stageBlock, commitBlock] = blocksOf(commit);
   const staged = sh(dir, stageBlock);
-  assert.match(staged.stdout, /^UNCOMMITTED$/m, 'the marker changed');
-  const paths = JSON.parse(staged.stdout.split('\n').filter((l) => l.startsWith('{')).pop() ?? '{}').paths;
+  const [result, ...filesListed] = staged.stdout.trimEnd().split('\n');
+  const { paths, ok } = JSON.parse(result);
+  assert.equal(ok, true, result);
+  const listed = filesListed.map(line => line.slice(3));
+  assert.ok(listed.includes('.planning/records/state.json'), staged.stdout);
   assert.ok(paths.includes('.planning/agile/backlog.json'), JSON.stringify(paths));
   const message = commit.match(/"(docs: convert[^"]*)"/)?.[1];
   assert.ok(message, 'the commit step gives a message of its own for a conversion');
-  const lines = commitBlock.replace('"docs: move to the agile path"', `"${message}"`).replace("'<each path stage-switch named>'", paths.map((p) => `'${p}'`).join(' '));
+  const lines = commitBlock.replace('<message>', message)
+    .replaceAll('<each listed file>', listed.join(' ')).replace('<each of paths>', paths.map(p => `'${p}'`).join(' '));
   const committed = sh(dir, lines);
   assert.equal(committed.status, 0, committed.stderr);
 
@@ -470,27 +468,25 @@ test('/cad-agile on a project that needs converting: its own lines for a stop wr
   assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no tracked change left');
 });
 
-test('the README, the guide, the command list and the skill say a switch copies open work, and that a 4.5.0 to 4.7.0 project is offered a conversion', () => {
+test('the README, the guide, the command list and the skill say an earlier project, phases or 4.5.0 to 4.7.0, is brought over and its open work kept', () => {
   const read = (...p) => readFileSync(join(PLUGIN_ROOT, ...p), 'utf8');
   const readme = read('README.md');
   const section = readme.slice(readme.indexOf('## The agile path'));
   const agile = section.slice(0, section.indexOf('\n## ', 1) < 0 ? undefined : section.indexOf('\n## ', 1));
   assert.ok(!/isn't built/.test(readme), 'the README says something isn\'t built');
-  assert.match(agile, /`\/cadence:cad-agile` offers to convert it/);
   const guide = read('docs', 'guide', 'reference', 'commands.md').split('\n').find((l) => l.startsWith('| `/cadence:cad-agile` '));
   assert.ok(guide, 'the guide has the cad-agile row');
-  assert.match(guide, /offers to convert/);
   for (const text of [agile, guide]) {
     assert.match(text, /4\.5\.0 to 4\.7\.0/);
-    assert.match(text, /each unfinished phase becomes a backlog item with its success criteria as its done-when lines/);
-    assert.match(text, /review findings nobody ruled on become one backlog item naming the archived files/);
-    assert.match(text, /open captures become backlog items/);
+    assert.match(text, /planned in phases/);
+    assert.match(text, /shows what it will move and asks first/);
+    assert.match(text, /the unfinished work (?:becomes|into) backlog items/);
   }
   const row = read('cadence-core', 'references', 'COMMANDS.md').split('\n').find((l) => l.startsWith('| `/cad-agile '));
   const description = read('skills', 'cad-agile', 'SKILL.md').match(/^description: "(.*)"$/m)?.[1];
   for (const [name, text] of [['the COMMANDS row', row], ['the skill description', description]]) {
     assert.ok(text, `${name} is there`);
     assert.match(text, /conversion/, name);
-    assert.match(text, /project planned in phases.*archived and its open work copied/, name);
+    assert.match(text, /planned in phases.*archived.*open work copied/, name);
   }
 });
