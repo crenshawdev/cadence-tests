@@ -1,12 +1,14 @@
-// the build-wave workflow's routine path: the script's ordering and hand-backs, the three agile.mjs calls it runs and main's wave-state read
+// the build-wave workflow's routine path: the script's ordering and hand-backs, the three agile.mjs calls it runs and main's wave-state read,
+// plus exec-prompt's main-tree executor prompt and the 16-long short shas in range-named record names
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 
 // every temp folder a test here makes, removed once the file is done
 const made = [];
@@ -198,7 +200,8 @@ test('build-wave: a story id the settle answer names outside this wave never rea
 
 // ---- the commands, on a real project ----
 
-function project(t, { plans = true } = {}) {
+/** Two stories on a building sprint branch; `surfaces` null leaves the risk surfaces unanswered. */
+function project(t, { plans = true, surfaces = ['auth'] } = {}) {
   const dir = startedAgile('cad-wave-', t);
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
@@ -216,7 +219,7 @@ function project(t, { plans = true } = {}) {
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids })).ok, true);
   const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
   cfg.parallelization = { ...(cfg.parallelization || {}), enabled: true, use_worktrees: true };
-  cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), diff: { gate: 'advisory' }, risk_surface: { surfaces: ['auth'] } } };
+  cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), diff: { gate: 'advisory' }, risk_surface: surfaces ? { surfaces } : {} } };
   writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
   mkdirSync(join(dirname(dir), '.claude'), { recursive: true });
   writeFileSync(join(dirname(dir), '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
@@ -231,6 +234,7 @@ function project(t, { plans = true } = {}) {
 const scratchOut = () => { const d = mkdtempSync(join(tmpdir(), 'cadwave-')); made.push(d); return d; };
 const setConfig = (dir, edit) => { const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')); edit(cfg); writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg)); };
 const cli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), ...args], { cwd: dirname(dir), encoding: 'utf8', env: agileEnv(dir) }).stdout);
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 /** The executor's branch for a story, one commit off `from` touching `file`. */
 function branchWith(dir, story, from, file, body) {
@@ -364,3 +368,117 @@ test('wave-state: each story\'s status and planned flag from its record with the
   assert.equal(cli(dir, 'sprint', 'wave-state', '--id', '1').reason, 'bad-args');
 });
 
+
+// ---- exec-prompt: build.md step 9's executor dispatch for one story built in the main tree ----
+
+test('exec-prompt writes the main-tree executor prompt to a file and answers its path, agent and brief', (t) => {
+  const dir = project(t);
+  writeFileSync(join(dirname(dir), 'CLAUDE.md'), '# rules\n');
+  assert.equal(agileCli(dir, 'story', 'move', '--id', 'ST-1', '--to', 'in-progress').ok, true);
+  const out = scratchOut();
+  const got = cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-1', '--out-dir', out);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.prompt_file, join(out, 'ST-1-executor-prompt.md'));
+  assert.equal(got.report, join(out, 'ST-1-report.md'));
+  assert.match(got.agent_type, /^cadence:cad-executor(-[a-z]+)?$/);
+  assert.ok(existsSync(got.brief), 'the brief is written beside the prompt');
+  assert.ok(Array.isArray(got.warnings));
+  const lines = readFileSync(got.prompt_file, 'utf8').trimEnd().split('\n');
+  assert.equal(lines[0], 'Sprint 1. Story ST-1: the a.mjs piece');
+  assert.equal(lines[1], `Read first: ${join(dirname(dir), 'CLAUDE.md')}`);
+  assert.equal(lines[2], 'The risk surfaces this work is written to: auth.');
+  assert.ok(lines.includes(`Your brief: ${got.brief}. Its \`## Standing rules\` bind the build; a brief with no such section has none.`));
+  assert.ok(lines.includes(`The sprint file is ${join(dir, 'agile', 'sprints', '1', 'sprint.json')} and the story's file is ${join(dir, 'agile', 'stories', 'ST-1.json')}; your lease check takes them as --sprint and --story.`), lines.join('\n'));
+  assert.ok(lines.includes(`Write your report to ${join(out, 'ST-1-report.md')}.`));
+  assert.ok(lines.includes('Commit scope: 1-ST-1, spelled whole, as in feat(1-ST-1): ...'));
+  assert.equal(lines.at(-1), 'Sequential executor on the normal working tree.');
+  assert.doesNotMatch(lines.join('\n'), /worktree/i);
+});
+
+test('exec-prompt says all categories stand when no layer answered the risk surfaces', (t) => {
+  const dir = project(t, { surfaces: null });
+  const got = cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-1', '--out-dir', scratchOut());
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.match(readFileSync(got.prompt_file, 'utf8'), /^No layer answered the risk surfaces, so all of the table's categories stand\.$/m);
+});
+
+test('exec-prompt is the wave\'s executor prompt line for line, with the sequential mode line in place of the worktree lines', (t) => {
+  const dir = project(t);
+  const wave = cli(dir, 'sprint', 'wave-prep', '--id', '1', '--main-root', dirname(dir));
+  if (wave.args?.scratch) made.push(wave.args.scratch);
+  assert.equal(wave.side_by_side, true, JSON.stringify(wave));
+  const got = cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-1', '--out-dir', wave.scratch);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const waved = wave.args.stories.find((s) => s.story === 'ST-1').prompt.split('\n');
+  const own = readFileSync(got.prompt_file, 'utf8').trimEnd().split('\n');
+  assert.deepEqual(own.slice(0, -1), waved.slice(0, -2));
+  assert.match(waved.at(-1), /^Workflow worktree executor on branch/);
+  assert.equal(own.at(-1), 'Sequential executor on the normal working tree.');
+});
+
+test('exec-prompt refuses a bad story or out-dir before it runs anything, and an unknown story as brief-refused', (t) => {
+  const dir = project(t);
+  const out = scratchOut();
+  assert.equal(cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--out-dir', out).reason, 'bad-args');
+  assert.equal(cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'nope', '--out-dir', out).reason, 'bad-args');
+  assert.equal(cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-1', '--out-dir', '/no/such/dir').reason, 'bad-args');
+  assert.equal(cli(dir, 'sprint', 'exec-prompt', '--id', 'x', '--story', 'ST-1', '--out-dir', out).reason, 'bad-args');
+  const unknown = cli(dir, 'sprint', 'exec-prompt', '--id', '1', '--story', 'ST-9', '--out-dir', out);
+  assert.deepEqual([unknown.ok, unknown.reason], [false, 'brief-refused']);
+  assert.ok(unknown.hint);
+  assert.equal(existsSync(join(out, 'ST-9-executor-prompt.md')), false);
+});
+
+test('exec-prompt is registered with agile.mjs\'s other commands, and build.md step 9 dispatches from it, not from execute.md', () => {
+  assert.deepEqual(Object.keys(CONTRACTS['agile.mjs']['sprint exec-prompt']).sort(), ['--id', '--out-dir', '--story']);
+  const build = read('cadence-core/workflows/build.md');
+  const step = build.slice(build.indexOf('<step name="build">'), build.indexOf('</step>', build.indexOf('<step name="build">')));
+  assert.match(step, /agile\.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch directory>/);
+  assert.doesNotMatch(step, /`execute_sequential` prompt/);
+  assert.doesNotMatch(step, /story brief --id <story> --sprint <N> --role executor/);
+});
+
+// ---- range-named record names spell each end 16 long, never git's default --short, whose length grows with the repository ----
+
+test('the settle names each advisory findings file by 16-long ends whatever length git\'s own --short would print', (t) => {
+  const dir = project(t);
+  // git's default abbreviation moved off 7, as a growing repository moves it
+  git(dir, 'config', 'core.abbrev', '11');
+  const pre = git(dir, 'rev-parse', 'HEAD');
+  for (const s of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', s, '--to', 'in-progress').ok, true);
+  const body = (story) => `export const x = '${story}';\n`;
+  const tips = { 'ST-1': branchWith(dir, 'ST-1', pre, 'a.mjs', body('ST-1')), 'ST-2': branchWith(dir, 'ST-2', pre, 'b.mjs', body('ST-2')) };
+  const out = scratchOut();
+  const got = cli(dir, 'sprint', 'wave-settle', '--id', '1', '--pre', pre, '--stories', 'ST-1,ST-2', '--out-dir', out);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.deepEqual(got.cleared.map((c) => c.story), ['ST-1', 'ST-2']);
+  for (const c of got.cleared) {
+    assert.equal(basename(c.reviewer.findings), `REVIEW-diff-${pre.slice(0, 16)}-${tips[c.story].slice(0, 16)}.md`);
+    assert.equal(git(dir, 'rev-parse', '--short', pre).length, 11, 'the default this name no longer follows');
+  }
+});
+
+test('no code that names a range record asks git for its default --short', () => {
+  for (const rel of ['cadence-core/bin/lib/agile-wave-run.mjs']) {
+    const src = read(rel);
+    assert.doesNotMatch(src, /'--short'/, rel);
+    assert.match(src, /'--short=16'/, rel);
+  }
+});
+
+test('the build\'s prose and the discriminator grammar spell every short sha of a range name 16 long', () => {
+  for (const rel of ['cadence-core/workflows/build-review.md', 'cadence-core/workflows/build-unfinished.md', 'cadence-core/references/review-triggers.md']) {
+    assert.doesNotMatch(read(rel), /rev-parse --short(?!=16)/, rel);
+  }
+  const unfinished = read('cadence-core/workflows/build-unfinished.md');
+  assert.match(unfinished, /each short sha\s+as `git rev-parse --short=16` prints it/);
+  const review = read('cadence-core/workflows/build-review.md');
+  assert.match(review, /`REVIEW-diff-<short first>-<short last>\.md`, each end as `git rev-parse --short=16`\s+prints it/);
+  const grammar = read('cadence-core/references/review-triggers.md');
+  assert.match(grammar, /each end\s+as `git rev-parse --short=16 <ref>` prints the refs it passes as `--base` and\s+`--head`/);
+});
+
+test('a sprint\'s diff is out of the rule that keeps gate deferred on today\'s names, beside risk_surface and a story\'s diff', () => {
+  const grammar = read('cadence-core/references/review-triggers.md');
+  assert.match(grammar, /`risk_surface`, a story's `diff` and a sprint's `diff` \(`review\.md` step 2a\) are\s+out of both rules and take this grammar at every gate, `deferred` and `advisory` included\./);
+});

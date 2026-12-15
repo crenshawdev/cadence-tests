@@ -1,5 +1,5 @@
 // Zero-dep tests for agile.mjs sprint ready: the ready stories in backlog order with their sizes, epics and builds-on, a dependency problem
-// on a story whose link isn't done or listed, that it writes nothing, and its refusals.
+// on a story whose link isn't done or listed, that it writes nothing, and its refusals, a held story among them for both the set check and sprint add.
 // Run: node --test tests/agile-ready.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -240,4 +240,36 @@ test('a held story that went back is left out of the listing, and a story that b
   assert.match(problem[dependent], new RegExp(`${held} \\(ready\\)`));
   assert.equal(problem[free], '');
   assert.equal(check(dir, dependent).reason, 'waiting');
+});
+
+/** A refusal as held that names the story and its reason, carries a hint, and leaves the agile folder as it was. */
+function refusedAsHeld(dir, held, ...args) {
+  const before = tree(agileDir(dir));
+  const got = cli(dir, ...args);
+  assert.deepEqual(tree(agileDir(dir)), before, `${args.join(' ')} wrote under the agile folder`);
+  assert.deepEqual([got.ok, got.reason], [false, 'held'], JSON.stringify(got));
+  assert.match(got.detail, new RegExp(`${held} is held: too big`));
+  assert.ok(got.hint, 'the refusal carries no hint');
+  return got;
+}
+
+test('the set check refuses a held story as held, beside a free one too, and passes the same set once the hold is lifted', (t) => {
+  const { dir, held } = heldBack(t);
+  const free = story(dir);
+  refusedAsHeld(dir, held, 'sprint', 'ready', '--set', held);
+  const mixed = refusedAsHeld(dir, held, 'sprint', 'ready', '--set', [free, held].join(','));
+  assert.doesNotMatch(mixed.detail, new RegExp(`${free}\\b`));
+  assert.equal(cli(dir, 'story', 'unhold', '--id', held).ok, true);
+  assert.deepEqual(cli(dir, 'sprint', 'ready', '--set', [free, held].join(',')), { ok: true, epic: '', stories: [free, held] });
+});
+
+test('sprint add refuses a held story as held and makes no sprint, and takes it once the hold is lifted', (t) => {
+  const { dir, held } = heldBack(t);
+  const free = story(dir);
+  refusedAsHeld(dir, held, 'sprint', 'add', '--payload', payload(dir, { stories: [held] }));
+  refusedAsHeld(dir, held, 'sprint', 'add', '--payload', payload(dir, { stories: [free, held] }));
+  assert.equal(cli(dir, 'story', 'unhold', '--id', held).ok, true);
+  const made = cli(dir, 'sprint', 'add', '--payload', payload(dir, { stories: [free, held] }));
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.deepEqual([made.record.number, made.record.stories], [2, [free, held]]);
 });
