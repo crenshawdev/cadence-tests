@@ -1,7 +1,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { PLANNING, WHO, run, isEntryFile, scratch } from './planning.test.mjs';
 
@@ -292,4 +292,126 @@ test('task-record: --text and --text-file together are refused, and neither is g
   assert.equal(viaFile.ok, true);
   assert.match(readFileSync(join(dir, 'tasks', 'viafile', 'RECORD.md'), 'utf8'),
     /^- From a file\.$/m);
+});
+
+// --- task-record: refusals that must not write or overwrite a record -------
+
+const RANGE_ARGS = (shas) => ['--base', `${shas[0]}^`, '--head', shas[1]];
+const AGILE_STATE = `${JSON.stringify({ layout: 3, path: 'agile' })}\n`;
+
+test('task-record: a missing, blank or dash-led range or text is refused with its own reason, nothing written', (t) => {
+  const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
+  const rows = [
+    ['no --base', ['--head', shas[1], '--text', 'x'], /needs --base <ref> and --head <ref>, neither opening with `-`/],
+    ['no --head', ['--base', shas[0], '--text', 'x'], /needs --base <ref> and --head <ref>/],
+    ['dash-led base', ['--base', '-x', '--head', shas[1], '--text', 'x'], /needs --base <ref> and --head <ref>/],
+    ['blank text', [...RANGE_ARGS(shas), '--text', '   '], /--text needs a value after it/],
+    ['no text', RANGE_ARGS(shas), /needs what shipped: --text-file <path>/],
+    ['text-file with no path', [...RANGE_ARGS(shas), '--text-file', '  '], /--text-file needs a path after it/],
+    ['text-file that is empty', [...RANGE_ARGS(shas), '--text-file', join(root, 'empty.md')], /--text-file names an empty file/],
+    ['text-file that is not there', [...RANGE_ARGS(shas), '--text-file', join(root, 'nope.md')], /--text-file could not be read/],
+  ];
+  writeFileSync(join(root, 'empty.md'), '\n');
+  for (const [name, args, detail] of rows) {
+    const r = runIn(root, ['task-record', '--slug', 'refused', ...args], dir);
+    assert.equal(r.ok, false, name);
+    assert.equal(r.reason, 'bad-args', name);
+    assert.match(r.detail, detail, name);
+  }
+  assert.equal(existsSync(join(dir, 'tasks')), false);
+});
+
+test('task-record: a different record already at the slug is a collision, and the old bytes are kept', (t) => {
+  const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
+  const args = ['task-record', '--slug', 'taken', ...RANGE_ARGS(shas)];
+  assert.equal(runIn(root, [...args, '--text', 'first account'], dir).written, true);
+  const file = join(dir, 'tasks', 'taken', 'RECORD.md');
+  const before = readFileSync(file, 'utf8');
+  const r = runIn(root, [...args, '--text', 'a different account'], dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'collision');
+  assert.equal(r.written, false);
+  assert.deepEqual(r.files, ['RECORD.md']);
+  assert.equal(r.detail, `${file} already holds a different record`);
+  assert.equal(readFileSync(file, 'utf8'), before);
+});
+
+test('task-record: a record path that is a directory is a collision, not an overwrite', (t) => {
+  const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
+  mkdirSync(join(dir, 'tasks', 'odd', 'RECORD.md'), { recursive: true });
+  const r = runIn(root, ['task-record', '--slug', 'odd', ...RANGE_ARGS(shas), '--text', 'x'], dir);
+  assert.equal(r.reason, 'collision');
+  assert.equal(r.written, false);
+});
+
+test('task-record: on an agile project with no agile folder the write is refused and says to open a release', (t) => {
+  const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
+  mkdirSync(join(dir, 'records'), { recursive: true });
+  writeFileSync(join(dir, 'records', 'state.json'), AGILE_STATE);
+  const r = runIn(root, ['task-record', '--slug', 'no-release', ...RANGE_ARGS(shas), '--text', 'x'], dir);
+  assert.equal(r.ok, true);
+  assert.equal(r.written, false);
+  assert.match(r.reason, /agile is not a real folder, so the agile folder isn't there - run \/cad-agile/);
+  assert.equal(existsSync(join(dir, 'agile')), false);
+});
+
+test('task-record --start: a bad kind, a bad slug or an extra flag is refused before anything is reserved', (t) => {
+  const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
+  const rows = [
+    ['unknown kind', ['--start', 'chore', '--slug', 'ok-name']],
+    ['no slug', ['--start', 'task']],
+    ['upper-case slug', ['--start', 'task', '--slug', 'Bad']],
+    ['a --base beside it', ['--start', 'task', '--slug', 'ok-name', '--base', shas[0]]],
+    ['a --text beside it', ['--start', 'spike', '--slug', 'ok-name', '--text', 'x']],
+  ];
+  for (const [name, args] of rows) {
+    const r = runIn(root, ['task-record', ...args], dir);
+    assert.equal(r.ok, false, name);
+    assert.equal(r.reason, 'bad-args', name);
+    assert.equal(r.detail, 'invalid record kind, slug or extra flags', name);
+  }
+  assert.deepEqual(readdirSync(dir).filter((n) => n !== 'records'), []);
+});
+
+test('task-record --start: an agile project with no agile folder is refused with the release hint', (t) => {
+  const { root, dir } = taskRepo([], {}, t);
+  mkdirSync(join(dir, 'records'), { recursive: true });
+  writeFileSync(join(dir, 'records', 'state.json'), AGILE_STATE);
+  const r = runIn(root, ['task-record', '--start', 'task', '--slug', 'early'], dir);
+  assert.equal(r.reason, 'no-record');
+  assert.equal(r.hint, 'open a release before reserving the record');
+  assert.match(r.detail, /is not a real folder/);
+});
+
+test('task-record --start: a records folder that is a link out of the planning folder is refused', (t) => {
+  const { root, dir } = taskRepo([], {}, t);
+  const outside = scratch('cad-task-start-outside-', t);
+  symlinkSync(outside, join(dir, 'debug'));
+  const r = runIn(root, ['task-record', '--start', 'debug', '--slug', 'sneaky'], dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'no-record');
+  assert.equal(r.detail, `${join(dir, 'debug')} resolves outside the planning folder`);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+test('task-record --start: a held lock is a retry, not a clobber', (t) => {
+  const { root, dir } = taskRepo([], {}, t);
+  mkdirSync(join(dir, 'spikes'), { recursive: true });
+  writeFileSync(join(dir, 'spikes', '.start.lock'), '');
+  const r = runIn(root, ['task-record', '--start', 'spike', '--slug', 'busy'], dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'record-locked');
+  assert.equal(r.hint, 'retry once the other record writer finishes');
+  assert.deepEqual(readdirSync(join(dir, 'spikes')), ['.start.lock']);
+});
+
+test('task-record --start: with no planning folder a task reserves nothing but a debug session makes its own home', (t) => {
+  const { root, dir } = taskRepo([], { planning: false }, t);
+  const task = runIn(root, ['task-record', '--start', 'task', '--slug', 'later'], dir);
+  assert.deepEqual([task.ok, task.slug, task.path, task.collisions], [true, 'later', null, []]);
+  assert.equal(existsSync(dir), false);
+
+  const debug = runIn(root, ['task-record', '--start', 'debug', '--slug', 'later'], dir);
+  assert.equal(debug.path, join(dir, 'debug', 'later.md'));
+  assert.equal(existsSync(debug.path), true);
 });

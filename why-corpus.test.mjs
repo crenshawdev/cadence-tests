@@ -10,7 +10,7 @@ import {
   buildCommitIndex, resolveCommit, readArtifact, readAdjudications, rangeMembers,
   findPruneCommits, parsePruneRecords, PRUNE_ARGV,
   buildRecoveredIndex, mergeCommitIndexes, readPhaseRecords, closeOver,
-  buildTaskIndex,
+  buildTaskIndex, buildStoryIndex, storyDetails, touchedPaths,
 } from '../cadence-core/bin/lib/why-corpus.mjs';
 import {
   decisionsFor, declaringTasks, parseCommitRows, parseDeviations, taskDeclaredFiles,
@@ -890,4 +890,221 @@ test('a PHASE directory is unaffected: RECORD.md is never tried where there is n
   const records = readPhaseRecords(dir, '1');
   assert.equal(records.planFile, 'PLAN.md');
   assert.deepEqual(declaringTasks(records.plan, 'src/wrong.mjs'), []);
+});
+
+// --- Story records, damaged and untrusted input ----------------------------
+
+/** A planning root with backlog and story files written as given, beside a three-commit repository. */
+function storyFixture(t, stories, backlog = { items: [] }) {
+  const repo = repoWithThreeCommits(t);
+  const planning = join(repo.dir, '.planning');
+  const agile = join(planning, 'agile');
+  plantFile(join(agile, 'backlog.json'), JSON.stringify(backlog));
+  for (const [name, body] of Object.entries(stories)) {
+    plantFile(join(agile, 'stories', `${name}.json`), typeof body === 'string' ? body : JSON.stringify(body));
+  }
+  return { ...repo, planning };
+}
+
+const story = (over) => ({ id: 'ST-1', item: 'BL-1', plan: '', delivers: 'ships it', ...over });
+
+test('buildStoryIndex owns the non-merge commits after the range start, and names every damaged record it skips', (t) => {
+  const f = storyFixture(t, {});
+  const [first, mid, last] = f.shas;
+  const stranger = 'c'.repeat(40);
+  const agile = join(f.planning, 'agile', 'stories');
+  const write = (name, body) => plantFile(join(agile, `${name}.json`), typeof body === 'string' ? body : JSON.stringify(body));
+  write('ST-1', story({ range: { first, last } }));
+  write('ST-2', '{ truncated');
+  write('ST-3', story({ id: 'ST-99', range: { first, last } }));
+  write('ST-4', story({ id: 'ST-4', range: { first: 'not-a-sha', last } }));
+  write('ST-5', story({ id: 'ST-5', range: { first: stranger, last } }));
+  write('ST-6', story({ id: 'ST-6', range: { first: last, last: first } }));
+  write('ST-7', story({ id: 'ST-7', range: { first, last, repo: 'other/repo' } }));
+  write('ST-8', story({ id: 'ST-8', range: { first: mid, last: mid } }));
+  write('ST-9', story({ id: 'ST-9', range: { first } }));
+
+  const { rows, dirs, warnings } = buildStoryIndex(f.planning, f.dir, null);
+  assert.deepEqual(rows.filter((r) => r.dir.story === 'ST-1').map((r) => r.commit), [last, mid],
+    'the start itself is not the story\'s, the two after it are');
+  assert.deepEqual(rows.filter((r) => r.dir.story !== 'ST-1').map((r) => r.dir.story), [],
+    'a foreign repo, an empty range and a missing end add no rows');
+  assert.deepEqual(dirs.map((d) => d.story),
+    ['ST-1', 'ST-4', 'ST-5', 'ST-6', 'ST-7', 'ST-8', 'ST-9'],
+    'a story still has its directory when its range is bad; a name/id mismatch and a broken file have none');
+  assert.deepEqual(warnings, [
+    'agile/stories/ST-2.json could not be read (invalid JSON)',
+    'agile/stories/ST-4.json has an invalid commit range',
+    `agile/stories/ST-5.json range ${stranger}..${last} could not be resolved`,
+    `agile/stories/ST-6.json range ${last}..${first} could not be resolved`,
+  ]);
+});
+
+test('buildStoryIndex reads went_back ranges too, takes a bare range object, and carries the backlog item\'s decisions', (t) => {
+  const f = storyFixture(t, {}, { items: [{ id: 'BL-1', spine_decisions: [{ id: 'D-1', title: 'a' }, { title: 'no id' }, null] }] });
+  const [first, mid, last] = f.shas;
+  plantFile(join(f.planning, 'agile', 'stories', 'ST-1.json'), JSON.stringify(story({
+    plan: 'the plan', range: [{ first, last: mid }],
+    went_back: [{ range: [{ first: mid, last }] }, { range: 'bad' }, null],
+  })));
+  mkdirSync(join(f.planning, 'agile', 'stories', 'ST-1.json.records'));
+  const { rows, dirs } = buildStoryIndex(f.planning, f.dir, null);
+  assert.deepEqual(rows.map((r) => r.commit), [mid, last]);
+  assert.equal(rows[0].plan, 'agile/stories/ST-1.json#plan');
+  assert.deepEqual(dirs[0].decisions, [{ id: 'D-1', title: 'a' }], 'an entry without an id is dropped');
+  assert.equal(dirs[0].safe, true);
+});
+
+test('buildStoryIndex gives a story with no plan and a bare range object an empty plan cell', (t) => {
+  const f = storyFixture(t, { 'ST-1': story({ plan: 7, range: { first: 'a'.repeat(40), last: 'b'.repeat(40), repo: 'x/y' } }) });
+  const { rows, dirs, warnings } = buildStoryIndex(f.planning, f.dir, 'x/y');
+  assert.equal(dirs[0].plan, '', 'a plan that is not a string is no plan');
+  assert.deepEqual(rows, []);
+  assert.deepEqual(warnings, ['agile/stories/ST-1.json range ' + 'a'.repeat(40) + '..' + 'b'.repeat(40) + ' could not be resolved']);
+});
+
+test('buildStoryIndex refuses a stories folder that resolves outside the planning root', (t) => {
+  const f = storyFixture(t, {});
+  const outside = mkdtempSync(join(tmpdir(), 'cad-why-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  plantFile(join(outside, 'ST-1.json'), JSON.stringify(story({ range: { first: f.shas[0], last: f.shas[2] } })));
+  symlinkSync(outside, join(f.planning, 'agile', 'stories'));
+  assert.deepEqual(buildStoryIndex(f.planning, f.dir, null), { rows: [], dirs: [], warnings: [] });
+});
+
+const REVIEW_REPO = 'me/repo';
+const storyDirWith = (t, files, over = {}) => {
+  const path = mkdtempSync(join(tmpdir(), 'cad-why-story-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  for (const [name, body] of Object.entries(files)) plantFile(join(path, name), body);
+  return { label: 'agile/stories/ST-1.json', story: 'ST-1', path, plan: '', decisions: [], repo: REVIEW_REPO, safe: true, ...over };
+};
+
+test('storyDetails lists only the review files that belong to this story and repo', (t) => {
+  const dir = storyDirWith(t, {
+    'REVIEW-a.md': '# prose review',
+    'REVIEW-b.md': JSON.stringify({ repo: REVIEW_REPO }),
+    'REVIEW-c.md': JSON.stringify({ repo: 'other/repo' }),
+    'REVIEW-d.md': '{ broken',
+    'REVIEW-e.md': JSON.stringify({}),
+    'REVIEW-ruled.md': 'x',
+    'ADJUDICATION-ruled.json': '{}',
+    'REVIEW-unruled.md': 'x',
+    'ADJUDICATION-unruled.json': '{}',
+    'notes.md': 'not a review',
+  });
+  const { files } = storyDetails(dir, ['ADJUDICATION-ruled.json']);
+  assert.deepEqual(files, ['REVIEW-a.md', 'REVIEW-b.md', 'REVIEW-ruled.md']);
+});
+
+test('storyDetails reads no folder it cannot trust, and joins decisions with the plan\'s own citations', (t) => {
+  const unsafe = storyDirWith(t, { 'REVIEW-a.md': 'x' }, { safe: false });
+  assert.deepEqual(storyDetails(unsafe, []).files, [], 'a records folder outside the planning root is not listed');
+
+  const dir = storyDirWith(t, {}, {
+    plan: '# plan\n- **Decisions:** D-9 keeps it\n**Decisions:** D-8',
+    decisions: [{ id: 'D-1', title: 'T', text: 'body' }, { id: 'D-2' }],
+  });
+  assert.deepEqual(storyDetails(dir, []).decision,
+    { scope: 'story', lines: ['D-1 T body', 'D-2', 'D-9 keeps it', 'D-8'] });
+});
+
+test('readAdjudications on a story ignores an unsafe folder and a record filed for another repo', (t) => {
+  const record = JSON.stringify({ base_id: 'a'.repeat(40), head_id: 'b'.repeat(40), entries: [] });
+  const named = 'ADJUDICATION-plan-one.json';
+  const unsafe = storyDirWith(t, { [named]: record }, { safe: false });
+  assert.deepEqual(readAdjudications(unsafe), { records: [], warnings: [] });
+
+  const other = storyDirWith(t, { [named]: JSON.stringify({ ...JSON.parse(record), repo: 'other/repo' }) });
+  assert.deepEqual(readAdjudications(other), { records: [], warnings: [] },
+    'a record whose repo is not this story\'s repo never reaches the answer');
+
+  const mine = storyDirWith(t, { [named]: JSON.stringify({ ...JSON.parse(record), repo: REVIEW_REPO }) });
+  assert.deepEqual(readAdjudications(mine).records.map((r) => r.name), [named]);
+});
+
+test('readPhaseRecords answers empty for no directory, and for a recovered one it cannot open', () => {
+  const empty = { context: '', summary: '', plan: '', planFile: null, warnings: [] };
+  assert.deepEqual(readPhaseRecords(null), empty);
+  assert.deepEqual(readPhaseRecords({ label: 'x', path: null }, '', '/tmp'), empty, 'no anchor, nothing to read');
+  assert.deepEqual(readPhaseRecords({ label: 'x', path: null, recovered: { parent: 'a', tree: 't' } }, ''), empty,
+    'an anchor and no repository, nothing to read');
+});
+
+test('readPhaseRecords warns, naming the code, when a present summary cannot be read', (t) => {
+  const root = planningRoot(t, { 'phases/1': commitsTable([['1', '1', 'abc1234', 'x']]) });
+  const outside = join(root, 'elsewhere.md');
+  writeFileSync(outside, 'secret');
+  rmSync(join(root, 'phases', '1', 'SUMMARY.md'));
+  symlinkSync(outside, join(root, 'phases', '1', 'SUMMARY.md'));
+  const dir = buildCommitIndex(root).dirs[0];
+  const r = readPhaseRecords(dir, '1');
+  assert.equal(r.summary, '');
+  assert.deepEqual(r.warnings, ['phases/1/SUMMARY.md could not be read (EESCAPE); it did not reach the join']);
+});
+
+test('a phase directory that is a link out of the planning root is not walked', (t) => {
+  const root = planningRoot(t, {});
+  const elsewhere = planningRoot(t, { 'phases/1': commitsTable([['1', '1', 'abc1234', 'foreign']]) });
+  mkdirSync(join(root, 'phases'));
+  symlinkSync(join(elsewhere, 'phases', '1'), join(root, 'phases', '1'));
+  assert.deepEqual(buildCommitIndex(root), { dirs: [], rows: [], warnings: [] });
+
+  const linkedGroup = planningRoot(t, {});
+  symlinkSync(join(elsewhere, 'phases'), join(linkedGroup, 'phases'));
+  assert.deepEqual(buildCommitIndex(linkedGroup).dirs, []);
+});
+
+// --- Prune records and touched paths ---------------------------------------
+
+const prune = (commit, date, parents, paths = []) => `\x01${commit}\x1f${date}\x1f${parents}\n${paths.join('\n')}\n`;
+
+test('parsePruneRecords refuses a root close and a merge close by name, and keeps a one-parent close', () => {
+  const sha = (c) => c.repeat(40);
+  const out = parsePruneRecords([
+    prune(sha('a'), '2026-01-01T00:00:00Z', ''),
+    prune(sha('b'), '2026-01-02T00:00:00Z', `${sha('1')} ${sha('2')}`),
+    prune(sha('c'), '2026-01-03T00:00:00Z', sha('3'), ['.planning/phases/4/SUMMARY.md']),
+  ].join(''));
+  const byCommit = Object.fromEntries(out.map((p) => [p.commit[0], p]));
+  assert.equal(byCommit.a.refused, 'the close at aaaaaaaa is a root commit, so there is no parent tree to recover from');
+  assert.equal(byCommit.a.parent, null);
+  assert.equal(byCommit.b.refused, 'the close at bbbbbbbb is a merge with 2 parents, '
+    + 'so the tree its phases were deleted from cannot be named without picking one arbitrarily');
+  assert.equal(byCommit.b.parent, null);
+  assert.equal(byCommit.c.refused, null);
+  assert.equal(byCommit.c.parent, sha('3'));
+  assert.deepEqual(byCommit.c.phases, [{ phase: '4', path: '.planning/phases/4/SUMMARY.md' }]);
+});
+
+test('parsePruneRecords orders newest first, breaks a date tie on the larger sha, and skips a record with no commit', () => {
+  const sha = (c) => c.repeat(40);
+  const out = parsePruneRecords([
+    prune(sha('1'), '2026-01-01T00:00:00Z', sha('0')),
+    prune(sha('3'), '2026-02-01T00:00:00Z', sha('0')),
+    prune(sha('2'), '2026-02-01T00:00:00Z', sha('0')),
+    '\x01\x1f2026-03-01T00:00:00Z\x1f\n',
+    '\x01   \n',
+  ].join(''));
+  assert.deepEqual(out.map((p) => p.commit[0]), ['3', '2', '1']);
+  assert.deepEqual(parsePruneRecords(undefined), []);
+  assert.equal(parsePruneRecords(`\x01${sha('9')}\n`)[0].date, '', 'a header with no date field has an empty date');
+});
+
+test('findPruneCommits over a directory that is not a repository finds nothing and warns of nothing', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-why-norepo-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(findPruneCommits(dir), { prunes: [], warnings: [] });
+});
+
+test('touchedPaths drops anything that is not a hex commit id and answers once per commit, paths sorted', (t) => {
+  const { dir, shas } = repoWithThreeCommits(t);
+  assert.deepEqual([...touchedPaths(dir, ['--upload-pack=x', 'zzzz', '', undefined])], []);
+  const got = touchedPaths(dir, [shas[1], shas[1], '--bad']);
+  assert.deepEqual([...got], [[shas[1], ['f.txt']]]);
+});
+
+test('closeOver answers no close when handed none', () => {
+  assert.equal(closeOver(undefined, '2026-01-01T00:00:00Z'), null);
+  assert.equal(closeOver(null, '2026-01-01T00:00:00Z'), null);
 });

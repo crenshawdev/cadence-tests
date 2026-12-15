@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, openSync, closeSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, openSync, closeSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -189,6 +189,25 @@ test('cleanup --sync halts on failed checkout or pull before any tag or reap', (
   assert.deepEqual([done.synced, done.reap, done.branch], [true, true, source]);
 });
 
+test('cleanup --sync halts, naming why, on a torn layer, a missing --merged true, a bad base or a checkout that lands elsewhere', (t) => {
+  const dir = gitFixture(t, { base_branch: 'main' });
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  git('remote', 'add', 'origin', dir);
+  git('tag', 'v1');
+  const torn = globalText(t, '{"git":');
+  const cases = [
+    ['torn layer', ['--merged', 'true'], torn, /failed to parse/],
+    ['no --merged', [], NO_GLOBAL, /requires --merged true/],
+    ['--merged false', ['--merged', 'false'], NO_GLOBAL, /requires --merged true/],
+    ['a base that is a tag, so checkout detaches', ['--merged', 'true', '--base', 'v1'], NO_GLOBAL, /did not reach the base branch/],
+  ];
+  for (const [name, extra, layer, reason] of cases) {
+    const r = seam(['cleanup', '--dir', dir, '--sync', ...extra], '', layer);
+    assert.deepEqual([r.ok, r.action, r.reap, r.pull, r.returnToBase], [false, 'halt', false, false, false], `${name}: ${JSON.stringify(r)}`);
+    assert.match(r.reason, reason, name);
+  }
+});
+
 test('cleanup with a merged branch outside cadence/: reaps nothing', (t) => {
   const dir = themedFixture(t, { base_branch: 'main' }, 'seldon/hardin');
   const r = seam(['cleanup', '--dir', dir]);
@@ -326,6 +345,125 @@ test('gate --base reads only the current branch and ignores advisory records', (
   assert.equal(result.findings.length, 1);
   writeFileSync(ruling, '{');
   assert.equal(gate().action, 'halt');
+});
+
+/** A repo on `topic` one commit past main, with a records folder for ST-1; returns what the gate cases need. */
+function branchGateFixture(t) {
+  const dir = gitFixture(t, { auto_close: true });
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  const other = git('rev-parse', 'main');
+  git('switch', '-q', '-c', 'topic');
+  git('commit', '-q', '--allow-empty', '-m', 'work');
+  const head = git('rev-parse', 'HEAD');
+  const folder = join(dir, '.planning', 'agile', 'stories', 'ST-1.json.records');
+  mkdirSync(folder, { recursive: true });
+  const gate = (base = 'main') => seam(['gate', '--dir', dir, '--base', base], '', GLOBAL_ON);
+  return { dir, git, other, head, folder, gate };
+}
+
+test('gate --base halts, naming the file or the base, when it cannot read the branch honestly', (t) => {
+  const { dir, git, head, folder, gate } = branchGateFixture(t);
+  const ruling = join(folder, `ADJUDICATION-risk_surface-${head}.json`);
+  const bad = [
+    ['a damaged record', '{'],
+    ['an empty record', ''],
+    ['a null record', 'null'],
+    ['a record without entries', JSON.stringify({ head_id: head })],
+    ['entries that are not a list', JSON.stringify({ head_id: head, entries: {} })],
+  ];
+  for (const [name, text] of bad) {
+    writeFileSync(ruling, text);
+    const r = gate();
+    assert.equal(r.action, 'halt', name);
+    assert.match(r.reason, /could not be read/, name);
+    assert.ok(JSON.stringify(r).includes(ruling), `${name} names the file: ${JSON.stringify(r)}`);
+  }
+  rmSync(ruling);
+  // the arg contract stops a flag-shaped base before the gate reads anything
+  const refused = gate('--output=x');
+  assert.deepEqual([refused.ok, refused.reason, refused.detail], [false, 'missing-flag-value', '--base']);
+  const unknown = gate('nowhere');
+  assert.equal(unknown.action, 'halt');
+  assert.match(JSON.stringify(unknown), /names no commit/);
+  // a base that exists only as origin/<base> is still read
+  git('update-ref', 'refs/remotes/origin/trunk', git('rev-parse', 'main'));
+  assert.equal(gate('trunk').action, 'proceed');
+  // a file where a records folder belongs is a fault, named
+  const fileFolder = join(dir, '.planning', 'agile', 'stories', 'ST-2.json.records');
+  writeFileSync(fileFolder, 'x');
+  const faulty = gate();
+  assert.equal(faulty.action, 'halt');
+  assert.ok(JSON.stringify(faulty).includes(fileFolder), JSON.stringify(faulty));
+});
+
+test('gate --base skips advisory, nested-repo and off-branch records, but halts on an empty or damaged review', (t) => {
+  const { other, head, folder, gate } = branchGateFixture(t);
+  const entries = [{ ruling: 'survived', severity: 'blocker' }];
+  const ruling = join(folder, `ADJUDICATION-risk_surface-${head}.json`);
+  const review = join(folder, `REVIEW-risk_surface-${head}.md`);
+  const skipped = [
+    ['an advisory record', { head_id: head, gate: 'advisory', entries }],
+    ['a nested repo record', { head_id: head, repo: 'sub', entries }],
+    ['a record whose head_id is off the branch', { head_id: other, entries }],
+  ];
+  for (const [name, record] of skipped) {
+    writeFileSync(ruling, JSON.stringify(record));
+    assert.equal(gate().action, 'proceed', name);
+  }
+  rmSync(ruling);
+  for (const [name, text] of [['an empty review', ''], ['a damaged JSON review', '{ nope']]) {
+    writeFileSync(review, text);
+    const r = gate();
+    assert.equal(r.action, 'halt', name);
+    assert.ok(JSON.stringify(r).includes(review), `${name} names the file: ${JSON.stringify(r)}`);
+  }
+  // a review whose head is not on the branch is another branch's, so it stops nothing
+  rmSync(review);
+  writeFileSync(join(folder, `REVIEW-risk_surface-${other}.md`), `Range: ${other}..${other}`);
+  assert.equal(gate().action, 'proceed');
+  // the same review at a head on the branch is unruled and halts
+  writeFileSync(review, `Range: ${other}..${head}`);
+  const unruled = gate();
+  assert.equal(unruled.action, 'halt');
+  assert.ok(JSON.stringify(unruled).includes(review), JSON.stringify(unruled));
+});
+
+test('gate --base takes a record without head_id from its file name, and a ruling only covers rounds up to its own', (t) => {
+  const { head, folder, gate } = branchGateFixture(t);
+  const entries = [{ ruling: 'survived', severity: 'blocker' }];
+  const ruling = join(folder, `ADJUDICATION-risk_surface-${head}.json`);
+  const review2 = join(folder, `REVIEW-risk_surface-${head}-r2.md`);
+  writeFileSync(ruling, JSON.stringify({ entries }));
+  writeFileSync(join(folder, `REVIEW-risk_surface-${head}.md`), `Range: ${head}..${head}`);
+  const ruled = gate();
+  assert.equal(ruled.action, 'halt');
+  assert.equal(ruled.findings.length, 1, 'the record is read by the head in its name');
+  // round 2 postdates the round-1 ruling, so it is unruled and named
+  writeFileSync(review2, `Range: ${head}..${head}`);
+  const later = gate();
+  assert.ok(JSON.stringify(later).includes(review2), JSON.stringify(later));
+  // a round-2 ruling covers both reviews
+  writeFileSync(join(folder, `ADJUDICATION-risk_surface-${head}-r2.json`), JSON.stringify({ entries: [] }));
+  assert.ok(!JSON.stringify(gate()).includes('REVIEW-risk_surface'));
+});
+
+test('gate --base halts, naming the folder, when a records folder is a link out of .planning', (t) => {
+  const { dir, head, folder, gate } = branchGateFixture(t);
+  const outside = tmp(t, 'cad-lc-outside-');
+  writeFileSync(join(outside, `REVIEW-risk_surface-${head}.md`), `Range: ${head}..${head}`);
+  const link = join(dir, '.planning', 'agile', 'stories', 'ST-3.json.records');
+  symlinkSync(outside, link);
+  const r = gate();
+  assert.equal(r.action, 'halt');
+  assert.ok(JSON.stringify(r).includes(link), JSON.stringify(r));
+  assert.ok(folder);
+});
+
+test('gate with no --dir reads the current directory', (t) => {
+  const dir = fixture(t, { auto_close: true });
+  const out = execFileSync('node', [SEAM, 'gate'], { encoding: 'utf8', cwd: dir, input: '{"findings":[{"ruling":"survived","severity":"blocker"}]}',
+    env: { ...process.env, CADENCE_GLOBAL_CONFIG: GLOBAL_ON } });
+  assert.equal(JSON.parse(out).action, 'halt');
 });
 
 test('gate with a blocker on stdin + git.auto_close=true: halt', (t) => {

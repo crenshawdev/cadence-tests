@@ -773,3 +773,200 @@ test('merge: a forge CLI that fails says merge-failed, with its URL credentials 
   assert.match(d.detail, /not mergeable/);
   assert.doesNotMatch(d.detail, /s3cr3t/);
 });
+
+// --- release refusals ---------------------------------------------------------
+
+const COMMIT = ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-q', '-m'];
+
+test('release refuses with a reason and plans nothing: torn config, bad names, missing, off-base or conflicting tags and branches', (t) => {
+  const plan = (dir, extra = ['--version', '1.1.0', '--base', 'main'], cfg = NO_GLOBAL) => seam(['release', '--dir', dir, ...extra], cfg);
+  // an earlier v-tag makes the release tag v1.1.0
+  const open = (config = { git: { protected_branches: [] } }) => {
+    const r = repo(t, { branch: 'main', config });
+    git(['-C', r.dir, 'tag', 'v1.0.0']);
+    return r;
+  };
+
+  const torn = plan(open().dir, undefined, globalText(t, '{"git":'));
+  assert.deepEqual([torn.ok, torn.reason], [false, 'config-parse-failed']);
+
+  for (const extra of [['--version', '../x', '--base', 'main'], ['--version', '1.1.0', '--base', '-bad']]) {
+    const d = plan(open().dir, extra);
+    assert.deepEqual([d.ok, d.reason], [false, 'bad-release'], JSON.stringify(extra));
+  }
+
+  const missing = plan(open().dir);
+  assert.deepEqual([missing.ok, missing.reason], [false, 'missing-tag']);
+  assert.match(missing.detail, /create v1\.1\.0 before publishing/);
+
+  // a tag on a commit main does not hold
+  const off = open();
+  git(['-C', off.dir, 'checkout', '-q', '-b', 'side']);
+  git(['-C', off.dir, ...COMMIT, 'side']);
+  git(['-C', off.dir, 'tag', 'v1.1.0']);
+  git(['-C', off.dir, 'checkout', '-q', 'main']);
+  const notOn = plan(off.dir);
+  assert.deepEqual([notOn.ok, notOn.reason], [false, 'not-on-base']);
+  assert.match(notOn.detail, /not on main/);
+
+  // origin already holds the commit but its v1.1.0 names another one
+  const clash = open();
+  git(['-C', clash.dir, 'tag', 'v1.1.0']);
+  git(['-C', clash.dir, ...COMMIT, 'later']);
+  git(['-C', clash.dir, 'push', '-q', 'origin', 'main', 'HEAD:refs/tags/v1.1.0']);
+  const tagClash = plan(clash.dir);
+  assert.deepEqual([tagClash.ok, tagClash.reason], [false, 'tag-conflict']);
+  assert.match(tagClash.detail, /different v1\.1\.0/);
+
+  // a request branch that already points at another commit, and one the config protects
+  for (const [setup, config] of [[true, { git: {} }], [false, { git: { protected_branches: ['cadence/publish-v1.1.0'], auto_close: true } }]]) {
+    const { dir, bare } = open(config);
+    git(['-C', dir, 'tag', 'v1.1.0']);
+    git(['-C', dir, ...COMMIT, 'later']);
+    if (setup) git(['-C', dir, 'branch', 'cadence/publish-v1.1.0']);
+    const d = plan(dir);
+    assert.deepEqual([d.ok, d.reason], [false, 'branch-conflict']);
+    assert.match(d.detail, /cadence\/publish-v1\.1\.0 is protected or points to another commit/);
+    assert.equal(refExists(bare, 'refs/heads/cadence/publish-v1.1.0'), false);
+  }
+
+  // a base that is not a local branch, and a committed testing scope that cannot be read
+  const noBase = plan(open().dir, ['--version', '1.1.0', '--base', 'nope']);
+  assert.deepEqual([noBase.ok, noBase.reason], [false, 'release-failed']);
+  const bad = open();
+  writeFileSync(join(bad.dir, '.planning', 'config.json'), JSON.stringify({ testing: { scope: 'bogus' } }));
+  git(['-C', bad.dir, 'add', '-f', '.planning/config.json']);
+  git(['-C', bad.dir, ...COMMIT, 'bad policy']);
+  git(['-C', bad.dir, 'tag', 'v1.1.0']);
+  git(['-C', bad.dir, ...COMMIT, 'later']);
+  const unreadable = plan(bad.dir);
+  assert.deepEqual([unreadable.ok, unreadable.reason], [false, 'release-failed']);
+  assert.match(unreadable.detail, /cannot read the committed testing policy/);
+  assert.equal(refExists(bad.bare, 'refs/heads/main'), false);
+});
+
+// --- open and merge refusals past the gates -----------------------------------
+
+test('open and merge refuse past the gates with the exact reason, and no forge CLI create or merge ran', (t) => {
+  const noMutation = (ran) => assert.equal(ran.some((c) => / (merge|create) /.test(c)), false, ran.join('\n'));
+  const { dir, bare } = repo(t);
+  const sha = git(['-C', dir, 'rev-parse', 'HEAD']).trim();
+  const wrong = sha[0] === 'a' ? 'b' : 'a';
+
+  for (const [args, reason] of [
+    [['open', '--forge', 'github', '--base', BRANCH], 'bad-base'],
+    [['open', '--forge', 'github', '--base', '-x'], 'bad-base'],
+    [['merge', '--forge', 'github', '--sha', wrong + sha.slice(1, 9)], 'head-mismatch'],
+    [['merge', '--forge', 'forgejo', '--index', '99'], 'index-mismatch'],
+  ]) {
+    const { d, status, ran } = requestRun(t, [...args, '--dir', dir], GLOBAL_ON_FILE, { existing: true });
+    assert.deepEqual([status, d.ok, d.reason], [1, false, reason], JSON.stringify(args));
+    noMutation(ran);
+    // index-mismatch is only known after the push, so only the earlier refusals leave the remote untouched
+    if (reason !== 'index-mismatch') assert.equal(refExists(bare, RELEASE_REF), false, `${reason} pushed the branch`);
+  }
+
+  // a forge that lists nothing, before and after create
+  for (const args of [['open', '--forge', 'github', '--base', 'main'], ['merge', '--forge', 'gitlab']]) {
+    const { d, ran } = requestRun(t, [...args, '--dir', dir], GLOBAL_ON_FILE, { body: '[]' });
+    assert.equal(d.reason, 'no-open-request', args[0]);
+    assert.equal(ran.some((c) => / merge /.test(c)), false);
+  }
+
+  const lone = repo(t, { origin: false });
+  for (const op of [['open', '--forge', 'github', '--base', 'main'], ['merge', '--forge', 'github']]) {
+    const { d, ran } = requestRun(t, [...op, '--dir', lone.dir], GLOBAL_ON_FILE);
+    assert.deepEqual([d.ok, d.reason], [false, 'remote-not-configured']);
+    assert.deepEqual(ran, []);
+  }
+
+  const torn = repo(t);
+  const open = requestRun(t, ['open', '--forge', 'github', '--base', 'main', '--dir', torn.dir], globalText(t, '{"git":'));
+  assert.equal(open.d.reason, 'config-parse-failed');
+  assert.match(open.d.hint, /no request is opened/);
+  assert.deepEqual(open.ran, []);
+});
+
+test('merge under an accepted policy on GitHub needs --sha, and a committed policy that cannot be read says merge-failed', (t) => {
+  const { dir, bare } = repo(t, { config: { git: { auto_close: true }, testing: { scope: 'focused' } } });
+  const { d, ran } = requestRun(t, ['merge', '--forge', 'github', '--dir', dir], GLOBAL_ON_FILE);
+  assert.deepEqual([d.ok, d.reason], [false, 'ci-unavailable']);
+  assert.match(d.detail, /pass --sha/);
+  assert.deepEqual(ran, []);
+  assert.equal(refExists(bare, RELEASE_REF), false);
+
+  const bad = repo(t);
+  writeFileSync(join(bad.dir, '.planning', 'config.json'), JSON.stringify({ git: { auto_close: true }, testing: { scope: 'bogus' } }));
+  git(['-C', bad.dir, 'add', '-f', '.planning/config.json']);
+  git(['-C', bad.dir, ...COMMIT, 'bad policy']);
+  const merged = requestRun(t, ['merge', '--forge', 'github', '--dir', bad.dir], GLOBAL_ON_FILE);
+  assert.deepEqual([merged.d.ok, merged.d.reason], [false, 'merge-failed']);
+  assert.match(merged.d.detail, /cannot read the committed testing policy/);
+  assert.equal(merged.ran.some((c) => / merge /.test(c)), false);
+});
+
+test('open and merge refuse when the remote branch is ahead or diverged, and push nothing', (t) => {
+  const { dir, bare } = repo(t);
+  const clone = tmp(t, 'cad-pub-clone-');
+  git(['-C', dir, 'push', '-q', 'origin', BRANCH]);
+  git(['clone', '-q', bare, clone]);
+  git(['-C', clone, 'checkout', '-q', BRANCH]);
+  git(['-C', clone, ...COMMIT, 'elsewhere']);
+  git(['-C', clone, 'push', '-q', 'origin', BRANCH]);
+  const remoteTip = git(['-C', bare, 'rev-parse', RELEASE_REF]).trim();
+  git(['-C', dir, ...COMMIT, 'mine']);
+  for (const [op, forge] of [['open', 'github'], ['merge', 'gitlab']]) {
+    const { d, ran } = requestRun(t, [op, '--forge', forge, '--dir', dir, ...(op === 'open' ? ['--base', 'main'] : [])], GLOBAL_ON_FILE);
+    assert.deepEqual([d.ok, d.reason], [false, 'remote-diverged'], op);
+    assert.deepEqual(ran, []);
+    assert.equal(git(['-C', bare, 'rev-parse', RELEASE_REF]).trim(), remoteTip, 'the remote branch moved');
+  }
+});
+
+// --- reap-failed and the cwd default ------------------------------------------
+
+test('reap: a merged branch checked out in another worktree says reap-failed and stays', (t) => {
+  const { dir } = repo(t, { branch: 'main', config: { git: { auto_close: true } } });
+  const wt = join(tmp(t, 'cad-pub-wt-'), 'tree');
+  git(['-C', dir, 'worktree', 'add', '-q', '-b', 'cadence/v2.2.0', wt]);
+  const { d, status } = seamStatus(['reap', '--dir', dir, '--branch', 'cadence/v2.2.0']);
+  assert.deepEqual([status, d.ok, d.reason, d.branch], [1, false, 'reap-failed', 'cadence/v2.2.0']);
+  assert.ok(refExists(dir, REAP_REF));
+});
+
+test('every subcommand without --dir acts on the cwd, not on nothing', (t) => {
+  const { dir } = repo(t, { branch: 'main', config: { git: { auto_close: true } } });
+  const inCwd = (args) => {
+    const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: GLOBAL_ON_FILE };
+    try { return JSON.parse(execFileSync('node', [SEAM, ...args], { cwd: dir, encoding: 'utf8', env }).trim()); }
+    catch (e) { return JSON.parse(String(e.stdout).trim()); }
+  };
+  for (const [args, reason] of [
+    [['publish'], 'protected-branch'],
+    [['reap'], 'no-branch'],
+    [['release', '--version', '9.9.9', '--base', 'main'], 'missing-tag'],
+    [['open', '--forge', 'github', '--base', 'main'], 'protected-branch'],
+    [['merge', '--forge', 'github'], 'protected-branch'],
+  ]) {
+    assert.equal(inCwd(args).reason, reason, args[0]);
+  }
+  assert.equal(inCwd(['authorized']).action, 'repo-authorized');
+});
+
+test('publish in a directory that is not a git repository refuses with no-branch', (t) => {
+  const dir = tmp(t, 'cad-pub-nogit-');
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(join(dir, '.planning', 'config.json'), '{"git":{"auto_close":true}}');
+  const d = seam(['publish', '--dir', dir], GLOBAL_ON_FILE);
+  assert.deepEqual([d.ok, d.reason], [false, 'no-branch']);
+});
+
+test('open: a forge CLI that fails says open-failed with the sign-in hint, and nothing is created', (t) => {
+  const { dir } = repo(t);
+  const { d, status, ran } = requestRun(t, ['open', '--forge', 'github', '--base', 'main', '--dir', dir], GLOBAL_ON_FILE,
+    { body: '', code: 1, stderr: 'gh: not logged in' });
+  assert.deepEqual([status, d.ok, d.reason], [1, false, 'open-failed']);
+  assert.match(d.detail, /not logged in/);
+  assert.match(d.hint, /installed and signed in/);
+  assert.equal(ran.some((c) => / create /.test(c)), false);
+});
