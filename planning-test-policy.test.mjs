@@ -229,26 +229,29 @@ const SHA = 'ace48e6c1f0d';
 const FULL = `${SHA}${'0'.repeat(40 - SHA.length)}`;
 
 /** Recorded `gh api --paginate --jq` output: one compact object per check run. A run is
- *  [name, status, conclusion, suite = 1, app = 'github-actions']; the stub skips the real filters. */
-const runs = (...rs) => rs.map(([name, status, conclusion, suite = 1, app = 'github-actions']) =>
-  JSON.stringify({ name, status, conclusion, head_sha: FULL, suite, app })).join('\n');
+ *  [name, status, conclusion, suite = 1, app = 'github-actions', id = suite * 1000 + its place]; the stub skips the real filters. */
+const runs = (...rs) => rs.map(([name, status, conclusion, suite = 1, app = 'github-actions', id], i) =>
+  JSON.stringify({ id: id ?? suite * 1000 + i, name, status, conclusion, head_sha: FULL, suite, app })).join('\n');
 
-/** Recorded workflow runs, one compact object each: [check_suite_id, workflow_id, status, conclusion]. */
-const flows = (...ws) => ws.map(([suite, workflow, status, conclusion = null]) => JSON.stringify({
-  id: suite * 100, workflow_id: workflow, check_suite_id: suite, status, conclusion, html_url: `https://github.com/o/r/actions/runs/${suite * 100}`,
+/** Recorded workflow runs, one compact object each: [check_suite_id, workflow_id, status, conclusion, run_attempt = 1]. */
+const flows = (...ws) => ws.map(([suite, workflow, status, conclusion = null, attempt = 1]) => JSON.stringify({
+  id: suite * 100, workflow_id: workflow, check_suite_id: suite, run_attempt: attempt, status, conclusion, html_url: `https://github.com/o/r/actions/runs/${suite * 100}`,
 })).join('\n');
 
 const PUSH_DONE = flows([1, 10, 'completed', 'success']);
 
-/** A `gh` that answers the workflow-runs endpoint with `workflow` (exiting `workflowCode`) and the check-run
- *  endpoint with `body`, or with `later` from the second check-run read on. Every argv is logged. */
-function ghStub(dir, { body, later = null, workflow, workflowCode = 0 }) {
+/** A `gh` that answers an attempt's jobs with `jobs` (exiting `jobsCode`), the workflow-runs endpoint with `workflow`
+ *  (exiting `workflowCode`) and the check-run endpoint with `body`, or with `later` from the second check-run read on.
+ *  Every argv is logged. */
+function ghStub(dir, { body, later = null, workflow, workflowCode = 0, jobs = '', jobsCode = 0 }) {
   const put = (name, text) => writeFileSync(join(dir, name), text === '' ? '' : `${text}\n`);
   put('checks1.txt', body);
   if (later !== null) put('checks2.txt', later);
   put('flows.txt', workflow);
+  put('jobs.txt', jobs);
   const script = ['#!/bin/sh',
     '[ -n "$CAD_ARGV_LOG" ] && echo "gh $*" >> "$CAD_ARGV_LOG"',
+    `case "$*" in *actions/runs/*/attempts/*) cat "${join(dir, 'jobs.txt')}"; exit ${jobsCode} ;; esac`,
     `case "$*" in *actions/runs*) cat "${join(dir, 'flows.txt')}"; exit ${workflowCode} ;; esac`,
     `if [ -f "${join(dir, 'seen')}" ] && [ -f "${join(dir, 'checks2.txt')}" ]; then cat "${join(dir, 'checks2.txt')}"; exit 0; fi`,
     `: > "${join(dir, 'seen')}"`,
@@ -413,6 +416,77 @@ test('ci-status workflow runs: a required job from another app is judged by its 
     workflow: '',
   });
   assert.equal(ciStatus(solo).answer, 'pass');
+});
+
+// A rerun keeps the run and its suite, so an earlier attempt's check runs stay under the new attempt until GitHub drops them.
+const CHECK = (node, verify) => [['node-test (22, a)', 'completed', 'success', 1, 'github-actions', node], ['self-verify', 'completed', 'success', 1, 'github-actions', verify]];
+const jobsOf = (attempt, ...ids) => ids.map((id) => JSON.stringify({ id, run_attempt: attempt })).join('\n');
+const RUN1 = 'https://github.com/o/r/actions/runs/100';
+const attemptsRead = (p) => readFileSync(p.log, 'utf8').split('\n').filter((l) => /actions\/runs\/100\/attempts\/2\/jobs\?per_page=50/.test(l));
+
+test('ci-status attempts: a second attempt with no jobs yet and only the first attempt\'s passes showing is pending', (t) => {
+  const p = ciProject(t, runs(...CHECK(11, 12)), { workflow: flows([1, 10, 'queued', null, 2]), jobs: '' });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, new RegExp(RUN1));
+  assert.deepEqual(r.jobs.map((j) => j.answer), ['pending', 'pending']);
+  assert.equal(attemptsRead(p).length, 1, 'the jobs of attempt 2 were asked for');
+});
+
+test('ci-status attempts: a second attempt that passed with every required check run its own answers pass without reading its jobs', (t) => {
+  const p = ciProject(t, runs(...CHECK(21, 22)), { workflow: flows([1, 10, 'completed', 'success', 2]) });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pass');
+  assert.equal(r.reason, undefined);
+  assert.equal(attemptsRead(p).length, 0);
+});
+
+test('ci-status attempts: a rerun of only the failed job that finished with success passes, the other required job still the first attempt\'s', (t) => {
+  const p = ciProject(t, runs(...CHECK(11, 22)), { workflow: flows([1, 10, 'completed', 'success', 2]) });
+  assert.equal(ciStatus(p).answer, 'pass');
+});
+
+test('ci-status attempts: a second attempt in progress passes once every required job is its own, an unfinished job that is not required aside', (t) => {
+  const p = ciProject(t, runs(...CHECK(21, 22), ['lint', 'in_progress', null, 1, 'github-actions', 23]), {
+    workflow: flows([1, 10, 'in_progress', null, 2]), jobs: jobsOf(2, 21, 22, 23),
+  });
+  assert.equal(ciStatus(p).answer, 'pass');
+  assert.equal(attemptsRead(p).length, 1, 'both reads of the run share one read of the jobs');
+});
+
+test('ci-status attempts: jobs that cannot be read, or a run with no attempt, is pending and names the run', (t) => {
+  const broke = ciStatus(ciProject(t, runs(...CHECK(11, 12)), { workflow: flows([1, 10, 'in_progress', null, 2]), jobsCode: 1 }));
+  assert.equal(broke.answer, 'pending');
+  assert.match(broke.reason, /attempt could not be read/);
+  assert.match(broke.reason, new RegExp(RUN1));
+  const torn = ciStatus(ciProject(t, runs(...CHECK(11, 12)), { workflow: flows([1, 10, 'in_progress', null, 2]), jobs: '{"id":' }));
+  assert.equal(torn.answer, 'pending');
+  assert.match(torn.reason, /attempt could not be read/);
+  for (const attempt of [null, 0, 1.5, '2']) {
+    const none = ciStatus(ciProject(t, runs(...CHECK(21, 22)), { workflow: flows([1, 10, 'in_progress', null, attempt]) }));
+    assert.equal(none.answer, 'pending', `run_attempt ${JSON.stringify(attempt)}`);
+    assert.match(none.reason, /attempt could not be read/);
+    assert.match(none.reason, new RegExp(RUN1));
+    assert.deepEqual(none.jobs.map((j) => j.answer), ['pending', 'pending']);
+  }
+});
+
+test('ci-status attempts: a second attempt cancelled before its jobs appeared, with only the first attempt\'s passes showing, is pending', (t) => {
+  const p = ciProject(t, runs(...CHECK(11, 12)), { workflow: flows([1, 10, 'completed', 'cancelled', 2]), jobs: '' });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, new RegExp(RUN1));
+});
+
+test('ci-status attempts: a matrix leg still showing the first attempt keeps the answer pending, and a job of another attempt is not this one\'s', (t) => {
+  const p = ciProject(t, runs(['node-test (22, a)', 'completed', 'success', 1, 'github-actions', 21], ['node-test (24, b)', 'completed', 'success', 1, 'github-actions', 11],
+    ['self-verify', 'completed', 'success', 1, 'github-actions', 22]), {
+    workflow: flows([1, 10, 'in_progress', null, 2]), jobs: `${jobsOf(2, 21, 22)}\n${jobsOf(1, 11)}`,
+  });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, new RegExp(RUN1));
+  assert.deepEqual(r.jobs.map((j) => j.answer), ['pending', 'pass']);
 });
 
 // --- a config that can't answer is not "no policy" ---------------------------
