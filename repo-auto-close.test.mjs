@@ -145,11 +145,35 @@ test('autoCloseLayers: a section\'s yes beside a leftover old file that says no 
   const a = layers(dir, global);
   assert.deepEqual([a.authorized, a.repo, a.global], [false, 'overruled', 'set']);
   assert.equal(a.repoFile, file);
-  // a yes there, no mention, a torn file or a non-object: the section's own answer
-  for (const body of ['{"git":{"auto_close":true}}', '{"git":{}}', '{"git":{"auto_close":"no"}}', '{ torn', '[false]']) {
+  // a yes there, or no mention: the section's own answer
+  for (const body of ['{"git":{"auto_close":true}}', '{"git":{}}', '{"git":{"auto_close":"no"}}']) {
     writeFileSync(file, body);
     assert.deepEqual([layers(dir, global).authorized, layers(dir, global).repo], [true, 'set'], body);
   }
+});
+
+test('autoCloseLayers: a leftover old file that is there but can\'t be read, parsed or taken as an object keeps it off, and reads unchecked', (t) => {
+  const { dir, global } = sectioned(t, { git: { auto_close: true } }, { git: { auto_close: true } });
+  mkdirSync(join(dir, '.planning'));
+  const file = join(dir, '.planning', 'config.json');
+  // a torn file, a file that is not an object, and a folder at the path (a read error for every user, root included)
+  for (const body of ['{ torn', '[false]', '"no"', 'null', '']) {
+    writeFileSync(file, body);
+    const a = layers(dir, global);
+    assert.deepEqual([a.authorized, a.repo, a.global], [false, 'unchecked', 'set'], JSON.stringify(body));
+    assert.equal(a.repoFile, file);
+  }
+  rmSync(file);
+  mkdirSync(file);
+  assert.deepEqual([layers(dir, global).authorized, layers(dir, global).repo], [false, 'unchecked'], 'a folder at the path');
+  // only a file that isn't there is no leftover
+  rmSync(file, { recursive: true });
+  assert.deepEqual([layers(dir, global).authorized, layers(dir, global).repo], [true, 'set'], 'nothing at the path');
+  // a leftover nobody can check changes nothing while the top or the section doesn't say yes: the answer is the plain one
+  const noTop = sectioned(t, { git: {} }, { git: { auto_close: true } });
+  mkdirSync(join(noTop.dir, '.planning'));
+  mkdirSync(join(noTop.dir, '.planning', 'config.json'));
+  assert.deepEqual([layers(noTop.dir, noTop.global).authorized, layers(noTop.dir, noTop.global).repo], [false, 'set']);
 });
 
 test('autoCloseLayers: with no section the old file is the project\'s answer, as before', (t) => {

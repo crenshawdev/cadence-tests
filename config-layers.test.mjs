@@ -19,9 +19,10 @@ const GLOBAL = join(tmp, 'global.json');
 process.env.CADENCE_GLOBAL_CONFIG = GLOBAL;
 
 let mergeLayers;
+let bothLayers;
 let layerRows;
 before(async () => {
-  ({ mergeLayers } = await import('../cadence-core/bin/lib/config-merge.mjs'));
+  ({ mergeLayers, bothLayers } = await import('../cadence-core/bin/lib/config-merge.mjs'));
   ({ layerRows } = await import('../cadence-core/bin/lib/config-layers.mjs'));
 });
 
@@ -524,7 +525,7 @@ test('a section beats the old file, which is not read: scopeWarnings names it, w
   assert.equal(mergeLayers(cfgOf(dir)).config.workflow, undefined);
 });
 
-test('a leftover file\'s no to a two-yes key keeps it off in the merge, and in scopeWarnings only: a yes there, and a torn file, change nothing', (t) => {
+test('a leftover file\'s no to a two-yes key keeps it off in the merge, and in scopeWarnings only: a yes there changes nothing', (t) => {
   const dir = projectAt(t);
   mkdirSync(join(dir, '.planning'));
   const top = { git: { auto_close: true, guard_bypass: true } };
@@ -545,12 +546,59 @@ test('a leftover file\'s no to a two-yes key keeps it off in the merge, and in s
   assert.equal(yes.config.git.auto_close, true, 'the merge is the top\'s own, as for any setting the section leaves out');
   assert.match(yes.scopeWarnings[0], /git\.auto_close \(true there, false here\)/);
   assert.doesNotMatch(yes.scopeWarnings[0], /keeps/);
-  // a file that can't be parsed is not read
-  writeGlobal({ ...top, projects: { [dir]: both } });
-  writeFileSync(cfgOf(dir), '{ "git": { "auto_close": false');
-  const torn = mergeLayers(cfgOf(dir));
-  assert.equal(torn.config.git.auto_close, true);
-  assert.match(torn.scopeWarnings[0], /can be deleted/);
+});
+
+test('a leftover file that is there but can\'t be read, parsed or taken as an object keeps both two-yes keys off, and says so in scopeWarnings only', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  const file = cfgOf(dir);
+  const both = { git: { auto_close: true, guard_bypass: true } };
+  writeGlobal({ ...both, projects: { [dir]: both } });
+  const cases = [['a torn file', () => writeFileSync(file, '{ "git": { "auto_close": false')],
+    ['an array', () => writeFileSync(file, '[false]')], ['null', () => writeFileSync(file, 'null')],
+    ['an empty file', () => writeFileSync(file, '')],
+    ['a folder at the path', () => { rmSync(file, { force: true }); mkdirSync(file); }]];
+  for (const [what, make] of cases) {
+    make();
+    const m = mergeLayers(file);
+    assert.deepEqual([m.config.git.auto_close, m.config.git.guard_bypass], [false, false], what);
+    assert.deepEqual([m.warnings, m.tornLayers], [[], []], `${what}: never a warning that stops a publish`);
+    assert.equal(m.scopeWarnings.length, 1, what);
+    const w = m.scopeWarnings[0];
+    assert.ok(w.includes(file), w);
+    assert.match(w, /could not be checked for a no to git\.auto_close or git\.guard_bypass/);
+    assert.match(w, /git\.auto_close and git\.guard_bypass stay off in this checkout/);
+    assert.match(w, /Repair that file or delete it/);
+    assert.doesNotMatch(w, /can be deleted/, 'a file whose no is not known is not one to simply delete');
+    assert.deepEqual(m.layers.repo, both, 'the section is what is stored');
+    assert.deepEqual(bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys['git.auto_close'], { on: false, repo: 'unchecked', global: 'set' }, what);
+    assert.equal(bothLayers(dir, ['git.guard_bypass']).keys['git.guard_bypass'].on, false, what);
+  }
+  // one key at yes in both places and the other not: only that one is held off
+  writeGlobal({ git: { auto_close: true }, projects: { [dir]: both } });
+  const one = mergeLayers(file);
+  assert.deepEqual([one.config.git.auto_close, one.config.git.guard_bypass], [false, true], 'the section\'s own yes with no yes at the top is the merge, as before');
+  // with neither at yes in both places, only the warning differs from a project with no leftover
+  rmSync(file, { recursive: true });
+  for (const [top, section] of [[{}, both], [both, {}], [{}, {}], [{ git: { auto_close: false } }, both]]) {
+    writeGlobal({ ...top, projects: { [dir]: section } });
+    const clean = mergeLayers(file);
+    mkdirSync(file);
+    const unread = mergeLayers(file);
+    rmSync(file, { recursive: true });
+    assert.deepEqual(unread.config, clean.config, JSON.stringify([top, section]));
+    assert.deepEqual([unread.layers, unread.warnings, unread.tornLayers], [clean.layers, clean.warnings, clean.tornLayers]);
+    assert.equal(unread.scopeWarnings.length, 1);
+    assert.deepEqual(clean.scopeWarnings, []);
+    const answers = bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys;
+    mkdirSync(file);
+    assert.deepEqual(bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys, answers, 'bothLayers answers alike');
+    rmSync(file, { recursive: true });
+  }
+  // nothing at the path is no leftover, and nothing is said
+  writeGlobal({ ...both, projects: { [dir]: both } });
+  const none = mergeLayers(file);
+  assert.deepEqual([none.config.git.auto_close, none.config.git.guard_bypass, none.scopeWarnings], [true, true, []]);
 });
 
 test('a project with no section reads its old file, and the sections stay out of every layer', (t) => {

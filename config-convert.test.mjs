@@ -474,6 +474,45 @@ test('set --global through a symlinked user file writes the file it points at, a
   assert.equal(readFileSync(p.g, 'utf8'), readFileSync(real, 'utf8'), 'still a link');
 });
 
+/** `config.mjs` run while the lock on the first target is held, with the user's file, a link, pointed at the second one while it waits. */
+async function repointing(p, args, first, second) {
+  const lock = `${first}.lock`;
+  writeFileSync(lock, '', { flag: 'wx' });
+  const child = spawn('node', [join(BIN, 'config.mjs'), ...args], { cwd: p.root, env: envOf(p.g) });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const closed = new Promise((resolve) => child.on('close', resolve));
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 600))]);
+  rmSync(p.g);
+  symlinkSync(second, p.g);
+  rmSync(lock);
+  await closed;
+  return JSON.parse(out.trim().split('\n').at(-1));
+}
+
+test('set --global and unset --global read the file the lock is on, not the link again, when the link is repointed while they wait', async (t) => {
+  const mine = { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true }, projects: { '/my/project': { workflow: { max_plan_tasks: 2 } } } };
+  const other = { workflow: { config_menu: true, max_plan_tasks: 9 }, projects: { '/other/project': { workflow: { max_plan_tasks: 5 } } } };
+  for (const args of [['set', '--global', 'workflow.max_plan_tasks=4'], ['unset', '--global', 'workflow.config_menu']]) {
+    const p = project(t, { top: {} });
+    rmSync(p.g);
+    const first = join(tmp, `first-${seq}.json`);
+    const second = join(tmp, `second-${seq}.json`);
+    writeFileSync(first, `${JSON.stringify(mine, null, 2)}\n`);
+    writeFileSync(second, `${JSON.stringify(other, null, 2)}\n`);
+    const secondBefore = readFileSync(second);
+    symlinkSync(first, p.g);
+    const r = await repointing(p, args, first, second);
+    assert.equal(r.ok, true, `${args[0]}: ${JSON.stringify(r)}`);
+    const kept = JSON.parse(readFileSync(first, 'utf8'));
+    assert.deepEqual(kept.projects, mine.projects, `${args[0]}: the first file kept its section`);
+    assert.deepEqual(kept.review, mine.review, `${args[0]}: and its other settings`);
+    if (args[0] === 'set') assert.equal(kept.workflow.max_plan_tasks, 4);
+    else assert.deepEqual(kept.workflow, {});
+    assert.deepEqual(readFileSync(second), secondBefore, `${args[0]}: the file the link moved to is not touched`);
+  }
+});
+
 test('a conversion that fails after the user\'s file was written rolls back while the lock is still held, and leaves every file as it was', (t) => {
   const p = project(t, { settings: { workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused' } }, top: { workflow: { config_menu: true } } });
   const was = state(p);
@@ -579,5 +618,50 @@ test('a leftover file that differs in another setting is named and not read, and
   const same = get(p, ['workflow.max_plan_tasks']);
   assert.match(same.warnings.join(' '), /can be deleted/);
   writeFileSync(p.file, '{ torn');
-  assert.match(get(p, ['workflow.max_plan_tasks']).warnings.join(' '), /can be deleted/, 'a file that can\'t be parsed is not read');
+  const torn = get(p, ['workflow.max_plan_tasks']);
+  assert.equal(torn.values['workflow.max_plan_tasks'], 3, 'not read');
+  assert.doesNotMatch(torn.warnings.join(' '), /can be deleted/, 'a file whose no is not known is not one to simply delete');
+  assert.match(torn.warnings.join(' '), /could not be checked for a no/);
+});
+
+test('a leftover file that is there but can\'t be read or parsed keeps git.auto_close and git.guard_bypass off for get, layers and preview, and the warning names it', (t) => {
+  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+    const [section, name] = key.split('.');
+    const yes = { [section]: { [name]: true } };
+    const a = project(t, { settings: yes, origin: REMOTE, top: yes });
+    assert.equal(isOn(a, key), true, `${key}: converts and is on`);
+    assert.equal(existsSync(a.file), false);
+    for (const [what, make] of [['a torn file', () => writeFileSync(a.file, '{ "git": { "auto_close": false')],
+      ['a file that is not an object', () => writeFileSync(a.file, '[false]')],
+      ['a folder at the path', () => { rmSync(a.file, { force: true }); mkdirSync(a.file); }]]) {
+      make();
+      const answered = get(a, [key]);
+      assert.equal(answered.values[key], false, `${key}, ${what}: get`);
+      assert.equal(isOn(a, key), false, `${key}, ${what}: layers`);
+      const w = answered.warnings.join(' ');
+      assert.ok(w.includes('.planning/config.json'), `${key}, ${what}: names the file: ${w}`);
+      assert.match(w, /could not be checked for a no to git\.auto_close or git\.guard_bypass/);
+      assert.match(w, /stay off in this checkout/);
+      assert.match(w, /Repair that file or delete it/);
+      assert.doesNotMatch(w, /can be deleted/);
+      assert.match(call(a, 'config.mjs', ['preview', `${key}=true`]).files[0].pairs[0].after.toString(), /false/, `${key}, ${what}: preview`);
+      assert.deepEqual(readdirSync(a.planning).filter((f) => f === 'config.json'), ['config.json'], 'the leftover is never touched');
+    }
+    rmSync(a.file, { recursive: true });
+    assert.equal(isOn(a, key), true, `${key}: with nothing at the path`);
+    assert.equal((get(a, [key]).warnings || []).join(' ').includes('could not be checked'), false);
+  }
+});
+
+test('a leftover file that can\'t be read changes nothing but the warning while neither key is at yes in both places', (t) => {
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 }, git: { auto_close: true } }, origin: REMOTE, top: { git: { guard_bypass: true } } });
+  get(p, KEYS);
+  const before = get(p, KEYS);
+  assert.equal(existsSync(p.file), false, 'converted by the first call');
+  mkdirSync(p.file);
+  const after = get(p, KEYS);
+  assert.deepEqual(after.values, before.values);
+  assert.equal(after.warnings.length, (before.warnings || []).length + 1);
+  assert.equal(isOn(p, 'git.auto_close'), false);
+  assert.equal(isOn(p, 'git.guard_bypass'), false);
 });

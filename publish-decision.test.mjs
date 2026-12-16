@@ -131,6 +131,22 @@ test('detail: a section\'s yes that a leftover old file\'s no keeps off names th
   assert.match(authorizationDetail({ ...overruled, repoFile: undefined }) || '', /the old \.planning\/config\.json/);
 });
 
+test('detail: a section\'s yes beside a leftover old file that can\'t be read or parsed names that file, not the section, and says to repair or delete it', () => {
+  const file = '/work/repo/.planning/config.json';
+  const unchecked = { repo: 'unchecked', global: 'set', shared: false, repoFile: file, globalFile: '/home/u/.claude/cadence/config.json' };
+  const d = authorizationDetail(unchecked) || '';
+  assert.ok(d.includes(file), d);
+  assert.match(d, /could not be read or parsed, so a no in it cannot be ruled out/);
+  assert.match(d, /stays off in this checkout/);
+  assert.match(d, /Repair that file, or delete it/);
+  assert.doesNotMatch(d, /could not be read as a JSON config object|Repair that file and re-run/, 'it is not the section that is torn');
+  const decision = decidePublish({ ...OK, autoClose: unchecked });
+  assert.equal(decision.reason, 'auto-close-off');
+  assert.equal(decision.detail, d);
+  assert.deepEqual(decision.argv, []);
+  assert.match(authorizationDetail({ ...unchecked, repoFile: undefined }) || '', /the old \.planning\/config\.json/);
+});
+
 test('detail: one file wearing both layer names says so, and still refuses', () => {
   // CADENCE_GLOBAL_CONFIG at the repo's own config: the repo half is set, the
   // global half reads unset because it is the same file. Telling the user to

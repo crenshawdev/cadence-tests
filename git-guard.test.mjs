@@ -703,6 +703,19 @@ test('bypass in the section and at the top, with a leftover old file that says n
   assert.equal(guardWithGlobal('git push origin main', yes, h), null);
 });
 
+test('bypass in the section and at the top, with a leftover old file that is there but can\'t be read or parsed: both rails decide as if there were no bypass', (t) => {
+  const dir = project(t, 'main', undefined);
+  const leftover = join(dir, '.planning', 'config.json');
+  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true } } } }));
+  assert.equal(guardWithGlobal('git push origin main', dir, g), null, 'nothing at the path: the bypass is on');
+  for (const make of [() => writeFileSync(leftover, '{ "git": { "guard_bypass": false'), () => writeFileSync(leftover, '[false]'),
+    () => { rmSync(leftover); mkdirSync(leftover); }]) {
+    make();
+    assert.equal(guardWithGlobal('git push origin main', dir, g).permissionDecision, 'ask');
+    assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'ask');
+  }
+});
+
 test('the section\'s protected branches decide the commit rail', (t) => {
   const dir = project(t, 'trunk', undefined);
   const g = globalFile(t, JSON.stringify({ projects: { [realpathSync(dir)]: { git: { protected_branches: ['trunk'], on_protected: 'refuse' } } } }));
