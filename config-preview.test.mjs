@@ -190,3 +190,47 @@ test('a refusal by the scratch set names the real config file, never the deleted
   assert.ok(g.hint.includes(glob.g), g.hint);
   assert.doesNotMatch(JSON.stringify(g), /\/cad-preview-(?!test-)/);
 });
+
+// --- a testing key is saved in the project's policy file, so that is the file a preview names ---------------
+
+const POLICY_REL = join('.github', 'cadence', 'coverage-policy.json');
+
+test('a testing key previews into the policy file, in a project with no config file, and writes nothing', () => {
+  const f = fixture({ global: {} });
+  const before = hashes(f);
+  const r = preview(f, 'testing.coverage.lines=90');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const named = r.files.find((x) => x.file === join(f.root, POLICY_REL));
+  assert.ok(named, JSON.stringify(r.files));
+  assert.deepEqual(named.pairs.map((p) => [p.key, p.before, p.after]), [['testing.coverage.lines', 85, 90]]);
+  assert.equal(r.files.some((x) => x.file === f.repoFile), false);
+  assert.deepEqual(hashes(f), before);
+});
+
+test('a testing key beside an old file with no testing of its own: the policy file is named, and both stay as they were', () => {
+  const f = fixture({ repo: { ...AUTH } });
+  mkdirSync(join(f.root, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(f.root, POLICY_REL), `${JSON.stringify({ scope: 'focused', coverage: { lines: 70 } })}\n`);
+  const before = hashes(f);
+  const r = preview(f, 'testing.coverage.lines=90', 'git.create_tag=false');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.files.map((x) => x.file).sort(), [f.repoFile, join(f.root, POLICY_REL)].sort());
+  assert.deepEqual(r.files.find((x) => x.file === join(f.root, POLICY_REL)).pairs.map((p) => [p.before, p.after]), [[70, 90]]);
+  assert.deepEqual(hashes(f), before);
+});
+
+test('a preview of a testing key refuses a policy file it cannot read, and names it', () => {
+  const f = fixture({ global: {} });
+  mkdirSync(join(f.root, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(f.root, POLICY_REL), '{ nope');
+  const r = preview(f, 'testing.coverage.lines=90');
+  assert.deepEqual([r.ok, r.reason], [false, 'read']);
+  assert.match(r.detail, /coverage-policy\.json/);
+});
+
+test('an old file that holds testing keeps naming itself, as it always did', () => {
+  const f = fixture({ repo: { testing: { scope: 'focused' } } });
+  const r = preview(f, 'testing.coverage.lines=90');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.files.map((x) => x.file), [f.repoFile]);
+});

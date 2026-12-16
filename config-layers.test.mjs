@@ -612,3 +612,95 @@ test('no git call is made while the global file has no projects, and a git that 
   assert.equal(m.config.workflow.max_plan_tasks, 6);
   assert.notEqual(stub.calls(), '');
 });
+
+// --- the testing policy: the policy file's alone -------------------------------------------------------------
+
+const POLICY_FILE = join('.github', 'cadence', 'coverage-policy.json');
+const writePolicy = (dir, body) => {
+  mkdirSync(join(dir, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(dir, POLICY_FILE), typeof body === 'string' ? body : JSON.stringify(body));
+};
+
+test('the policy file is config.testing and layers.repo.testing, and what the config file stores stays without it', async (t) => {
+  const { readTestingPolicy } = await import('../cadence-core/bin/lib/config-merge.mjs');
+  const dir = projectAt(t);
+  writeGlobal({});
+  writePolicy(dir, { scope: 'focused', coverage: { lines: 90 } });
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_branch: 'auto' } }));
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual(m.config.testing, { scope: 'focused', coverage: { lines: 90 } });
+  assert.deepEqual(m.layers.repo.testing, m.config.testing);
+  assert.deepEqual(m.stored, { git: { auto_branch: 'auto' } });
+  assert.deepEqual([m.warnings, m.scopeWarnings, m.tornLayers], [[], [], []]);
+  const r = readTestingPolicy(cfgOf(dir));
+  assert.deepEqual([r.accepted, r.invalidScope, r.tornLayers], [true, null, []]);
+  // with no config file of any kind the policy still counts, and the layer holds nothing else
+  rmSync(join(dir, '.planning'), { recursive: true });
+  const bare = mergeLayers(cfgOf(dir));
+  assert.deepEqual([bare.layers.repo, bare.stored], [{ testing: m.config.testing }, null]);
+  assert.equal(readTestingPolicy(cfgOf(dir)).accepted, true);
+});
+
+test('no policy file means no policy accepted, and a scope outside the three is named', (t) => {
+  const dir = projectAt(t);
+  writeGlobal({});
+  assert.deepEqual([mergeLayers(cfgOf(dir)).layers.repo, mergeLayers(cfgOf(dir)).config.testing], [null, undefined]);
+  writePolicy(dir, { scope: 'bogus' });
+  const m = mergeLayers(cfgOf(dir));
+  assert.equal(m.scopeWarnings.length, 1);
+  assert.ok(m.scopeWarnings[0].includes('"bogus"') && m.scopeWarnings[0].includes(POLICY_FILE), m.scopeWarnings[0]);
+});
+
+test('a testing object in a section or an old file with none of its own counts for nothing, and the top level\'s too', (t) => {
+  const dir = projectAt(t);
+  writePolicy(dir, { coverage: { lines: 70 } });
+  writeGlobal({ testing: { scope: 'thorough' }, projects: { [dir]: { testing: { scope: 'focused', coverage: { lines: 1 } }, git: { auto_branch: 'auto' } } } });
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual(m.config.testing, { coverage: { lines: 70 } });
+  assert.equal(m.config.git.auto_branch, 'auto');
+  const said = m.scopeWarnings.filter((w) => /"testing" in/.test(w) && w.includes('coverage-policy.json'));
+  assert.equal(said.length, 2, JSON.stringify(m.scopeWarnings));
+  // the section as stored still has what it has: a writer must not lose it
+  assert.equal(m.stored.testing.scope, 'focused');
+  assert.equal(Object.hasOwn(m.layers.repo.testing, 'scope'), false);
+});
+
+test('an old project file\'s own testing object is read as before, and the policy file beside it is not consulted', (t) => {
+  const dir = projectAt(t);
+  writePolicy(dir, { scope: 'thorough' });
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ testing: { scope: 'focused' } }));
+  writeGlobal({});
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual([m.config.testing, m.layers.repo.testing, m.stored.testing], [{ scope: 'focused' }, { scope: 'focused' }, { scope: 'focused' }]);
+  // a testing that isn't an object is no testing of its own
+  writeFileSync(cfgOf(dir), JSON.stringify({ testing: 'x' }));
+  assert.equal(mergeLayers(cfgOf(dir)).config.testing.scope, 'thorough');
+});
+
+test('a damaged policy file is a scopeWarning, never a torn layer, and readTestingPolicy reports it as torn', async (t) => {
+  const { readTestingPolicy } = await import('../cadence-core/bin/lib/config-merge.mjs');
+  const dir = projectAt(t);
+  writeGlobal({});
+  for (const text of ['{ nope', '[1]', '"x"', 'null']) {
+    writePolicy(dir, text);
+    const m = mergeLayers(cfgOf(dir));
+    assert.deepEqual([m.tornLayers, m.warnings], [[], []], text);
+    assert.equal(m.scopeWarnings.length, 1, text);
+    assert.match(m.scopeWarnings[0], /coverage-policy\.json could not be read as a JSON object/);
+    assert.equal(m.config.testing, undefined);
+    const r = readTestingPolicy(cfgOf(dir));
+    assert.deepEqual([r.tornLayers, r.accepted], [[join(dir, POLICY_FILE)], false], text);
+    assert.equal(r.warnings.length, 1);
+    assert.deepEqual([r.layerTorn, r.layerWarnings], [[], []]);
+  }
+});
+
+test('the global file read as a project file takes no policy file from anywhere', (t) => {
+  const dir = projectAt(t);
+  writePolicy(dir, { scope: 'focused' });
+  writeGlobal({});
+  const m = mergeLayers(GLOBAL, { asGlobal: true });
+  assert.deepEqual([m.config.testing, m.policy], [undefined, null]);
+});

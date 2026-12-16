@@ -2406,3 +2406,107 @@ test('validate --global passes a clean file with sections, and refuses a project
   assert.equal(r.ok, false);
   assert.equal(r.errors[0].key, 'projects');
 });
+
+// --- a project's testing keys are saved in its policy file, and in no config file ------------------------------
+
+const POLICY_REL = join('.github', 'cadence', 'coverage-policy.json');
+const bytesOf = (file) => (existsSync(file) ? readFileSync(file) : null);
+
+test('set testing.* in a project with no config file writes the policy file alone and answers it as file and policy', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'policy-set-none.json');
+  const r = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.file, r.policy], [join(p, POLICY_REL), join(p, POLICY_REL)]);
+  assert.deepEqual(r.changed, [{ key: 'testing.coverage.lines', value: 90 }]);
+  assert.equal(existsSync(join(p, '.planning')), false, 'no config file made');
+  assert.equal(existsSync(gpath), false);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.equal(written.coverage.lines, 90);
+  assert.equal(written.coverage.branches, 85, 'the schema defaults fill the rest');
+  // and the value is read back from there
+  assert.equal(runIn(p, ['get', 'testing.coverage.lines'], gpath).values['testing.coverage.lines'], 90);
+  // the same value again changes nothing
+  const again = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
+  assert.deepEqual([again.ok, again.changed, again.file], [true, [], join(p, POLICY_REL)]);
+});
+
+test('set testing.* beside an old file with no testing of its own leaves that file\'s bytes alone', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, '{\n"git":{"auto_branch":"auto"}\n}');
+  const before = bytesOf(cfg);
+  const r = runIn(p, ['set', 'testing.scope=focused', 'testing.coverage.exclude=["a/**"]'], join(dir, 'policy-set-old.json'));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(bytesOf(cfg), before);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.deepEqual([written.scope, written.coverage.exclude], ['focused', ['a/**']]);
+});
+
+test('an old file that still holds testing keeps both copies in step', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, JSON.stringify({ testing: { scope: 'focused' } }));
+  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-both.json'));
+  assert.deepEqual([r.ok, r.file, r.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing.coverage.lines, 70);
+  assert.equal(JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8')).coverage.lines, 70);
+});
+
+test('a call that mixes testing.* with other keys checks every pair before it writes either file', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, JSON.stringify({ git: { auto_branch: 'auto' }, workflow: 'x' }));
+  const before = bytesOf(cfg);
+  const gpath = join(dir, 'policy-set-mixed.json');
+  // a bad value in the policy half, a path through a non-object in the config half: neither file is written
+  for (const pairs of [['git.create_tag=false', 'testing.coverage.lines=many'], ['testing.coverage.lines=70', 'workflow.max_plan_tasks=3']]) {
+    const r = runIn(p, ['set', ...pairs], gpath);
+    assert.equal(r.ok, false, pairs.join(' '));
+    assert.equal(r.reason, 'invalid');
+    assert.deepEqual(bytesOf(cfg), before);
+    assert.equal(existsSync(join(p, POLICY_REL)), false);
+  }
+  const fine = runIn(p, ['set', 'git.create_tag=false', 'testing.coverage.lines=70'], gpath);
+  assert.deepEqual([fine.ok, fine.file, fine.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.create_tag, false);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing, undefined);
+});
+
+test('set refuses a policy file it cannot read and writes nothing', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(p, POLICY_REL), '{ nope');
+  for (const text of ['{ nope', '[1]']) {
+    writeFileSync(join(p, POLICY_REL), text);
+    const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-damaged.json'));
+    assert.deepEqual([r.ok, r.reason], [false, 'read'], text);
+    assert.equal(readFileSync(join(p, POLICY_REL), 'utf8'), text);
+  }
+});
+
+test('a testing path through a non-object in the policy file is refused before anything is written', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(p, POLICY_REL), JSON.stringify({ coverage: 5 }));
+  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-path.json'));
+  assert.deepEqual([r.ok, r.reason, r.detail[0].key], [false, 'invalid', 'testing.coverage.lines']);
+});
+
+test('unset testing.* removes from the policy file alone, the default filling the key again', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'policy-unset.json');
+  runIn(p, ['set', 'testing.coverage.lines=90', 'testing.scope=focused'], gpath);
+  const r = runIn(p, ['unset', 'testing.coverage.lines', 'testing.coverage.nothing'], gpath);
+  assert.deepEqual([r.ok, r.removed, r.file, r.policy], [true, ['testing.coverage.lines'], join(p, POLICY_REL), join(p, POLICY_REL)]);
+  assert.equal(existsSync(join(p, '.planning')), false);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.deepEqual([written.scope, written.coverage.lines], ['focused', 85]);
+  // nothing there to remove: nothing written, and no config file is wanted
+  const none = scratchProject();
+  assert.deepEqual(runIn(none, ['unset', 'testing.scope'], gpath), { ok: true, file: join(none, POLICY_REL), removed: [] });
+  assert.equal(existsSync(join(none, POLICY_REL)), false);
+});

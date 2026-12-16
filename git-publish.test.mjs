@@ -70,6 +70,14 @@ function refExists(bare, ref) {
  *   origin   - add a bare origin remote (default true); returns { dir, bare }.
  *   config   - repo .planning/config.json contents (default {git:{auto_close:true}}).
  */
+/** Commit `text` as the project's testing policy file, in the one place the policy lives. */
+function commitPolicy(dir, text) {
+  mkdirSync(join(dir, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(dir, '.github', 'cadence', 'coverage-policy.json'), text);
+  git(['-C', dir, 'add', '-f', '.github/cadence/coverage-policy.json']);
+  git(['-C', dir, ...COMMIT, 'policy']);
+}
+
 function repo(t, { branch = 'cadence/v1.1.0-rc.2', origin = true, config = { git: { auto_close: true } } } = {}) {
   const dir = tmp(t, 'cad-pub-repo-');
   git(['-C', dir, 'init', '-q', '-b', 'main']);
@@ -833,16 +841,39 @@ test('release refuses with a reason and plans nothing: torn config, bad names, m
   // a base that is not a local branch, and a committed testing scope that cannot be read
   const noBase = plan(open().dir, ['--version', '1.1.0', '--base', 'nope']);
   assert.deepEqual([noBase.ok, noBase.reason], [false, 'release-failed']);
-  const bad = open();
-  writeFileSync(join(bad.dir, '.planning', 'config.json'), JSON.stringify({ testing: { scope: 'bogus' } }));
-  git(['-C', bad.dir, 'add', '-f', '.planning/config.json']);
-  git(['-C', bad.dir, ...COMMIT, 'bad policy']);
-  git(['-C', bad.dir, 'tag', 'v1.1.0']);
-  git(['-C', bad.dir, ...COMMIT, 'later']);
-  const unreadable = plan(bad.dir);
-  assert.deepEqual([unreadable.ok, unreadable.reason], [false, 'release-failed']);
-  assert.match(unreadable.detail, /cannot read the committed testing policy/);
-  assert.equal(refExists(bad.bare, 'refs/heads/main'), false);
+  // the policy file holds the policy, and one that is committed with a bad scope or damaged stops the release
+  for (const text of [JSON.stringify({ scope: 'bogus' }), '{ nope', '[1]']) {
+    const bad = open();
+    commitPolicy(bad.dir, text);
+    git(['-C', bad.dir, 'tag', 'v1.1.0']);
+    git(['-C', bad.dir, ...COMMIT, 'later']);
+    // the folder's copy reads fine, so it is the commit's own that stops the release
+    writeFileSync(join(bad.dir, '.github', 'cadence', 'coverage-policy.json'), JSON.stringify({ scope: 'focused' }));
+    const unreadable = plan(bad.dir);
+    assert.deepEqual([unreadable.ok, unreadable.reason], [false, 'release-failed'], text);
+    assert.match(unreadable.detail, /cannot read the committed testing policy/);
+    assert.equal(refExists(bad.bare, 'refs/heads/main'), false);
+  }
+});
+
+test('release stops on a damaged policy file in the folder, and a config file\'s own testing section counts for nothing there', (t) => {
+  const plan = (dir) => seam(['release', '--dir', dir, '--version', '1.1.0', '--base', 'main'], NO_GLOBAL);
+  const open = (config = { git: { protected_branches: [] } }) => {
+    const r = repo(t, { branch: 'main', config });
+    git(['-C', r.dir, 'tag', 'v1.0.0']);
+    git(['-C', r.dir, 'tag', 'v1.1.0']);
+    return r;
+  };
+  // a policy file that is there but is no JSON object must not read as "no policy accepted"
+  for (const text of ['{ nope', '[1]', '"x"']) {
+    const damaged = open();
+    mkdirSync(join(damaged.dir, '.github', 'cadence'), { recursive: true });
+    writeFileSync(join(damaged.dir, '.github', 'cadence', 'coverage-policy.json'), text);
+    const d = plan(damaged.dir);
+    assert.deepEqual([d.ok, d.reason], [false, 'config-parse-failed'], text);
+    assert.match(d.detail, /coverage-policy\.json could not be read as a JSON object/);
+    assert.equal(refExists(damaged.bare, 'refs/heads/main'), false);
+  }
 });
 
 // --- open and merge refusals past the gates -----------------------------------
@@ -895,14 +926,34 @@ test('merge under an accepted policy on GitHub needs --sha, and a committed poli
   assert.deepEqual(ran, []);
   assert.equal(refExists(bare, RELEASE_REF), false);
 
-  const bad = repo(t);
-  writeFileSync(join(bad.dir, '.planning', 'config.json'), JSON.stringify({ git: { auto_close: true }, testing: { scope: 'bogus' } }));
-  git(['-C', bad.dir, 'add', '-f', '.planning/config.json']);
-  git(['-C', bad.dir, ...COMMIT, 'bad policy']);
-  const merged = requestRun(t, ['merge', '--forge', 'github', '--dir', bad.dir], GLOBAL_ON_FILE);
-  assert.deepEqual([merged.d.ok, merged.d.reason], [false, 'merge-failed']);
-  assert.match(merged.d.detail, /cannot read the committed testing policy/);
-  assert.equal(merged.ran.some((c) => / merge /.test(c)), false);
+  // the policy kept in its own file asks for the same --sha, with no testing in any config file
+  const filed = repo(t);
+  commitPolicy(filed.dir, JSON.stringify({ scope: 'focused' }));
+  const asked = requestRun(t, ['merge', '--forge', 'github', '--dir', filed.dir], GLOBAL_ON_FILE);
+  assert.deepEqual([asked.d.ok, asked.d.reason], [false, 'ci-unavailable']);
+  assert.match(asked.d.detail, /pass --sha/);
+
+  for (const text of [JSON.stringify({ scope: 'bogus' }), '{ nope', '[1]']) {
+    const bad = repo(t);
+    commitPolicy(bad.dir, text);
+    // the folder's copy reads fine, so it is the commit's own that stops the merge
+    writeFileSync(join(bad.dir, '.github', 'cadence', 'coverage-policy.json'), JSON.stringify({ scope: 'focused' }));
+    const merged = requestRun(t, ['merge', '--forge', 'github', '--dir', bad.dir], GLOBAL_ON_FILE);
+    assert.deepEqual([merged.d.ok, merged.d.reason], [false, 'merge-failed'], text);
+    assert.match(merged.d.detail, /cannot read the committed testing policy/);
+    assert.equal(merged.ran.some((c) => / merge /.test(c)), false);
+  }
+
+  // and a damaged copy in the folder is no "none accepted" either
+  for (const text of ['{ nope', '[1]']) {
+    const bad = repo(t);
+    commitPolicy(bad.dir, JSON.stringify({ scope: 'focused' }));
+    writeFileSync(join(bad.dir, '.github', 'cadence', 'coverage-policy.json'), text);
+    const tip = git(['-C', bad.dir, 'rev-parse', 'HEAD']).trim();
+    const merged = requestRun(t, ['merge', '--forge', 'github', '--sha', tip, '--dir', bad.dir], GLOBAL_ON_FILE);
+    assert.deepEqual([merged.d.ok, merged.d.reason], [false, 'config-parse-failed'], text);
+    assert.equal(merged.ran.some((c) => / merge /.test(c)), false);
+  }
 });
 
 test('open and merge refuse when the remote branch is ahead or diverged, and push nothing', (t) => {

@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLANNING, scratch } from './planning.test.mjs';
 import { stub } from './issue-check.test.mjs';
@@ -112,7 +112,8 @@ test('check --commit takes config, coverage, tracked globs and workflows from on
   git('add', '-A');
   git('commit', '-qm', 'policy');
   const commit = git('rev-parse', 'HEAD');
-  for (const file of ['.planning/config.json', POLICY, '.github/workflows/test.yml']) writeFileSync(join(root, file), '{}');
+  // the policy at the commit is its policy file; the forge keys are the project's settings as they stand now
+  for (const file of [POLICY, '.github/workflows/test.yml']) writeFileSync(join(root, file), '{}');
   git('rm', '-q', '--cached', 'src/a.js');
   const index = git('ls-files', '--stage');
   const r = policy(['check', '--commit', commit, '--base', 'HEAD'], root);
@@ -548,4 +549,81 @@ test('check still reports an include glob that no tracked file matches', (t) => 
   const r = policy(['check'], root);
   assert.equal(r.ok, false);
   assert.deepEqual(r.problems, ['coverage.include "nowhere/**" matches no tracked file']);
+});
+
+// --- the policy lives in the policy file and no config file holds a copy ----
+
+/** A git project root with `.github/cadence/coverage-policy.json` holding `text`, and no config file of any kind. */
+function filed(t, text) {
+  const root = scratch('cad-filedpolicy-', t);
+  execFileSync('git', ['init', '-q', root]);
+  mkdirSync(join(root, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(root, POLICY), text);
+  return root;
+}
+const gitIn = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t',
+  '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+
+test('the policy check reads the testing policy from the policy file with no copy in any config file', (t) => {
+  const root = filed(t, '{"scope":"focused"}');
+  assert.equal(existsSync(join(root, '.planning')), false);
+  const r = policy(['check'], root);
+  assert.equal(r.accepted, true, JSON.stringify(r));
+  // the same through a commit, which takes the policy from the file at that commit
+  gitIn(root, 'add', '-A');
+  gitIn(root, 'commit', '-qm', 'policy');
+  const c = policy(['check', '--commit', 'HEAD'], root);
+  assert.equal(c.accepted, true, JSON.stringify(c));
+  assert.equal(policy(['render'], root).ok, true);
+});
+
+test('a policy file with no scope is no policy accepted, and the check says so without complaint', (t) => {
+  const r = policy(['check'], filed(t, '{"coverage":{"lines":90}}'));
+  assert.deepEqual([r.ok, r.accepted], [true, false]);
+  assert.equal(policy(['check'], scratch('cad-nopolicy-', t)).accepted, false);
+});
+
+test('a damaged policy file, in the folder or in a commit, is config-unreadable and never no policy', (t) => {
+  for (const text of ['{ nope', '[1]', '"x"', 'null']) {
+    const root = filed(t, text);
+    const r = policy(['check'], root);
+    assert.deepEqual([r.ok, r.reason, r.accepted], [false, 'config-unreadable', null], text);
+    assert.match(r.detail, /coverage-policy\.json could not be read as a JSON object/, text);
+    assert.equal(policy(['render'], root).reason, 'config-unreadable', text);
+    assert.equal(policy(['ci-status', '--commit', SHA], root).reason, 'config-unreadable', text);
+    gitIn(root, 'add', '-A');
+    gitIn(root, 'commit', '-qm', 'damaged');
+    // the folder's copy is repaired and uncommitted, so only the commit's own can stop it
+    writeFileSync(join(root, POLICY), '{"scope":"focused"}');
+    const c = policy(['check', '--commit', 'HEAD'], root);
+    assert.deepEqual([c.ok, c.reason], [false, 'config-unreadable'], text);
+    assert.equal(policy(['check'], root).accepted, true);
+  }
+});
+
+test('a testing object in the user\'s own file, at the top or in a project\'s section, counts for nothing', (t) => {
+  const root = filed(t, '{"coverage":{"lines":90}}');
+  const global = join(root, 'global.json');
+  const testing = { scope: 'thorough', coverage: { lines: 99 } };
+  writeFileSync(global, JSON.stringify({ testing, projects: { [realpathSync(root)]: { testing } } }));
+  const r = policy(['check'], root, { CADENCE_GLOBAL_CONFIG: global });
+  assert.deepEqual([r.ok, r.accepted], [true, false]);
+  const got = JSON.parse(execFileSync('node', [join(PLANNING, '..', 'config.mjs'), 'get', 'testing.scope', 'testing.coverage.lines'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: global },
+  }));
+  assert.deepEqual(got.values, { 'testing.scope': null, 'testing.coverage.lines': 90 });
+  assert.equal(got.warnings.filter((w) => /"testing" in/.test(w) && /coverage-policy\.json/.test(w)).length, 2, JSON.stringify(got.warnings));
+});
+
+test('an old project file\'s own testing is still read as before, and the policy file under it is only compared', (t) => {
+  const root = agreeing(t);
+  const r = policy(['check'], root);
+  assert.deepEqual([r.ok, r.accepted], [true, true]);
+  // a project file with no testing of its own reads the policy file, with the same answer
+  const config = join(root, '.planning', 'config.json');
+  const kept = JSON.parse(readFileSync(config, 'utf8'));
+  delete kept.testing;
+  writeFileSync(config, JSON.stringify(kept));
+  const same = policy(['check'], root);
+  assert.deepEqual([same.ok, same.accepted, same.problems], [true, true, []]);
 });

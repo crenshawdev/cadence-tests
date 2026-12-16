@@ -235,3 +235,47 @@ test('without an outside provider setup saves Claude alone without asking', () =
   assert.match(writeStep, /review\.reviewers=\["claude-subagent","<provider>"\]/);
   assert.match(writeStep, /review\.reviewers` is `\["claude-subagent"\]`/);
 });
+
+// --- the testing policy is the policy file's alone ----------------------------------------------------------------
+
+const POLICY = join('.github', 'cadence', 'coverage-policy.json');
+
+test('a policy file answers the testing question and no config file holds a testing section', (t) => {
+  const { root, dir } = project(t);
+  answered(dir, (c) => { delete c.testing; });
+  who(root);
+  assert.deepEqual(setup(dir).open, ['testing']);
+  mkdirSync(join(root, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(root, POLICY), '{"scope":"focused"}\n');
+  const r = setup(dir);
+  assert.deepEqual([r.open, r.policy_missing], [[], false], JSON.stringify(r));
+  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).testing, undefined);
+});
+
+test('a policy file with a testing scope outside the three leaves the question open, and a damaged one is no answer either', (t) => {
+  for (const text of ['{"scope":"bogus"}', '{ nope', '[1]']) {
+    const { root, dir } = project(t);
+    answered(dir, (c) => { delete c.testing; });
+    who(root);
+    mkdirSync(join(root, '.github', 'cadence'), { recursive: true });
+    writeFileSync(join(root, POLICY), text);
+    const r = setup(dir);
+    assert.deepEqual([r.ok, r.open], [true, ['testing']], text);
+  }
+});
+
+test('--save-base writes the config file without the policy that lives in the policy file', (t) => {
+  const { root, dir } = project(t);
+  execFileSync('git', ['-C', root, 'checkout', '-q', '-b', 'main']);
+  writeFileSync(join(root, 'f.txt'), 'x');
+  execFileSync('git', ['-C', root, 'add', 'f.txt']);
+  execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ planning: { commit_docs: true } }));
+  mkdirSync(join(root, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(root, POLICY), '{"scope":"focused"}\n');
+  const r = run(dir, ['setup', '--save-base'], NO_GUESS);
+  assert.deepEqual([r.ok, r.base], [true, 'main'], JSON.stringify(r));
+  const written = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  assert.deepEqual(written, { planning: { commit_docs: true }, git: { base_branch: 'main' } });
+});
