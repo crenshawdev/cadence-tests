@@ -381,6 +381,21 @@ test('ci-status workflow runs: a new job unfinished at the last read is pending,
   assert.match(gone.reason, /no check run could be read/);
 });
 
+test('ci-status workflow runs: a second run cancelled before it had any check run holds the answer until it is run again', (t) => {
+  const p = ciProject(t, runs(...BOTH(1)), { workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'completed', 'cancelled']) });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, new RegExp(RUN2));
+  assert.deepEqual(r.jobs.map((j) => j.answer), ['pending', 'pending']);
+});
+
+test('ci-status workflow runs: a passed required check from a suite the list lacks, first seen at the last read, is pending', (t) => {
+  const p = ciProject(t, runs(...BOTH(1)), { later: runs(...BOTH(1), ['node-test (24, b)', 'completed', 'success', 2]) });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, /workflow runs/);
+});
+
 test('ci-status workflow runs: a check runs answer of fail or pending is final, and the workflow runs are not read', (t) => {
   const failed = ciProject(t, runs(['node-test', 'completed', 'failure'], ['self-verify', 'completed', 'success']));
   assert.equal(ciStatus(failed).answer, 'fail');
