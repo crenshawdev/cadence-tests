@@ -972,7 +972,7 @@ test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, 
   // the user's half of a two-layer opt-in, so it must be settable there.
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
   assert.deepEqual(Object.keys(shipped).filter((k) => shipped[k].repo_only === true),
-    ['git.forge_repo', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
+    ['git.forge_repo', 'git.release_files', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
       'testing.coverage.statements', 'testing.coverage.include', 'testing.coverage.exclude',
       'testing.coverage.commands', 'testing.strong_areas', 'testing.required_jobs']);
 
