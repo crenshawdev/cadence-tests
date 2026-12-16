@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, nameRelease, startedAgile } from './planning.test.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -258,4 +258,61 @@ test('a changelog edit no commit has is refused beside a manifest the call would
   const got = call(dir);
   assert.deepEqual([got.ok, got.reason, got.files], [false, 'unsaved-changes', [LOG]]);
   assert.deepEqual(bytes(dir), before);
+});
+
+// ---- review findings ----
+
+test('a tracked manifest deleted and not committed is refused by name beside a valid file, while a path neither on disk nor at HEAD is still skipped', (t) => {
+  const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT });
+  rmSync(join(dirname(dir), PLUGIN));
+  const before = bytes(dir);
+  const got = call(dir);
+  assert.deepEqual([got.ok, got.reason, got.files], [false, 'unsaved-changes', [PLUGIN]]);
+  assert.deepEqual(bytes(dir), before);
+  const skipped = project(t, { [PACKAGE]: PACKAGE_TEXT });
+  const ok = call(skipped);
+  assert.deepEqual([ok.ok, ok.files, ok.changed], [true, [PACKAGE], [PACKAGE]]);
+});
+
+test('an indented older heading still ends an empty Unreleased section, so the empty section is refused', (t) => {
+  const log = '# Changelog\n\n## [Unreleased]\n\n  ## [1.1.0] - 2026-01-02\n\n- Old.\n';
+  const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: log });
+  const before = bytes(dir);
+  const got = call(dir);
+  assert.deepEqual([got.ok, got.reason], [false, 'changelog-empty']);
+  assert.deepEqual(bytes(dir), before);
+});
+
+test('an Unreleased section holding only an HTML comment, on one line or several, is empty, and a comment beside a real entry is filed with its text kept', (t) => {
+  for (const note of ['<!-- Add entries here -->', '<!--\nAdd entries\nhere\n-->']) {
+    const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: `# Changelog\n\n## [Unreleased]\n\n${note}\n\n## [1.1.0] - 2026-01-02\n\n- Old.\n` });
+    const before = bytes(dir);
+    const got = call(dir);
+    assert.deepEqual([got.ok, got.reason], [false, 'changelog-empty'], note);
+    assert.deepEqual(bytes(dir), before);
+  }
+  const log = '# Changelog\n\n## [Unreleased]\n\n<!-- Add entries here -->\n- A real thing.\n\n## [1.1.0] - 2026-01-02\n\n- Old.\n';
+  const dir = project(t, { [LOG]: log });
+  assert.equal(viaLib(dir, '2026-12-16').ok, true);
+  assert.equal(read(dir, LOG), log.replace('## [Unreleased]\n\n<!--', '## [Unreleased]\n\n## [1.2.0] - 2026-12-16\n\n<!--'));
+});
+
+test('a changelog that is not valid UTF-8 is refused by name when the call would change it, with nothing written, and left alone when it is done already', (t) => {
+  const dir = project(t, { [PACKAGE]: PACKAGE_TEXT });
+  const latin = Buffer.from(LOG_TEXT.replace('A new thing.', 'Café'), 'latin1');
+  writeFileSync(join(dirname(dir), LOG), latin);
+  commit(dir, LOG);
+  const before = bytes(dir);
+  const got = call(dir);
+  assert.deepEqual([got.ok, got.reason], [false, 'not-utf8']);
+  assert.match(got.detail, /CHANGELOG\.md/);
+  assert.deepEqual(bytes(dir), before);
+  assert.ok(readFileSync(join(dirname(dir), LOG)).equals(latin));
+  const done = project(t, { [PACKAGE]: PACKAGE_TEXT });
+  const filed = Buffer.from('# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-12-01\n\n- Café.\n', 'latin1');
+  writeFileSync(join(dirname(done), LOG), filed);
+  commit(done, LOG);
+  const ok = call(done);
+  assert.deepEqual([ok.ok, ok.changed], [true, [PACKAGE]]);
+  assert.ok(readFileSync(join(dirname(done), LOG)).equals(filed));
 });
