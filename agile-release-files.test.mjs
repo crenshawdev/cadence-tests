@@ -1,4 +1,4 @@
-// Zero-dep tests for agile.mjs release files: with git.release_files on in the repository's own config, a release sets its version in the manifests that exist and and nothing is written when any file would be refused.
+// Zero-dep tests for agile.mjs release files: with git.release_files on in the repository's own config, a release sets its version in the manifests that exist and dates the changelog's Unreleased section, and nothing is written when any file would be refused.
 // Run: node --test tests/agile-release-files.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,8 @@ import { releaseFiles } from '../cadence-core/bin/lib/agile-release-files.mjs';
 
 const PLUGIN = '.claude-plugin/plugin.json';
 const PACKAGE = 'package.json';
-const ALL = [PLUGIN, PACKAGE];
+const LOG = 'CHANGELOG.md';
+const ALL = [PLUGIN, PACKAGE, LOG];
 const BRANCH = 'release/v1.2.0';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: agileEnv(dir) }).trim();
@@ -35,6 +36,11 @@ function viaLib(dir, today, version = 'v1.2.0') {
 
 const PLUGIN_TEXT = '{\r\n  "name": "toolshed",\r\n  "engines": { "version": "0.0.1" },\r\n  "version": "0.9.0",\r\n  "keywords": ["a"]\r\n}\r\n';
 const PACKAGE_TEXT = '{\n    "name": "toolshed",\n    "version": "0.9.0",\n    "scripts": { "test": "node --test" }\n}';
+const LOG_TEXT = [
+  '# Changelog', '', 'All notable changes.', '', '## [Unreleased]', '', '### Added', '', '- A new thing.', '', '### Fixed', '', '- A fixed thing.', '',
+  '## [1.1.0] - 2026-01-02', '', '### Added', '', '- An older thing.', '', '[Unreleased]: https://example.test/compare/v1.1.0...HEAD', '',
+].join('\n');
+
 /**
  * A scratch repository on main holding `files` (path to text) and then on the release branch release/v1.2.0, with an agile start made. `setting` is git.release_files in the repository's own config,
  * `global` the same key in the user-global file alone.
@@ -62,6 +68,7 @@ test('both manifests get the version and only the top-level value changes, whate
   assert.equal(read(dir, PLUGIN), PLUGIN_TEXT.replace('"version": "0.9.0"', '"version": "1.2.0"'));
   assert.equal(read(dir, PACKAGE), PACKAGE_TEXT.replace('"version": "0.9.0"', '"version": "1.2.0"'));
   assert.match(read(dir, PLUGIN), /"engines": \{ "version": "0\.0\.1" \}/);
+  assert.equal(read(dir, LOG), null);
 });
 
 test('a project with one manifest is set and the other is never made', (t) => {
@@ -73,7 +80,7 @@ test('a project with one manifest is set and the other is never made', (t) => {
 });
 
 test('a second run with the first one uncommitted changes no file and lists them again, and a committed set run lists them with nothing changed', (t) => {
-  const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT });
+  const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT, [LOG]: LOG_TEXT });
   assert.equal(call(dir).ok, true);
   const after = bytes(dir);
   const again = call(dir);
@@ -87,7 +94,7 @@ test('a second run with the first one uncommitted changes no file and lists them
 
 test('with the setting unset, or set only in the user-global file, no file is touched and no file is listed', (t) => {
   for (const o of [{ setting: false }, { setting: false, global: true }]) {
-    const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT }, o);
+    const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT, [LOG]: LOG_TEXT }, o);
     const before = bytes(dir);
     const got = call(dir);
     assert.deepEqual([got.ok, got.files, got.changed], [true, [], []], JSON.stringify(o));
@@ -162,3 +169,93 @@ test('a run stopped before its commit passes when the file on disk is the made t
   assert.equal(read(dir, PACKAGE), crlf);
 });
 
+// ---- the changelog ----
+
+const section = (text, heading) => {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(heading));
+  const end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+  return lines.slice(at, end < 0 ? undefined : end).join('\n');
+};
+
+test('the Unreleased entries move under the dated heading with an empty Unreleased above and an older section untouched, and a later second run changes nothing', (t) => {
+  const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: LOG_TEXT });
+  const got = viaLib(dir, '2026-12-16');
+  assert.deepEqual([got.ok, got.files, got.changed], [true, [PACKAGE, LOG], [PACKAGE, LOG]]);
+  const now = read(dir, LOG);
+  assert.equal(now, LOG_TEXT.replace('## [Unreleased]\n\n### Added', '## [Unreleased]\n\n## [1.2.0] - 2026-12-16\n\n### Added'));
+  assert.equal(section(now, '## [Unreleased]').trim(), '## [Unreleased]');
+  assert.match(section(now, '## [1.2.0]'), /A new thing[^]*A fixed thing/);
+  assert.equal(section(now, '## [1.1.0]'), section(LOG_TEXT, '## [1.1.0]'));
+  const after = bytes(dir);
+  const later = viaLib(dir, '2027-01-05');
+  assert.deepEqual([later.ok, later.changed], [true, []], JSON.stringify(later));
+  assert.deepEqual(bytes(dir), after);
+});
+
+test('the changelog keeps its own line endings, and an Unreleased heading with no blank line after it still leaves an empty Unreleased above the new heading', (t) => {
+  const log = '# Changelog\r\n\r\n## [Unreleased]\r\n### Added\r\n- A thing.\r\n\r\n## [1.1.0] - 2026-01-02\r\n- Old.\r\n';
+  const dir = project(t, { [LOG]: log });
+  assert.equal(viaLib(dir, '2026-12-16').ok, true);
+  assert.equal(read(dir, LOG), '# Changelog\r\n\r\n## [Unreleased]\r\n\r\n## [1.2.0] - 2026-12-16\r\n\r\n### Added\r\n- A thing.\r\n\r\n## [1.1.0] - 2026-01-02\r\n- Old.\r\n');
+});
+
+test('a heading inside a code fence is no heading: neither the fenced Unreleased nor the fenced end of the section counts', (t) => {
+  const log = '# Changelog\n\n## [Unreleased]\n\n- Documented the layout:\n\n```md\n## [1.1.0] - 2026-01-02\n```\n\n## [1.1.0] - 2026-01-02\n\n- Old.\n';
+  const dir = project(t, { [LOG]: log });
+  assert.equal(viaLib(dir, '2026-12-16').ok, true);
+  assert.equal(read(dir, LOG), log.replace('## [Unreleased]\n\n- Documented', '## [Unreleased]\n\n## [1.2.0] - 2026-12-16\n\n- Documented'));
+  const fenced = project(t, { [LOG]: '# Changelog\n\n```md\n## [Unreleased]\n- x\n```\n' });
+  assert.equal(viaLib(fenced, '2026-12-16').reason, 'changelog-no-heading');
+});
+
+test('an Unreleased section holding only headings is refused by name, both with no section for the version and above an empty one, and no file is written', (t) => {
+  const bare = '# Changelog\n\n## [Unreleased]\n\n### Added\n\n### Fixed\n\n## [1.1.0] - 2026-01-02\n\n- Old.\n\n[Unreleased]: https://example.test/compare\n';
+  for (const log of [bare, bare.replace('## [1.1.0]', '## [1.2.0] - 2026-12-01\n\n### Added\n\n## [1.1.0]')]) {
+    const dir = project(t, { [PLUGIN]: PLUGIN_TEXT, [PACKAGE]: PACKAGE_TEXT, [LOG]: log });
+    const before = bytes(dir);
+    const got = call(dir);
+    assert.deepEqual([got.ok, got.reason], [false, 'changelog-empty']);
+    assert.match(got.detail, /CHANGELOG\.md/);
+    assert.match(got.hint, /write the release's entries/);
+    assert.deepEqual(bytes(dir), before);
+  }
+});
+
+test('entries left under Unreleased beside the version\'s section, and a changelog with neither heading, are each refused by name with nothing written', (t) => {
+  const left = '# Changelog\n\n## [Unreleased]\n\n- Late.\n\n## [1.2.0] - 2026-12-01\n\n- Early.\n';
+  const none = '# Changelog\n\n## [1.1.0] - 2026-01-02\n\n- Old.\n';
+  for (const [log, reason] of [[left, 'changelog-entries-left'], [none, 'changelog-no-heading']]) {
+    const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: log });
+    const before = bytes(dir);
+    const got = call(dir);
+    assert.deepEqual([got.ok, got.reason], [false, reason]);
+    assert.deepEqual(bytes(dir), before);
+  }
+});
+
+test('a version whose section holds the entries already and an Unreleased with none is done, and its date stays', (t) => {
+  const log = '# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-12-01\n\n- Early.\n';
+  const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: log });
+  const got = call(dir);
+  assert.deepEqual([got.ok, got.files, got.changed], [true, [PACKAGE, LOG], [PACKAGE]]);
+  assert.equal(read(dir, LOG), log);
+});
+
+test('with the setting unset the changelog keeps its bytes, and through the call the dated heading carries a UTC day', (t) => {
+  const off = project(t, { [LOG]: LOG_TEXT }, { setting: false });
+  assert.equal(call(off).ok, true);
+  assert.equal(read(off, LOG), LOG_TEXT);
+  const on = project(t, { [LOG]: LOG_TEXT });
+  assert.equal(call(on).ok, true);
+  assert.match(read(on, LOG), /^## \[1\.2\.0\] - \d{4}-\d{2}-\d{2}$/m);
+});
+
+test('a changelog edit no commit has is refused beside a manifest the call would set, and neither is written', (t) => {
+  const dir = project(t, { [PACKAGE]: PACKAGE_TEXT, [LOG]: LOG_TEXT });
+  put(dir, LOG, `${LOG_TEXT}\n- Stray.\n`);
+  const before = bytes(dir);
+  const got = call(dir);
+  assert.deepEqual([got.ok, got.reason, got.files], [false, 'unsaved-changes', [LOG]]);
+  assert.deepEqual(bytes(dir), before);
+});
