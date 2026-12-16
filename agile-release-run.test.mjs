@@ -33,15 +33,15 @@ test('the skill runs the release workflow and calls for a notification before a 
   assert.match(text, /Before you ask[^.]*one `PushNotification`/);
 });
 
-test('the agile.mjs calls the workflow names come in order: release-branch, release gather, release write, release merge, release tag, release close', () => {
+test('the agile.mjs calls the workflow names come in order: release-branch, release gather, release files, release write, release merge, release tag, release close', () => {
   const calls = callLines().map((c) => c.call);
-  assert.deepEqual(calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release close']);
+  assert.deepEqual(calls, ['release-branch', 'release gather', 'release files', 'release write', 'release merge', 'release tag', 'release close']);
 });
 
 test('release takes its version from the branch without asking or suggesting one', () => {
   assert.match(step('branch'), /`branch` and `version`/);
   assert.doesNotMatch(REL, /- (?:header|question):|\b\d+\.\d+(\.\d+)?\b/);
-  assert.deepEqual(REL.match(/--version [^\n]+/g), Array(4).fill("--version '<version>'"));
+  assert.deepEqual(REL.match(/--version [^\n]+/g), Array(5).fill("--version '<version>'"));
 });
 
 test('every git switch the file names carries --no-overwrite-ignore', () => {
@@ -221,7 +221,7 @@ function finishSprint(w, n, branch) {
   git('switch', 'main');
 }
 
-/** release.md's calls in its order: the release branch, whose version the release ships under, the gather, the write, the commit, the switch to main, the merge, the tag and the close. */
+/** release.md's calls in its order: the release branch, whose version the release ships under, the gather, the files and their commit, the write, the record's commit, the switch to main, the merge, the tag and the close. */
 function cutRelease(w, version) {
   const calls = [];
   const cli = (...args) => { calls.push(args.slice(0, 2).join(' ')); return ok(agileCli(w.dir, ...args)); };
@@ -231,6 +231,15 @@ function cutRelease(w, version) {
   const gathered = cli('release', 'gather');
   assert.equal(gathered.unfinished, null);
   assert.ok(gathered.epics.length > 0, 'the gather lists no story');
+  const filed = cli('release', 'files', '--version', version);
+  const beforeFiles = w.git('rev-parse', 'HEAD');
+  if (filed.files.length > 0) {
+    w.git('add', '--', ...filed.files);
+    let staged = true;
+    try { w.git('diff', '--cached', '--quiet', '--', ...filed.files); staged = false; } catch { /* a non-zero exit means something is staged */ }
+    if (staged) w.git('commit', '-q', '-m', `chore: set release ${version} files`, '--', ...filed.files);
+  }
+  const filesAt = w.git('rev-parse', 'HEAD');
   const written = cli('release', 'write', '--version', version);
   const folder = `.planning/agile/releases/${version}/`;
   w.git('add', '--', folder);
@@ -239,7 +248,7 @@ function cutRelease(w, version) {
   const merged = cli('release', 'merge', '--version', version);
   const tagged = cli('release', 'tag', '--version', version);
   const closed = cli('release', 'close', '--version', version);
-  return { calls, gathered, written, merged, tagged, closed };
+  return { calls, gathered, filed, beforeFiles, filesAt, written, merged, tagged, closed };
 }
 
 test('one run from epic intake through two releases: the first ships the two finished sprints and leaves the third out, its branch is deleted, and the second ships the third from a branch of its own', (t) => {
@@ -260,7 +269,9 @@ test('one run from epic intake through two releases: the first ships the two fin
   // release 1.0.0
   const before = git('rev-parse', 'main');
   const first = cutRelease(w, 'v1.0.0');
-  assert.deepEqual(first.calls, ['release-branch', 'release gather', 'release write', 'release merge', 'release tag', 'release close']);
+  assert.deepEqual(first.calls, ['release-branch', 'release gather', 'release files', 'release write', 'release merge', 'release tag', 'release close']);
+  // the setting is off: no file is listed, no commit is made, and the record's cut is the branch's tip as it was
+  assert.deepEqual([first.filed.files, first.filesAt === first.beforeFiles, first.written.record.cut_at === first.filesAt], [[], true, true]);
   assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'main');
   assert.deepEqual(ids(rec('v1.0.0')), doneOfFinished);
   assert.deepEqual(ids(first.written.record), doneOfFinished);
@@ -282,10 +293,26 @@ test('one run from epic intake through two releases: the first ships the two fin
   assert.deepEqual(first.gathered.requirements, { shipped: ['CAT-01', 'LOAN-01'], open: ['FINE-01', 'RET-01', 'RET-02'] });
   assert.ok(first.gathered.requirements.shipped.length > 0 && first.merged.merged === true && first.tagged.made === true);
 
-  // the third sprint is finished the same way, then release 1.1.0
+  // the third sprint is finished the same way, then release 1.1.0, whose branch holds a package.json and a changelog and whose repository turns git.release_files on
   finishSprint(w, 3, third);
+  git('switch', w.release);
+  writeFileSync(join(w.root, 'package.json'), '{\n  "name": "toolshed",\n  "version": "1.0.0"\n}\n');
+  writeFileSync(join(w.root, 'CHANGELOG.md'), '# Changelog\n\n## [Unreleased]\n\n- Returns are recorded.\n\n## [1.0.0] - 2026-01-02\n\n- Loans.\n');
+  git('add', '--', 'package.json', 'CHANGELOG.md');
+  git('commit', '-q', '-m', 'chore: add the manifest and the changelog', '--', 'package.json', 'CHANGELOG.md');
+  git('switch', 'main');
+  const config = join(dir, 'config.json');
+  const settings = JSON.parse(readFileSync(config, 'utf8'));
+  writeFileSync(config, `${JSON.stringify({ ...settings, git: { ...settings.git, release_files: true } }, null, 2)}\n`);
   const second = cutRelease(w, 'v1.1.0');
   assert.deepEqual(ids(rec('v1.1.0')), ['ST-3']);
+  // the files were set and committed before the record, so the record's cut, the merge and the tag hold them
+  assert.deepEqual([second.filed.files, second.filed.changed], [['package.json', 'CHANGELOG.md'], ['package.json', 'CHANGELOG.md']]);
+  assert.equal(JSON.parse(git('show', 'v1.1.0:package.json')).version, '1.1.0');
+  assert.match(git('show', 'v1.1.0:CHANGELOG.md'), /## \[Unreleased\]\n\n## \[1\.1\.0\] - \d{4}-\d{2}-\d{2}\n\n- Returns are recorded\.\n\n## \[1\.0\.0\] - 2026-01-02/);
+  assert.notEqual(second.filesAt, second.beforeFiles);
+  assert.equal(git('log', '-1', '--format=%s', second.filesAt), 'chore: set release v1.1.0 files');
+  assert.equal(rec('v1.1.0').cut_at, second.filesAt);
   assert.deepEqual(ids(rec('v1.0.0')), doneOfFinished);
   assert.equal(git('branch', '--list', 'release/*'), '');
   assert.equal(git('rev-parse', 'v1.1.0^{commit}'), git('rev-parse', 'main'));
