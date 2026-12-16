@@ -510,10 +510,47 @@ test('a section beats the old file, which is not read: scopeWarnings names it, w
   assert.equal(m.config.workflow.config_menu, undefined, 'nothing merges the two');
   assert.deepEqual(m.warnings, []);
   assert.equal(m.scopeWarnings.length, 1);
-  assert.ok(m.scopeWarnings[0].includes(cfgOf(dir)) && /can be deleted/.test(m.scopeWarnings[0]), m.scopeWarnings[0]);
+  // it differs from what is in effect, so the warning names where, and does not read it
+  assert.ok(m.scopeWarnings[0].includes(cfgOf(dir)), m.scopeWarnings[0]);
+  assert.match(m.scopeWarnings[0], /workflow\.max_plan_tasks \(2 there, 3 here\)/);
+  assert.match(m.scopeWarnings[0], /workflow\.config_menu \(true there, false here\)/);
+  // one that matches says it can go
+  writeFileSync(cfgOf(dir), JSON.stringify({ workflow: { max_plan_tasks: 3 } }));
+  const same = mergeLayers(cfgOf(dir));
+  assert.equal(same.scopeWarnings.length, 1);
+  assert.ok(same.scopeWarnings[0].includes(cfgOf(dir)) && /can be deleted/.test(same.scopeWarnings[0]), same.scopeWarnings[0]);
   // an empty section still means converted
   writeGlobal({ projects: { [dir]: {} } });
   assert.equal(mergeLayers(cfgOf(dir)).config.workflow, undefined);
+});
+
+test('a leftover file\'s no to a two-yes key keeps it off in the merge, and in scopeWarnings only: a yes there, and a torn file, change nothing', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  const top = { git: { auto_close: true, guard_bypass: true } };
+  const both = { git: { auto_close: true, guard_bypass: true } };
+  writeGlobal({ ...top, projects: { [dir]: both } });
+  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_close: false } }));
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual([m.config.git.auto_close, m.config.git.guard_bypass], [false, true], 'only the key the file says no to');
+  assert.deepEqual([m.warnings, m.tornLayers], [[], []], 'never a warning that stops a publish');
+  assert.equal(m.scopeWarnings.length, 1);
+  assert.match(m.scopeWarnings[0], /Its no keeps git\.auto_close off in this checkout/);
+  assert.doesNotMatch(m.scopeWarnings[0], /guard_bypass \(/, 'what the no left alone is not named');
+  assert.deepEqual(m.layers.repo, both, 'the section is what is stored');
+  // a yes there turns nothing on
+  writeGlobal({ ...top, projects: { [dir]: { git: {} } } });
+  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_close: true } }));
+  const yes = mergeLayers(cfgOf(dir));
+  assert.equal(yes.config.git.auto_close, true, 'the merge is the top\'s own, as for any setting the section leaves out');
+  assert.match(yes.scopeWarnings[0], /git\.auto_close \(true there, false here\)/);
+  assert.doesNotMatch(yes.scopeWarnings[0], /keeps/);
+  // a file that can't be parsed is not read
+  writeGlobal({ ...top, projects: { [dir]: both } });
+  writeFileSync(cfgOf(dir), '{ "git": { "auto_close": false');
+  const torn = mergeLayers(cfgOf(dir));
+  assert.equal(torn.config.git.auto_close, true);
+  assert.match(torn.scopeWarnings[0], /can be deleted/);
 });
 
 test('a project with no section reads its old file, and the sections stay out of every layer', (t) => {

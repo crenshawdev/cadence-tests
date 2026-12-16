@@ -137,6 +137,21 @@ test('autoCloseLayers: a section is the project\'s answer, so an old file that s
   assert.deepEqual([a.authorized, a.repo, a.global], [false, 'unset', 'set']);
 });
 
+test('autoCloseLayers: a section\'s yes beside a leftover old file that says no stays off, and reads overruled', (t) => {
+  const { dir, global } = sectioned(t, { git: { auto_close: true } }, { git: { auto_close: true } });
+  mkdirSync(join(dir, '.planning'));
+  const file = join(dir, '.planning', 'config.json');
+  writeFileSync(file, '{"git":{"auto_close":false}}');
+  const a = layers(dir, global);
+  assert.deepEqual([a.authorized, a.repo, a.global], [false, 'overruled', 'set']);
+  assert.equal(a.repoFile, file);
+  // a yes there, no mention, a torn file or a non-object: the section's own answer
+  for (const body of ['{"git":{"auto_close":true}}', '{"git":{}}', '{"git":{"auto_close":"no"}}', '{ torn', '[false]']) {
+    writeFileSync(file, body);
+    assert.deepEqual([layers(dir, global).authorized, layers(dir, global).repo], [true, 'set'], body);
+  }
+});
+
 test('autoCloseLayers: with no section the old file is the project\'s answer, as before', (t) => {
   const g = globalText(t, JSON.stringify({ git: { auto_close: true }, projects: { '/somewhere/else': { git: {} } } }));
   const a = layers(repo(t, ON), g);

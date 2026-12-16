@@ -116,6 +116,21 @@ test('detail: an unreadable half is named as unreadable, never as the missing ha
   assert.match(r, /this project's own settings .* could not be read/);
 });
 
+test('detail: a section\'s yes that a leftover old file\'s no keeps off names the file and says to delete it or change its no', () => {
+  const file = '/work/repo/.planning/config.json';
+  const overruled = { repo: 'overruled', global: 'set', shared: false, repoFile: file, globalFile: '/home/u/.claude/cadence/config.json' };
+  const d = authorizationDetail(overruled) || '';
+  assert.ok(d.includes(file), d);
+  assert.match(d, /this project's section of the user-global config sets git\.auto_close/);
+  assert.match(d, /a no there keeps it off in this checkout/);
+  assert.match(d, /Delete that file, or change its no/);
+  const decision = decidePublish({ ...OK, autoClose: overruled });
+  assert.equal(decision.reason, 'auto-close-off');
+  assert.equal(decision.detail, d);
+  assert.deepEqual(decision.argv, []);
+  assert.match(authorizationDetail({ ...overruled, repoFile: undefined }) || '', /the old \.planning\/config\.json/);
+});
+
 test('detail: one file wearing both layer names says so, and still refuses', () => {
   // CADENCE_GLOBAL_CONFIG at the repo's own config: the repo half is set, the
   // global half reads unset because it is the same file. Telling the user to

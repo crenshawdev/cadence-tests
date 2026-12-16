@@ -5,13 +5,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { planConversion } from '../cadence-core/bin/lib/config-convert.mjs';
 import { writeSprint } from './planning.test.mjs';
 import { fill } from '../cadence-core/bin/planning/testing-policy.mjs';
+import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const SCHEMA = JSON.parse(readFileSync(join(BIN, '..', 'config.schema.json'), 'utf8')).keys;
@@ -33,8 +34,8 @@ function project(t, { settings, raw, origin, top, git = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmp, `p${++seq}-`)));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   if (git) {
-    execFileSync('git', ['init', '-q', '-b', 'main', root], { env: { ...process.env, ...HERMETIC } });
-    if (origin) execFileSync('git', ['-C', root, 'remote', 'add', 'origin', origin], { env: { ...process.env, ...HERMETIC } });
+    execFileSync('git', ['init', '-q', '-b', 'main', root], { env: { ...localGitEnv(), ...HERMETIC } });
+    if (origin) execFileSync('git', ['-C', root, 'remote', 'add', 'origin', origin], { env: { ...localGitEnv(), ...HERMETIC } });
   }
   mkdirSync(join(root, '.planning'));
   const file = join(root, '.planning', 'config.json');
@@ -45,7 +46,7 @@ function project(t, { settings, raw, origin, top, git = true } = {}) {
   return { root, planning: join(root, '.planning'), file, g, policy: join(root, POLICY) };
 }
 
-const envOf = (g, extra = {}) => ({ ...process.env, ...HERMETIC, CADENCE_GLOBAL_CONFIG: g, ...extra });
+const envOf = (g, extra = {}) => ({ ...localGitEnv(), ...HERMETIC, CADENCE_GLOBAL_CONFIG: g, ...extra });
 /** One script call, answered as the JSON line it prints. */
 function call(p, script, args, extra = {}, cwd = p.root) {
   const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', env: envOf(p.g, extra) });
@@ -56,7 +57,7 @@ const bytes = (file) => (existsSync(file) ? readFileSync(file) : null);
 /** Every file a conversion touches, as bytes or null, and the planning folder's listing. */
 const state = (p) => ({ old: bytes(p.file), bak: bytes(`${p.file}.bak`), global: bytes(p.g), policy: bytes(p.policy), listing: readdirSync(p.planning).sort() });
 const sectionsOf = (p) => JSON.parse(readFileSync(p.g, 'utf8')).projects ?? {};
-const gitIn = (p, ...args) => execFileSync('git', ['-C', p.root, ...args], { encoding: 'utf8', env: { ...process.env, ...HERMETIC } }).trim();
+const gitIn = (p, ...args) => execFileSync('git', ['-C', p.root, ...args], { encoding: 'utf8', env: { ...localGitEnv(), ...HERMETIC } }).trim();
 
 /** The first command's reading of every schema key in a project. */
 const valuesOf = (p, extra) => get(p, KEYS, extra).values;
@@ -184,7 +185,8 @@ test('git.auto_close and git.guard_bypass are on only when both files said yes, 
       // the old file comes back from a pull: it is not read
       writeFileSync(p.file, JSON.stringify({ [section]: { [name]: true } }));
       assert.equal(on(p, key), atTop && atProject, `${key} ${label}: an old file that came back`);
-      assert.match(get(p, [key]).scopeWarnings?.join(' ') ?? JSON.stringify(get(p, [key])), /can be deleted/);
+      // a yes that matches what is in effect says the file can be deleted; one that doesn't is named
+      assert.match(get(p, [key]).warnings.join(' '), atTop && atProject ? /can be deleted/ : new RegExp(`${key.replace('.', '\\.')} \\(true there, false here\\)`));
     }
   }
 });
@@ -321,6 +323,7 @@ test('a linked worktree is read in place and left alone, and the file git tracks
   const r = get(p, ['workflow.max_plan_tasks']);
   assert.equal(r.converted.tracked, true);
   assert.match(r.warnings[0], /git tracks .*config\.json, so its removal has to be committed/);
+  assert.match(r.warnings[0], /everyone else on this project and your other machines should run a Cadence command here.*falls back to their top and the defaults.*still in git's history/);
   assert.match(gitIn(p, 'status', '--porcelain'), /^ ?D .planning\/config\.json/m, 'nothing is committed for the user');
 });
 
@@ -404,4 +407,177 @@ test('the plan keeps what code reads the presence of, names what did nothing, an
   const clash = planConversion({ oldObj: { testing: { scope: 'focused' } }, topObj: {}, schema, beforeOn: {},
     policy: { exists: true, readable: true, value: { scope: 'strict' } } });
   assert.deepEqual([clash.ok, /testing\.scope is "focused".*"strict"/.test(clash.why)], [false, true]);
+});
+
+// --- fix round 1 -----------------------------------------------------------------------------------------------------
+
+const MODULE = (name) => pathToFileURL(join(BIN, 'lib', name)).href;
+
+test('a fixture\'s git calls never reach the repository or index the shell exported', (t) => {
+  const had = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE };
+  const decoy = join(tmp, `decoy-${++seq}`);
+  process.env.GIT_DIR = join(decoy, 'repo.git');
+  process.env.GIT_INDEX_FILE = join(decoy, 'index');
+  t.after(() => {
+    for (const [name, value] of [['GIT_DIR', had.dir], ['GIT_INDEX_FILE', had.index]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } }, origin: 'git@github.com:o/decoy.git' });
+  writeFileSync(join(p.root, 'f.txt'), 'x');
+  gitIn(p, 'add', '-A');
+  assert.equal(gitIn(p, 'remote', 'get-url', 'origin'), 'git@github.com:o/decoy.git', 'the remote went to the fixture');
+  assert.match(gitIn(p, 'ls-files'), /f\.txt/, 'the fixture\'s own index took the file');
+  assert.equal(existsSync(decoy), false, 'nothing was made where the shell pointed');
+});
+
+/** `config.mjs` run while another writer holds the user's file's lock, which then writes a section from what it read first, as a conversion or another project's save would. */
+async function overlapping(p, args, section) {
+  const lock = `${p.g}.lock`;
+  writeFileSync(lock, '', { flag: 'wx' });
+  const stale = JSON.parse(readFileSync(p.g, 'utf8'));
+  const child = spawn('node', [join(BIN, 'config.mjs'), ...args], { cwd: p.root, env: envOf(p.g) });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const closed = new Promise((resolve) => child.on('close', resolve));
+  // a call that ignores the lock has finished by now; one that waits for it has not
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 600))]);
+  writeFileSync(p.g, `${JSON.stringify({ ...stale, projects: { ...stale.projects, [section]: { workflow: { max_plan_tasks: 2 } } } }, null, 2)}\n`);
+  rmSync(lock);
+  await closed;
+  return JSON.parse(out.trim().split('\n').at(-1));
+}
+
+test('set --global and unset --global overlapping a conversion or another project\'s save leave both results in the file', async (t) => {
+  const p = project(t, { top: { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true } } });
+  const set = await overlapping(p, ['set', '--global', 'workflow.max_plan_tasks=4'], '/somebody/else');
+  assert.equal(set.ok, true, JSON.stringify(set));
+  const afterSet = JSON.parse(readFileSync(p.g, 'utf8'));
+  assert.equal(afterSet.workflow.max_plan_tasks, 4, 'the set is there');
+  assert.deepEqual(afterSet.projects, { '/somebody/else': { workflow: { max_plan_tasks: 2 } } }, 'so is the section that landed meanwhile');
+
+  const q = project(t, { top: { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true } } });
+  const unset = await overlapping(q, ['unset', '--global', 'workflow.config_menu'], '/somebody/else');
+  assert.equal(unset.ok, true, JSON.stringify(unset));
+  assert.deepEqual(unset.removed, ['workflow.config_menu']);
+  const afterUnset = JSON.parse(readFileSync(q.g, 'utf8'));
+  assert.deepEqual(afterUnset, { review: { consult: { tier: 'cheap' } }, workflow: {}, projects: { '/somebody/else': { workflow: { max_plan_tasks: 2 } } } });
+});
+
+test('set --global through a symlinked user file writes the file it points at, and leaves the link', (t) => {
+  const p = project(t, { top: { workflow: { config_menu: true } } });
+  const real = join(tmp, `real-${seq}.json`);
+  renameSync(p.g, real);
+  symlinkSync(real, p.g);
+  assert.equal(call(p, 'config.mjs', ['set', '--global', 'workflow.max_plan_tasks=4']).ok, true);
+  assert.equal(JSON.parse(readFileSync(real, 'utf8')).workflow.max_plan_tasks, 4);
+  assert.equal(readFileSync(p.g, 'utf8'), readFileSync(real, 'utf8'), 'still a link');
+});
+
+test('a conversion that fails after the user\'s file was written rolls back while the lock is still held, and leaves every file as it was', (t) => {
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused' } }, top: { workflow: { config_menu: true } } });
+  const was = state(p);
+  // the delete of the old file fails, as it would in a folder that can't be written to; each rename onto the user's file notes whether its lock is there
+  const script = `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const [file, glob] = process.argv.slice(1);
+    const unlink = fs.unlinkSync; const rename = fs.renameSync; const lockHeld = [];
+    fs.unlinkSync = (path) => { if (path === file) throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' }); return unlink(path); };
+    fs.renameSync = (from, to) => { if (to === glob) lockHeld.push(fs.existsSync(glob + '.lock')); return rename(from, to); };
+    syncBuiltinESMExports();
+    const { convertProject } = await import(${JSON.stringify(MODULE('config-convert.mjs'))});
+    process.stdout.write(JSON.stringify({ result: convertProject(file), lockHeld }));`;
+  const r = spawnSync('node', ['--input-type=module', '-e', script, p.file, p.g], { cwd: p.root, encoding: 'utf8', env: envOf(p.g) });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.deepEqual(got.result, { converted: false, skipped: 'failed' });
+  assert.deepEqual(got.lockHeld, [true, true], 'the section was written under the lock, and so was the put-back');
+  assert.deepEqual(state(p), was, 'every file as it was, and no backup');
+  assert.equal(existsSync(`${p.file}.bak`), false);
+});
+
+test('a project whose .planning is a symlink to another project\'s is read in place, and neither answers differently nor changes a file', (t) => {
+  const sib = project(t, { settings: { parallelization: { enabled: false } } });
+  const co = project(t, {});
+  co.g = sib.g;
+  rmSync(co.planning, { recursive: true });
+  symlinkSync(join('..', basename(sib.root), '.planning'), co.planning);
+  const key = ['parallelization.enabled'];
+  const before = [get(sib, key, NOT_NOW).values, get(co, key, NOT_NOW).values];
+  assert.deepEqual(before, [{ 'parallelization.enabled': false }, { 'parallelization.enabled': false }]);
+  const kept = state(sib);
+  const answered = get(co, key);
+  assert.deepEqual(answered.values, { 'parallelization.enabled': false });
+  assert.equal(answered.converted, undefined);
+  assert.deepEqual(state(sib), kept, 'the sibling\'s file and everything beside it is untouched');
+  assert.equal(existsSync(sib.g), false, 'nothing was written to the user\'s file');
+  assert.deepEqual([get(sib, key, NOT_NOW).values, get(co, key, NOT_NOW).values], before);
+});
+
+test('a project reached through a symlink higher up still converts', (t) => {
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } } });
+  const holder = realpathSync(mkdtempSync(join(tmp, `holder-${seq}-`)));
+  const via = join(holder, 'via');
+  symlinkSync(p.root, via);
+  const r = call(p, 'config.mjs', ['get', 'workflow.max_plan_tasks'], {}, via);
+  assert.equal(r.values['workflow.max_plan_tasks'], 3);
+  assert.match(r.warnings[0], MOVED);
+  assert.equal(existsSync(p.file), false);
+});
+
+/** `layers --key` answers a two-yes key as one value. */
+const isOn = (p, key, extra) => call(p, 'config.mjs', ['layers', '--key', key], extra).row.value;
+const REMOTE = 'git@github.com:Octo/ToolShed.git';
+
+test('a checkout whose leftover file says no stays off for git.auto_close and git.guard_bypass when another checkout of the clone converts first', (t) => {
+  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+    const [section, name] = key.split('.');
+    const top = { [section]: { [name]: true } };
+    const a = project(t, { settings: { [section]: { [name]: true } }, origin: REMOTE, top });
+    const b = project(t, { settings: { [section]: { [name]: false } }, origin: REMOTE });
+    b.g = a.g;
+    assert.equal(isOn(b, key, NOT_NOW), false, `${key}: b says no today`);
+    assert.equal(isOn(a, key), true, `${key}: a converts and is on`);
+    assert.equal(existsSync(b.file), true);
+    assert.equal(isOn(b, key), false, `${key}: b is still off`);
+    const answered = get(b, [key]);
+    assert.equal(answered.values[key], false);
+    assert.match(answered.warnings.join(' '), new RegExp(`no keeps ${key.replace('.', '\\.')} off`));
+    assert.match(call(b, 'config.mjs', ['preview', `${key}=true`]).files[0].pairs[0].after.toString(), /false/);
+    assert.equal(existsSync(b.file), true, 'the leftover is never touched');
+    // once the file says yes, or goes, b is on
+    writeFileSync(b.file, JSON.stringify({ [section]: { [name]: true } }));
+    assert.equal(isOn(b, key), true, `${key}: a yes beside a section that says yes changes nothing`);
+    rmSync(b.file);
+    assert.equal(isOn(b, key), true, `${key}: with the file gone`);
+  }
+});
+
+test('a yes in a leftover file beside a section with no yes turns nothing on, and the warning names it', (t) => {
+  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+    const [section, name] = key.split('.');
+    const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } }, top: { [section]: { [name]: true } } });
+    get(p, [key]);
+    writeFileSync(p.file, JSON.stringify({ [section]: { [name]: true } }));
+    assert.equal(isOn(p, key), false, key);
+    const w = get(p, [key]).warnings.join(' ');
+    assert.match(w, new RegExp(`${key.replace('.', '\\.')} \\(true there, false here\\)`));
+    assert.doesNotMatch(w, /keeps/, 'a yes keeps nothing');
+  }
+});
+
+test('a leftover file that differs in another setting is named and not read, and one that matches says it can be deleted', (t) => {
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } } });
+  get(p, ['workflow.max_plan_tasks']);
+  writeFileSync(p.file, JSON.stringify({ workflow: { max_plan_tasks: 5, config_menu: false }, git: { auto_close: false }, testing: { scope: 'focused' }, workflow_bogus: 1 }));
+  const r = get(p, ['workflow.max_plan_tasks']);
+  assert.equal(r.values['workflow.max_plan_tasks'], 3, 'not read');
+  assert.match(r.warnings.join(' '), /workflow\.max_plan_tasks \(5 there, 3 here\)/);
+  assert.doesNotMatch(r.warnings.join(' '), /config_menu|testing|bogus|keeps/, 'a default that matches, testing and an unknown key are not news, and the no keeps nothing');
+  writeFileSync(p.file, JSON.stringify({ workflow: { max_plan_tasks: 3 } }));
+  const same = get(p, ['workflow.max_plan_tasks']);
+  assert.match(same.warnings.join(' '), /can be deleted/);
+  writeFileSync(p.file, '{ torn');
+  assert.match(get(p, ['workflow.max_plan_tasks']).warnings.join(' '), /can be deleted/, 'a file that can\'t be parsed is not read');
 });

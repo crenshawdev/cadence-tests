@@ -693,6 +693,16 @@ test('bypass in the section alone or at the top alone: both rails decide as befo
   assert.equal(guardWithGlobal('git commit -m x', dir, topOnly).permissionDecision, 'ask');
 });
 
+test('bypass in the section and at the top, with a leftover old file that says no: both rails decide as before; one that says yes changes nothing', (t) => {
+  const dir = project(t, 'main', { git: { guard_bypass: false } });
+  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true } } } }));
+  assert.equal(guardWithGlobal('git push origin main', dir, g).permissionDecision, 'ask');
+  assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'ask');
+  const yes = project(t, 'main', { git: { guard_bypass: true } });
+  const h = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(yes)]: { git: { guard_bypass: true } } } }));
+  assert.equal(guardWithGlobal('git push origin main', yes, h), null);
+});
+
 test('the section\'s protected branches decide the commit rail', (t) => {
   const dir = project(t, 'trunk', undefined);
   const g = globalFile(t, JSON.stringify({ projects: { [realpathSync(dir)]: { git: { protected_branches: ['trunk'], on_protected: 'refuse' } } } }));
