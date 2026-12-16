@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, agileEnv, nameRelease, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, nameRelease, projectSettings, startedAgile, topSettings } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { closeRelease, mergeRelease, tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 
@@ -41,8 +41,7 @@ function project(t, { docs = true, collide = false } = {}) {
   const dir = startedAgile('cad-relgit-', t);
   addEpic(dir, 'E-02', 'Lending');
   if (!docs) {
-    const file = join(dir, 'config.json');
-    writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   }
   git(dir, 'init', '-q', '-b', 'main');
   commitFile(dir, 'f1.txt', 'base\n');
@@ -367,13 +366,12 @@ test('release close clears a release branch name that is held in the project\'s 
   const { dir } = merged(t);
   git(dir, 'config', '--local', 'cadence.releaseBranch', 'release/v1.0.0');
   assert.equal(release(dir, 'tag').ok, true);
-  // the project's settings move into a section, and its own file goes
-  const file = join(dir, 'config.json');
-  const settings = JSON.parse(readFileSync(file, 'utf8'));
+  // the project's settings are in a section of the user's file, and no file of its own holds them
+  const settings = projectSettings(dir);
   assert.equal(settings.git.release_branch_name, 'release/v1.0.0');
   const globalFile = join(dirname(dir), 'no-global.json');
-  writeFileSync(globalFile, `${JSON.stringify({ workflow: { max_plan_tasks: 4 }, projects: { [realpathSync(dirname(dir))]: settings } }, null, 2)}\n`);
-  rmSync(file);
+  topSettings(dir, (top) => { top.workflow = { max_plan_tasks: 4 }; });
+  const file = join(dir, 'config.json');
   const got = release(dir, 'close');
   assert.equal(got.ok, true, JSON.stringify(got));
   const after = JSON.parse(readFileSync(globalFile, 'utf8'));
@@ -393,7 +391,7 @@ test('release close deletes the release branch, clears its name and checks nothi
   assert.deepEqual([got.deleted, got.remote, got.remote_deleted], [true, null, false]);
   assert.equal(git(dir, 'branch', '--list', 'release/v1.0.0'), '');
   assert.equal(head(dir), 'main');
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   assert.equal(git(dir, 'config', '--local', '--get', '--default', '', 'cadence.releaseBranch'), '');
   assert.equal(gather(dir).unfinished, null);
   assert.equal(agileCli(dir, 'release-branch').reason, 'release-version-unanswered');
@@ -442,7 +440,7 @@ test('release close is refused when the tag is not made, when HEAD is on the rel
   const diverged = release(dir, 'close');
   assert.deepEqual([diverged.ok, diverged.reason], [false, 'release-diverged'], JSON.stringify(diverged));
   assert.equal(rev(dir, 'release/v1.0.0'), moved);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, 'release/v1.0.0');
+  assert.equal(projectSettings(dir).git.release_branch_name, 'release/v1.0.0');
 });
 
 test('the gather names the release at each state the three calls leave, and the calls left run to the end with one merge and one tag', (t) => {
@@ -494,7 +492,7 @@ test('a release branch that moved after the merge changes nothing: the gather sa
   git(dir, 'branch', '-D', 'release/v1.0.0');
   const got = release(dir, 'close');
   assert.deepEqual([got.ok, got.deleted], [true, false], JSON.stringify(got));
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   assert.equal(gather(dir).unfinished, null);
 });
 

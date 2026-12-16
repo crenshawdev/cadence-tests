@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, answerSetup, ignoreScratch, scratch } from './planning.test.mjs';
+import { WHO, answerSetup, ignoreScratch, scratch, topSettings } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -460,7 +460,7 @@ test('the calls next.md and review.md name, run from epic intake through the rev
   const { dir, git, ok, release, before } = ctx;
   showReview(ctx);
   // the landing's suite runs the user-global test command, which the scratch repository's environment reads from this file
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  topSettings(dir, (top) => { top.workflow = { test_command: 'exit 0' }; });
   ignoreScratch(dir);
   ok(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back'));
   git('add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');
@@ -589,7 +589,7 @@ test('the calls next.md, review.md and retrospective.md name, run from epic inta
   const ctx = runToReview(t);
   const { dir, git, ok, release, before } = ctx;
   showReview(ctx);
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  topSettings(dir, (top) => { top.workflow = { test_command: 'exit 0' }; });
   ignoreScratch(dir);
   ok(cli(dir, 'sprint', 'outcome', '--id', '1', '--to', 'sent-back'));
   git('add', '--', '.planning/agile/sprints/1/', '.planning/agile/stories/');

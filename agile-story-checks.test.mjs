@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
 
 const planning = (cwd, ...args) => {
-  const r = spawnSync('node', [join(BIN, 'planning.mjs'), ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync('node', [join(BIN, 'planning.mjs'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(cwd, 'no-global.json') } });
   return JSON.parse(r.stdout);
 };
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();

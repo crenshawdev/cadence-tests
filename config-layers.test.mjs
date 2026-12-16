@@ -201,7 +201,8 @@ function repoFixture(repo, global) {
   return { root, g };
 }
 function cli({ root, g }, args) {
-  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: g };
+  // these fixtures keep their settings in an old project file and read it where it is: the first command would move it
+  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: g, CADENCE_CONVERT: 'off' };
   let stdout;
   try { stdout = execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env, cwd: root }); }
   catch (e) { stdout = e.stdout; }

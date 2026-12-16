@@ -3,13 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, projectSettings, scratch, topSettings } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
+const POLICY = join('.github', 'cadence', 'coverage-policy.json');
 const ORDER = ['reviewers', 'forge', 'surfaces', 'git_identity', 'testing'];
 const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
 
@@ -40,14 +41,17 @@ const who = (root) => {
 };
 
 
-/** A fully answered config, changed by `edit`, written into the planning folder. */
+/** A fully answered project, its settings changed by `edit`, with a `testing` that stands for its policy file. */
 function answered(dir, edit = () => {}) {
   answerSetup(dir);
-  const file = join(dir, 'config.json');
-  const config = JSON.parse(readFileSync(file, 'utf8'));
-  config.git.release_branch_name = 'release/v5.0';
-  edit(config);
-  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  projectSettings(dir, (config) => {
+    config.git.release_branch_name = 'release/v5.0';
+    config.testing = { scope: 'focused' };
+    edit(config);
+    // the testing policy is its own file's: a test that drops `testing` leaves the project with no policy
+    if (config.testing === undefined) rmSync(join(dirname(dir), POLICY), { force: true });
+    delete config.testing;
+  });
 }
 
 test('setup reports a damaged file before asking or saving the base', (t) => {
@@ -118,9 +122,8 @@ test('a testing scope set only in the user-global layer leaves the testing quest
   const { root, dir } = project(t);
   answered(dir, (c) => { delete c.testing; });
   who(root);
-  const global = join(root, 'global.json');
-  writeFileSync(global, JSON.stringify({ testing: { scope: 'focused' } }));
-  const r = run(dir, ['setup'], { ...NO_GUESS, CADENCE_GLOBAL_CONFIG: global });
+  topSettings(dir, (top) => { top.testing = { scope: 'focused' }; });
+  const r = run(dir, ['setup'], NO_GUESS);
   assert.deepEqual(r.open, ['testing'], JSON.stringify(r));
 });
 
@@ -179,11 +182,13 @@ test('setup --save-base on a project that still has its old file keeps writing t
   execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/master'], { cwd: root });
   mkdirSync(dir);
   writeFileSync(join(dir, 'config.json'), '{"git":{"protected_branches":[]}}');
-  const r = run(dir, ['setup', '--save-base']);
+  // a relative path for the user's file keeps the first command from converting the old file
+  const keep = { CADENCE_GLOBAL_CONFIG: 'no-global.json' };
+  const r = run(dir, ['setup', '--save-base'], keep);
   assert.deepEqual([r.base, r.paths], ['master', ['.planning/config.json']]);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'config.json'))).git, { protected_branches: [], base_branch: 'master' });
   assert.equal(existsSync(join(root, 'no-global.json')), false, 'no section made');
-  assert.deepEqual(run(dir, ['setup', '--save-base']).paths, []);
+  assert.deepEqual(run(dir, ['setup', '--save-base'], keep).paths, []);
 });
 
 test('setup\'s calls leave no .planning/config.json, and an answer saved for the project lands in its section', (t) => {
@@ -257,7 +262,6 @@ test('without an outside provider setup saves Claude alone without asking', () =
 
 // --- the testing policy is the policy file's alone ----------------------------------------------------------------
 
-const POLICY = join('.github', 'cadence', 'coverage-policy.json');
 
 test('a policy file answers the testing question and no config file holds a testing section', (t) => {
   const { root, dir } = project(t);
@@ -268,7 +272,8 @@ test('a policy file answers the testing question and no config file holds a test
   writeFileSync(join(root, POLICY), '{"scope":"focused"}\n');
   const r = setup(dir);
   assert.deepEqual([r.open, r.policy_missing], [[], false], JSON.stringify(r));
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).testing, undefined);
+  assert.equal(projectSettings(dir).testing, undefined);
+  assert.equal(existsSync(join(dir, 'config.json')), false);
 });
 
 test('a policy file with a testing scope outside the three leaves the question open, and a damaged one is no answer either', (t) => {
@@ -293,7 +298,8 @@ test('--save-base writes the config file without the policy that lives in the po
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ planning: { commit_docs: true } }));
   mkdirSync(join(root, '.github', 'cadence'), { recursive: true });
   writeFileSync(join(root, POLICY), '{"scope":"focused"}\n');
-  const r = run(dir, ['setup', '--save-base'], NO_GUESS);
+  // a relative path for the user's file keeps the old file as it is, so this is the file that is written
+  const r = run(dir, ['setup', '--save-base'], { ...NO_GUESS, CADENCE_GLOBAL_CONFIG: 'no-global.json' });
   assert.deepEqual([r.ok, r.base], [true, 'main'], JSON.stringify(r));
   const written = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
   assert.deepEqual(written, { planning: { commit_docs: true }, git: { base_branch: 'main' } });

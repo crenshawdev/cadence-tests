@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, agileCli, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, answerSetup, ignoreScratch, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -506,6 +506,7 @@ function sprintProject(t, { sprint = () => {}, release = () => {} } = {}) {
   const dir = startedAgile('cad-mergeback-', t);
   const root = dirname(dir);
   gd(dir, 'init', '-q', '-b', 'main');
+  ignoreScratch(dir);
   put(root, 'f1.txt', lines('base'));
   gd(dir, 'add', 'f1.txt');
   gd(dir, 'commit', '-q', '-m', 'root');
@@ -595,6 +596,7 @@ function trackedProject(t, { sub = false, outcome = true, planned = true, onSpri
   const dir = sub ? startedBelow('cad-mergeback-tracked-', t) : startedAgile('cad-mergeback-tracked-', t);
   const root = dirname(dir);
   git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
+  ignoreScratch(dir);
   put(root, 'f1.txt', lines('base'));
   gd(dir, 'add', 'f1.txt');
   gd(dir, 'commit', '-q', '-m', 'root');
@@ -1095,8 +1097,7 @@ test('a commit added to an accepted sprint\'s branch after its merge does not re
     const dir = tracked ? trackedProject(t) : sprintProject(t, { sprint: workOn });
     if (!tracked) {
       setSprint(dir, 'in-review', 'accepted');
-      const file = join(dir, 'config.json');
-      writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+      projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
     }
     const root = dirname(dir);
     assert.equal(back(dir).merged, true, `tracked ${tracked}`);

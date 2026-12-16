@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, payloadFile, projectSettings, startedAgile, topSettings, WHO } from './planning.test.mjs';
 import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 
 // every temp folder a test here makes, removed once the file is done
@@ -217,14 +217,14 @@ function project(t, { plans = true, surfaces = ['auth'] } = {}) {
     return made.record.id;
   });
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids })).ok, true);
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  cfg.parallelization = { ...(cfg.parallelization || {}), enabled: true, use_worktrees: true };
-  cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), diff: { gate: 'advisory' }, risk_surface: surfaces ? { surfaces } : {} } };
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
+  projectSettings(dir, (cfg) => {
+    cfg.parallelization = { ...(cfg.parallelization || {}), enabled: true, use_worktrees: true };
+    cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), diff: { gate: 'advisory' }, risk_surface: surfaces ? { surfaces } : {} } };
+  });
   mkdirSync(join(dirname(dir), '.claude'), { recursive: true });
   writeFileSync(join(dirname(dir), '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
   writeFileSync(join(dirname(dir), '.gitignore'), '/payload-*.json\n/no-global.json\n/.claude/\n');
-  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'), join(dir, 'config.json'));
+  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
@@ -232,7 +232,7 @@ function project(t, { plans = true, surfaces = ['auth'] } = {}) {
   return dir;
 }
 const scratchOut = () => { const d = mkdtempSync(join(tmpdir(), 'cadwave-')); made.push(d); return d; };
-const setConfig = (dir, edit) => { const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')); edit(cfg); writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg)); };
+const setConfig = (dir, edit) => { projectSettings(dir, edit); };
 const cli = (dir, ...args) => JSON.parse(spawnSync('node', [join(ROOT, 'cadence-core', 'bin', 'agile.mjs'), ...args], { cwd: dirname(dir), encoding: 'utf8', env: agileEnv(dir) }).stdout);
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
@@ -559,7 +559,7 @@ const outsideArgs = (out, trigger, artifact, findings) => [
   ...artifact, '--instruction-file', join(out, 'ST-1-outside-prompt.md'), '--out', join(out, 'ST-1-outside-' + trigger + '.json'), '--advisory', findings,
 ];
 function outsideReviewers(dir, voices) {
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ review: { reviewers: voices } }));
+  topSettings(dir, (top) => { top.review = { reviewers: voices }; });
   setConfig(dir, (cfg) => {
     cfg.review.triggers.plan = { gate: 'advisory' };
     cfg.review.reviewers = voices;

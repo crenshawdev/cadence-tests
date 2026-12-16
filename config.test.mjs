@@ -21,7 +21,9 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 // Run config.mjs with a controlled global-config path; returns parsed JSON
 // line. Degraded results exit 1 (seam convention), so catch and parse stdout.
 function run(args, globalPath) {
-  const env = { ...process.env };
+  // most of these fixtures are an old project file read where it is; the first command would move it, and a call with
+  // no --file works on this repository's own .planning, which a test must never convert
+  const env = { ...process.env, CADENCE_CONVERT: 'off' };
   if (globalPath) env.CADENCE_GLOBAL_CONFIG = globalPath;
   try {
     return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env }));
@@ -2332,7 +2334,8 @@ test('set writes the rendered testing policy, preserving commas, and leaves unch
 
 /** config.mjs run from `cwd` (a scratch project, never this repository) against the global file `globalPath`. */
 function runIn(cwd, args, globalPath) {
-  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: globalPath, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  // an old project file is read and saved where it is; moving it into the user's file is config-convert.test.mjs's
+  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: globalPath, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_CONVERT: 'off' };
   try {
     return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env, cwd }));
   } catch (e) {

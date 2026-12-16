@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, projectSettings, scratch } from './planning.test.mjs';
 import { agileDir, releaseFile, releaseRecord, releasesDir } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { projectNames } from '../cadence-core/bin/lib/config-merge.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = import.meta.dirname;
@@ -15,7 +16,7 @@ const RELEASE = '# Release: Toolshed\n\n## Epics\n\n- E-01: Lend tools\n';
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
   GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' };
 const json = (cmd, args, cwd, more) => {
-  const r = spawnSync('node', [cmd, ...args], { cwd, encoding: 'utf8', env: { ...env, ...more } });
+  const r = spawnSync('node', [cmd, ...args], { cwd, encoding: 'utf8', env: { ...env, CADENCE_GLOBAL_CONFIG: join(cwd, 'no-global.json'), ...more } });
   return { ...JSON.parse(r.stdout), _exit: r.status };
 };
 
@@ -51,10 +52,10 @@ function close(dir, version, more) {
 
 // A null name clears the repository's release branch.
 function setReleaseBranch(dir, name) {
-  const config = join(dir, 'config.json');
-  const c = JSON.parse(readFileSync(config, 'utf8'));
-  const { release_branch_name: _drop, ...git } = c.git;
-  writeFileSync(config, JSON.stringify({ ...c, git: { ...git, ...(name === null ? {} : { release_branch_name: name }) } }));
+  projectSettings(dir, (c) => {
+    const { release_branch_name: _drop, ...git } = c.git;
+    c.git = { ...git, ...(name === null ? {} : { release_branch_name: name }) };
+  });
 }
 
 test('land-cleanup only reaps the named source, even with a merged release branch before and after a close', (t) => {
@@ -160,7 +161,8 @@ test('only a matching ruling clears each story, sprint or task review on the bra
   for (const agile of [true, false]) {
     const { root, dir, git } = started(t, agile);
     const global = join(root, '..', 'global.json');
-    for (const file of [global, join(dir, 'config.json')]) writeFileSync(file, JSON.stringify({ git: { auto_close: true } }));
+    // the project's yes is in its own section of the same file as the user's top-level yes
+    writeFileSync(global, JSON.stringify({ git: { auto_close: true }, projects: { [projectNames(root).path]: { git: { auto_close: true } } } }));
     const base = git('rev-parse', 'main').trim();
     git('commit', '-q', '--allow-empty', '-m', 'work');
     const head = git('rev-parse', 'HEAD').trim();

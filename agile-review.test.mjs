@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { AGILE_BIN, agileCli, agileEnv, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, ignoreScratch, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOWS = join(ROOT, 'cadence-core', 'workflows');
@@ -173,8 +173,7 @@ function inReview(t, { tracked, release = () => {} }) {
   writeFileSync(join(root, 'f1.txt'), 'one\nbase\nthree\n');
   save('root');
   if (!tracked) {
-    const file = join(dir, 'config.json');
-    writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   }
   assert.equal(agileCli(dir, 'release-branch').ok, true);
   git(root, 'switch', '-q', 'release/v5.0');
@@ -265,8 +264,7 @@ function twoCommits(t) {
   git(root, 'init', '-q', '-b', 'main');
   writeFileSync(join(root, 'f1.txt'), 'one\nbase\nthree\n');
   save('root');
-  const file = join(dir, 'config.json');
-  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+  projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   assert.equal(agileCli(dir, 'release-branch').ok, true);
   git(root, 'switch', '-q', 'release/v5.0');
   for (let n = 0; n < 2; n += 1) {
@@ -404,11 +402,11 @@ function sprintInReview(t, { tracked, clash = false, held = true, independent = 
   const must = (answer) => { assert.equal(answer.ok, true, JSON.stringify(answer)); return answer; };
   const save = (msg) => { git(root, 'add', '-A', '--', '.', ':(exclude).planning'); git(root, 'commit', '-q', '-m', msg); return git(root, 'rev-parse', 'HEAD'); };
   git(root, 'init', '-q', '-b', 'main');
+  ignoreScratch(dir);
   writeFileSync(join(root, 'base.txt'), 'base\n');
   save('root');
   if (!tracked) {
-    const file = join(dir, 'config.json');
-    writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   }
   must(agileCli(dir, 'release-branch'));
   git(root, 'switch', '-q', 'release/v5.0');

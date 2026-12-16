@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, projectSettings, scratch, topSettings } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RETRO = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'retrospective.md'), 'utf8');
@@ -122,9 +122,8 @@ function world(t, { back = false, commitDocs = true } = {}) {
   const dir = answerSetup(join(scratch('cad-retrospective-', t), '.planning'));
   const root = dirname(dir);
   const git = (...args) => gitIn(root, ...args);
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...cfg, planning: { commit_docs: commitDocs } }));
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: commitDocs }; });
+  topSettings(dir, (top) => { top.workflow = { test_command: 'exit 0' }; });
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   ok(agileCli(dir, 'start'));

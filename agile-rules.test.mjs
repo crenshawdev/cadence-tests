@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch, topSettings } from './planning.test.mjs';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).trim();
@@ -329,7 +329,7 @@ function sentBack(t, { settled = false, built = false } = {}) {
   }
   move(dir, 'sprint', 2, 'in-review');
   assert.equal(agileCli(dir, 'sprint', 'outcome', '--id', '2', '--to', 'sent-back').ok, true);
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ workflow: { test_command: 'true' } }));
+  topSettings(dir, (top) => { top.workflow = { test_command: 'true' }; });
   ignoreScratch(dir);
   const started = landing(dir, 'start', '--back', 'ST-3');
   assert.equal(started.ok, true, JSON.stringify(started));

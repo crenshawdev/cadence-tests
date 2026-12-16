@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, agileEnv, payloadFile, projectSettings, startedAgile } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = readFileSync(join(ROOT, 'workflows', 'plan-wave.js'), 'utf8');
@@ -259,14 +259,14 @@ function project(t) {
     return made.record.id;
   });
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: ids })).ok, true);
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  cfg.parallelization = { ...(cfg.parallelization || {}), enabled: true, use_worktrees: true };
-  cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), plan: { gate: 'advisory' } } };
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
+  projectSettings(dir, (cfg) => {
+    cfg.parallelization = { ...(cfg.parallelization || {}), enabled: true, use_worktrees: true };
+    cfg.review = { ...(cfg.review || {}), triggers: { ...(cfg.review?.triggers || {}), plan: { gate: 'advisory' } } };
+  });
   mkdirSync(join(dirname(dir), '.claude'), { recursive: true });
   writeFileSync(join(dirname(dir), '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
   writeFileSync(join(dirname(dir), '.gitignore'), '/payload-*.json\n/no-global.json\n/.claude/\n');
-  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'), join(dir, 'config.json'));
+  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
@@ -328,9 +328,7 @@ test('plan-step: write puts the plan file in the record with its size and brief,
 test('plan-prep: a wave that builds one at a time tells its planner the main tree, with no worktree limit', (t) => {
   const dir = project(t);
   const out = scratchOut(t);
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  cfg.parallelization.use_worktrees = false;
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
+  projectSettings(dir, (cfg) => { cfg.parallelization.use_worktrees = false; });
   const got = cli(dir, 'sprint', 'plan-prep', '--id', '1', '--main-root', dirname(dir), '--out-dir', out);
   assert.equal(got.side_by_side, false, JSON.stringify(got));
   const prompt = readFileSync(got.args.stories[0].planner.prompt_file, 'utf8');
@@ -341,9 +339,7 @@ test('plan-prep: a wave that builds one at a time tells its planner the main tre
 test('plan-step: a blocking plan gate answers the gate unmarked, for main to fire by hand', (t) => {
   const dir = project(t);
   const out = scratchOut(t);
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  cfg.review.triggers.plan = { gate: 'blocking' };
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
+  projectSettings(dir, (cfg) => { cfg.review.triggers.plan = { gate: 'blocking' }; });
   const r = cli(dir, 'sprint', 'plan-step', '--id', '1', '--story', 'ST-1', '--out-dir', out, '--step', 'review');
   assert.deepEqual([r.ok, r.gate, r.planned], [true, 'blocking', undefined], JSON.stringify(r));
   assert.equal(r.build, 'Build: in the main tree, one story at a time, so no worktree limit applies.', 'no prep recorded a worktree');

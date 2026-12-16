@@ -34,7 +34,7 @@ function built(t) {
   assert.equal(agileCli(dir, 'story', 'edit', '--id', id, '--payload', payloadFile(dir, { planned: true })).ok, true);
   assert.equal(agileCli(dir, 'sprint', 'add', '--payload', payloadFile(dir, { stories: [id] })).ok, true);
   writeFileSync(join(dirname(dir), '.gitignore'), '/payload-*.json\n/no-global.json\n');
-  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'), join(dir, 'config.json'));
+  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');

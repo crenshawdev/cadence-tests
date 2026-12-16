@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { WHO, agileCli, answerSetup, scratch, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, answerSetup, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
@@ -27,10 +27,7 @@ function save(dir, files, msg) {
 function project(t, { release_branch_name } = {}) {
   const dir = startedAgile('cad-fix-', t);
   if (release_branch_name === null) {
-    const file = join(dir, 'config.json');
-    const cfg = JSON.parse(readFileSync(file, 'utf8'));
-    delete cfg.git.release_branch_name;
-    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+    projectSettings(dir, (cfg) => { delete cfg.git.release_branch_name; });
   }
   git(dir, 'init', '-q', '-b', 'main');
   save(dir, { 'f1.txt': lines('base') }, 'root');

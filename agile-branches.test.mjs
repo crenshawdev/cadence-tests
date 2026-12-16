@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, ignoreScratch, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
@@ -15,13 +15,12 @@ const tip = (dir, branch) => git(dir, 'rev-parse', `refs/heads/${branch}`);
 const heads = (dir) => git(dir, 'for-each-ref', 'refs/heads');
 const commit = (dir, msg) => git(dir, 'commit', '--allow-empty', '-q', '-m', msg);
 
-/** Replaces the setup answers' git block keys in a project's config.json with `gitKeys`. */
+/** Replaces the setup answers' git block keys in the project's settings with `gitKeys`. */
 function setGit(dir, gitKeys) {
-  const file = join(dir, 'config.json');
-  const cfg = JSON.parse(readFileSync(file, 'utf8'));
-  cfg.git = { ...cfg.git, ...gitKeys };
-  for (const k of Object.keys(cfg.git)) if (cfg.git[k] === undefined) delete cfg.git[k];
-  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  projectSettings(dir, (cfg) => {
+    cfg.git = { ...cfg.git, ...gitKeys };
+    for (const k of Object.keys(cfg.git)) if (cfg.git[k] === undefined) delete cfg.git[k];
+  });
 }
 
 /** A started agile project at the top of a git repository on main with one commit, `gitKeys` laid over its git answers; its planning folder. */
@@ -101,7 +100,6 @@ test('a release branch name that is protected, at any place in the list, or one 
 
 test('with no release open, --version makes release/<version> from main and records its name; a bad or tagged version makes nothing', (t) => {
   const dir = repoProject(t, { release_branch_name: undefined });
-  const cfg = join(dir, 'config.json');
   const before = heads(dir);
   for (const bad of ['1.2.0', 'v', 'vx.1', 'v1..2', '-v1']) {
     const r = agileCli(dir, 'release-branch', '--version', bad);
@@ -111,11 +109,11 @@ test('with no release open, --version makes release/<version> from main and reco
   const taken = agileCli(dir, 'release-branch', '--version', 'v1.0.0');
   assert.deepEqual([taken.ok, taken.reason, taken.version], [false, 'release-branch-released', 'v1.0.0'], JSON.stringify(taken));
   assert.equal(heads(dir), before);
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   const made = agileCli(dir, 'release-branch', '--version', 'v1.1.0');
   assert.deepEqual([made.ok, made.branch, made.version, made.created], [true, 'release/v1.1.0', 'v1.1.0', true], JSON.stringify(made));
   assert.equal(tip(dir, 'release/v1.1.0'), tip(dir, 'main'));
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   assert.equal(git(dir, 'config', '--local', '--get', 'cadence.releaseBranch'), 'release/v1.1.0');
   assert.deepEqual([agileCli(dir, 'release-branch').branch, agileCli(dir, 'release-branch', '--version', 'v1.1.0').ok], ['release/v1.1.0', true]);
   const other = agileCli(dir, 'release-branch', '--version', 'v1.2.0');
@@ -126,7 +124,8 @@ test('opening a release on master leaves tracked config clean and shares the nam
   const dir = repoProject(t, { release_branch_name: undefined, base_branch: 'master' });
   git(dir, 'branch', '-m', 'master');
   writeFileSync(join(dir, 'agile', 'backlog.json'), JSON.stringify({ order: [], items: [] }));
-  git(dir, 'add', '.planning');
+  ignoreScratch(dir);
+  git(dir, 'add', '.planning', '.github');
   commit(dir, 'track the setup');
   const opened = agileCli(dir, 'release-branch', '--version', 'v2');
   assert.deepEqual([opened.ok, opened.from], [true, 'master'], JSON.stringify(opened));

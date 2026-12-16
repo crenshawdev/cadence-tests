@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, agileEnv, payloadFile, projectSettings, startedAgile } from './planning.test.mjs';
 import { adjPayload, adjPayloadFile } from './planning-adjudication.test.mjs';
 import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 
@@ -227,14 +227,13 @@ function reviewerResolve(dir, wave, story) {
   return got;
 }
 
-/** Sets one nested key in the project's config file. */
+/** Sets one nested key in the project's own settings. */
 function setConfig(dir, path, value) {
-  const file = join(dir, 'config.json');
-  const cfg = JSON.parse(readFileSync(file, 'utf8'));
-  let at = cfg;
-  for (const key of path.slice(0, -1)) at = at[key] ??= {};
-  at[path[path.length - 1]] = value;
-  writeFileSync(file, JSON.stringify(cfg));
+  projectSettings(dir, (cfg) => {
+    let at = cfg;
+    for (const key of path.slice(0, -1)) at = at[key] ??= {};
+    at[path[path.length - 1]] = value;
+  });
 }
 
 test('the reviewer resolve answers one review map for an S story and an M story, diff off by default, advisory when the project sets it, and phase_end beside it changes neither', (t) => {
@@ -819,10 +818,7 @@ test('a story\'s branch name sits beside the sprint\'s and its landing branch, a
   for (const name of ['cadence/sprint-1', 'cadence/sprint-1-landing', 'cadence/sprint-1-ST-1']) git(dir, 'branch', name);
   assert.deepEqual(git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/cadence').split('\n'),
     ['cadence/sprint-1', 'cadence/sprint-1-ST-1', 'cadence/sprint-1-landing']);
-  const file = join(dir, 'config.json');
-  const cfg = JSON.parse(readFileSync(file, 'utf8'));
-  cfg.git.release_branch_name = 'cadence/sprint-1-ST-1';
-  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  projectSettings(dir, (cfg) => { cfg.git.release_branch_name = 'cadence/sprint-1-ST-1'; });
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.reason], [false, 'release-branch-unusable'], JSON.stringify(r));
   assert.match(r.detail, /"cadence\/sprint-1-ST-1".*Cadence's own/);

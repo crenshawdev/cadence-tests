@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, agileEnv, nameRelease, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, nameRelease, projectSettings, startedAgile, topSettings } from './planning.test.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { readFileAt, unsavedAt } from '../cadence-core/bin/lib/agile-git.mjs';
 import { readCurrentBranch } from '../cadence-core/bin/lib/git-head.mjs';
@@ -47,10 +47,8 @@ const LOG_TEXT = [
  */
 function project(t, files, { setting = true, global = false } = {}) {
   const dir = startedAgile('cad-relfiles-', t);
-  const file = join(dir, 'config.json');
-  const cfg = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, `${JSON.stringify(setting ? { ...cfg, git: { ...cfg.git, release_files: true } } : cfg, null, 2)}\n`);
-  if (global) writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ git: { release_files: true } }));
+  if (setting) projectSettings(dir, (cfg) => { cfg.git = { ...cfg.git, release_files: true }; });
+  if (global) topSettings(dir, (top) => { top.git = { release_files: true }; });
   nameRelease(dir, BRANCH);
   git(dir, 'init', '-q', '-b', 'main');
   for (const [path, text] of Object.entries(files)) put(dir, path, text);

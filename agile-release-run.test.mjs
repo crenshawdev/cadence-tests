@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { agileDir, epicsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, projectSettings, scratch, topSettings } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REL = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'release.md'), 'utf8');
@@ -130,7 +130,7 @@ function world(t) {
   nameRelease(dir, 'release/v1.0.0');
   const root = dirname(dir);
   const git = (...args) => gitIn(root, ...args);
-  writeFileSync(join(root, 'no-global.json'), JSON.stringify({ workflow: { test_command: 'exit 0' } }));
+  topSettings(dir, (top) => { top.workflow = { test_command: 'exit 0' }; });
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   ignoreScratch(dir);
@@ -301,9 +301,7 @@ test('one run from epic intake through two releases: the first ships the two fin
   git('add', '--', 'package.json', 'CHANGELOG.md');
   git('commit', '-q', '-m', 'chore: add the manifest and the changelog', '--', 'package.json', 'CHANGELOG.md');
   git('switch', 'main');
-  const config = join(dir, 'config.json');
-  const settings = JSON.parse(readFileSync(config, 'utf8'));
-  writeFileSync(config, `${JSON.stringify({ ...settings, git: { ...settings.git, release_files: true } }, null, 2)}\n`);
+  projectSettings(dir, (settings) => { settings.git = { ...settings.git, release_files: true }; });
   const second = cutRelease(w, 'v1.1.0');
   assert.deepEqual(ids(rec('v1.1.0')), ['ST-3']);
   // the files were set and committed before the record, so the record's cut, the merge and the tag hold them

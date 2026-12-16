@@ -103,7 +103,7 @@ export function layers({ global, repo } = {}, t) {
 }
 
 export function getValue(key, fx) {
-  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile };
+  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile, CADENCE_CONVERT: 'off' };
   const raw = execFileSync('node', [CONFIG, 'get', '--file', fx.repoFile, key],
     { encoding: 'utf8', env });
   const r = JSON.parse(raw.trim());
@@ -119,7 +119,7 @@ export function getValue(key, fx) {
  * @param {{repoFile: string, globalFile: string}} fx
  */
 function getWarnings(fx) {
-  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile };
+  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile, CADENCE_CONVERT: 'off' };
   const raw = execFileSync('node', [CONFIG, 'get', '--file', fx.repoFile],
     { encoding: 'utf8', env });
   const r = JSON.parse(raw.trim());
@@ -144,7 +144,8 @@ function getWarnings(fx) {
  * @param {{globalFile: string, cwd?: string, stdin?: string}} opts
  */
 export function seam(script, args, { globalFile, cwd, stdin }) {
-  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: globalFile, XDG_CONFIG_HOME: NO_XDG };
+  // the fixtures keep their settings in an old project file, which the first command would move: they are read where they are
+  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: globalFile, XDG_CONFIG_HOME: NO_XDG, CADENCE_CONVERT: 'off' };
   delete env.OPENAI_API_KEY;
   delete env.GEMINI_API_KEY;
   delete env.DEEPSEEK_API_KEY;
@@ -825,7 +826,7 @@ function plainLayers(repo, global, t) {
 
 /** @param {string[]} args @param {{root: string, globalFile: string}} fx */
 function cli(args, fx) {
-  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile };
+  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile, CADENCE_CONVERT: 'off' };
   try { return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env, cwd: fx.root })); }
   catch (e) { return JSON.parse(e.stdout); }
 }

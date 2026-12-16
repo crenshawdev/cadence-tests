@@ -18,8 +18,10 @@ const dir = mkdtempSync(join(tmpdir(), 'cad-route-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 // A global-config path that does not exist, so tests are hermetic by default
-// (never read the dev's real ~/.claude/cadence/config.json).
-const NO_GLOBAL = join(dir, 'no-global.json');
+// (never read the dev's real ~/.claude/cadence/config.json). It is relative on purpose:
+// these fixtures keep their settings in an old project file, which a command only moves
+// into the user's file when that file's path is absolute, so it is read where it is.
+const NO_GLOBAL = 'cad-route-no-global.json';
 
 // Write a config in the shape route.mjs now reads and return its path:
 // everything the helper is handed goes under `model`. A counter guarantees
