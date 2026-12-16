@@ -169,7 +169,7 @@ test('refuse: auto_close ONLY in the global layer (repo omits) -> auto-close-off
   const d = seam(['publish', '--dir', dir], GLOBAL_ON_FILE);
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
-  assert.match(d.detail, /this repository's \.planning\/config\.json does not/);
+  assert.match(d.detail, /this project's own settings do not/);
   assert.equal(refExists(bare, RELEASE_REF), false);
 });
 
@@ -181,7 +181,7 @@ test('refuse: auto_close ONLY in the repo layer -> auto-close-off, detail names 
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
   assert.match(d.detail, /~\/\.claude\/cadence\/config\.json/);
-  assert.match(d.detail, /does not: a committed repository setting cannot authorize/);
+  assert.match(d.detail, /does not: a project setting, which can arrive with a clone, cannot authorize/);
   assert.equal(refExists(bare, RELEASE_REF), false, 'the bare origin gained no branch');
 });
 
@@ -338,8 +338,8 @@ test('publish refuse: off-everywhere and requested-globally read DIFFERENTLY', (
   const requested = seam(['publish', '--dir', repo(t, { config: { git: {} } }).dir], globalJson(t, GLOBAL_ON));
   assert.equal(off.reason, 'auto-close-off');
   assert.equal(requested.reason, 'auto-close-off');
-  assert.match(requested.detail, /user-global setting cannot authorize/);
-  assert.match(requested.detail, /\.planning\/config\.json/);
+  assert.match(requested.detail, /a setting for every project cannot authorize/);
+  assert.match(requested.detail, /its section of the user-global config/);
   assert.notEqual(off.detail, requested.detail);
   assert.ok(off.detail, 'the off-everywhere arm says which authorization was missing too');
 });
@@ -355,8 +355,8 @@ test('authorized: a user-global true is refused - the repository never opted in'
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
   assert.equal(d.requested, true, 'the merged value is reported, and did not authorize');
-  assert.match(d.detail, /user-global setting cannot authorize/);
-  assert.match(d.detail, /\.planning\/config\.json/);
+  assert.match(d.detail, /a setting for every project cannot authorize/);
+  assert.match(d.detail, /its section of the user-global config/);
   assert.equal(refExists(bare, RELEASE_REF), false, 'the read-only arm published nothing');
 });
 
@@ -401,7 +401,7 @@ test('authorized: the GitLab arm refuses with NO forge CLI spawned at all', (t) 
   assert.equal(status, 1);
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
-  assert.match(d.detail, /user-global setting cannot authorize/);
+  assert.match(d.detail, /a setting for every project cannot authorize/);
   assert.equal(existsSync(marker), false, 'a forge CLI was spawned to answer an authorization question');
 
   // The marker is not vacuously absent: running one of the stubs writes it.
@@ -414,7 +414,7 @@ test('authorized: off in BOTH layers refuses with the other sentence', (t) => {
   assert.equal(d.ok, false);
   assert.equal(d.reason, 'auto-close-off');
   assert.equal(d.requested, false);
-  assert.match(d.detail, /set in neither layer/);
+  assert.match(d.detail, /set in neither place/);
 });
 
 test('authorized: repo true with a TORN user-global file names that file as unreadable', (t) => {

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
@@ -142,7 +142,7 @@ const WORKFLOW = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agi
 const CONFIG = join(HERE, '..', 'cadence-core', 'bin', 'config.mjs');
 const askStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="ask">'), WORKFLOW.indexOf('<step name="write">'));
 const writeStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="write">'));
-const WRITES = ['config.mjs" set', 'git config --local', 'test-policy render', "> .planning/config.json"];
+const WRITES = ['config.mjs" set', 'git config --local', 'test-policy render'];
 
 test('a rule hiding only the marker keeps the epic and switch out of the index too', (t) => {
   const { root, dir } = project(t);
@@ -157,18 +157,51 @@ test('a rule hiding only the marker keeps the epic and switch out of the index t
   assert.equal(execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }), '');
 });
 
-test('setup --save-base makes the local master branch the release base and does not write twice', (t) => {
+test('setup --save-base makes the local master branch the release base in the project\'s section, and does not write twice', (t) => {
   const { root, dir } = project(t);
   execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/master'], { cwd: root });
+  const global = join(root, 'no-global.json');
   const r = run(dir, ['setup', '--save-base']);
   assert.equal(r.base, 'master');
-  assert.deepEqual(r.paths, ['.planning/config.json']);
-  const { git } = JSON.parse(readFileSync(join(dir, 'config.json')));
+  assert.deepEqual(r.paths, [], 'nothing in the project changed');
+  assert.equal(existsSync(join(dir, 'config.json')), false, 'no project file is made');
+  const written = JSON.parse(readFileSync(global, 'utf8'));
+  assert.deepEqual(Object.keys(written), ['projects'], 'the top level stays as it was');
+  const { git } = written.projects[realpathSync(root)];
   assert.deepEqual([git.base_branch, git.protected_branches[0]], ['master', 'master']);
+  const bytes = readFileSync(global);
   assert.deepEqual(run(dir, ['setup', '--save-base']).paths, []);
+  assert.deepEqual(readFileSync(global), bytes);
+});
+
+test('setup --save-base on a project that still has its old file keeps writing that file, and makes no section', (t) => {
+  const { root, dir } = project(t);
+  execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/master'], { cwd: root });
+  mkdirSync(dir);
   writeFileSync(join(dir, 'config.json'), '{"git":{"protected_branches":[]}}');
-  assert.equal(run(dir, ['setup', '--save-base']).base, 'master');
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'config.json'))).git.protected_branches, []);
+  const r = run(dir, ['setup', '--save-base']);
+  assert.deepEqual([r.base, r.paths], ['master', ['.planning/config.json']]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'config.json'))).git, { protected_branches: [], base_branch: 'master' });
+  assert.equal(existsSync(join(root, 'no-global.json')), false, 'no section made');
+  assert.deepEqual(run(dir, ['setup', '--save-base']).paths, []);
+});
+
+test('setup\'s calls leave no .planning/config.json, and an answer saved for the project lands in its section', (t) => {
+  const { root, dir } = project(t);
+  const global = join(root, 'no-global.json');
+  writeFileSync(global, JSON.stringify({ workflow: { max_plan_tasks: 5 } }));
+  const top = JSON.stringify({ workflow: { max_plan_tasks: 5 } });
+  assert.deepEqual(setup(dir).open, ORDER);
+  const saved = JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.forge_provider=github', 'git.forge_repo=octo/toolshed'],
+    { encoding: 'utf8', cwd: root, env: { ...process.env, CADENCE_GLOBAL_CONFIG: global, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } }).stdout);
+  assert.deepEqual([saved.ok, saved.file, saved.section], [true, global, realpathSync(root)]);
+  assert.equal(existsSync(join(dir, 'config.json')), false);
+  const written = JSON.parse(readFileSync(global, 'utf8'));
+  assert.equal(JSON.stringify({ workflow: written.workflow }), top, 'the top level is as it was');
+  assert.deepEqual(written.projects[realpathSync(root)], { git: { forge_provider: 'github', forge_repo: 'octo/toolshed' } });
+  // the forge question is answered by the section
+  assert.equal(setup(dir).open.includes('forge'), false);
+  assert.equal(existsSync(join(dir, 'config.json')), false);
 });
 
 test('records committed into a planning folder git ignores is an open question, and either setting answers it', (t) => {
@@ -194,38 +227,24 @@ test('every question is asked, in the order the setup call lists them, before th
   for (const w of WRITES) assert.ok(writeStep.includes(w), `the write step names ${w}`);
 });
 
-test('the empty config precedes the first set and identity stays local', () => {
-  const lines = writeStep.split('\n');
-  const empty = lines.findIndex((l) => l.includes('> .planning/config.json'));
-  const set = lines.findIndex((l) => l.includes('config.mjs" set'));
-  assert.ok(empty > 0 && set > empty, `the {} line (${empty}) precedes the set (${set})`);
-  assert.match(lines[empty], /^\s*\[ -e \.planning\/config\.json \] \|\| /);
+test('identity stays local, and the write step makes no project file', () => {
   assert.match(writeStep, /git config --local user\.name "\$\(cat <D>\/name\.txt\)"/);
   assert.match(writeStep, /git config --local user\.email "\$\(cat <D>\/email\.txt\)"/);
   const commands = WORKFLOW.split('```').filter((_, i) => i % 2 === 1).join('\n');
   assert.ok(!/git config --global|git init/.test(commands), 'no global identity and no git init command here');
+  assert.ok(!/\.planning\/config\.json|printf '\{\}/.test(commands), 'no command makes a project file');
 });
 
-test('the empty config line gives a new project a config that set accepts, and leaves one that exists as it was', (t) => {
-  const line = WORKFLOW.split('\n').find((l) => l.includes('> .planning/config.json')).trim();
+test('nothing makes a project file any more: the write step drops the empty-file line, and set works on a new project', (t) => {
+  assert.ok(!WORKFLOW.includes('> .planning/config.json'), 'the line that made an empty project file is gone');
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
-  const fresh = () => {
-    const { root, dir } = project(t);
-    env.CADENCE_GLOBAL_CONFIG = join(root, 'no-global.json');
-    const started = spawnSync('node', [AGILE, 'start', '--dir', dir], { encoding: 'utf8', env, cwd: root });
-    assert.equal(JSON.parse(started.stdout).ok, true, started.stdout);
-    return root;
-  };
-  const set = (root) => JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.base_branch=main'], { encoding: 'utf8', env, cwd: root }).stdout);
-  const without = fresh();
-  assert.deepEqual([set(without).ok, set(without).reason], [false, 'read'], 'without the line, set refuses a project with no config');
-  const root = fresh();
-  assert.equal(spawnSync('sh', ['-c', line], { cwd: root }).status, 0);
-  assert.equal(set(root).ok, true);
-  const kept = fresh();
-  writeFileSync(join(kept, '.planning', 'config.json'), '{"a":1}\n');
-  assert.equal(spawnSync('sh', ['-c', line], { cwd: kept }).status, 0);
-  assert.equal(readFileSync(join(kept, '.planning', 'config.json'), 'utf8'), '{"a":1}\n');
+  const { root, dir } = project(t);
+  env.CADENCE_GLOBAL_CONFIG = join(root, 'no-global.json');
+  const started = spawnSync('node', [AGILE, 'start', '--dir', dir], { encoding: 'utf8', env, cwd: root });
+  assert.equal(JSON.parse(started.stdout).ok, true, started.stdout);
+  const set = JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.base_branch=main'], { encoding: 'utf8', env, cwd: root }).stdout);
+  assert.deepEqual([set.ok, set.section], [true, realpathSync(root)]);
+  assert.equal(existsSync(join(root, '.planning', 'config.json')), false);
 });
 
 test('without an outside provider setup saves Claude alone without asking', () => {

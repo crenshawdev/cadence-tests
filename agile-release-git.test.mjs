@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agileCli, agileEnv, nameRelease, startedAgile } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -361,6 +361,27 @@ test('merge and tag report the signing error from Git', (t) => {
   git(dir, 'config', 'tag.gpgsign', 'true');
   assert.match(release(dir, 'tag').detail, /missing-test-signer/);
   assert.equal(git(dir, 'tag', '-l'), '');
+});
+
+test('release close clears a release branch name that is held in the project\'s section of the user\'s config', (t) => {
+  const { dir } = merged(t);
+  git(dir, 'config', '--local', 'cadence.releaseBranch', 'release/v1.0.0');
+  assert.equal(release(dir, 'tag').ok, true);
+  // the project's settings move into a section, and its own file goes
+  const file = join(dir, 'config.json');
+  const settings = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(settings.git.release_branch_name, 'release/v1.0.0');
+  const globalFile = join(dirname(dir), 'no-global.json');
+  writeFileSync(globalFile, `${JSON.stringify({ workflow: { max_plan_tasks: 4 }, projects: { [realpathSync(dirname(dir))]: settings } }, null, 2)}\n`);
+  rmSync(file);
+  const got = release(dir, 'close');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const after = JSON.parse(readFileSync(globalFile, 'utf8'));
+  assert.equal(after.projects[realpathSync(dirname(dir))].git.release_branch_name, undefined);
+  assert.equal(after.projects[realpathSync(dirname(dir))].git.forge_repo, 'octo/toolshed', 'the rest of the section stays');
+  assert.deepEqual(after.workflow, { max_plan_tasks: 4 }, 'the top level stays');
+  assert.equal(existsSync(file), false, 'no project file came back');
+  assert.equal(git(dir, 'config', '--local', '--get', '--default', '', 'cadence.releaseBranch'), '');
 });
 
 test('release close deletes the release branch, clears its name and checks nothing out, and after it no release is open', (t) => {

@@ -86,22 +86,22 @@ test('detail: repo-only names the user-global file as the missing half', () => {
   const d = authorizationDetail(REPO_ONLY) || '';
   assert.match(d, /~\/\.claude\/cadence\/config\.json/);
   assert.match(d, /CADENCE_GLOBAL_CONFIG/);
-  assert.match(d, /committed repository setting cannot authorize/);
+  assert.match(d, /a project setting, which can arrive with a clone, cannot authorize/);
   assert.match(d, /"git": \{"auto_close": true\}/);
   assert.doesNotMatch(d, /config\.mjs/);
 });
 
-test('detail: global-only names the repository\'s .planning/config.json', () => {
+test('detail: global-only names the project\'s own section of the user-global config', () => {
   const d = authorizationDetail(GLOBAL_ONLY) || '';
-  assert.match(d, /user-global setting cannot authorize/);
-  assert.match(d, /Set "git": \{"auto_close": true\} in this repository's own \.planning\/config\.json/);
+  assert.match(d, /a setting for every project cannot authorize/);
+  assert.match(d, /Set "git": \{"auto_close": true\} for this project, in its section of the user-global config/);
   assert.doesNotMatch(d, /config\.mjs/);
 });
 
-test('detail: neither names both files', () => {
+test('detail: neither names both places', () => {
   const d = authorizationDetail(NEITHER) || '';
-  assert.match(d, /set in neither layer/);
-  assert.match(d, /\.planning\/config\.json/);
+  assert.match(d, /set in neither place/);
+  assert.match(d, /its section of the user-global config/);
   assert.match(d, /~\/\.claude\/cadence\/config\.json/);
 });
 
@@ -111,9 +111,9 @@ test('detail: an unreadable half is named as unreadable, never as the missing ha
   assert.match(d, /could not be read/);
   assert.match(d, /cannot be proven/);
   assert.doesNotMatch(d, /does not:|Set "git"|missing/);
-  // A torn repo file names the repository's own file the same way.
+  // A torn project half names the project's own settings the same way.
   const r = authorizationDetail({ repo: 'unreadable', global: 'set' }) || '';
-  assert.match(r, /this repository's \.planning\/config\.json could not be read/);
+  assert.match(r, /this project's own settings .* could not be read/);
 });
 
 test('detail: one file wearing both layer names says so, and still refuses', () => {

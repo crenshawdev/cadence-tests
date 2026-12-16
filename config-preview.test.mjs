@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,10 +170,16 @@ test('a torn layer is refused naming the file, and a missing repo config is refu
   assert.ok(r.detail.includes(torn.g), r.detail);
   const tornRepo = fixture({ repo: '{ nope' });
   assert.ok(preview(tornRepo, 'git.create_tag=false').detail.includes(tornRepo.repoFile));
+  // no project file is wanted any more: the key lands in the project's new section of the user's file
   const none = fixture({});
-  const missing = preview(none, 'git.create_tag=false');
-  assert.deepEqual([missing.ok, missing.reason], [false, 'read']);
-  assert.ok(missing.detail.includes(none.repoFile));
+  const fresh = preview(none, 'git.create_tag=false');
+  assert.equal(fresh.ok, true, JSON.stringify(fresh));
+  assert.deepEqual([fileOf(fresh, 'repo').file, fileOf(fresh, 'repo').section], [none.g, realpathSync(none.root)]);
+  // a user's file it cannot read has no section to preview into
+  const tornGlobal = fixture({ global: '{ nope' });
+  const refused = preview(tornGlobal, 'git.create_tag=false');
+  assert.deepEqual([refused.ok, refused.reason], [false, 'read']);
+  assert.ok(refused.detail.includes(tornGlobal.g), refused.detail);
   // a global-only batch needs no repo config
   assert.equal(preview(none, 'workflow.test_command=x').ok, true);
 });
@@ -233,4 +239,63 @@ test('an old file that holds testing keeps naming itself, as it always did', () 
   const r = preview(f, 'testing.coverage.lines=90');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(r.files.map((x) => x.file), [f.repoFile]);
+});
+
+// --- a project's settings in its section of the user's file ------------------------------------------------------
+
+/** A project whose settings are in its section of the user's file, and no project file. */
+function sectioned(section, top = {}) {
+  const f = fixture({});
+  mkdirSync(dirname(f.g), { recursive: true });
+  writeFileSync(f.g, JSON.stringify({ ...top, projects: { [realpathSync(f.root)]: section } }));
+  return f;
+}
+
+test('a project key previews into its section: the file and the section named, every real file left alone', () => {
+  const f = sectioned({ ...AUTH, git: { create_tag: true } }, { git: { auto_branch: 'auto' } });
+  const before = hashes(f);
+  const r = preview(f, 'git.create_tag=false', 'git.auto_close=true');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const repo = fileOf(r, 'repo');
+  assert.deepEqual([repo.file, repo.section], [f.g, realpathSync(f.root)]);
+  const tag = repo.pairs.find((p) => p.key === 'git.create_tag');
+  assert.deepEqual([tag.before, tag.after], [true, false]);
+  // the second place git.auto_close waits for is the top of the same file
+  const close = repo.pairs.find((p) => p.key === 'git.auto_close');
+  assert.deepEqual([close.stays_off, close.second_file], [true, { layer: 'global', file: f.g }]);
+  assert.deepEqual(hashes(f), before);
+  assert.equal(readdirSync(join(f.root, '.planning')).length, 0, 'no project file made');
+});
+
+test('a key for the top of the file previews beside a project key, in the one file under two names', () => {
+  const f = sectioned({ ...AUTH });
+  const before = hashes(f);
+  const r = preview(f, 'workflow.test_command=x', 'git.create_tag=false');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.files.length, 2);
+  assert.equal(fileOf(r, 'repo').section, realpathSync(f.root));
+  assert.equal('section' in fileOf(r, 'global'), false);
+  assert.deepEqual(hashes(f), before);
+});
+
+test('git.auto_close from the top of the file waits for the section: the second place is named with its section', () => {
+  const f = sectioned({ ...AUTH }, { git: { auto_close: true } });
+  const r = preview(f, 'git.auto_close=true');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const pair = fileOf(r, 'repo').pairs[0];
+  assert.deepEqual([pair.before, pair.after], [false, true]);
+  assert.equal('second_file' in pair, false);
+});
+
+test('a refusal by a section\'s scratch set names the real section, never the scratch folder', () => {
+  const f = sectioned({ review: 'x' });
+  const r = preview(f, 'review.request_timeout_ms=600000');
+  assert.deepEqual([r.ok, r.reason], [false, 'invalid']);
+  assert.doesNotMatch(JSON.stringify(r), /\/cad-preview-(?!test-)/);
+});
+
+test('an old file with no section previews into that file, as before', () => {
+  const f = fixture({ repo: { ...AUTH }, global: {} });
+  const r = preview(f, 'git.create_tag=false');
+  assert.deepEqual([fileOf(r, 'repo').file, 'section' in fileOf(r, 'repo')], [f.repoFile, false]);
 });
