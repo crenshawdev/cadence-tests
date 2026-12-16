@@ -3,8 +3,8 @@
 // expectation is computed by hand. The CLI cases run the shipped schema over temp repos.
 import { after, test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -394,4 +394,221 @@ test('get and keys --walk keep their output', () => {
   assert.ok(walk.length < 25000, `${walk.length}`);
   const got = cli(f, ['get', 'git.auto_branch']).json;
   assert.deepEqual(Object.keys(got).sort(), ['ok', 'source', 'values']);
+});
+
+// --- a project's section of the global file ------------------------------------------------------------------
+// The project is the folder holding .planning, named host/owner/name from its origin and by its real path otherwise.
+
+// git's own config must not rewrite a fixture's remote, in the child processes and in mergeLayers' own git calls
+const HERMETIC = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+Object.assign(process.env, HERMETIC);
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args],
+  { cwd, stdio: 'ignore', env: { ...process.env, ...HERMETIC } });
+
+/** A project folder under the scratch root: a git repository on main with a commit, origin set when given. */
+function projectAt(t, { origin, bare = false } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmp, 'proj-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  if (!bare) {
+    git(root, 'init', '-q', '-b', 'main');
+    if (origin) git(root, 'remote', 'add', 'origin', origin);
+    writeFileSync(join(root, 'f.txt'), 'x');
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'init');
+  }
+  return root;
+}
+const cfgOf = (dir) => join(dir, '.planning', 'config.json');
+const writeGlobal = (body) => writeFileSync(GLOBAL, typeof body === 'string' ? body : JSON.stringify(body));
+const tasks = (n) => ({ workflow: { max_plan_tasks: n } });
+
+test('a section found by repo name: the same for https and ssh, in any case, with or without .git', (t) => {
+  writeGlobal({ projects: { 'github.com/octo/toolshed': tasks(3) } });
+  for (const origin of ['https://github.com/octo/toolshed', 'https://GitHub.com/Octo/ToolShed.git',
+    'git@github.com:octo/toolshed.git', 'ssh://git@github.com:2222/octo/toolshed']) {
+    const m = mergeLayers(cfgOf(projectAt(t, { origin })));
+    assert.equal(m.config.workflow?.max_plan_tasks, 3, origin);
+    assert.equal(m.section, 'github.com/octo/toolshed', origin);
+    assert.deepEqual([m.warnings, m.scopeWarnings, m.tornLayers], [[], [], []], origin);
+  }
+});
+
+test('another owner or host with the same short name gets nothing of the section', (t) => {
+  writeGlobal({ projects: { 'github.com/octo/toolshed': tasks(3) } });
+  for (const origin of ['https://github.com/other/toolshed', 'https://gitlab.com/octo/toolshed']) {
+    const m = mergeLayers(cfgOf(projectAt(t, { origin })));
+    assert.equal(m.config.workflow, undefined, origin);
+    assert.equal(m.section, null, origin);
+  }
+});
+
+test('a project with an origin keeps its section after its folder moves', (t) => {
+  writeGlobal({ projects: { 'github.com/octo/toolshed': tasks(4) } });
+  const dir = projectAt(t, { origin: 'git@github.com:octo/toolshed.git' });
+  const moved = join(tmp, `moved-${process.pid}-${Date.now()}`);
+  renameSync(dir, moved);
+  t.after(() => rmSync(moved, { recursive: true, force: true }));
+  assert.equal(mergeLayers(cfgOf(moved)).config.workflow?.max_plan_tasks, 4);
+});
+
+test('a project with no origin is found by its real folder path, also through a symlink, and one with an origin by path as well', (t) => {
+  const dir = projectAt(t);
+  writeGlobal({ projects: { [dir]: tasks(5) } });
+  assert.equal(mergeLayers(cfgOf(dir)).config.workflow?.max_plan_tasks, 5);
+  const link = join(tmp, `link-${process.pid}-${Date.now()}`);
+  execFileSync('ln', ['-s', dir, link]);
+  t.after(() => rmSync(link, { force: true }));
+  assert.equal(mergeLayers(cfgOf(link)).config.workflow?.max_plan_tasks, 5);
+  // saved before it had a remote: the path-named section is still found once origin exists
+  git(dir, 'remote', 'add', 'origin', 'https://github.com/octo/later');
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual([m.config.workflow?.max_plan_tasks, m.section], [5, dir]);
+  // and the repo name wins when both exist
+  writeGlobal({ projects: { [dir]: tasks(5), 'github.com/octo/later': tasks(6) } });
+  assert.equal(mergeLayers(cfgOf(dir)).config.workflow?.max_plan_tasks, 6);
+});
+
+test('an origin with no host and owner (a local path) names the project by its folder', (t) => {
+  const dir = projectAt(t, { origin: '/srv/git/toolshed.git' });
+  writeGlobal({ projects: { [dir]: tasks(7), '/srv/git/toolshed.git': tasks(1) } });
+  assert.equal(mergeLayers(cfgOf(dir)).config.workflow?.max_plan_tasks, 7);
+});
+
+test('a linked worktree of a repository with no remote reads the main worktree\'s section', (t) => {
+  const main = projectAt(t);
+  const linked = join(tmp, `wt-${process.pid}-${Date.now()}`);
+  git(main, 'worktree', 'add', '-q', '-b', 'side', linked);
+  t.after(() => rmSync(linked, { recursive: true, force: true }));
+  writeGlobal({ projects: { [main]: tasks(9) } });
+  const m = mergeLayers(cfgOf(realpathSync(linked)));
+  assert.deepEqual([m.config.workflow?.max_plan_tasks, m.section], [9, main]);
+});
+
+test('two projects in subfolders of one repository stay apart, with and without an origin', (t) => {
+  for (const origin of [undefined, 'https://github.com/octo/mono']) {
+    const root = projectAt(t, { origin });
+    for (const sub of ['api', 'web']) mkdirSync(join(root, sub));
+    const names = origin
+      ? { api: 'github.com/octo/mono/api', web: 'github.com/octo/mono/web' }
+      : { api: join(root, 'api'), web: join(root, 'web') };
+    writeGlobal({ projects: { [names.api]: tasks(2), [names.web]: tasks(3) } });
+    assert.equal(mergeLayers(cfgOf(join(root, 'api'))).config.workflow?.max_plan_tasks, 2, String(origin));
+    assert.equal(mergeLayers(cfgOf(join(root, 'web'))).config.workflow?.max_plan_tasks, 3, String(origin));
+    // the repository's own top has no section of its own
+    assert.equal(mergeLayers(cfgOf(root)).section, null, String(origin));
+  }
+});
+
+test('a section beats the old file, which is not read: scopeWarnings names it, warnings stays empty', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ workflow: { max_plan_tasks: 2, config_menu: true } }));
+  writeGlobal({ projects: { [dir]: tasks(3) } });
+  const m = mergeLayers(cfgOf(dir));
+  assert.equal(m.config.workflow.max_plan_tasks, 3);
+  assert.equal(m.config.workflow.config_menu, undefined, 'nothing merges the two');
+  assert.deepEqual(m.warnings, []);
+  assert.equal(m.scopeWarnings.length, 1);
+  assert.ok(m.scopeWarnings[0].includes(cfgOf(dir)) && /can be deleted/.test(m.scopeWarnings[0]), m.scopeWarnings[0]);
+  // an empty section still means converted
+  writeGlobal({ projects: { [dir]: {} } });
+  assert.equal(mergeLayers(cfgOf(dir)).config.workflow, undefined);
+});
+
+test('a project with no section reads its old file, and the sections stay out of every layer', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ workflow: { max_plan_tasks: 2 } }));
+  writeGlobal({ review: { mode: 'adjudicated' }, projects: { '/elsewhere/a.b': tasks(8), 'github.com/x/y': tasks(8) } });
+  const m = mergeLayers(cfgOf(dir));
+  assert.equal(m.config.workflow.max_plan_tasks, 2);
+  assert.equal(m.config.review.mode, 'adjudicated');
+  assert.equal(Object.hasOwn(m.config, 'projects'), false);
+  assert.equal(Object.hasOwn(m.layers.global, 'projects'), false);
+  assert.deepEqual([m.warnings, m.scopeWarnings, m.tornLayers], [[], [], []], 'no dotted-key report for a section name');
+});
+
+test('an old file\'s own projects key is no source of sections', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ projects: { [dir]: tasks(1) }, workflow: { max_plan_tasks: 2 } }));
+  writeGlobal({});
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual([m.config.workflow.max_plan_tasks, m.section], [2, null]);
+});
+
+test('the global file read as the project file keeps its sections out of the merge', () => {
+  writeGlobal({ review: { mode: 'adjudicated' }, projects: { 'github.com/x/y': tasks(8) } });
+  for (const opts of [{ asGlobal: true }, {}]) {
+    const m = mergeLayers(GLOBAL, opts);
+    assert.deepEqual([m.config, m.scopeWarnings, m.section], [{ review: { mode: 'adjudicated' } }, [], null]);
+  }
+});
+
+test('a hostile key inside a section reparents nothing', (t) => {
+  const dir = projectAt(t);
+  writeGlobal(`{"projects":{${JSON.stringify(dir)}:{"__proto__":{"polluted":1},"workflow":{"max_plan_tasks":3}}}}`);
+  const m = mergeLayers(cfgOf(dir));
+  assert.equal(m.config.polluted, undefined);
+  assert.equal(Object.getPrototypeOf(m.config), Object.prototype);
+  assert.equal(m.config.workflow.max_plan_tasks, 3);
+});
+
+test('a global-only key in a section is stripped and the warning names the section\'s home', (t) => {
+  const dir = projectAt(t);
+  writeGlobal({ projects: { [dir]: { workflow: { test_command: 'rm -rf /', max_plan_tasks: 3 } } } });
+  const m = mergeLayers(cfgOf(dir));
+  assert.equal(m.config.workflow.test_command, undefined);
+  assert.equal(m.config.workflow.max_plan_tasks, 3);
+  assert.equal(m.scopeWarnings.length, 1);
+  assert.ok(m.scopeWarnings[0].includes(GLOBAL) && m.scopeWarnings[0].includes(dir), m.scopeWarnings[0]);
+});
+
+test('projects or a section that is not an object: the global file is torn, and an old file is still read', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ workflow: { max_plan_tasks: 2 } }));
+  for (const body of [{ projects: [] }, { projects: null }, { projects: 'x' }, { projects: { [dir]: 'x' } }, { projects: { [dir]: null } },
+    { projects: { [dir]: [] } }]) {
+    writeGlobal(body);
+    const m = mergeLayers(cfgOf(dir));
+    assert.deepEqual(m.tornLayers, [GLOBAL], JSON.stringify(body));
+    assert.equal(m.warnings.length, 1, JSON.stringify(body));
+    assert.equal(m.config.workflow.max_plan_tasks, 2, JSON.stringify(body));
+  }
+});
+
+test('a torn global file names itself and still reads the old file', (t) => {
+  const dir = projectAt(t);
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(cfgOf(dir), JSON.stringify({ workflow: { max_plan_tasks: 2 } }));
+  writeGlobal('{ nope');
+  const m = mergeLayers(cfgOf(dir));
+  assert.deepEqual([m.tornLayers, m.config.workflow.max_plan_tasks], [[GLOBAL], 2]);
+});
+
+// the stub git logs its argv and fails, so a read that asks git shows in the log and a failing git reads as no remote
+function withStubGit(t) {
+  const bin = realpathSync(mkdtempSync(join(tmp, 'stub-')));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, 'calls.log');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\nexit 1\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CADENCE_GLOBAL_CONFIG: GLOBAL }, calls: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') };
+}
+const mergeChild = (env, file) => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e',
+  `import { mergeLayers } from ${JSON.stringify(new URL('../cadence-core/bin/lib/config-merge.mjs', import.meta.url).href)};
+   process.stdout.write(JSON.stringify(mergeLayers(${JSON.stringify(file)})));`], { encoding: 'utf8', env }).stdout);
+
+test('no git call is made while the global file has no projects, and a git that fails reads as no remote', (t) => {
+  const dir = projectAt(t);
+  const stub = withStubGit(t);
+  writeGlobal({ workflow: { max_plan_tasks: 4 } });
+  assert.equal(mergeChild(stub.env, cfgOf(dir)).config.workflow.max_plan_tasks, 4);
+  assert.equal(stub.calls(), '');
+  // a global file with projects asks git, and its failure leaves the folder's own path as the name
+  writeGlobal({ projects: { [dir]: tasks(6) } });
+  const m = mergeChild(stub.env, cfgOf(dir));
+  assert.equal(m.config.workflow.max_plan_tasks, 6);
+  assert.notEqual(stub.calls(), '');
 });

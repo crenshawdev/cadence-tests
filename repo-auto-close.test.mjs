@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -101,4 +101,69 @@ test('autoCloseLayers: a non-object layer reads unreadable and never throws on a
   assert.deepEqual([a.authorized, a.repo, a.global], [false, 'unreadable', 'set']);
   const b = layers(join(tmpdir(), 'cad-no-such-dir-' + process.pid), globalText(t, ON));
   assert.deepEqual([b.authorized, b.repo, b.global], [false, 'unset', 'set']);
+});
+
+// ---------------------------------------------------------------------------
+// The project's own half can sit in its section of the global file (`projects`, named by the folder's real path
+// where it has no origin). The top level is then the global half, and the same two-yes rule holds.
+
+/** A project folder with no .planning/config.json, and a global file holding `top` and the folder's section. */
+function sectioned(t, top, section) {
+  const dir = repo(t);
+  const body = { ...top, projects: section === undefined ? {} : { [realpathSync(dir)]: section } };
+  return { dir, global: globalText(t, JSON.stringify(body)) };
+}
+
+test('autoCloseLayers: a yes in the section and a yes at the top authorizes', (t) => {
+  const { dir, global } = sectioned(t, { git: { auto_close: true } }, { git: { auto_close: true } });
+  const a = layers(dir, global);
+  assert.deepEqual([a.authorized, a.repo, a.global, a.shared], [true, 'set', 'set', false]);
+});
+
+test('autoCloseLayers: a yes in only one of the two does not authorize', (t) => {
+  const sectionOnly = sectioned(t, {}, { git: { auto_close: true } });
+  const a = layers(sectionOnly.dir, sectionOnly.global);
+  assert.deepEqual([a.authorized, a.repo, a.global], [false, 'set', 'unset']);
+  const topOnly = sectioned(t, { git: { auto_close: true } }, { git: {} });
+  const b = layers(topOnly.dir, topOnly.global);
+  assert.deepEqual([b.authorized, b.repo, b.global], [false, 'unset', 'set']);
+});
+
+test('autoCloseLayers: a section is the project\'s answer, so an old file that says yes beside it adds nothing', (t) => {
+  const { dir, global } = sectioned(t, { git: { auto_close: true } }, { git: {} });
+  mkdirSync(join(dir, '.planning'));
+  writeFileSync(join(dir, '.planning', 'config.json'), ON);
+  const a = layers(dir, global);
+  assert.deepEqual([a.authorized, a.repo, a.global], [false, 'unset', 'set']);
+});
+
+test('autoCloseLayers: with no section the old file is the project\'s answer, as before', (t) => {
+  const g = globalText(t, JSON.stringify({ git: { auto_close: true }, projects: { '/somewhere/else': { git: {} } } }));
+  const a = layers(repo(t, ON), g);
+  assert.deepEqual([a.authorized, a.repo, a.global], [true, 'set', 'set']);
+});
+
+test('autoCloseLayers: a section or projects that is not an object reads unreadable and withholds', (t) => {
+  for (const section of ['x', null, [true], 7]) {
+    const { dir, global } = sectioned(t, { git: { auto_close: true } }, section);
+    const a = layers(dir, global);
+    assert.deepEqual([a.authorized, a.repo, a.global], [false, 'unreadable', 'set'], JSON.stringify(section));
+  }
+  for (const projects of [null, 'x', [], 1]) {
+    const dir = repo(t, ON);
+    const a = layers(dir, globalText(t, JSON.stringify({ git: { auto_close: true }, projects })));
+    assert.deepEqual([a.authorized, a.repo], [false, 'unreadable'], JSON.stringify(projects));
+  }
+});
+
+test('autoCloseLayers: a torn global file withholds even where the section says yes', (t) => {
+  const dir = repo(t);
+  const a = layers(dir, globalText(t, '{"git":{"auto_close":true},"projects":{'));
+  assert.deepEqual([a.authorized, a.global], [false, 'unreadable']);
+});
+
+test('autoCloseLayers: a yes under projects is never read as the top level\'s own', (t) => {
+  const dir = repo(t, ON);
+  const a = layers(dir, globalText(t, JSON.stringify({ projects: { git: { auto_close: true }, '/x': { git: { auto_close: true } } } })));
+  assert.deepEqual([a.authorized, a.repo, a.global], [false, 'set', 'unset']);
 });

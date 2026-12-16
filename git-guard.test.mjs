@@ -8,7 +8,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -674,6 +674,42 @@ test('bypass with a torn global layer: the hook decides as before', (t) => {
   const torn = globalFile(t, '{ nope');
   assert.equal(guardWithGlobal('git push origin main', dir, torn).permissionDecision, 'ask');
   assert.equal(guardWithGlobal('git commit -m x', dir, torn).permissionDecision, 'ask');
+});
+
+test('bypass with the project\'s yes in its section of the global file and the top level\'s yes: no decision', (t) => {
+  const dir = project(t, 'main', undefined);
+  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true, on_protected: 'refuse' } } } }));
+  assert.equal(guardWithGlobal('git push origin main', dir, g), null);
+  assert.equal(guardWithGlobal('git commit -m x', dir, g), null);
+});
+
+test('bypass in the section alone or at the top alone: both rails decide as before', (t) => {
+  const dir = project(t, 'main', undefined);
+  const section = { [realpathSync(dir)]: { git: { guard_bypass: true } } };
+  const sectionOnly = globalFile(t, JSON.stringify({ projects: section }));
+  assert.equal(guardWithGlobal('git push origin main', dir, sectionOnly).permissionDecision, 'ask');
+  assert.equal(guardWithGlobal('git commit -m x', dir, sectionOnly).permissionDecision, 'ask');
+  const topOnly = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: {} } } }));
+  assert.equal(guardWithGlobal('git commit -m x', dir, topOnly).permissionDecision, 'ask');
+});
+
+test('the section\'s protected branches decide the commit rail', (t) => {
+  const dir = project(t, 'trunk', undefined);
+  const g = globalFile(t, JSON.stringify({ projects: { [realpathSync(dir)]: { git: { protected_branches: ['trunk'], on_protected: 'refuse' } } } }));
+  assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'deny');
+});
+
+test('a torn global file with a project section: the rails ask, and a section that is not an object asks too', (t) => {
+  const dir = project(t, 'main', undefined);
+  const torn = globalFile(t, '{"git":{"guard_bypass":true},"projects":{');
+  assert.equal(guardWithGlobal('git commit -m x', dir, torn).permissionDecision, 'ask');
+  assert.equal(guardWithGlobal('git push origin main', dir, torn).permissionDecision, 'ask');
+  for (const body of [{ [realpathSync(dir)]: 'x' }, 'x', null]) {
+    const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: body }));
+    const d = guardWithGlobal('git commit -m x', dir, g);
+    assert.equal(d.permissionDecision, 'ask', JSON.stringify(body));
+    assert.match(d.permissionDecisionReason, /not an object/);
+  }
 });
 
 // --- The request and merge rails: what the bypass leaves on (E-03-2). ---------

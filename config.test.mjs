@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, join, dirname, relative } from 'node:path';
@@ -2326,4 +2326,83 @@ test('set writes the rendered testing policy, preserving commas, and leaves unch
   assert.equal(readFileSync(file, 'utf8'), compact);
   run(['unset', '--file', file, 'testing.coverage.commands'], gp);
   assert.deepEqual(JSON.parse(readFileSync(result.policy)).coverage.commands, []);
+});
+
+// --- a project's section of the global file ------------------------------------------------------------------
+
+/** config.mjs run from `cwd` (a scratch project, never this repository) against the global file `globalPath`. */
+function runIn(cwd, args, globalPath) {
+  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: globalPath, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  try {
+    return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env, cwd }));
+  } catch (e) {
+    return JSON.parse(e.stdout);
+  }
+}
+
+/** A scratch project folder, with no repository around it, under the suite's own temp root. */
+function scratchProject() {
+  const p = mkdtempSync(join(dir, 'proj-'));
+  return realpathSync(p);
+}
+
+test('get reads the project\'s section of the global file, with no warning about its name', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-get.json');
+  writeFileSync(gpath, JSON.stringify({ review: { consult: { tier: 'cheap' } }, projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks', 'review.consult.tier'], gpath);
+  assert.deepEqual(r, { ok: true, values: { 'workflow.max_plan_tasks': 3, 'review.consult.tier': 'cheap' }, source: 'global+repo' });
+});
+
+test('get in a project the global file has no section for answers the defaults and the top level', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-none.json');
+  writeFileSync(gpath, JSON.stringify({ projects: { '/some/other/folder': { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks'], gpath);
+  assert.equal(r.values['workflow.max_plan_tasks'], 8);
+  assert.equal(r.warnings, undefined);
+});
+
+test('get --global reads the top level and never a section', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-global.json');
+  writeFileSync(gpath, JSON.stringify({ workflow: { max_plan_tasks: 5 }, projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', '--global', 'workflow.max_plan_tasks'], gpath);
+  assert.deepEqual([r.values['workflow.max_plan_tasks'], r.warnings], [5, undefined]);
+});
+
+test('a project section that is not an object is reported as unreadable by get', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-torn.json');
+  writeFileSync(gpath, JSON.stringify({ projects: { [p]: 'nope' } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks'], gpath);
+  assert.deepEqual(r.unreadable, [gpath]);
+  assert.match(r.warnings[0], /not an object/);
+});
+
+test('validate --global checks the top level and each section, and names the section on an error', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-validate.json');
+  writeFileSync(gpath, JSON.stringify({ workflow: { max_plan_tasks: 5 },
+    projects: { [p]: { workflow: { max_plan_tasks: 'many' }, nope: 1 }, 'github.com/octo/ok': { workflow: { max_plan_tasks: 2 } }, '/bad': 'x' } }));
+  const r = runIn(p, ['validate', '--global'], gpath);
+  assert.equal(r.ok, false);
+  assert.equal(r.checked, 4);
+  const bySection = (name) => r.errors.filter((e) => e.section === name).map((e) => e.key).sort();
+  assert.deepEqual(bySection(p), ['nope', 'workflow.max_plan_tasks']);
+  assert.deepEqual(bySection('/bad'), ['(section)']);
+  assert.deepEqual(bySection('github.com/octo/ok'), []);
+  assert.equal(r.errors.some((e) => e.section === undefined), false, 'the top level is clean');
+});
+
+test('validate --global passes a clean file with sections, and refuses a projects that is not an object', () => {
+  const p = scratchProject();
+  const clean = join(dir, 'section-clean.json');
+  writeFileSync(clean, JSON.stringify({ projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  assert.deepEqual(runIn(p, ['validate', '--global'], clean), { ok: true, file: clean, checked: 1, errors: [] });
+  const bad = join(dir, 'section-bad-projects.json');
+  writeFileSync(bad, JSON.stringify({ projects: [] }));
+  const r = runIn(p, ['validate', '--global'], bad);
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].key, 'projects');
 });
