@@ -54,10 +54,11 @@ test('no two keys in one group share a label, ignoring case and spacing', () => 
 // Each question names just one of the three reviews.
 const REVIEWS = { plan: 'plan review', diff: 'commit review', risk_surface: 'risky code review' };
 
-test('the 9 review gate, tier and effort questions are 9 different texts, each naming only its own review', () => {
+test('the 8 review gate, tier and effort questions are 8 different texts, each naming only its own review', () => {
   const all = [];
   for (const [t, name] of Object.entries(REVIEWS)) {
-    for (const field of ['gate', 'tier', 'effort']) {
+    // the risk review always blocks, so it has no gate to ask about
+    for (const field of t === 'risk_surface' ? ['tier', 'effort'] : ['gate', 'tier', 'effort']) {
       const q = SCHEMA[`review.triggers.${t}.${field}`].question.toLowerCase();
       all.push(q);
       assert.ok(q.includes(name), `${t}.${field} does not name the ${name}`);
@@ -66,7 +67,7 @@ test('the 9 review gate, tier and effort questions are 9 different texts, each n
       }
     }
   }
-  assert.equal(new Set(all).size, 9);
+  assert.equal(new Set(all).size, 8);
 });
 
 test('the roles interview covers each role and saves the routing waiver separately', () => {

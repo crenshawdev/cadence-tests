@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, agileEnv, nameRelease, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, nameRelease, projectSettings, startedAgile, topSettings } from './planning.test.mjs';
 import { agileDir, epicFile, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { closeRelease, mergeRelease, tagRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 
@@ -41,8 +41,7 @@ function project(t, { docs = true, collide = false } = {}) {
   const dir = startedAgile('cad-relgit-', t);
   addEpic(dir, 'E-02', 'Lending');
   if (!docs) {
-    const file = join(dir, 'config.json');
-    writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), planning: { commit_docs: false } }, null, 2)}\n`);
+    projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   }
   git(dir, 'init', '-q', '-b', 'main');
   commitFile(dir, 'f1.txt', 'base\n');
@@ -363,6 +362,26 @@ test('merge and tag report the signing error from Git', (t) => {
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
+test('release close clears a release branch name that is held in the project\'s section of the user\'s config', (t) => {
+  const { dir } = merged(t);
+  git(dir, 'config', '--local', 'cadence.releaseBranch', 'release/v1.0.0');
+  assert.equal(release(dir, 'tag').ok, true);
+  // the project's settings are in a section of the user's file, and no file of its own holds them
+  const settings = projectSettings(dir);
+  assert.equal(settings.git.release_branch_name, 'release/v1.0.0');
+  const globalFile = join(dirname(dir), 'no-global.json');
+  topSettings(dir, (top) => { top.workflow = { max_plan_tasks: 4 }; });
+  const file = join(dir, 'config.json');
+  const got = release(dir, 'close');
+  assert.equal(got.ok, true, JSON.stringify(got));
+  const after = JSON.parse(readFileSync(globalFile, 'utf8'));
+  assert.equal(after.projects[realpathSync(dirname(dir))].git.release_branch_name, undefined);
+  assert.equal(after.projects[realpathSync(dirname(dir))].git.forge_repo, 'octo/toolshed', 'the rest of the section stays');
+  assert.deepEqual(after.workflow, { max_plan_tasks: 4 }, 'the top level stays');
+  assert.equal(existsSync(file), false, 'no project file came back');
+  assert.equal(git(dir, 'config', '--local', '--get', '--default', '', 'cadence.releaseBranch'), '');
+});
+
 test('release close deletes the release branch, clears its name and checks nothing out, and after it no release is open', (t) => {
   const { dir } = merged(t);
   git(dir, 'config', '--local', 'cadence.releaseBranch', 'release/v1.0.0');
@@ -372,7 +391,7 @@ test('release close deletes the release branch, clears its name and checks nothi
   assert.deepEqual([got.deleted, got.remote, got.remote_deleted], [true, null, false]);
   assert.equal(git(dir, 'branch', '--list', 'release/v1.0.0'), '');
   assert.equal(head(dir), 'main');
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   assert.equal(git(dir, 'config', '--local', '--get', '--default', '', 'cadence.releaseBranch'), '');
   assert.equal(gather(dir).unfinished, null);
   assert.equal(agileCli(dir, 'release-branch').reason, 'release-version-unanswered');
@@ -421,7 +440,7 @@ test('release close is refused when the tag is not made, when HEAD is on the rel
   const diverged = release(dir, 'close');
   assert.deepEqual([diverged.ok, diverged.reason], [false, 'release-diverged'], JSON.stringify(diverged));
   assert.equal(rev(dir, 'release/v1.0.0'), moved);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, 'release/v1.0.0');
+  assert.equal(projectSettings(dir).git.release_branch_name, 'release/v1.0.0');
 });
 
 test('the gather names the release at each state the three calls leave, and the calls left run to the end with one merge and one tag', (t) => {
@@ -473,7 +492,7 @@ test('a release branch that moved after the merge changes nothing: the gather sa
   git(dir, 'branch', '-D', 'release/v1.0.0');
   const got = release(dir, 'close');
   assert.deepEqual([got.ok, got.deleted], [true, false], JSON.stringify(got));
-  assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).git.release_branch_name, undefined);
+  assert.equal(projectSettings(dir).git.release_branch_name, undefined);
   assert.equal(gather(dir).unfinished, null);
 });
 
@@ -662,21 +681,98 @@ test('release tag renders the notes from the committed record: a working copy ed
   assert.equal(git(dir, 'tag', '-l'), '');
 });
 
-test('an annotated tag by hand on the release\'s own commit is no release tag when main took a later commit of the branch: it is not on main\'s first-parent line', (t) => {
-  const dir = written(t);
-  git(dir, 'switch', '-q', 'release/v1.0.0');
-  const pin = rev(dir, 'HEAD');
-  commitFile(dir, 'later.txt');
+test('request merge: a release merged and tagged here, whose tagged commit a host then merges into the old main, closes, reads as finished, and lets the next version be written with its tag untouched', (t) => {
+  const { dir, before } = merged(t);
+  assert.equal(release(dir, 'tag').ok, true);
+  const tag = rev(dir, 'v1.0.0');
+  const tagged = rev(dir, 'v1.0.0^{commit}');
+  // the host's request merge: main is back where it was, and the tagged commit comes in through a merge of its own
+  git(dir, 'reset', '-q', '--hard', before);
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #1', tagged);
+  assert.notEqual(rev(dir, 'main'), tagged);
+  assert.equal(gather(dir).unfinished.next, 'close');
+  const closed = release(dir, 'close');
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  assert.equal(gather(dir).unfinished, null);
+  // the next release: its own branch, and a finished sprint with a story the first release lacks
+  git(dir, 'switch', '-q', '-c', 'release/v1.1.0');
+  nameRelease(dir, 'release/v1.1.0');
+  addStory(dir, 'ST-3');
+  addSprint(dir, 3, ['ST-3']);
+  const next = gather(dir);
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.unfinished, null);
+  assert.ok(JSON.stringify(next.epics).includes('ST-3'), JSON.stringify(next.epics));
+  const wrote = release(dir, 'write', 'v1.1.0');
+  assert.equal(wrote.ok, true, JSON.stringify(wrote));
+  assert.equal(rev(dir, 'v1.0.0'), tag);
+});
+
+test('request merge: with the records not committed, a tag on a later commit of the release\'s side that main holds is the release\'s, though the release branch is gone', (t) => {
+  const dir = written(t, { docs: false });
+  const pin = rev(dir, 'release/v1.0.0');
+  // the side line a host's request makes: the release's commit merged in, one more commit, the annotated tag, and main merging the line
+  git(dir, 'switch', '-q', '-c', 'side');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'side takes the release', pin);
+  commitFile(dir, 'after.txt');
+  git(dir, 'tag', '-a', '-m', 'by hand', 'v1.0.0', 'HEAD');
+  const tagged = rev(dir, 'v1.0.0^{commit}');
   git(dir, 'switch', '-q', 'main');
-  git(dir, 'merge', '-q', '--no-ff', '-m', 'by hand', 'release/v1.0.0');
-  git(dir, 'tag', '-a', '-m', 'by hand', 'v1.0.0', pin);
-  for (const call of ['tag', 'close', 'gather']) {
-    const got = call === 'gather' ? gather(dir) : release(dir, call);
-    assert.deepEqual([got.ok, got.reason], [false, 'merged-outside'], `${call} ${JSON.stringify(got)}`);
-    assert.match(got.hint, /first-parent/);
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #2', 'side');
+  git(dir, 'branch', '-q', '-D', 'release/v1.0.0', 'side');
+  nameRelease(dir, 'release/v1.1.0');
+  assert.notEqual(rev(dir, 'main'), tagged);
+  const got = gather(dir);
+  assert.deepEqual([got.ok, got.unfinished], [true, null], JSON.stringify(got));
+  assert.equal(rev(dir, 'v1.0.0^{commit}'), tagged);
+});
+
+test('request merge: an annotated tag on the release\'s own commit is the release\'s, whether main merged that very commit or a later commit of the branch', (t) => {
+  for (const later of [false, true]) {
+    const dir = written(t);
+    git(dir, 'switch', '-q', 'release/v1.0.0');
+    const pin = rev(dir, 'HEAD');
+    if (later) commitFile(dir, 'later.txt');
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #3', 'release/v1.0.0');
+    git(dir, 'tag', '-a', '-m', 'by hand', 'v1.0.0', pin);
+    const tag = rev(dir, 'v1.0.0');
+    const label = later ? 'a later commit' : 'the release\'s commit';
+    assert.equal(gather(dir).unfinished.next, 'close', label);
+    const tagged = release(dir, 'tag');
+    assert.deepEqual([tagged.ok, tagged.made, tagged.commit], [true, false, pin], `${label} ${JSON.stringify(tagged)}`);
+    assert.equal(rev(dir, 'v1.0.0'), tag, label);
   }
-  assert.equal(git(dir, 'tag', '-l'), 'v1.0.0');
-  assert.equal(rev(dir, 'v1.0.0^{commit}'), pin);
+});
+
+test('request merge: a lightweight tag, a tag main does not hold and a tag that does not hold the release\'s commit are each no tag of the release, and are left where they were', (t) => {
+  const tags = {
+    'a lightweight tag on a commit of the branch main holds': (dir, pin, later) => { git(dir, 'tag', 'v1.0.0', later); },
+    'an annotated tag on a commit main does not hold': (dir) => {
+      git(dir, 'switch', '-q', 'release/v1.0.0');
+      commitFile(dir, 'unmerged.txt');
+      git(dir, 'tag', '-a', '-m', 'by hand', 'v1.0.0', 'HEAD');
+      git(dir, 'switch', '-q', 'main');
+    },
+    'an annotated tag on a commit main held before the merge': (dir, pin, later, before) => { git(dir, 'tag', '-a', '-m', 'by hand', 'v1.0.0', before); },
+  };
+  for (const [label, tagIt] of Object.entries(tags)) {
+    const dir = written(t);
+    const before = rev(dir, 'main');
+    git(dir, 'switch', '-q', 'release/v1.0.0');
+    const pin = rev(dir, 'HEAD');
+    commitFile(dir, 'later.txt');
+    const later = rev(dir, 'HEAD');
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #4', 'release/v1.0.0');
+    tagIt(dir, pin, later, before);
+    const tag = rev(dir, 'v1.0.0');
+    for (const call of ['tag', 'gather']) {
+      const got = call === 'gather' ? gather(dir) : release(dir, call);
+      assert.deepEqual([got.ok, got.reason], [false, 'merged-outside'], `${label}: ${call} ${JSON.stringify(got)}`);
+    }
+    assert.equal(rev(dir, 'v1.0.0'), tag, label);
+  }
 });
 
 test('a project that is not in a repository has no unfinished release to find, and the gather still answers', (t) => {

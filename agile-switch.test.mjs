@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, fileTree as tree, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree as tree, globalFileFor, projectSettings, scratch } from './planning.test.mjs';
 import { existsSync } from 'node:fs';
 import { markAgile, readState } from '../cadence-core/bin/lib/project-state.mjs';
 import { OLD_PATH_ARCHIVED, oldPathArchive, switchListFile } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -190,7 +190,7 @@ test('check names what a switch archives and what it leaves, the user\'s own fil
     'records/FILED.md', 'records/FILED.md.lock', 'records/deferred', 'records/reads.jsonl', 'records/state.json', 'records/trace.jsonl', 'research',
     'spikes', 'state.json', 'tasks', 'trace.jsonl']);
   // the ignore file goes with the logs it ignores: its rules are anchored to its folder, so left behind they'd ignore nothing
-  assert.deepEqual(r.switch.leave, ['config.json', 'config.json.bak', 'drafts', 'notes.txt', 'records/codemap', 'seldon']);
+  assert.deepEqual(r.switch.leave, ['config.json.bak', 'drafts', 'notes.txt', 'records/codemap', 'seldon']);
   assert.deepEqual(tree(dirname(dir)), before);
 });
 
@@ -843,10 +843,8 @@ test('stage-switch takes no agile file on a project that never switched', (t) =>
 
 test('a switch leaves the settings and the code map where they are, and the setup questions still read the answers', (t) => {
   const dir = phaseProject(t);
-  const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  config.workflow = { max_plan_tasks: 5 };
-  const configText = `${JSON.stringify(config, null, 2)}\n`;
-  writeFileSync(join(dir, 'config.json'), configText);
+  projectSettings(dir, (own) => { own.workflow = { max_plan_tasks: 5 }; });
+  const configText = readFileSync(globalFileFor(dir), 'utf8');
   put(dir, 'records/codemap/index.json', '{"modules":[]}\n');
   const setup = () => run(dir, ['setup']);
   const read = () => spawnSync('node', [join(HERE, '..', 'cadence-core', 'bin', 'config.mjs'), 'get', 'workflow.max_plan_tasks'],
@@ -855,7 +853,7 @@ test('a switch leaves the settings and the code map where they are, and the setu
   assert.deepEqual(open, []);
   assert.equal(JSON.parse(read().stdout).values['workflow.max_plan_tasks'], 5);
   assert.equal(start(dir).ok, true);
-  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), configText);
+  assert.equal(readFileSync(globalFileFor(dir), 'utf8'), configText);
   assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"modules":[]}\n');
   assert.equal(existsSync(join(oldPathArchive(dir), 'config.json')), false);
   assert.equal(existsSync(join(oldPathArchive(dir), 'records', 'codemap')), false);
@@ -863,14 +861,12 @@ test('a switch leaves the settings and the code map where they are, and the setu
   assert.equal(JSON.parse(read().stdout).values['workflow.max_plan_tasks'], 5);
 });
 
-test('a switch leaves a project\'s branch settings in config.json byte for byte, and archives no config', (t) => {
+test('a switch leaves a project\'s branch settings in its section byte for byte, and archives no config', (t) => {
   const dir = phaseProject(t);
-  const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  config.git = { ...config.git, auto_branch: 'off', on_protected: 'allow' };
-  const before = `${JSON.stringify(config, null, 2)}\n`;
-  writeFileSync(join(dir, 'config.json'), before);
+  projectSettings(dir, (own) => { own.git = { ...own.git, auto_branch: 'off', on_protected: 'allow' }; });
+  const before = readFileSync(globalFileFor(dir), 'utf8');
   const r = start(dir);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), before);
+  assert.equal(readFileSync(globalFileFor(dir), 'utf8'), before);
   assert.equal(existsSync(join(oldPathArchive(dir), 'config.json')), false);
 });

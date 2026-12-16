@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { AGILE_BIN, agileCli, agileEnv, fileTree, nameRelease, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, fileTree, nameRelease, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 import { releaseGather } from '../cadence-core/bin/lib/agile-release.mjs';
 import { writeRelease } from '../cadence-core/bin/lib/agile-release-write.mjs';
 import { agileDir, epicFile, epicsDir, releaseRecord, releasesDir, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -90,7 +90,7 @@ test('a sent-back sprint ships its done stories once it has landed, and not the 
   addStory(dir, 'ST-1');
   addStory(dir, 'ST-2', { status: 'ready' });
   edit(sprintFile(agileDir(dir), 1), { stories: ['ST-1', 'ST-2'], status: 'in-review', review: 'sent-back' });
-  edit(join(dir, 'config.json'), { planning: { commit_docs: false } });
+  projectSettings(dir, (cfg) => { cfg.planning = { commit_docs: false }; });
   assert.deepEqual(ids(seen(dir)), [], 'the sprint branch is still there, so the landing is owed');
   git(dir, 'branch', '-q', '-D', 'cadence/sprint-1');
   assert.deepEqual(ids(seen(dir)), [['', ['ST-1']]]);

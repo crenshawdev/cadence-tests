@@ -353,7 +353,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`parallelization.use_worktrees`\n' +
     '`git.protected_branches` `git.on_protected`\n' +
     '`git.auto_branch` `git.base_branch` `git.create_tag`\n' +
-    '`git.on_land_cleanup` `git.auto_close` `git.issue_check` `git.guard_bypass`\n' +
+    '`git.on_land_cleanup` `git.auto_close` `git.release_files` `git.issue_check` `git.guard_bypass`\n' +
     '`git.forge_provider` `git.forge_repo` `git.forge_host`\n' +
     '`planning.commit_docs` `memory.backend`\n' +
     '`testing.scope` `testing.coverage` `testing.strong_areas` `testing.required_jobs`\n' +

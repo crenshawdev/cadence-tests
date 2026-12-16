@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { WHO, agileCli, payloadFile, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, payloadFile, globalFileFor, projectSettings, startedAgile, topSettings } from './planning.test.mjs';
 import { cli, config, waveCheck, wavePrep, waveSettle, waveShapeWhy, waveState } from '../cadence-core/bin/lib/agile-wave-run.mjs';
 
 // every temp folder a test here makes, removed once the file is done
@@ -18,15 +18,11 @@ const home = temp();
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO,
   CADENCE_GLOBAL_CONFIG: join(home, 'no-global.json'), CADENCE_USER_SETTINGS: join(home, 'no-user.json'), CADENCE_MANAGED_SETTINGS: join(home, 'no-managed.json') });
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8' }).trim();
-const setConfig = (dir, edit) => { const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')); edit(cfg); writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg)); };
+const setConfig = (dir, edit) => { projectSettings(dir, edit); };
 // workflow.test_command is honoured from the user-global layer only, so a test that needs one writes that layer
-const useGlobal = (t, dir, cfg) => {
-  const file = join(dirname(dir), 'no-global.json');
-  writeFileSync(file, JSON.stringify(cfg));
-  const was = process.env.CADENCE_GLOBAL_CONFIG;
-  process.env.CADENCE_GLOBAL_CONFIG = file;
-  t.after(() => { process.env.CADENCE_GLOBAL_CONFIG = was; });
-};
+const useGlobal = (t, dir, cfg) => { topSettings(dir, (top) => { Object.assign(top, cfg); }); };
+/** The project with no testing policy: its policy file is gone. */
+const dropPolicy = (dir) => rmSync(join(dirname(dir), '.github', 'cadence', 'coverage-policy.json'), { force: true });
 const status = (dir, id) => agileCli(dir, 'story', 'show', '--id', id).record.status;
 const plan = (file) => `## Tasks\n\n### Task 1: ${file}\n- **Files:** ${file}\n- **Action:** make it\n- **Verify:** \`node --test\`\n`;
 
@@ -44,6 +40,10 @@ function plannedStories(dir) {
 /** A sprint of two planned stories on a building sprint branch, set up as the build's step 4a meets it. */
 function project(t) {
   const dir = startedAgile('cad-wave-', t);
+  // the in-process calls read the user's file this project's settings are in
+  const was = process.env.CADENCE_GLOBAL_CONFIG;
+  process.env.CADENCE_GLOBAL_CONFIG = globalFileFor(dir);
+  t.after(() => { process.env.CADENCE_GLOBAL_CONFIG = was; });
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'commit', '--allow-empty', '-q', '-m', 'root');
   assert.equal(agileCli(dir, 'release-branch').ok, true);
@@ -57,7 +57,7 @@ function project(t) {
   mkdirSync(join(dirname(dir), '.claude'), { recursive: true });
   writeFileSync(join(dirname(dir), '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
   writeFileSync(join(dirname(dir), '.gitignore'), '/payload-*.json\n/no-global.json\n/.claude/\n');
-  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'), join(dir, 'config.json'));
+  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
@@ -161,8 +161,8 @@ test('wave-prep: a repository with no commit yet has no HEAD for the worktrees t
 
 test('wave-prep: each prompt says what the config and the tree hold, each config warning comes back once, and the batch is the configured cap', (t) => {
   const dir = project(t);
+  dropPolicy(dir);
   setConfig(dir, (cfg) => {
-    delete cfg.testing;
     cfg.parallelization.max_concurrent_agents = 2;
     cfg.review.triggers.risk_surface = { surfaces: [], waive_routing_floor: 'auth' };
   });
@@ -214,9 +214,9 @@ test('wave-prep: a scratch folder inside the agile folder refuses every brief, s
 
 test('wave-settle: a kept worktree is removed with its branch, a story with no branch is handed back, a passing suite is reported, and the check and state follow the story', async (t) => {
   const dir = project(t);
-  setConfig(dir, (cfg) => { delete cfg.testing; });
+  dropPolicy(dir);
   useGlobal(t, dir, { workflow: { test_command: 'exit 0' } });
-  git(dir, 'commit', '-q', '-am', 'no testing policy');
+  git(dir, 'commit', '--allow-empty', '-q', '-m', 'no testing policy');
   const pre = git(dir, 'rev-parse', 'HEAD');
   for (const s of ['ST-1', 'ST-2']) assert.equal(agileCli(dir, 'story', 'move', '--id', s, '--to', 'in-progress').ok, true);
   const tip = branchWith(dir, 'ST-1', pre, 'a.mjs');

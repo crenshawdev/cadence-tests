@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { AGILE_BIN, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, scratch, stampState, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, projectSettings, scratch, stampState, startedAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const started = (t) => startedAgile('cad-intake-', t);
@@ -335,9 +335,7 @@ test('ignored records and disabled documentation commits keep the epic local', (
   const ignored = intake(dir, { ...TWO, name: 'Second' });
   assert.equal(ignored.commit, false);
   assert.ok(ignored.ignored.includes('.planning/agile/epics/E-02/epic.json'));
-  const config = join(dir, 'config.json');
-  const settings = JSON.parse(readFileSync(config, 'utf8'));
-  writeFileSync(config, JSON.stringify({ ...settings, planning: { commit_docs: false } }));
+  projectSettings(dir, (settings) => { settings.planning = { commit_docs: false }; });
   const local = intake(dir, { ...TWO, name: 'Third' });
   assert.deepEqual([local.ok, local.commit, local.ignored], [true, false, []]);
 });

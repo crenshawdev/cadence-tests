@@ -20,17 +20,13 @@ const PRE_PATCH = {
     type: 'enum', values: GATES, default: 'advisory', src: 'repo',
     purpose: 'How the diff review gates',
   },
-  'review.triggers.risk_surface.gate': {
-    type: 'enum', values: GATES, default: 'blocking', src: 'repo',
-    purpose: 'How the risk-surface review gates',
-  },
 };
 
 /** The defaults the shipped rows carry, keyed the way `clean` walks them. */
 const SHIPPED_DEFAULTS = {
   plan: { gate: 'advisory', tier: 'cheap', effort: 'low' },
   diff: { gate: 'off', tier: 'cheap', effort: 'minimal' },
-  risk_surface: { gate: 'blocking', tier: 'cheap', effort: 'low' },
+  risk_surface: { tier: 'cheap', effort: 'low' },
 };
 
 /** @param {Record<string, any>} [overrides] */
@@ -56,7 +52,7 @@ const codes = (keys) => gateAgreementIssues(keys).map((i) => i.code);
 // --- the trigger list is DERIVED (D-09) --------------------------------------
 
 test('gateTriggers reads the trigger names off the schema, in key order', () => {
-  assert.deepEqual(gateTriggers(PRE_PATCH), ['plan', 'diff', 'risk_surface']);
+  assert.deepEqual(gateTriggers(clean()), ['plan', 'diff', 'risk_surface']);
 });
 
 test('gateTriggers ignores tier/effort/surfaces keys and any non-gate leaf', () => {
@@ -98,7 +94,7 @@ test('all THREE fields of a trigger are walked, not the gate alone', () => {
 
 test('AC1: every pre-patch purpose states no default, so each is reported', () => {
   const missing = gateAgreementIssues(PRE_PATCH).filter((i) => i.code === 'gate-prose-missing');
-  for (const trigger of ['plan', 'diff', 'risk_surface']) {
+  for (const trigger of ['plan', 'diff']) {
     assert.ok(missing.some((i) => i.detail.includes(`review.triggers.${trigger}.gate`)),
       `${trigger}: ${JSON.stringify(missing)}`);
   }
@@ -139,8 +135,8 @@ test('a purpose naming a DIFFERENT member is gate-prose-drift, naming both value
 test('the prose half is MANDATORY - a correct default does not excuse silent prose', () => {
   // The opt-in version of this rule is silenced by deleting one sentence, which
   // is the hole check 14 closes for CONTRACTS rows.
-  const keys = clean({ 'risk_surface.gate': {
-    purpose: 'How the risk-surface review gates - it fires only on a detection match',
+  const keys = clean({ 'risk_surface.tier': {
+    purpose: 'Model tier for the risk-surface review',
   } });
   assert.deepEqual(codes(keys), ['gate-prose-missing']);
 });

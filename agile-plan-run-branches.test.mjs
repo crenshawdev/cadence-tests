@@ -6,16 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WHO, agileCli, agileEnv, payloadFile, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, payloadFile, projectSettings, startedAgile, topSettings, WHO } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
 const git = (dir, ...args) => execFileSync('git', ['-C', dirname(dir), ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
-const editConfig = (dir, change) => {
-  const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
-  change(cfg);
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
-};
+const editConfig = (dir, change) => { projectSettings(dir, change); };
 
 /** Two ready stories in sprint 1, building on its branch, side by side with an advisory plan gate: the same project agile-plan-run.test.mjs plans. */
 function project(t) {
@@ -37,7 +33,7 @@ function project(t) {
   mkdirSync(join(dirname(dir), '.claude'), { recursive: true });
   writeFileSync(join(dirname(dir), '.claude', 'settings.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
   writeFileSync(join(dirname(dir), '.gitignore'), '/payload-*.json\n/no-global.json\n/.claude/\n');
-  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'), join(dir, 'config.json'));
+  git(dir, 'add', '-f', '--', '.gitignore', join(dir, 'agile'));
   git(dir, 'commit', '-q', '-m', 'sprint 1 planned');
   assert.equal(agileCli(dir, 'sprint', 'branch', '--id', '1').ok, true);
   git(dir, 'switch', '-q', 'cadence/sprint-1');
@@ -136,7 +132,7 @@ test('with no testing policy set, the planner, checker and plan reviewer prompts
   assert.match(set.planner, /<testing_policy>/);
   assert.match(set.check, /^Testing policy: active\./m);
 
-  editConfig(dir, (cfg) => { delete cfg.testing; });
+  rmSync(join(dirname(dir), '.github', 'cadence', 'coverage-policy.json'));
   const unset = prompts();
   assert.doesNotMatch(unset.planner, /testing_policy|test-policy/);
   assert.doesNotMatch(unset.check, /Testing policy|test-policy/);
@@ -215,7 +211,7 @@ test('plan-step review at gate off marks the plan with no reviewer, and an advis
   assert.equal(planned(dir, 'ST-1'), true);
 
   // a cross-model provider is enabled only when the user-global layer names it too
-  writeFileSync(join(dirname(dir), 'no-global.json'), JSON.stringify({ review: { reviewers: ['openai'] } }));
+  topSettings(dir, (top) => { top.review = { reviewers: ['openai'] }; });
   editConfig(dir, (cfg) => {
     cfg.review.triggers.plan = { gate: 'advisory' };
     cfg.review.reviewers = ['openai'];

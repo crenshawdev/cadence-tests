@@ -7,7 +7,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
-import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
+import { projectNames } from '../cadence-core/bin/lib/config-merge.mjs';
+import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -55,7 +56,7 @@ function startedBelow(prefix, t) {
  * sprint's branch ends in a commit of the records as built: the release branch's working copy still reads planned and ready. The outcome sent-back is in that commit
  * unless `outcome` is false. `onSprint(root, dir)` adds to that commit, on the sprint's branch. `atBase` is what the base commit's sprint record reads. `c.tip` is the sprint branch's tip.
  */
-function project(t, { sub = false, merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), command, tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
+function project(t, { sub = false, merged = false, release = () => {}, grow = () => {}, ranges = () => ({}), tracked = false, outcome = true, onSprint = () => {}, atBase = { status: 'planned', review: '', branch: '' }, baseCapture = '' } = {}) {
   const dir = sub ? startedBelow('cad-landing-', t) : startedAgile('cad-landing-', t);
   const root = dirname(dir);
   git(sub ? dirname(root) : root, 'init', '-q', '-b', 'main');
@@ -117,7 +118,6 @@ function project(t, { sub = false, merged = false, release = () => {}, grow = ()
   }
   git(root, 'switch', '-q', REL);
   release(root);
-  if (command !== undefined) rewrite(join(dir, 'config.json'), { workflow: { test_command: command } });
   git(root, 'add', '.planning');
   if (git(root, 'status', '--porcelain', '--untracked-files=no') !== '') git(root, 'commit', '-q', '-m', 'records');
   assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
@@ -683,11 +683,14 @@ test('--settled is refused, and the landing file keeps its bytes, with the branc
 // --- the suite call ---
 
 /** A project with ST-1 sent back and its pick done, HEAD on the landing branch, and the test command in a scratch user-global config. */
-function pickedProject(t, command, o) {
+function pickedProject(t, command, { command: brought, settings, ...o } = {}) {
   const p = started(t, o);
   assert.equal(pick(p.dir).ok, true);
   const global = join(scratch('cad-landing-global-', t), 'config.json');
-  if (command !== undefined) writeFileSync(global, JSON.stringify({ workflow: { test_command: command } }));
+  // `brought` is a command in the project's own section, which a clone can bring and which is never run; `settings` is the rest of that section
+  const own = { ...settings, ...(brought === undefined ? {} : { workflow: { test_command: brought } }) };
+  const file = { ...(command === undefined ? {} : { workflow: { test_command: command } }), ...(Object.keys(own).length ? { projects: { [projectNames(p.root).path]: own } } : {}) };
+  if (Object.keys(file).length) writeFileSync(global, JSON.stringify(file));
   return { ...p, global, env: { CADENCE_GLOBAL_CONFIG: global, CADENCE_TEST_SEAM: '1' } };
 }
 const marker = (root) => join(root, 'marker.txt');
@@ -1299,7 +1302,7 @@ test('a send-back carries the sprint review and leaves the file intact across a 
 });
 
 test('an untracked review stays beside the sprint record after a send-back', (t) => {
-  const { dir, root, env } = landedProject(t, 'exit 0', { release: (r) => rewrite(join(r, '.planning', 'config.json'), { planning: { commit_docs: false } }) });
+  const { dir, root, env } = landedProject(t, 'exit 0', { settings: { planning: { commit_docs: false } } });
   const text = json({ findings: [finding] });
   put(root, OWN_REVIEW, text);
   for (let i = 0; i < 2; i++) {
@@ -1934,13 +1937,13 @@ test('on the untracked fixture, the finish that deletes the sprint\'s branch is 
 });
 
 test('with every story going back the finish is next right after the start, and with planning.commit_docs false the review is over right after the finish, with nothing committed', (t) => {
-  const off = (root) => rewrite(join(root, '.planning', 'config.json'), { planning: { commit_docs: false } });
-  const { dir, root } = project(t, { tracked: true, release: off });
+  const { dir, root } = project(t, { tracked: true });
+  projectSettings(dir, (own) => { own.planning = { commit_docs: false }; });
   assert.equal(start(dir, 'ST-1,ST-2,ST-3,ST-4').ok, true);
   const at = reads(dir, root, 'landing-finish', 'every story going back');
   assert.deepEqual([at.landing.landing_branch, at.landing.nothing_to_land], [null, true]);
   const env = { CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'absent.json') };
-  assert.equal(finish(dir, env).ok, true);
+  assert.equal(finish(dir).ok, true);
   assert.notEqual(dirtyPaths(root).length, 0);
   assert.equal(reads(dir, root, null, 'commit_docs false, after the finish').standing, 'finished');
 

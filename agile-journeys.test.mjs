@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, scratch, stampState } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, projectSettings, scratch, stampState } from './planning.test.mjs';
 import { write45 } from './agile-convert.test.mjs';
 import { DESIGN_FILES } from '../cadence-core/bin/lib/seldon-design.mjs';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -104,7 +104,7 @@ function phaseProject(t) {
 
 test('switch journey: a project with unruled findings is checked, switched, committed and given a design, and the next step is refinement', (t) => {
   const { root, dir, git } = phaseProject(t);
-  const config = readFileSync(join(dir, 'config.json'), 'utf8');
+  const config = JSON.stringify(projectSettings(dir));
   const codemap = readFileSync(join(dir, CODEMAP), 'utf8');
   const old = Object.fromEntries(OLD_FILES.map((rel) => [rel, readFileSync(join(dir, rel), 'utf8')]));
   const head = git('rev-parse', 'HEAD').stdout;
@@ -123,7 +123,7 @@ test('switch journey: a project with unruled findings is checked, switched, comm
   assert.deepEqual(tracked(git), [], 'nothing tracked under .planning is left changed');
   const expected = JSON.parse(config);
   expected.git.base_branch = 'main';
-  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+  assert.deepEqual(projectSettings(dir), expected);
   assert.equal(readFileSync(join(dir, CODEMAP), 'utf8'), codemap);
   for (const rel of OLD_FILES) assert.equal(readFileSync(join(dir, '_archive-old-path', rel), 'utf8'), old[rel], `${rel} archived`);
   const held45 = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n');

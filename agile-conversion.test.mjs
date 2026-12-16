@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, phaseState, scratch } from './planning.test.mjs';
+import { AGILE_BIN, agileCli, agileEnv, answerSetup, fileTree, globalFileFor, phaseState, scratch } from './planning.test.mjs';
 import { write45, writeBetween } from './agile-convert.test.mjs';
 import { applyMove, applyWrite, convertPlan, holdList } from '../cadence-core/bin/lib/agile-convert.mjs';
 import { agileDir, convertArchive, convertListFile, oldPathArchive } from '../cadence-core/bin/lib/agile-paths.mjs';
@@ -51,7 +51,7 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
   const agile = agileDir(dir);
   const old = fileTree(agile);
   const stays = Object.fromEntries(['tasks/fix-typo/RECORD.md', 'filed.md', 'declined.md'].map((rel) => [rel, readFileSync(join(agile, rel), 'utf8')]));
-  const config = readFileSync(join(dir, 'config.json'), 'utf8');
+  const config = readFileSync(globalFileFor(dir), 'utf8');
   // a command that isn't the conversion still refuses the project, and changes nothing
   const before = fileTree(dirname(dir));
   assert.equal(agileCli(dir, 'start').reason, 'agile-needs-converting');
@@ -73,7 +73,7 @@ test('a 4.5.x project converts once: the epic and its items, the archive, what s
   }
   assert.deepEqual(Object.keys(now).filter((p) => /^epics\//.test(p)), ['epics/', 'epics/E-06/', 'epics/E-06/epic.json']);
   for (const [rel, text] of Object.entries(stays)) assert.equal(readFileSync(join(agile, rel), 'utf8'), text, rel);
-  assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
+  assert.equal(readFileSync(globalFileFor(dir), 'utf8'), config);
   assert.equal(readFileSync(join(dir, 'records', 'codemap', 'index.json'), 'utf8'), '{"files":[]}\n');
   assert.match(readFileSync(join(agile, 'REQUIREMENTS.md'), 'utf8'), /\*\*CAT-04\*\*/);
   // the open release's requirements text, which the rewrite leaves out for what is done, stays in the archive

@@ -16,7 +16,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-const RETIRED_KEYS_SHA256 = '629056eaf8f655973d5741d2628f107ef31b9f78eeb82784091425257b0856be';
+const RETIRED_KEYS_SHA256 = '67afa05dffbfb4e4fc886800c92a5b4700ce4141124790196bcfce53b0cf9789';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -100,6 +100,11 @@ test('model.auto.max_escalations reads as a removal, naming no replacement key',
 test('review.mode is quiet on read and refused on write', () => {
   assert.deepEqual(retiredKeysIn({ review: { mode: 'panel' } }), []);
   assert.match(retiredKeyError('review.mode'), /checked separately/);
+});
+
+test('the risk review gate is quiet on read and refused on write', () => {
+  assert.deepEqual(retiredKeysIn({ review: { triggers: { risk_surface: { gate: 'off' } } } }), []);
+  assert.match(retiredKeyError('review.triggers.risk_surface.gate'), /^retired in v6\.0\.1: .*always blocks/);
 });
 
 test('a live key is not retired: review.consult.tier and workflow.plan_check both return null', () => {

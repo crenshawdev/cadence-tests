@@ -14,7 +14,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
 
 const call = (cwd, script, ...args) => {
-  const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', env: { ...process.env, CADENCE_GLOBAL_CONFIG: join(cwd, 'no-global.json') } });
   return JSON.parse(r.stdout);
 };
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
@@ -40,6 +40,11 @@ test('planning calls run on an agile project, the run is recorded, and the marke
   const { root, dir, base, head } = started(t);
   const marker = readFileSync(statePath(dir), 'utf8');
   const trace = (...args) => ['trace', ...args];
+  // ci-status takes the policy from its own file at the commit, so the commit it reads has to hold that file
+  assert.equal(call(root, 'planning.mjs', 'test-policy', 'render', '--root', '.').ok, true);
+  git(root, 'add', '.github/cadence/coverage-policy.json');
+  git(root, 'commit', '-q', '-m', 'policy');
+  const policyHead = git(root, 'rev-parse', 'HEAD');
   /** @type {[string[], (r: any) => void][]} */
   const calls = [
     [trace('append', '--phase', '0', '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'abc1234-1'), (r) => assert.equal(r.written, true)],
@@ -52,7 +57,7 @@ test('planning calls run on an agile project, the run is recorded, and the marke
     [['test-policy', 'render', '--root', '.'], (r) => assert.equal(r.policy.scope, 'focused')],
     // the fixture has no workflow file, so the check disagrees, which is its own answer
     [['test-policy', 'check', '--root', '.'], (r) => assert.deepEqual([r.reason, r.accepted], ['policy-disagrees', true])],
-    [['test-policy', 'ci-status', '--root', '.', '--commit', head], (r) => assert.deepEqual([r.ok, r.answer], [true, 'pending'])],
+    [['test-policy', 'ci-status', '--root', '.', '--commit', policyHead], (r) => assert.deepEqual([r.ok, r.answer], [true, 'pending'])],
     [['detect-surfaces', '--root', '.', '--answered', 'auth,secrets'], (r) => assert.ok(r.options.length > 0)],
     [['detect-commands', '--root', '.'], (r) => assert.equal(r.ok, true)],
     [['recall', 'login'], (r) => assert.deepEqual([r.ok, r.total], [true, 0])],

@@ -18,8 +18,10 @@ const dir = mkdtempSync(join(tmpdir(), 'cad-route-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 // A global-config path that does not exist, so tests are hermetic by default
-// (never read the dev's real ~/.claude/cadence/config.json).
-const NO_GLOBAL = join(dir, 'no-global.json');
+// (never read the dev's real ~/.claude/cadence/config.json). It is relative on purpose:
+// these fixtures keep their settings in an old project file, which a command only moves
+// into the user's file when that file's path is absolute, so it is read where it is.
+const NO_GLOBAL = 'cad-route-no-global.json';
 
 // Write a config in the shape route.mjs now reads and return its path:
 // everything the helper is handed goes under `model`. A counter guarantees
@@ -970,13 +972,13 @@ test('every rung the MAP names has an agent file carrying exactly that effort', 
 
 test('CADENCE_CONFIG_SCHEMA without the sentinel is ignored, and silently', () => {
   // The attack the gate exists to refuse: a repo-supplied `.envrc` or
-  // devcontainer env block points the schema at a file whose `risk_surface`
-  // gate default reads `off`, and the one trigger this repo blocks on goes
+  // devcontainer env block points the schema at a file whose plan gate
+  // default reads `off`, and the plan review goes
   // quiet. Unset the sentinel and the variable is not read at all - and
   // silently, with no warning field, because SCHEMA_PATH resolves at module
   // load, before any dispatch exists to carry one.
   const s = shippedSchema();
-  s.keys['review.triggers.risk_surface.gate'].default = 'off';
+  s.keys['review.triggers.plan.gate'].default = 'off';
   const hostile = writeSchema(s, 'ungated-schema.json');
 
   const env = { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL,
@@ -994,28 +996,28 @@ test('CADENCE_CONFIG_SCHEMA without the sentinel is ignored, and silently', () =
     { encoding: 'utf8', env: e2 }));
   const r = run(env);
   assert.equal(r.ok, true);
-  assert.equal(r.review.risk_surface, 'blocking', 'the shipped default stood');
+  assert.equal(r.review.plan, 'advisory', 'the shipped default stood');
   assert.equal('warnings' in r, false);
 
   // The SAME file with the sentinel set DOES take, so the arm above is proving
   // the gate rather than a fixture path that never worked.
   const opened = run({ ...env, CADENCE_TEST_SEAM: '1' });
-  assert.equal(opened.review.risk_surface, 'off');
+  assert.equal(opened.review.plan, 'off');
 });
 
 // --- the gate-enum hole (AC6) ------------------------------------------------
 
 test('a config gate outside the five values loses to the schema default, and says so', () => {
   // The CONTEXT-cited repro: this once resolved ok:true carrying "blockign",
-  // silently replacing the deliberately-blocking risk_surface gate.
-  const c = rawCfg({ review: { triggers: { risk_surface: { gate: 'blockign' } } } },
+  // silently replacing the gate the schema ships.
+  const c = rawCfg({ review: { triggers: { plan: { gate: 'blockign' } } } },
     'gate-typo.json');
   const r = resolve('cad-reviewer', c);
   assert.equal(r.ok, true);
-  assert.equal(r.review.risk_surface, 'blocking'); // the schema default stands
+  assert.equal(r.review.plan, 'advisory'); // the schema default stands
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
   assert.match(r.warnings[0], /blockign/);
-  assert.match(r.warnings[0], /risk_surface/);
+  assert.match(r.warnings[0], /review\.triggers\.plan\.gate/);
 });
 
 test('a gate of the wrong TYPE takes the same path as a typo', () => {
@@ -1032,12 +1034,12 @@ test('a gate of the wrong TYPE takes the same path as a typo', () => {
 });
 
 test('a VALID disagreeing gate still wins - the check runs in front of D-04, not over it', () => {
-  const c = rawCfg({ review: { triggers: { risk_surface: { gate: 'off' } } } },
+  const c = rawCfg({ review: { triggers: { plan: { gate: 'off' } } } },
     'gate-valid-disagree.json');
   const r = resolve('cad-reviewer', c);
-  assert.equal(r.review.risk_surface, 'off'); // the user's key still decides
+  assert.equal(r.review.plan, 'off'); // the user's key still decides
   assert.equal(r.warnings, undefined, JSON.stringify(r.warnings));
-  assert.ok(r.reason.some((x) => /^review\.triggers\.risk_surface\.gate="off" \(config/.test(x)),
+  assert.ok(r.reason.some((x) => /^review\.triggers\.plan\.gate="off" \(config/.test(x)),
     JSON.stringify(r.reason));
 });
 
@@ -1056,10 +1058,10 @@ test('the SCAFFOLDED template carries no triggers block, so nothing overrides th
 });
 
 test('a VALID agreeing gate still emits no warning', () => {
-  const c = rawCfg({ review: { triggers: { risk_surface: { gate: 'blocking' } } } },
+  const c = rawCfg({ review: { triggers: { plan: { gate: 'advisory' } } } },
     'gate-valid-agree.json');
   const r = resolve('cad-reviewer', c);
-  assert.equal(r.review.risk_surface, 'blocking');
+  assert.equal(r.review.plan, 'advisory');
   assert.equal(r.warnings, undefined);
 });
 
@@ -1080,14 +1082,14 @@ test('an injected schema decides the gate - route.mjs reads the file, not a copy
 test('the schema injection is GATED behind CADENCE_TEST_SEAM, like the table', () => {
   // Without the sentinel the variable is ignored and the SHIPPED schema is read,
   // silently. The gate is the point: this file sets every review trigger's gate,
-  // so an ungated override turns a blocking gate off.
+  // so an ungated override turns a review off.
   const sch = shippedSchema();
-  sch.keys['review.triggers.risk_surface.gate'].default = 'off';
+  sch.keys['review.triggers.plan.gate'].default = 'off';
   const path = writeSchema(sch, 'schema-ungated.json');
   const args = ['resolve', '--role', 'cad-reviewer', '--file', cfg({})];
   const env = { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL, CADENCE_CONFIG_SCHEMA: path };
   const r = JSON.parse(execFileSync('node', [ROUTE, ...args], { encoding: 'utf8', env }));
-  assert.equal(r.review.risk_surface, 'blocking', 'the ungated override was honoured');
+  assert.equal(r.review.plan, 'advisory', 'the ungated override was honoured');
 });
 
 test('a schema row with no values list accepts no configured gate at all', () => {
@@ -1095,13 +1097,13 @@ test('a schema row with no values list accepts no configured gate at all', () =>
   // matched by nothing - which fails toward the default rather than toward
   // letting an unchecked string reach the bundle.
   const sch = shippedSchema();
-  delete sch.keys['review.triggers.risk_surface.gate'].values;
-  const c = rawCfg({ review: { triggers: { risk_surface: { gate: 'off' } } } },
+  delete sch.keys['review.triggers.plan.gate'].values;
+  const c = rawCfg({ review: { triggers: { plan: { gate: 'off' } } } },
     'gate-no-values.json');
   const r = resolve('cad-reviewer', c, [], { schema: writeSchema(sch, 'schema-no-values.json') });
-  assert.equal(r.review.risk_surface, 'blocking');
+  assert.equal(r.review.plan, 'advisory');
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
-  assert.match(r.warnings[0], /review\.triggers\.risk_surface\.gate/);
+  assert.match(r.warnings[0], /review\.triggers\.plan\.gate/);
 });
 
 // --- the configured START rung, roles.<role>.effort (RNG-02) -----------------

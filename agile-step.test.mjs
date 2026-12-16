@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, lstatSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, projectSettings, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -109,10 +109,7 @@ test('a building sprint with every story done makes its review next, and an acce
 
 test('with a setup question unanswered the call refuses, naming it and /cad-agile, and writes nothing', (t) => {
   const dir = project(t);
-  const file = join(dir, 'config.json');
-  const config = JSON.parse(readFileSync(file, 'utf8'));
-  delete config.review.reviewers;
-  writeFileSync(file, JSON.stringify(config));
+  projectSettings(dir, (config) => { delete config.review.reviewers; });
   const before = tree(agileDir(dir));
   const got = cli(dir, 'step');
   assert.equal(got.ok, false);

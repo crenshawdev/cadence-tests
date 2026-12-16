@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, join, dirname, relative } from 'node:path';
@@ -21,7 +21,9 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 // Run config.mjs with a controlled global-config path; returns parsed JSON
 // line. Degraded results exit 1 (seam convention), so catch and parse stdout.
 function run(args, globalPath) {
-  const env = { ...process.env };
+  // most of these fixtures are an old project file read where it is; the first command would move it, and a call with
+  // no --file works on this repository's own .planning, which a test must never convert
+  const env = { ...process.env, CADENCE_CONVERT: 'off' };
   if (globalPath) env.CADENCE_GLOBAL_CONFIG = globalPath;
   try {
     return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env }));
@@ -80,7 +82,7 @@ function assertScopeRefusal(r, label) {
   assert.equal(r.reason, 'invalid', `${label}: ${JSON.stringify(r)}`);
   assert.equal(r.detail.length, 1, label);
   assert.equal(r.detail[0].key, 'git.forge_repo', label);
-  assert.match(r.detail[0].error, /--file/, label);     // the next step, not just the no
+  assert.match(r.detail[0].error, /without --global/, label);     // the next step, not just the no
   assert.match(r.detail[0].error, /authorize/, label);  // and WHY the layer cannot honour it
   assert.equal(typeof r.hint, 'string', label);
   assert.ok(r.hint.length > 0, label);
@@ -941,7 +943,7 @@ test('SCP-01: a fixture schema marking a DIFFERENT key refuses that key', () => 
   assert.equal(refused.reason, 'invalid');
   assert.equal(refused.detail.length, 1);
   assert.equal(refused.detail[0].key, 'review.consult.tier');
-  assert.match(refused.detail[0].error, /--file/);
+  assert.match(refused.detail[0].error, /without --global/);
   assert.match(refused.detail[0].error, /authorize/);
 
   // The unmarked sibling is accepted at the SAME layer, so what refuses is the
@@ -972,7 +974,7 @@ test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, 
   // the user's half of a two-layer opt-in, so it must be settable there.
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
   assert.deepEqual(Object.keys(shipped).filter((k) => shipped[k].repo_only === true),
-    ['git.forge_repo', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
+    ['git.forge_repo', 'git.release_files', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
       'testing.coverage.statements', 'testing.coverage.include', 'testing.coverage.exclude',
       'testing.coverage.commands', 'testing.strong_areas', 'testing.required_jobs']);
 
@@ -986,7 +988,7 @@ test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, 
   }
 
   const srcRepo = Object.keys(shipped).filter((k) => shipped[k].src === 'repo');
-  assert.equal(srcRepo.length, 20, JSON.stringify(srcRepo));
+  assert.equal(srcRepo.length, 19, JSON.stringify(srcRepo));
   for (const k of ['review.triggers.plan.gate', 'git.auto_branch', 'git.auto_close']) {
     assert.ok(srcRepo.includes(k), `${k} carries src:"repo"`);
   }
@@ -1481,8 +1483,8 @@ test('get: an unrelated repo key still merges - the strip is exactly three keys'
 const GATE_SCHEMA = JSON.parse(readFileSync(
   join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
 
-/** The four gate keys, walked rather than spelled per test. */
-const GATE_KEYS = ['plan', 'diff', 'risk_surface']
+/** The gate keys, walked rather than spelled per test. */
+const GATE_KEYS = ['plan', 'diff']
   .map((t) => `review.triggers.${t}.gate`);
 
 /** Warnings in an envelope that point a reader at the resolver, of which there are now none. */
@@ -1505,7 +1507,7 @@ test('get: every unset gate answers its schema default, with no warning at all',
 test('get: a gate a layer PINNED reads back byte-identical, and still unwarned', () => {
   const gpath = join(dir, 'gates-pinned-global.json');
   const repo = join(dir, 'gates-pinned-repo.json');
-  const pinned = { plan: 'off', diff: 'blocking', risk_surface: 'adjudicated' };
+  const pinned = { plan: 'off', diff: 'adjudicated' };
   writeFileSync(repo, JSON.stringify({ review: { triggers: Object.fromEntries(
     Object.entries(pinned).map(([t, gate]) => [t, { gate }])) } }));
   for (const [t, gate] of Object.entries(pinned)) {
@@ -2326,4 +2328,391 @@ test('set writes the rendered testing policy, preserving commas, and leaves unch
   assert.equal(readFileSync(file, 'utf8'), compact);
   run(['unset', '--file', file, 'testing.coverage.commands'], gp);
   assert.deepEqual(JSON.parse(readFileSync(result.policy)).coverage.commands, []);
+});
+
+// --- a project's section of the global file ------------------------------------------------------------------
+
+/** config.mjs run from `cwd` (a scratch project, never this repository) against the global file `globalPath`. */
+function runIn(cwd, args, globalPath) {
+  // an old project file is read and saved where it is; moving it into the user's file is config-convert.test.mjs's
+  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: globalPath, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_CONVERT: 'off' };
+  try {
+    return JSON.parse(execFileSync('node', [CONFIG, ...args], { encoding: 'utf8', env, cwd }));
+  } catch (e) {
+    return JSON.parse(e.stdout);
+  }
+}
+
+/** A scratch project folder, with no repository around it, under the suite's own temp root. */
+function scratchProject() {
+  const p = mkdtempSync(join(dir, 'proj-'));
+  return realpathSync(p);
+}
+
+test('get reads the project\'s section of the global file, with no warning about its name', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-get.json');
+  writeFileSync(gpath, JSON.stringify({ review: { consult: { tier: 'cheap' } }, projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks', 'review.consult.tier'], gpath);
+  assert.deepEqual(r, { ok: true, values: { 'workflow.max_plan_tasks': 3, 'review.consult.tier': 'cheap' }, source: 'global+repo', section: p });
+});
+
+test('get in a project the global file has no section for answers the defaults and the top level', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-none.json');
+  writeFileSync(gpath, JSON.stringify({ projects: { '/some/other/folder': { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks'], gpath);
+  assert.equal(r.values['workflow.max_plan_tasks'], 8);
+  assert.equal(r.warnings, undefined);
+});
+
+test('get --global reads the top level and never a section', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-global.json');
+  writeFileSync(gpath, JSON.stringify({ workflow: { max_plan_tasks: 5 }, projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  const r = runIn(p, ['get', '--global', 'workflow.max_plan_tasks'], gpath);
+  assert.deepEqual([r.values['workflow.max_plan_tasks'], r.warnings], [5, undefined]);
+});
+
+test('a project section that is not an object is reported as unreadable by get', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-torn.json');
+  writeFileSync(gpath, JSON.stringify({ projects: { [p]: 'nope' } }));
+  const r = runIn(p, ['get', 'workflow.max_plan_tasks'], gpath);
+  assert.deepEqual(r.unreadable, [gpath]);
+  assert.match(r.warnings[0], /not an object/);
+});
+
+test('validate --global checks the top level and each section, and names the section on an error', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'section-validate.json');
+  writeFileSync(gpath, JSON.stringify({ workflow: { max_plan_tasks: 5 },
+    projects: { [p]: { workflow: { max_plan_tasks: 'many' }, nope: 1 }, 'github.com/octo/ok': { workflow: { max_plan_tasks: 2 } }, '/bad': 'x' } }));
+  const r = runIn(p, ['validate', '--global'], gpath);
+  assert.equal(r.ok, false);
+  assert.equal(r.checked, 4);
+  const bySection = (name) => r.errors.filter((e) => e.section === name).map((e) => e.key).sort();
+  assert.deepEqual(bySection(p), ['nope', 'workflow.max_plan_tasks']);
+  assert.deepEqual(bySection('/bad'), ['(section)']);
+  assert.deepEqual(bySection('github.com/octo/ok'), []);
+  assert.equal(r.errors.some((e) => e.section === undefined), false, 'the top level is clean');
+});
+
+test('validate --global passes a clean file with sections, and refuses a projects that is not an object', () => {
+  const p = scratchProject();
+  const clean = join(dir, 'section-clean.json');
+  writeFileSync(clean, JSON.stringify({ projects: { [p]: { workflow: { max_plan_tasks: 3 } } } }));
+  assert.deepEqual(runIn(p, ['validate', '--global'], clean), { ok: true, file: clean, checked: 1, errors: [] });
+  const bad = join(dir, 'section-bad-projects.json');
+  writeFileSync(bad, JSON.stringify({ projects: [] }));
+  const r = runIn(p, ['validate', '--global'], bad);
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].key, 'projects');
+});
+
+// --- a project's testing keys are saved in its policy file, and in no config file ------------------------------
+
+const POLICY_REL = join('.github', 'cadence', 'coverage-policy.json');
+const bytesOf = (file) => (existsSync(file) ? readFileSync(file) : null);
+
+test('set testing.* in a project with no config file writes the policy file alone and answers it as file and policy', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'policy-set-none.json');
+  const r = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.file, r.policy], [join(p, POLICY_REL), join(p, POLICY_REL)]);
+  assert.deepEqual(r.changed, [{ key: 'testing.coverage.lines', value: 90 }]);
+  assert.equal(existsSync(join(p, '.planning')), false, 'no config file made');
+  assert.equal(existsSync(gpath), false);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.equal(written.coverage.lines, 90);
+  assert.equal(written.coverage.branches, 85, 'the schema defaults fill the rest');
+  // and the value is read back from there
+  assert.equal(runIn(p, ['get', 'testing.coverage.lines'], gpath).values['testing.coverage.lines'], 90);
+  // the same value again changes nothing
+  const again = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
+  assert.deepEqual([again.ok, again.changed, again.file], [true, [], join(p, POLICY_REL)]);
+});
+
+test('set testing.* beside an old file with no testing of its own leaves that file\'s bytes alone', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, '{\n"git":{"auto_branch":"auto"}\n}');
+  const before = bytesOf(cfg);
+  const r = runIn(p, ['set', 'testing.scope=focused', 'testing.coverage.exclude=["a/**"]'], join(dir, 'policy-set-old.json'));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(bytesOf(cfg), before);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.deepEqual([written.scope, written.coverage.exclude], ['focused', ['a/**']]);
+});
+
+test('an old file that still holds testing keeps both copies in step', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, JSON.stringify({ testing: { scope: 'focused' } }));
+  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-both.json'));
+  assert.deepEqual([r.ok, r.file, r.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing.coverage.lines, 70);
+  assert.equal(JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8')).coverage.lines, 70);
+});
+
+test('a call that mixes testing.* with other keys checks every pair before it writes either file', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const cfg = join(p, '.planning', 'config.json');
+  writeFileSync(cfg, JSON.stringify({ git: { auto_branch: 'auto' }, workflow: 'x' }));
+  const before = bytesOf(cfg);
+  const gpath = join(dir, 'policy-set-mixed.json');
+  // a bad value in the policy half, a path through a non-object in the config half: neither file is written
+  for (const pairs of [['git.create_tag=false', 'testing.coverage.lines=many'], ['testing.coverage.lines=70', 'workflow.max_plan_tasks=3']]) {
+    const r = runIn(p, ['set', ...pairs], gpath);
+    assert.equal(r.ok, false, pairs.join(' '));
+    assert.equal(r.reason, 'invalid');
+    assert.deepEqual(bytesOf(cfg), before);
+    assert.equal(existsSync(join(p, POLICY_REL)), false);
+  }
+  const fine = runIn(p, ['set', 'git.create_tag=false', 'testing.coverage.lines=70'], gpath);
+  assert.deepEqual([fine.ok, fine.file, fine.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.create_tag, false);
+  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing, undefined);
+});
+
+test('set refuses a policy file it cannot read and writes nothing', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(p, POLICY_REL), '{ nope');
+  for (const text of ['{ nope', '[1]']) {
+    writeFileSync(join(p, POLICY_REL), text);
+    const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-damaged.json'));
+    assert.deepEqual([r.ok, r.reason], [false, 'read'], text);
+    assert.equal(readFileSync(join(p, POLICY_REL), 'utf8'), text);
+  }
+});
+
+test('a testing path through a non-object in the policy file is refused before anything is written', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
+  writeFileSync(join(p, POLICY_REL), JSON.stringify({ coverage: 5 }));
+  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-path.json'));
+  assert.deepEqual([r.ok, r.reason, r.detail[0].key], [false, 'invalid', 'testing.coverage.lines']);
+});
+
+test('unset testing.* removes from the policy file alone, the default filling the key again', () => {
+  const p = scratchProject();
+  const gpath = join(dir, 'policy-unset.json');
+  runIn(p, ['set', 'testing.coverage.lines=90', 'testing.scope=focused'], gpath);
+  const r = runIn(p, ['unset', 'testing.coverage.lines', 'testing.coverage.nothing'], gpath);
+  assert.deepEqual([r.ok, r.removed, r.file, r.policy], [true, ['testing.coverage.lines'], join(p, POLICY_REL), join(p, POLICY_REL)]);
+  assert.equal(existsSync(join(p, '.planning')), false);
+  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
+  assert.deepEqual([written.scope, written.coverage.lines], ['focused', 85]);
+  // nothing there to remove: nothing written, and no config file is wanted
+  const none = scratchProject();
+  assert.deepEqual(runIn(none, ['unset', 'testing.scope'], gpath), { ok: true, file: join(none, POLICY_REL), removed: [] });
+  assert.equal(existsSync(join(none, POLICY_REL)), false);
+});
+
+// --- a project's settings are saved in its section of the user's file ------------------------------------------
+
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, lstatSync, readlinkSync, renameSync } from 'node:fs';
+
+const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+const gitIn = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'ignore', env: { ...process.env, ...gitEnv } });
+const gtext = (g) => JSON.parse(readFileSync(g, 'utf8'));
+
+/** A scratch project in a git repository, with `origin` set when given. */
+function repoProject(origin) {
+  const p = scratchProject();
+  gitIn(p, 'init', '-q', '-b', 'main');
+  if (origin) gitIn(p, 'remote', 'add', 'origin', origin);
+  writeFileSync(join(p, 'f.txt'), 'x');
+  gitIn(p, 'add', '.');
+  gitIn(p, 'commit', '-q', '-m', 'init');
+  return p;
+}
+
+test('set in a project with no file makes its section, leaves the top level as it was and names the section', () => {
+  const p = scratchProject();
+  const g = join(dir, 'save-new.json');
+  writeFileSync(g, '{\n"workflow":{"max_plan_tasks":6}\n}');
+  const r = runIn(p, ['set', 'git.create_tag=false', 'review.consult.tier=cheap'], g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.file, r.section], [g, p]);
+  assert.deepEqual(r.changed.map((c) => c.key), ['git.create_tag', 'review.consult.tier']);
+  assert.deepEqual(gtext(g), { workflow: { max_plan_tasks: 6 }, projects: { [p]: { git: { create_tag: false }, review: { consult: { tier: 'cheap' } } } } });
+  assert.equal(existsSync(join(p, '.planning')), false, 'no project file or folder made');
+  // the same value again changes nothing, and writes nothing
+  const bytes = readFileSync(g);
+  const again = runIn(p, ['set', 'git.create_tag=false'], g);
+  assert.deepEqual([again.ok, again.changed, again.section], [true, [], p]);
+  assert.deepEqual(readFileSync(g), bytes);
+});
+
+test('a save that changes nothing makes no section and no file', () => {
+  const p = scratchProject();
+  const g = join(dir, 'save-nochange.json');
+  const r = runIn(p, ['unset', 'git.create_tag'], g);
+  assert.deepEqual([r.ok, r.removed], [true, []]);
+  assert.equal(existsSync(g), false);
+});
+
+test('a project with an origin is saved under its repo name, and a section found by folder path moves there', () => {
+  const p = repoProject();
+  const g = join(dir, 'save-move.json');
+  writeFileSync(g, JSON.stringify({ projects: { '/elsewhere': { git: { auto_branch: 'auto' } } } }));
+  assert.equal(runIn(p, ['set', 'git.create_tag=false', 'workflow.max_plan_tasks=3'], g).section, p);
+  gitIn(p, 'remote', 'add', 'origin', 'git@github.com:Octo/Toolshed.git');
+  const moved = runIn(p, ['set', 'git.on_land_cleanup=false'], g);
+  assert.deepEqual([moved.ok, moved.section, moved.moved_from], [true, 'github.com/octo/toolshed', p]);
+  assert.deepEqual(gtext(g).projects, {
+    '/elsewhere': { git: { auto_branch: 'auto' } },
+    'github.com/octo/toolshed': { git: { create_tag: false, on_land_cleanup: false }, workflow: { max_plan_tasks: 3 } },
+  });
+  // and a later save is found by that name
+  const later = runIn(p, ['set', 'git.create_tag=true'], g);
+  assert.deepEqual([later.section, later.moved_from], ['github.com/octo/toolshed', undefined]);
+});
+
+test('an unconverted project\'s save goes to its old file and makes no section', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  writeFileSync(join(p, '.planning', 'config.json'), JSON.stringify({ git: { auto_branch: 'auto' } }));
+  const g = join(dir, 'save-old.json');
+  const r = runIn(p, ['set', 'git.create_tag=false'], g);
+  assert.deepEqual([r.ok, r.file, r.section], [true, '.planning/config.json', undefined]);
+  assert.deepEqual(JSON.parse(readFileSync(join(p, '.planning', 'config.json'), 'utf8')), { git: { auto_branch: 'auto', create_tag: false } });
+  assert.equal(existsSync(g), false);
+  const gone = runIn(p, ['unset', 'git.auto_branch'], g);
+  assert.deepEqual([gone.ok, gone.file, gone.removed], [true, '.planning/config.json', ['git.auto_branch']]);
+  assert.equal(existsSync(g), false);
+});
+
+test('a project with a section and an old file saves into the section, and the old file keeps its bytes', () => {
+  const p = scratchProject();
+  mkdirSync(join(p, '.planning'));
+  const old = join(p, '.planning', 'config.json');
+  writeFileSync(old, '{"git":{"auto_branch":"auto"}}');
+  const g = join(dir, 'save-both.json');
+  writeFileSync(g, JSON.stringify({ projects: { [p]: { workflow: { max_plan_tasks: 2 } } } }));
+  const r = runIn(p, ['set', 'git.create_tag=false'], g);
+  assert.deepEqual([r.ok, r.section], [true, p]);
+  assert.equal(readFileSync(old, 'utf8'), '{"git":{"auto_branch":"auto"}}');
+  assert.deepEqual(gtext(g).projects[p], { workflow: { max_plan_tasks: 2 }, git: { create_tag: false } });
+});
+
+test('--file naming the project\'s own file is the project, and another --file path is written as the plain file it is', () => {
+  const p = scratchProject();
+  const g = join(dir, 'save-file.json');
+  const own = runIn(p, ['set', '--file', join(p, '.planning', 'config.json'), 'git.create_tag=false'], g);
+  assert.deepEqual([own.ok, own.section], [true, p]);
+  const other = join(dir, 'elsewhere-config.json');
+  writeFileSync(other, '{}');
+  const plain = runIn(p, ['set', '--file', other, 'git.create_tag=true'], g);
+  assert.deepEqual([plain.ok, plain.file, plain.section], [true, other, undefined]);
+  assert.deepEqual(JSON.parse(readFileSync(other, 'utf8')), { git: { create_tag: true } });
+  assert.deepEqual(Object.keys(gtext(g)), ['projects']);
+});
+
+test('--global writes the top level and cannot reach the project sections', () => {
+  const p = scratchProject();
+  const g = join(dir, 'save-global.json');
+  writeFileSync(g, JSON.stringify({ projects: { [p]: { git: { create_tag: false } } } }));
+  const r = runIn(p, ['set', '--global', 'git.auto_branch=auto'], g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(gtext(g), { projects: { [p]: { git: { create_tag: false } } }, git: { auto_branch: 'auto' } });
+  assert.equal(runIn(p, ['set', '--global', `projects.${p}.git.create_tag=true`], g).reason, 'invalid');
+  for (const key of ['projects', `projects.${p}`]) {
+    const u = runIn(p, ['unset', '--global', key], g);
+    assert.deepEqual([u.ok, u.reason], [false, 'invalid'], key);
+  }
+  assert.deepEqual(gtext(g).projects, { [p]: { git: { create_tag: false } } });
+});
+
+test('a user file that will not parse, or has projects that is not an object, is not written over', () => {
+  const p = scratchProject();
+  for (const text of ['{ nope', '[1]', '{"projects":[]}', `{"projects":{${JSON.stringify(p)}:"x"}}`]) {
+    const g = join(dir, 'save-torn.json');
+    writeFileSync(g, text);
+    const r = runIn(p, ['set', 'git.create_tag=false'], g);
+    assert.equal(r.ok, false, text);
+    assert.ok(['read', 'invalid'].includes(r.reason), `${text}: ${r.reason}`);
+    assert.equal(readFileSync(g, 'utf8'), text);
+    assert.equal(existsSync(join(p, '.planning')), false);
+  }
+});
+
+test('with no usable absolute user config path the save is refused as a user-only key is', () => {
+  const p = scratchProject();
+  const r = runIn(p, ['set', 'git.create_tag=false'], 'relative-global.json');
+  assert.deepEqual([r.ok, r.reason], [false, 'invalid']);
+  assert.match(r.detail, /absolute user config path/);
+  assert.equal(existsSync(join(p, 'relative-global.json')), false);
+});
+
+test('a symlinked user file is still a link after a save, and its target holds the section', () => {
+  const p = scratchProject();
+  const real = join(dir, 'link-target.json');
+  const link = join(dir, 'link.json');
+  writeFileSync(real, '{"workflow":{"max_plan_tasks":6}}');
+  symlinkSync(real, link);
+  const r = runIn(p, ['set', 'git.create_tag=false'], link);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(readlinkSync(link), real);
+  assert.deepEqual(gtext(real), { workflow: { max_plan_tasks: 6 }, projects: { [p]: { git: { create_tag: false } } } });
+});
+
+test('two projects saving at the same moment both keep their section', async () => {
+  const g = join(dir, 'save-race.json');
+  writeFileSync(g, '{"workflow":{"max_plan_tasks":6}}');
+  const projects = Array.from({ length: 8 }, () => scratchProject());
+  const settle = (p, i) => new Promise((done) => {
+    const child = spawn('node', [CONFIG, 'set', `workflow.max_plan_tasks=${i + 1}`], { cwd: p, env: { ...process.env, ...gitEnv, CADENCE_GLOBAL_CONFIG: g } });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', () => done(JSON.parse(out)));
+  });
+  const answers = await Promise.all(projects.map(settle));
+  assert.deepEqual(answers.map((a) => a.ok), projects.map(() => true), JSON.stringify(answers));
+  const written = gtext(g);
+  assert.equal(written.workflow.max_plan_tasks, 6);
+  projects.forEach((p, i) => assert.equal(written.projects[p].workflow.max_plan_tasks, i + 1, p));
+  assert.equal(existsSync(`${g}.lock`), false, 'the lock is let go');
+});
+
+test('unset takes a key out of the project\'s section and leaves the rest', () => {
+  const p = scratchProject();
+  const g = join(dir, 'unset-section.json');
+  writeFileSync(g, JSON.stringify({ git: { create_tag: true }, projects: { [p]: { git: { create_tag: false, auto_branch: 'auto' } } } }));
+  const r = runIn(p, ['unset', 'git.create_tag', 'git.nothing'], g);
+  assert.deepEqual([r.ok, r.section, r.removed], [true, p, ['git.create_tag']]);
+  assert.deepEqual(gtext(g), { git: { create_tag: true }, projects: { [p]: { git: { auto_branch: 'auto' } } } });
+});
+
+test('validate with no flag checks the project\'s settings wherever they are', () => {
+  const p = scratchProject();
+  const g = join(dir, 'validate-section.json');
+  writeFileSync(g, JSON.stringify({ projects: { [p]: { git: { create_tag: 'maybe' } } } }));
+  const bad = runIn(p, ['validate'], g);
+  assert.deepEqual([bad.ok, bad.section, bad.errors.map((e) => e.key)], [false, p, ['git.create_tag']]);
+  assert.equal(runIn(scratchProject(), ['validate'], g).ok, true, 'a project with nothing set has nothing wrong');
+  const old = scratchProject();
+  mkdirSync(join(old, '.planning'));
+  writeFileSync(join(old, '.planning', 'config.json'), '{"git":{"create_tag":"maybe"}}');
+  const oldAnswer = runIn(old, ['validate'], g);
+  assert.deepEqual([oldAnswer.ok, oldAnswer.section, oldAnswer.errors.map((e) => e.key)], [false, undefined, ['git.create_tag']]);
+});
+
+test('get names the section it read, and a key only a project can set is refused at the top with the new advice', () => {
+  const p = scratchProject();
+  const g = join(dir, 'get-section.json');
+  writeFileSync(g, JSON.stringify({ projects: { [p]: { git: { create_tag: false } } } }));
+  assert.equal(runIn(p, ['get', 'git.create_tag'], g).section, p);
+  assert.equal('section' in runIn(scratchProject(), ['get', 'git.create_tag'], g), false);
+  const r = runIn(p, ['set', '--global', 'git.release_files=true'], g);
+  assert.equal(r.ok, false);
+  assert.match(r.detail[0].error, /set it without --global instead/);
 });

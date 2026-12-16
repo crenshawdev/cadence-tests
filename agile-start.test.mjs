@@ -41,7 +41,7 @@ test('a start leaves what the user already keeps in .planning alone', (t) => {
   assert.equal(start(dir).ok, true);
   const after = tree(dir);
   for (const [p, bytes] of Object.entries(before)) assert.equal(after[p], bytes, p);
-  assert.deepEqual(files(dir), ['config.json', 'notes.txt', 'records/.gitignore', 'records/state.json', 'seldon/brief.md']);
+  assert.deepEqual(files(dir), ['notes.txt', 'records/.gitignore', 'records/state.json', 'seldon/brief.md']);
 });
 
 test('every refusal names its next step and leaves the tree exactly as it was', (t) => {

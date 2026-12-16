@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stampEmpty, markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { projectNames } from '../cadence-core/bin/lib/config-merge.mjs';
 
 export function isEntryFile(url = import.meta.url) {
   const argv1 = process.argv[1];
@@ -62,22 +63,81 @@ export function scratch(prefix, t) {
   return root;
 }
 
-/** A planning folder holding the setup answers an agile start asks for, made when it isn't there. @param {string} dir */
-export function answerSetup(dir) {
+/** The user's own config file the calls of a test read: the one `agileEnv` names, beside the planning folder. @param {string} dir the planning folder */
+export const globalFileFor = (dir) => join(dirname(dir), 'no-global.json');
+
+/**
+ * Reads, and with `edit` changes, a project's own settings wherever they are: its section of the user's file while it
+ * has one, else its old `.planning/config.json` while that is there, else a section made for it. `edit(settings)`
+ * changes the object in place and what it holds then is written back. The settings are returned, as they are after.
+ * @param {string} dir the planning folder @param {(settings: any) => void} [edit]
+ */
+export function projectSettings(dir, edit) {
+  const old = join(dir, 'config.json');
+  const file = globalFileFor(dir);
+  const names = projectNames(dirname(dir));
+  const top = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const sections = top.projects ?? {};
+  const name = [names.repo, names.path].find((n) => n && Object.hasOwn(sections, n));
+  if (name === undefined && existsSync(old)) {
+    const settings = JSON.parse(readFileSync(old, 'utf8'));
+    if (edit) {
+      edit(settings);
+      writeFileSync(old, `${JSON.stringify(settings, null, 2)}\n`);
+    }
+    return settings;
+  }
+  const settings = name === undefined ? {} : sections[name];
+  if (edit) {
+    edit(settings);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ ...top, projects: { ...sections, [name ?? names.repo ?? names.path]: settings } }, null, 2)}\n`);
+  }
+  return settings;
+}
+
+/**
+ * Reads, and with `edit` changes, the top of the user's file a test's calls read, and leaves the project sections in it as they are.
+ * @param {string} dir the planning folder @param {(top: any) => void} [edit]
+ */
+export function topSettings(dir, edit) {
+  const file = globalFileFor(dir);
+  const whole = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const { projects, ...top } = whole;
+  if (edit) {
+    edit(top);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(projects === undefined ? top : { ...top, projects }, null, 2)}\n`);
+  }
+  return top;
+}
+
+/**
+ * A planning folder whose project has the setup answers an agile start asks for: its section of the user's file, and the
+ * testing policy in its policy file. With `old`, the answers are in an old `.planning/config.json` instead, as a test
+ * that is about converting it needs them.
+ * @param {string} dir the planning folder, made when it isn't there @param {{old?: boolean}} [how]
+ */
+export function answerSetup(dir, { old = false } = {}) {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'config.json'), `${JSON.stringify({
+  const settings = {
     git: { forge_provider: 'github', forge_repo: 'octo/toolshed', release_branch_name: 'release/v5.0' },
     review: { reviewers: ['claude-subagent'], triggers: { risk_surface: { surfaces: ['auth', 'secrets'] } } },
-    testing: { scope: 'focused' },
-  }, null, 2)}\n`);
+  };
+  if (old) {
+    writeFileSync(join(dir, 'config.json'), `${JSON.stringify({ ...settings, testing: { scope: 'focused' } }, null, 2)}\n`);
+    return dir;
+  }
+  projectSettings(dir, (s) => Object.assign(s, settings));
+  const policy = join(dirname(dir), '.github', 'cadence', 'coverage-policy.json');
+  mkdirSync(dirname(policy), { recursive: true });
+  writeFileSync(policy, `${JSON.stringify({ scope: 'focused' }, null, 2)}\n`);
   return dir;
 }
 
-/** Names the open release's branch in the planning folder's config, as release-branch --version records it. @param {string} dir @param {string} name */
+/** Names the open release's branch in the project's settings, as release-branch --version records it. @param {string} dir @param {string} name */
 export function nameRelease(dir, name) {
-  const file = join(dir, 'config.json');
-  const cfg = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, `${JSON.stringify({ ...cfg, git: { ...cfg.git, release_branch_name: name } }, null, 2)}\n`);
+  projectSettings(dir, (s) => { s.git = { ...s.git, release_branch_name: name }; });
 }
 
 // The agile.mjs test harness: the agile-* siblings import these rather than each carrying a copy.
@@ -90,12 +150,12 @@ export function agileCli(dir, ...args) {
   return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
 }
 
-/** Keeps the files a test writes beside its planning folder (payloads, the user-global config) out of git's untracked list, as a real run's scratch folder is: the landing's suite refuses any other. */
+/** Keeps the files a test writes beside its planning folder (payloads, the user-global config, the testing policy answerSetup writes) out of git's untracked list, as a real run's scratch folder is: the landing's suite refuses any other. */
 export function ignoreScratch(dir) {
   const root = dirname(dir);
   const file = execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], { encoding: 'utf8' }).trim();
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, '/payload-*.json\n/no-global.json\n');
+  appendFileSync(file, '/payload-*.json\n/no-global.json\n/.github/cadence/\n');
 }
 
 let payloadSeq = 0;
