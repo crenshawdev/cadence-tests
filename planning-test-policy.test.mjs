@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLANNING, scratch } from './planning.test.mjs';
 import { stub } from './issue-check.test.mjs';
@@ -226,14 +226,42 @@ test('check --base names a lowered threshold, a disabled metric and a new exclud
 
 const SHA = 'ace48e6c1f0d';
 
-/** Recorded `gh api --paginate --jq` output: one compact object per check run. */
-const runs = (...rs) => rs.map(([name, status, conclusion]) => JSON.stringify({ name, status, conclusion })).join('\n');
+const FULL = `${SHA}${'0'.repeat(40 - SHA.length)}`;
 
-function ciProject(t, body) {
+/** Recorded `gh api --paginate --jq` output: one compact object per check run. A run is
+ *  [name, status, conclusion, suite = 1, app = 'github-actions']; the stub skips the real filters. */
+const runs = (...rs) => rs.map(([name, status, conclusion, suite = 1, app = 'github-actions']) =>
+  JSON.stringify({ name, status, conclusion, head_sha: FULL, suite, app })).join('\n');
+
+/** Recorded workflow runs, one compact object each: [check_suite_id, workflow_id, status, conclusion]. */
+const flows = (...ws) => ws.map(([suite, workflow, status, conclusion = null]) => JSON.stringify({
+  id: suite * 100, workflow_id: workflow, check_suite_id: suite, status, conclusion, html_url: `https://github.com/o/r/actions/runs/${suite * 100}`,
+})).join('\n');
+
+const PUSH_DONE = flows([1, 10, 'completed', 'success']);
+
+/** A `gh` that answers the workflow-runs endpoint with `workflow` (exiting `workflowCode`) and the check-run
+ *  endpoint with `body`, or with `later` from the second check-run read on. Every argv is logged. */
+function ghStub(dir, { body, later = null, workflow, workflowCode = 0 }) {
+  const put = (name, text) => writeFileSync(join(dir, name), text === '' ? '' : `${text}\n`);
+  put('checks1.txt', body);
+  if (later !== null) put('checks2.txt', later);
+  put('flows.txt', workflow);
+  const script = ['#!/bin/sh',
+    '[ -n "$CAD_ARGV_LOG" ] && echo "gh $*" >> "$CAD_ARGV_LOG"',
+    `case "$*" in *actions/runs*) cat "${join(dir, 'flows.txt')}"; exit ${workflowCode} ;; esac`,
+    `if [ -f "${join(dir, 'seen')}" ] && [ -f "${join(dir, 'checks2.txt')}" ]; then cat "${join(dir, 'checks2.txt')}"; exit 0; fi`,
+    `: > "${join(dir, 'seen')}"`,
+    `cat "${join(dir, 'checks1.txt')}"`].join('\n');
+  writeFileSync(join(dir, 'gh'), script);
+  chmodSync(join(dir, 'gh'), 0o755);
+}
+
+function ciProject(t, body, flow = {}) {
   const root = project(t, { scope: 'focused', required_jobs: ['node-test', 'self-verify'] },
     { forge_provider: 'github', forge_repo: 'o/r' });
   const bin = scratch('cad-ci-bin-', t);
-  stub(bin, 'gh', { body });
+  ghStub(bin, { body, workflow: PUSH_DONE, ...flow });
   const log = join(bin, 'argv.log');
   return { root, log, env: { PATH: `${bin}:${process.env.PATH}`, CAD_ARGV_LOG: log } };
 }
@@ -266,6 +294,110 @@ test('ci-status stays pending while a job has no finished run, re-reading under 
   assert.equal(r.ok, true);
   assert.equal(readFileSync(p.log, 'utf8').trim().split('\n').length, 2, 'one read, then one re-read after the bound');
   assert.equal(ciStatus(ciProject(t, runs(['self-verify', 'completed', 'success']))).answer, 'pending', 'no run for node-test is not a pass');
+});
+
+const BOTH = (suite) => [['node-test (22, a)', 'completed', 'success', suite], ['self-verify', 'completed', 'success', suite]];
+const RUN2 = 'https://github.com/o/r/actions/runs/200';
+
+test('ci-status workflow runs: a queued run of the same workflow with no check runs holds the answer, asked for by the full sha', (t) => {
+  const p = ciProject(t, runs(...BOTH(1)), { workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'queued']) });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.equal(r.commit, SHA);
+  assert.match(r.reason, new RegExp(RUN2));
+  assert.doesNotMatch(r.reason, /runs\/100/);
+  assert.deepEqual(r.jobs.map((j) => [j.job, j.answer]), [['node-test', 'pending'], ['self-verify', 'pending']]);
+  const argv = readFileSync(p.log, 'utf8');
+  assert.match(argv, new RegExp(`repos/o/r/actions/runs\\?head_sha=${FULL}[& \n]`));
+  assert.doesNotMatch(argv, new RegExp(`head_sha=${SHA}[& \n]`));
+});
+
+test('ci-status workflow runs: the second run finishing with every required job passed answers pass', (t) => {
+  const p = ciProject(t, runs(...BOTH(1), ...BOTH(2)), { workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'completed', 'success']) });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pass');
+  assert.equal(r.reason, undefined);
+});
+
+test('ci-status workflow runs: a job that is not required, or another workflow, never holds the answer', (t) => {
+  const p = ciProject(t, runs(...BOTH(1), ...BOTH(2), ['lint', 'in_progress', null, 2]), {
+    workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'in_progress'], [3, 20, 'queued']),
+  });
+  assert.equal(ciStatus(p).answer, 'pass');
+});
+
+test('ci-status workflow runs: a workflow list that cannot be read or holds nothing is pending with a reason, never pass', (t) => {
+  const broke = ciStatus(ciProject(t, runs(...BOTH(1)), { workflow: '', workflowCode: 1 }));
+  assert.deepEqual([broke.ok, broke.answer], [true, 'pending']);
+  assert.match(broke.reason, /workflow runs/);
+  const empty = ciStatus(ciProject(t, runs(...BOTH(1)), { workflow: '' }));
+  assert.equal(empty.answer, 'pending');
+  assert.match(empty.reason, /workflow runs/);
+  const torn = ciStatus(ciProject(t, runs(...BOTH(1)), { workflow: '{"id":' }));
+  assert.equal(torn.answer, 'pending');
+  assert.match(torn.reason, /workflow runs/);
+  const stray = ciStatus(ciProject(t, runs(...BOTH(1)), { workflow: '7' }));
+  assert.equal(stray.answer, 'pending');
+  assert.deepEqual(stray.jobs.map((j) => j.answer), ['pending', 'pending']);
+});
+
+test('ci-status workflow runs: a check run with no full sha cannot ask for the list, so it is pending', (t) => {
+  const bare = (name) => JSON.stringify({ name, status: 'completed', conclusion: 'success', suite: 1, app: 'github-actions' });
+  const p = ciProject(t, `${bare('node-test')}\n${bare('self-verify')}`);
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'pending');
+  assert.match(r.reason, /workflow runs/);
+  assert.doesNotMatch(readFileSync(p.log, 'utf8'), /actions\/runs/);
+});
+
+test('ci-status workflow runs: a second run holding only some required jobs, or waiting on approval, stays pending', (t) => {
+  const partial = ciStatus(ciProject(t, runs(...BOTH(1), ['node-test (22, a)', 'completed', 'success', 2]), {
+    workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'in_progress']),
+  }));
+  assert.equal(partial.answer, 'pending');
+  assert.deepEqual(partial.jobs.map((j) => [j.job, j.answer]), [['node-test', 'pass'], ['self-verify', 'pending']]);
+  assert.match(partial.reason, new RegExp(RUN2));
+  const approval = ciStatus(ciProject(t, runs(...BOTH(1)), { workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'completed', 'action_required']) }));
+  assert.equal(approval.answer, 'pending');
+  assert.match(approval.reason, new RegExp(RUN2));
+});
+
+test('ci-status workflow runs: a run that failed between the two check-run reads answers fail', (t) => {
+  const p = ciProject(t, runs(...BOTH(1)), {
+    later: runs(...BOTH(1), ['node-test (22, a)', 'completed', 'failure', 2], ['self-verify', 'completed', 'success', 2]),
+    workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'completed', 'failure']),
+  });
+  const r = ciStatus(p);
+  assert.equal(r.answer, 'fail');
+  assert.equal(readFileSync(p.log, 'utf8').trim().split('\n').length, 3, 'check runs, workflow runs, check runs again');
+});
+
+test('ci-status workflow runs: a new job unfinished at the last read is pending, and an unreadable last read says so', (t) => {
+  const flow = { workflow: flows([1, 10, 'completed', 'success'], [2, 10, 'completed', 'success']) };
+  const late = ciStatus(ciProject(t, runs(...BOTH(1)), { ...flow, later: runs(...BOTH(1), ['node-test (24, b)', 'in_progress', null, 2]) }));
+  assert.equal(late.answer, 'pending');
+  const gone = ciStatus(ciProject(t, runs(...BOTH(1)), { ...flow, later: '{' }));
+  assert.equal(gone.answer, 'pending');
+  assert.match(gone.reason, /no check run could be read/);
+});
+
+test('ci-status workflow runs: a check runs answer of fail or pending is final, and the workflow runs are not read', (t) => {
+  const failed = ciProject(t, runs(['node-test', 'completed', 'failure'], ['self-verify', 'completed', 'success']));
+  assert.equal(ciStatus(failed).answer, 'fail');
+  const waiting = ciProject(t, runs(['node-test', 'completed', 'success'], ['self-verify', 'queued', null]));
+  assert.equal(ciStatus(waiting).answer, 'pending');
+  for (const p of [failed, waiting]) assert.doesNotMatch(readFileSync(p.log, 'utf8'), /actions\/runs/);
+});
+
+test('ci-status workflow runs: a required job from another app is judged by its check run alone', (t) => {
+  const p = ciProject(t, runs(['node-test', 'completed', 'success', 9, 'other-ci'], ['self-verify', 'completed', 'success', 1]), {
+    workflow: PUSH_DONE,
+  });
+  assert.equal(ciStatus(p).answer, 'pass');
+  const solo = ciProject(t, runs(['node-test', 'completed', 'success', 9, 'other-ci'], ['self-verify', 'completed', 'success', 9, 'other-ci']), {
+    workflow: '',
+  });
+  assert.equal(ciStatus(solo).answer, 'pass');
 });
 
 // --- a config that can't answer is not "no policy" ---------------------------
