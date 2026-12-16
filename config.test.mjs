@@ -986,7 +986,7 @@ test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, 
   }
 
   const srcRepo = Object.keys(shipped).filter((k) => shipped[k].src === 'repo');
-  assert.equal(srcRepo.length, 20, JSON.stringify(srcRepo));
+  assert.equal(srcRepo.length, 19, JSON.stringify(srcRepo));
   for (const k of ['review.triggers.plan.gate', 'git.auto_branch', 'git.auto_close']) {
     assert.ok(srcRepo.includes(k), `${k} carries src:"repo"`);
   }
@@ -1481,8 +1481,8 @@ test('get: an unrelated repo key still merges - the strip is exactly three keys'
 const GATE_SCHEMA = JSON.parse(readFileSync(
   join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
 
-/** The four gate keys, walked rather than spelled per test. */
-const GATE_KEYS = ['plan', 'diff', 'risk_surface']
+/** The gate keys, walked rather than spelled per test. */
+const GATE_KEYS = ['plan', 'diff']
   .map((t) => `review.triggers.${t}.gate`);
 
 /** Warnings in an envelope that point a reader at the resolver, of which there are now none. */
@@ -1505,7 +1505,7 @@ test('get: every unset gate answers its schema default, with no warning at all',
 test('get: a gate a layer PINNED reads back byte-identical, and still unwarned', () => {
   const gpath = join(dir, 'gates-pinned-global.json');
   const repo = join(dir, 'gates-pinned-repo.json');
-  const pinned = { plan: 'off', diff: 'blocking', risk_surface: 'adjudicated' };
+  const pinned = { plan: 'off', diff: 'adjudicated' };
   writeFileSync(repo, JSON.stringify({ review: { triggers: Object.fromEntries(
     Object.entries(pinned).map(([t, gate]) => [t, { gate }])) } }));
   for (const [t, gate] of Object.entries(pinned)) {

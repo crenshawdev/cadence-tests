@@ -350,10 +350,12 @@ test('a matched range waits for its fire receipt at the gate off and at advisory
   }
 });
 
-test('the router returns the configured risk_surface gate even when it is off', (t) => {
+test('the risk review blocks even when a config still holds its retired gate at off', (t) => {
   const { dir, wave, story, commit } = risky(t, 'off');
   commit(1);
-  assert.equal(reviewerResolve(dir, wave, story).review.risk_surface, 'off');
+  const r = reviewerResolve(dir, wave, story);
+  assert.equal(r.review.risk_surface, 'blocking');
+  assert.ok(!(r.warnings || []).some((w) => w.includes('risk_surface.gate')), JSON.stringify(r.warnings));
 });
 
 test('a fix\'s own range waits for its own receipt: the build\'s receipt settles no later range', (t) => {
