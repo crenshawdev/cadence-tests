@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, '..', 'cadence-core', 'bin');
 
 const call = (cwd, script, ...args) => {
-  const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', input: '{}', env: { ...process.env, OPENAI_API_KEY: '' } });
+  const r = spawnSync('node', [join(BIN, script), ...args], { cwd, encoding: 'utf8', input: '{}', env: { ...process.env, OPENAI_API_KEY: '', CADENCE_GLOBAL_CONFIG: join(cwd, 'no-global.json') } });
   return JSON.parse(r.stdout);
 };
 const planning = (cwd, ...args) => call(cwd, 'planning.mjs', ...args);
