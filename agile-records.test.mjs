@@ -7,9 +7,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, backlogFile, epicFile, gitJournalFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, epicFile, gitJournalFile, gitTreeWithoutJournal, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { addStoryToSprint, carryFiles, carryReserved, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
+import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LIB = pathToFileURL(join(HERE, '..', 'cadence-core', 'bin', 'lib', 'agile-records.mjs')).href;
@@ -393,7 +394,7 @@ test('writeTogether leaves every file and no journal', (t) => {
 
 /** One git call in a project's root with none of this machine's git settings, answered as its trimmed output. */
 function git(root, ...args) {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  const env = { ...localGitEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
   const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
@@ -423,6 +424,30 @@ test('a pending.json committed into the agile folder and checked out is refused,
   assert.match(shown.hint, /pending\.json/);
   assert.deepEqual(snapshot(agile), { ...before, 'pending.json': JSON.stringify(planted) });
   assert.equal(existsSync(join(agile, 'rules.json')), false);
+});
+
+test('a pending.json in a git working tree whose git folder lies inside it is refused, never replayed, and a write still goes through', (t) => {
+  const dir = started(t);
+  const [root, agile] = [dirname(dir), agileDir(dir)];
+  git(root, 'init', '-q', '-b', 'main', '--separate-git-dir', join(root, 'meta'), root);
+  assert.equal(gitJournalFile(agile), null);
+  assert.equal(gitTreeWithoutJournal(agile), true);
+  const planted = JSON.stringify({ writes: [{ path: 'rules.json', text: '{"rules":[]}\n' }] });
+  writeFileSync(pendingFile(agile), planted);
+  const before = snapshot(agile);
+  const shown = cli(dir, 'backlog', 'show');
+  assert.equal(shown.ok, false, JSON.stringify(shown));
+  assert.equal(shown.reason, 'invalid-journal');
+  assert.match(shown.hint, /pending\.json/);
+  assert.match(shown.hint, /git folder inside its working tree.*can't be told from one a commit brought.*look at it, remove it, and re-run/);
+  assert.deepEqual(snapshot(agile), before);
+  assert.equal(existsSync(join(agile, 'rules.json')), false);
+  // with it gone, a write goes through the journal at pendingFile and leaves none behind
+  rmSync(pendingFile(agile));
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, 'p.json', { name: 'x' })).ok, true);
+  assert.equal(existsSync(pendingFile(agile)), false);
+  assert.deepEqual(writeTogether(agile, [{ path: join(agile, 'rules.json'), text: '{"rules":[]}\n' }]), { ok: true });
+  assert.equal(existsSync(pendingFile(agile)), false);
 });
 
 test('an interrupted multi-file write in a git working tree leaves its journal in git\'s folder and the next locked call finishes it', { skip: process.getuid?.() === 0 || process.platform === 'win32' }, (t) => {
@@ -459,6 +484,7 @@ test('a carried path with a .git segment in any spelling git refuses is refused,
   const refused = [
     'notes/.git/config', '.git/hooks/post-checkout', 'stories/.GIT/config', 'x/.git./config', 'x/.git /config', 'x/.g\u200cit/config', 'x/.\ufeffgit/config', 'x/.git\u202e/config',
     'x/GIT~1/config', 'x/git~1./config', 'x/GIT~1 /config', 'x/.git:$INDEX_ALLOCATION/config', 'x/.GIT::$DATA', 'x\\.git\\config',
+    'notes/git~1::$INDEX_ALLOCATION/config', 'x/.git .:stream/config',
   ];
   for (const path of refused) {
     const got = carryReserved([{ path }]);
@@ -473,6 +499,11 @@ test('a carried path with a .git segment in any spelling git refuses is refused,
   assert.doesNotMatch(mixed.detail, /ok\.md/);
   const kept = ['notes/.gitkeep', '.github/workflows/x.yml', 'stories/ST-3.json.records/REVIEW-1.md', 'x/.gitignore', 'x/git/config', 'x/git~12/config', 'x/.gitx/config', 'x/my.git/config', 'x/x.git:y'];
   assert.equal(carryReserved(kept.map((path) => ({ path }))), null);
+  // the journal's and the landing's names are matched in any letter case, as a case-insensitive checkout reads them
+  for (const path of ['Pending.json', 'PENDING.JSON', 'pending.json/x', 'Sprints/3/Landing.json', 'sprints/3/LANDING.JSON']) {
+    assert.equal(carryReserved([{ path }])?.reason, 'carry-reserved', path);
+  }
+  assert.equal(carryReserved([{ path: 'pending.jsonx' }, { path: 'notes/pending.json' }]), null);
 });
 
 test('a journal holding a write to x/.git/config or notes.txt is refused and nothing is written', (t) => {
@@ -618,14 +649,21 @@ test('a folder that became a link after the journal was checked is refused at th
   const outside = join(scratch('cad-outside-', t), 'target');
   mkdirSync(outside, { recursive: true });
   symlinkSync(outside, join(agile, 'stories'), 'dir');
-  const r = applyJournal(agile, [{ path: 'stories/ST-1.json', text: 'x' }]);
+  const r = applyJournal(agile, [{ path: 'stories/ST-1.json', text: 'x' }], pendingFile(agile));
   assert.equal(r.ok, false);
   assert.match(r.detail, /pending\.json.*stories.*link/);
   assert.deepEqual(readdirSync(outside), []);
   mkdirSync(join(agile, 'epics'));
   journal(agile, { writes: [] });
-  assert.equal(applyJournal(agile, [{ path: 'epics/a/x.json', text: 'x' }]), null);
+  assert.equal(applyJournal(agile, [{ path: 'epics/a/x.json', text: 'x' }], pendingFile(agile)), null);
   assert.equal(readFileSync(join(agile, 'epics', 'a', 'x.json'), 'utf8'), 'x');
+  assert.equal(existsSync(pendingFile(agile)), false);
+  // the file it is handed is the one it names and removes, not one it finds again
+  const mine = join(agile, 'mine.json');
+  writeFileSync(mine, '{}');
+  journal(agile, { writes: [] });
+  assert.equal(applyJournal(agile, [], mine), null);
+  assert.deepEqual([existsSync(mine), existsSync(pendingFile(agile))], [false, true]);
 });
 
 test('epic design fields default to empty requirements, decisions and source and reject invalid values', (t) => {

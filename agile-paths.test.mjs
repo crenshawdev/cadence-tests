@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import {
-  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, itemId, isRecordPath, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, gitTreeWithoutJournal, itemId, isRecordPath, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
   oldPathArchive, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -98,6 +98,9 @@ test('the redo journal sits in the working tree\'s git folder, and only a git fo
   mkdirSync(join(inside, 'meta'), { recursive: true });
   writeFileSync(join(inside, '.git'), 'gitdir: meta\n');
   assert.equal(gitJournalFile(agileIn(inside)), null);
+  assert.equal(gitTreeWithoutJournal(agileIn(inside)), true);
+  assert.equal(gitTreeWithoutJournal(agileIn(plain)), false);
+  assert.equal(gitTreeWithoutJournal(agileIn(linked)), false);
   // skipped for an enclosing repository, whose folder holds the journal, as does a malformed .git file
   for (const [dirName, text] of [['skipped', 'gitdir: meta\n'], ['garbled', 'not a git file\n']]) {
     const inner = join(plain, dirName);
@@ -108,6 +111,9 @@ test('the redo journal sits in the working tree\'s git folder, and only a git fo
   // no .git anywhere above
   const bare = join(base, 'bare');
   assert.equal(gitJournalFile(agileIn(bare)), null);
+  assert.equal(gitTreeWithoutJournal(agileIn(bare)), false);
+  // an in-tree git folder below a real one still has a journal place above it, so the tree is not walled
+  assert.equal(gitTreeWithoutJournal(agileIn(join(plain, 'skipped'))), false);
 });
 
 test('a record path is one of the files Cadence keeps, exact in case, and nothing else', () => {
