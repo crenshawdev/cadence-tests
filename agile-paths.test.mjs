@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import {
@@ -107,6 +107,36 @@ test('the redo journal sits in the working tree\'s git folder, and only a git fo
     mkdirSync(join(inner, 'meta'), { recursive: true });
     writeFileSync(join(inner, '.git'), text);
     assert.equal(gitJournalFile(agileIn(inner)), join(plain, '.git', name(`${dirName}/.planning/agile`)), dirName);
+  }
+  // a .git symlink is judged by where it leads: into the tree a commit can fill it, so no journal; out of it, a journal place as any outside folder is
+  const canLink = (target, at) => { try { symlinkSync(target, at, 'dir'); return true; } catch { return false; } };
+  const linkIn = join(base, 'link-in');
+  mkdirSync(join(linkIn, 'admin'), { recursive: true });
+  if (canLink('admin', join(linkIn, '.git'))) {
+    assert.equal(gitJournalFile(agileIn(linkIn)), null);
+    assert.equal(gitTreeWithoutJournal(agileIn(linkIn)), true);
+  }
+  const linkOut = join(base, 'link-out');
+  mkdirSync(join(base, 'elsewhere'));
+  mkdirSync(linkOut);
+  if (canLink(join(base, 'elsewhere'), join(linkOut, '.git'))) {
+    assert.equal(gitJournalFile(agileIn(linkOut)), join(linkOut, '.git', name('.planning/agile')));
+    assert.equal(gitTreeWithoutJournal(agileIn(linkOut)), false);
+  }
+  // a gitdir: value is read as git reads it: only the trailing CR and LF are cut, so a newline inside the folder's name stays (a Windows name can't hold one)
+  if (process.platform !== 'win32') {
+    const split = join(base, 'split');
+    const outer = join(base, 'meta\nstore');
+    mkdirSync(split);
+    mkdirSync(outer);
+    writeFileSync(join(split, '.git'), `gitdir: ${outer}\r\n\n`);
+    assert.equal(gitJournalFile(agileIn(split)), join(outer, name('.planning/agile')));
+    assert.equal(gitTreeWithoutJournal(agileIn(split)), false);
+    const splitIn = join(base, 'split-in');
+    mkdirSync(join(splitIn, 'meta\nstore'), { recursive: true });
+    writeFileSync(join(splitIn, '.git'), 'gitdir: meta\nstore\n');
+    assert.equal(gitJournalFile(agileIn(splitIn)), null);
+    assert.equal(gitTreeWithoutJournal(agileIn(splitIn)), true);
   }
   // no .git anywhere above
   const bare = join(base, 'bare');
