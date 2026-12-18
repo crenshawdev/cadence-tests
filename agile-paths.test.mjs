@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import {
-  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, itemId, isRecordPath, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
   oldPathArchive, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -108,6 +108,14 @@ test('the redo journal sits in the working tree\'s git folder, and only a git fo
   // no .git anywhere above
   const bare = join(base, 'bare');
   assert.equal(gitJournalFile(agileIn(bare)), null);
+});
+
+test('a record path is one of the files Cadence keeps, exact in case, and nothing else', () => {
+  for (const ok of ['backlog.json', 'rules.json', 'project.md', 'REQUIREMENTS.md', 'filed.md', 'declined.md', 'stories/ST-1.json', 'stories/./ST-12.json', 'stories\\ST-1.json', 'sprints/3/sprint.json',
+    'sprints/3/retro.json', 'epics/E-02/epic.json', 'releases/6.0.1/release.json', './backlog.json']) assert.equal(isRecordPath(ok), true, ok);
+  for (const bad of ['notes.txt', 'x/.git/config', '.git/config', 'Backlog.json', 'BACKLOG.json', 'requirements.md', 'pending.json', 'stories/ST-1.txt', 'stories/ST-01.json', 'stories/ST-1.json/x', 'stories/ST-1.json.records/REVIEW-1.md',
+    'sprints/0/sprint.json', 'sprints/03/sprint.json', 'sprints/3/landing.json', 'epics/E-2/epic.json', 'epics/E-02/epic.md', 'releases/..bad/release.json', 'releases/6.0.1/release.md', 'releases/6.0.1/.git/release.json',
+    'stories//ST-1.json', 'stories/../backlog.json', '', '.', 'releases/6.0.1/x/release.json', null, 5]) assert.equal(isRecordPath(bad), false, String(bad));
 });
 
 test('the conversion archives inside the agile folder under a name of its own, and keeps its list beside the switch\'s', () => {

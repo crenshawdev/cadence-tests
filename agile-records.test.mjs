@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, backlogFile, epicFile, gitJournalFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { addStoryToSprint, carryReserved, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
+import { addStoryToSprint, carryFiles, carryReserved, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -382,7 +382,7 @@ test('a journal an interrupted write left is finished by the next locked call, w
 
 test('writeTogether leaves every file and no journal', (t) => {
   const agile = project(t);
-  const writes = [join(agile, 'a.json'), join(agile, 'sub', 'b.json'), join(agile, 'sub', 'deeper', 'c.json')].map((path, i) => ({ path, text: `${i}\n` }));
+  const writes = ['rules.json', 'sprints/1/retro.json', 'epics/E-02/epic.json'].map((path, i) => ({ path: join(agile, path), text: `${i}\n` }));
   assert.deepEqual(writeTogether(agile, writes), { ok: true });
   for (const w of writes) assert.equal(readFileSync(w.path, 'utf8'), w.text);
   assert.equal(existsSync(pendingFile(agile)), false);
@@ -473,6 +473,59 @@ test('a carried path with a .git segment in any spelling git refuses is refused,
   assert.doesNotMatch(mixed.detail, /ok\.md/);
   const kept = ['notes/.gitkeep', '.github/workflows/x.yml', 'stories/ST-3.json.records/REVIEW-1.md', 'x/.gitignore', 'x/git/config', 'x/git~12/config', 'x/.gitx/config', 'x/my.git/config', 'x/x.git:y'];
   assert.equal(carryReserved(kept.map((path) => ({ path }))), null);
+});
+
+test('a journal holding a write to x/.git/config or notes.txt is refused and nothing is written', (t) => {
+  for (const path of ['x/.git/config', 'notes.txt', 'X/.GIT/hooks/pre-commit', 'stories/ST-1.txt']) {
+    const dir = started(t);
+    const agile = agileDir(dir);
+    journal(agile, { writes: [{ path: 'rules.json', text: '{"rules":[]}\n' }, { path, text: 'x' }] });
+    const before = snapshot(agile);
+    const r = cli(dir, 'backlog', 'show');
+    assert.equal(r.ok, false, path);
+    assert.match(r.detail, /pending\.json.*not a record a journal may write/, path);
+    assert.deepEqual(snapshot(agile), before, path);
+    assert.equal(existsSync(join(agile, 'rules.json')), false, path);
+    assert.equal(existsSync(join(agile, path)), false, path);
+    rmSync(pendingFile(agile));
+    const w = writeTogether(agile, [{ path: join(agile, 'rules.json'), text: '{"rules":[]}\n' }, { path: join(agile, path), text: 'x' }]);
+    assert.deepEqual([w.ok, w.reason], [false, 'invalid-journal'], path);
+    assert.match(w.detail, /not a record a journal may write/, path);
+    assert.equal(existsSync(join(agile, 'rules.json')), false, path);
+    assert.equal(existsSync(pendingFile(agile)), false, path);
+  }
+});
+
+test('a carry writes a review record and a note outside the journal and a story through it', (t) => {
+  const agile = project(t);
+  const story = `${JSON.stringify(JOURNALED, null, 2)}\n`;
+  const files = [
+    { path: 'stories/ST-1.json.records/REVIEW-1.md', text: 'a review\n' },
+    { path: 'notes/plan.txt', text: 'a note\n' },
+    { path: 'stories/ST-1.json', text: story },
+  ];
+  assert.deepEqual(carryFiles(agile, files), { ok: true });
+  for (const f of files) assert.equal(readFileSync(join(agile, f.path), 'utf8'), f.text, f.path);
+  assert.equal(existsSync(pendingFile(agile)), false);
+  assert.equal(gitJournalFile(agile), null);
+  // a changed note beside a story that is not valid: the whole carry is refused and neither file moves
+  const refused = carryFiles(agile, [{ path: 'notes/plan.txt', text: 'a changed note\n' }, { path: 'stories/ST-1.json', text: '{not json' }]);
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /ST-1\.json.*isn't JSON/);
+  assert.equal(readFileSync(join(agile, 'notes/plan.txt'), 'utf8'), 'a note\n');
+  assert.equal(readFileSync(join(agile, 'stories/ST-1.json'), 'utf8'), story);
+  assert.equal(existsSync(pendingFile(agile)), false);
+  // a note's folder that is a link out of the agile folder is refused, and nothing lands outside
+  const outside = join(scratch('cad-outside-', t), 'target');
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(agile, 'linked'), 'dir');
+  const linked = carryFiles(agile, [{ path: 'linked/n.txt', text: 'x' }]);
+  assert.equal(linked.ok, false);
+  assert.match(linked.detail, /link/);
+  assert.deepEqual(readdirSync(outside), []);
+  // a carried path that would climb out of the agile folder is refused too
+  assert.equal(carryFiles(agile, [{ path: 'notes/../../escape.txt', text: 'x' }]).ok, false);
+  assert.equal(existsSync(join(agile, '..', 'escape.txt')), false);
 });
 
 test('a journal that is not JSON or leaves the agile folder refuses the next locked call, naming it, and writes nothing', (t) => {
