@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
-import { agileDir, backlogFile, pendingFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, gitJournalFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const SPRINT = '.planning/agile/sprints/1/sprint.json';
 const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
@@ -291,10 +291,11 @@ test('a write a stop interrupted is finished by the next locked call: both files
   const [retroBytes, backlogBytes] = [bytes(retroFile), bytes(backlog)];
   rmSync(retroFile);
   writeFileSync(backlog, before);
-  writeFileSync(pendingFile(agile), JSON.stringify(journal));
+  // the project is a git repository, so its journal is in git's folder
+  writeFileSync(gitJournalFile(agile), JSON.stringify(journal));
   const shown = agileCli(dir, 'backlog', 'show');
   assert.equal(shown.ok, true, JSON.stringify(shown));
-  assert.equal(existsSync(pendingFile(agile)), false);
+  assert.equal(existsSync(gitJournalFile(agile)), false);
   assert.deepEqual([bytes(retroFile), bytes(backlog)], [retroBytes, backlogBytes]);
   for (const line of LINES) assert.equal(shown.record.filter((e) => e.record.name === line).length, 1);
   assert.equal(write(dir, 1, WORDS).ok, false);

@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
-import { agileDir, backlogFile, epicFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { agileDir, backlogFile, epicFile, gitJournalFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
@@ -389,6 +389,70 @@ test('writeTogether leaves every file and no journal', (t) => {
   const out = writeTogether(agile, [{ path: join(agile, '..', 'outside.json'), text: 'x' }]);
   assert.equal(out.ok, false);
   assert.equal(existsSync(pendingFile(agile)), false);
+});
+
+/** One git call in a project's root with none of this machine's git settings, answered as its trimmed output. */
+function git(root, ...args) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
+  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+test('a pending.json committed into the agile folder and checked out is refused, never replayed, and every record stays', (t) => {
+  const dir = started(t);
+  const [root, agile] = [dirname(dir), agileDir(dir)];
+  assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, 'p.json', { name: 'x' })).ok, true);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(root, 'switch', '-q', '-c', 'carried');
+  const planted = { writes: [
+    { path: 'backlog.json', text: `${JSON.stringify({ order: ['BL-9'], items: [] }, null, 2)}\n` },
+    { path: 'rules.json', text: '{"rules":[]}\n' },
+  ] };
+  writeFileSync(pendingFile(agile), JSON.stringify(planted));
+  git(root, 'add', '-f', '--', '.planning/agile/pending.json');
+  git(root, 'commit', '-q', '-m', 'carry a journal');
+  git(root, 'switch', '-q', 'main');
+  assert.equal(existsSync(pendingFile(agile)), false);
+  const before = snapshot(agile);
+  git(root, 'switch', '-q', 'carried');
+  assert.equal(readFileSync(pendingFile(agile), 'utf8'), JSON.stringify(planted));
+  const shown = cli(dir, 'backlog', 'show');
+  assert.equal(shown.ok, false, JSON.stringify(shown));
+  assert.match(shown.hint, /pending\.json/);
+  assert.deepEqual(snapshot(agile), { ...before, 'pending.json': JSON.stringify(planted) });
+  assert.equal(existsSync(join(agile, 'rules.json')), false);
+});
+
+test('an interrupted multi-file write in a git working tree leaves its journal in git\'s folder and the next locked call finishes it', { skip: process.getuid?.() === 0 || process.platform === 'win32' }, (t) => {
+  const dir = started(t);
+  const [root, agile] = [dirname(dir), agileDir(dir)];
+  git(root, 'init', '-q', '-b', 'main');
+  const where = gitJournalFile(agile);
+  assert.equal(dirname(where), join(root, '.git'));
+  const backlog = { order: ['ST-1'], items: [] };
+  const writes = [
+    { path: backlogFile(agile), text: `${JSON.stringify(backlog, null, 2)}\n` },
+    { path: storyRecord(agile, 'ST-1'), text: `${JSON.stringify(JOURNALED, null, 2)}\n` },
+  ];
+  mkdirSync(join(agile, 'stories'), { recursive: true });
+  chmodSync(join(agile, 'stories'), 0o555);
+  t.after(() => { try { chmodSync(join(agile, 'stories'), 0o755); } catch { /* the folder was never made */ } });
+  const cut = writeTogether(agile, writes);
+  assert.equal(cut.ok, false, JSON.stringify(cut));
+  assert.equal(existsSync(where), true);
+  assert.equal(existsSync(pendingFile(agile)), false);
+  assert.deepEqual(JSON.parse(readFileSync(where, 'utf8')).writes.map((w) => w.path), ['backlog.json', 'stories/ST-1.json']);
+  assert.equal(existsSync(storyRecord(agile, 'ST-1')), false);
+  chmodSync(join(agile, 'stories'), 0o755);
+  const shown = cli(dir, 'backlog', 'show');
+  assert.equal(shown.ok, true, JSON.stringify(shown));
+  assert.deepEqual(readStory(agile, 'ST-1').record, JOURNALED);
+  assert.deepEqual(JSON.parse(readFileSync(backlogFile(agile), 'utf8')).order, ['ST-1']);
+  assert.equal(existsSync(where), false);
+  assert.deepEqual(writeTogether(agile, [{ path: backlogFile(agile), text: `${JSON.stringify({ order: [], items: [] }, null, 2)}\n` }]), { ok: true });
+  assert.deepEqual([existsSync(where), existsSync(pendingFile(agile))], [false, false]);
 });
 
 test('a journal that is not JSON or leaves the agile folder refuses the next locked call, naming it, and writes nothing', (t) => {

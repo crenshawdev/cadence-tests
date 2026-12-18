@@ -2,9 +2,12 @@
 // Run: node --test tests/agile-paths.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import {
-  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, itemId, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
   oldPathArchive, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
@@ -71,6 +74,40 @@ test('the backlog sits in the agile folder as backlog.json', () => {
 
 test('the redo journal sits in the agile folder as pending.json', () => {
   assert.equal(pendingFile(AGILE), join(AGILE, 'pending.json'));
+});
+
+test('the redo journal sits in the working tree\'s git folder, and only a git folder a commit cannot reach counts', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'cad-journal-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const name = (place) => `cadence-agile-journal-${createHash('sha256').update(place).digest('hex').slice(0, 16)}.json`;
+  const agileIn = (root, ...up) => { const dir = join(root, ...up, '.planning', 'agile'); mkdirSync(dir, { recursive: true }); return dir; };
+  // a .git folder: the journal is in it, named for where the agile folder sits, so two in one tree differ
+  const plain = join(base, 'plain');
+  mkdirSync(join(plain, '.git'), { recursive: true });
+  assert.equal(gitJournalFile(agileIn(plain)), join(plain, '.git', name('.planning/agile')));
+  assert.equal(gitJournalFile(agileIn(plain, 'sub')), join(plain, '.git', name('sub/.planning/agile')));
+  assert.notEqual(gitJournalFile(agileIn(plain)), gitJournalFile(agileIn(plain, 'sub')));
+  // a gitdir: file naming a folder outside the tree, as a linked worktree has
+  const linked = join(base, 'linked');
+  mkdirSync(join(base, 'main', '.git', 'worktrees', 'linked'), { recursive: true });
+  mkdirSync(linked);
+  writeFileSync(join(linked, '.git'), 'gitdir: ../main/.git/worktrees/linked\n');
+  assert.equal(gitJournalFile(agileIn(linked)), join(base, 'main', '.git', 'worktrees', 'linked', name('.planning/agile')));
+  // a gitdir: folder inside the tree is one a commit can fill, so it is skipped: with nothing above, no git folder
+  const inside = join(base, 'inside');
+  mkdirSync(join(inside, 'meta'), { recursive: true });
+  writeFileSync(join(inside, '.git'), 'gitdir: meta\n');
+  assert.equal(gitJournalFile(agileIn(inside)), null);
+  // skipped for an enclosing repository, whose folder holds the journal, as does a malformed .git file
+  for (const [dirName, text] of [['skipped', 'gitdir: meta\n'], ['garbled', 'not a git file\n']]) {
+    const inner = join(plain, dirName);
+    mkdirSync(join(inner, 'meta'), { recursive: true });
+    writeFileSync(join(inner, '.git'), text);
+    assert.equal(gitJournalFile(agileIn(inner)), join(plain, '.git', name(`${dirName}/.planning/agile`)), dirName);
+  }
+  // no .git anywhere above
+  const bare = join(base, 'bare');
+  assert.equal(gitJournalFile(agileIn(bare)), null);
 });
 
 test('the conversion archives inside the agile folder under a name of its own, and keeps its list beside the switch\'s', () => {
