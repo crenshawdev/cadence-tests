@@ -386,6 +386,11 @@ test('cost: a whole ARTIFACT is linear, not quadratic (#167)', () => {
     'an ordinary diff of ordinary code': Array(6000).fill(
       '+  const value = compute(alpha, beta); // https://cad:tok@host.invalid/r.git').join('\n'),
     'dense @ with no other delimiter': ('x'.repeat(100) + '@').repeat(4752),
+    // a name may start after a run-opening `-` and with underscores, so long runs of each must not multiply the starts
+    'a long underscore run': '_'.repeat(480000) + '=',
+    'double hyphens before every word': '--a'.repeat(160000) + '=',
+    'one flag with a long name and no value': '--' + 'a'.repeat(480000) + '=',
+    'a flag on every word': '--a=b '.repeat(80000),
   };
   for (const [name, body] of Object.entries(cases)) {
     const started = Date.now();
@@ -631,6 +636,61 @@ test('redactOutbound: under a .yml path, a YAML block scalar under a credential 
   assert.ok(!redactOutbound(yml + lower).includes('MIIEowIBAAKCAQEAfake0123'));
   const script = '  steps:\n    - run: |\n        echo "$GITHUB_TOKEN" | gh auth login --with-token\n        gh pr list\n';
   assert.equal(redactOutbound(yml + script), yml + script);
+});
+
+test('redactOutbound: a credential on a removed diff line or in a --flag goes, as on an added line', () => {
+  for (const [path, body, values] of [
+    ['config/app.yml', '-password: hunter2\n+password: ${DB_PASSWORD}\n', ['hunter2']],
+    ['config/app.ini', '-aws_secret_access_key = AKIAfake0123\n-DB_PASS=pw-literal\n', ['AKIAfake0123', 'pw-literal']],
+    ['deploy.sh', '+  mysql --password=hunter2 --token=tok0123 -u root\n', ['hunter2', 'tok0123']],
+    ['.github/workflows/ci.yml', '+    - run: mysql --password=hunter2 --token=tok0123\n', ['hunter2', 'tok0123']],
+  ]) {
+    const out = redactOutbound(header(path) + body);
+    for (const value of values) assert.equal(out.includes(value), false, `${path}: ${value} survived: ${out}`);
+  }
+});
+
+test('redactOutbound: a --flag credential goes whole, and an empty one takes no other argument', () => {
+  const sh = header('deploy.sh');
+  const comma = redactOutbound(`${sh}+tool --password=sample,private-tail -u root\n`);
+  for (const value of ['sample', 'private-tail']) assert.equal(comma.includes(value), false, `${value} survived: ${comma}`);
+  assert.ok(comma.endsWith(' -u root\n'), comma);
+  const empty = `${sh}+tool --token= --no-verify\n`;
+  assert.equal(redactOutbound(empty), `${sh}+tool --${REDACTION_MARK} --no-verify\n`);
+  assert.equal(redactCredentials('tool --api-key=a,b --monkey=1'), `tool --${REDACTION_MARK} --monkey=1`);
+});
+
+test('redactOutbound: a name joined to a word by its hyphen still starts at the word, so look-alikes cross unchanged', () => {
+  const lookAlike = '+monkey=1 git --no-verify\n';
+  // the .sh path takes the wide rules a config part runs, and redactCredentials is the rules themselves
+  assert.equal(redactOutbound(header('deploy.sh') + lookAlike), header('deploy.sh') + lookAlike);
+  assert.equal(redactCredentials('monkey=1 git --no-verify'), 'monkey=1 git --no-verify');
+});
+
+test("redactOutbound: npm's underscored .npmrc credentials go", () => {
+  const body = '+//registry.npmjs.org/:_authToken=npm_fake0123\n+_password=cGFzc3dvcmQ=\n+_auth=dXNlcjpwYXNz\n+registry=https://registry.npmjs.org/\n';
+  const out = redactOutbound(header('.npmrc') + body);
+  for (const value of ['npm_fake0123', 'cGFzc3dvcmQ=', 'dXNlcjpwYXNz']) assert.equal(out.includes(value), false, `${value} survived: ${out}`);
+  assert.ok(out.includes('registry=https://registry.npmjs.org/'), out);
+});
+
+test('redactOutbound: a YAML block under a dotted, hyphenated, camelCase or quoted credential key loses the block', () => {
+  const yml = header('k8s/secret.yml');
+  for (const key of ['tls.key', 'private-key', 'privateKey', '"private_key"', "'clientSecret'"]) {
+    const out = redactOutbound(`${yml}+stringData:\n+  ${key}: |\n+    MIIEowIBAAKCAQEAfake0123\n+  next: 1`);
+    assert.equal(out.includes('MIIEowIBAAKCAQEAfake0123'), false, `${key}: the block survived: ${out}`);
+    assert.ok(out.endsWith('\n+  next: 1'), `${key}: ${out}`);
+  }
+  // an indentation indicator, an anchor or a tag on the header is still a block header
+  for (const head of ['private-key: |2', 'tls.key: &pem |', 'privateKey: !!binary |', '"private_key": >-2', 'clientSecret: |+']) {
+    const out = redactOutbound(`${yml}+stringData:\n+  ${head}\n+    MIIEowIBAAKCAQEAfake0123\n+  next: 1`);
+    assert.equal(out.includes('MIIEowIBAAKCAQEAfake0123'), false, `${head}: the block survived: ${out}`);
+    assert.ok(out.endsWith('\n+  next: 1'), `${head}: ${out}`);
+  }
+  // a block under a name that is no credential crosses as written, with and without diff markers
+  for (const plain of ['  monkey: |\n    banana\n  run: |\n    gh pr list\n', '+  monkey: |\n+    banana\n+  run: |\n+    gh pr list\n']) {
+    assert.equal(redactOutbound(yml + plain), yml + plain);
+  }
 });
 
 // Round 3: the fence picks its rules by the file's path. Config files get the wide rules, source files the narrow ones.
