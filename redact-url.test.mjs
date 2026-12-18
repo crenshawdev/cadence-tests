@@ -389,6 +389,8 @@ test('cost: a whole ARTIFACT is linear, not quadratic (#167)', () => {
     // a name may start after a run-opening `-` and with underscores, so long runs of each must not multiply the starts
     'a long underscore run': '_'.repeat(480000) + '=',
     'double hyphens before every word': '--a'.repeat(160000) + '=',
+    'one flag with a long name and no value': '--' + 'a'.repeat(480000) + '=',
+    'a flag on every word': '--a=b '.repeat(80000),
   };
   for (const [name, body] of Object.entries(cases)) {
     const started = Date.now();
@@ -648,6 +650,16 @@ test('redactOutbound: a credential on a removed diff line or in a --flag goes, a
   }
 });
 
+test('redactOutbound: a --flag credential goes whole, and an empty one takes no other argument', () => {
+  const sh = header('deploy.sh');
+  const comma = redactOutbound(`${sh}+tool --password=sample,private-tail -u root\n`);
+  for (const value of ['sample', 'private-tail']) assert.equal(comma.includes(value), false, `${value} survived: ${comma}`);
+  assert.ok(comma.endsWith(' -u root\n'), comma);
+  const empty = `${sh}+tool --token= --no-verify\n`;
+  assert.equal(redactOutbound(empty), `${sh}+tool --${REDACTION_MARK} --no-verify\n`);
+  assert.equal(redactCredentials('tool --api-key=a,b --monkey=1'), `tool --${REDACTION_MARK} --monkey=1`);
+});
+
 test('redactOutbound: a name joined to a word by its hyphen still starts at the word, so look-alikes cross unchanged', () => {
   const lookAlike = '+monkey=1 git --no-verify\n';
   // the .sh path takes the wide rules a config part runs, and redactCredentials is the rules themselves
@@ -668,6 +680,12 @@ test('redactOutbound: a YAML block under a dotted, hyphenated, camelCase or quot
     const out = redactOutbound(`${yml}+stringData:\n+  ${key}: |\n+    MIIEowIBAAKCAQEAfake0123\n+  next: 1`);
     assert.equal(out.includes('MIIEowIBAAKCAQEAfake0123'), false, `${key}: the block survived: ${out}`);
     assert.ok(out.endsWith('\n+  next: 1'), `${key}: ${out}`);
+  }
+  // an indentation indicator, an anchor or a tag on the header is still a block header
+  for (const head of ['private-key: |2', 'tls.key: &pem |', 'privateKey: !!binary |', '"private_key": >-2', 'clientSecret: |+']) {
+    const out = redactOutbound(`${yml}+stringData:\n+  ${head}\n+    MIIEowIBAAKCAQEAfake0123\n+  next: 1`);
+    assert.equal(out.includes('MIIEowIBAAKCAQEAfake0123'), false, `${head}: the block survived: ${out}`);
+    assert.ok(out.endsWith('\n+  next: 1'), `${head}: ${out}`);
   }
   // a block under a name that is no credential crosses as written, with and without diff markers
   for (const plain of ['  monkey: |\n    banana\n  run: |\n    gh pr list\n', '+  monkey: |\n+    banana\n+  run: |\n+    gh pr list\n']) {
