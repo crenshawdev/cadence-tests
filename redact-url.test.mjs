@@ -662,6 +662,19 @@ test("redactOutbound: npm's underscored .npmrc credentials go", () => {
   assert.ok(out.includes('registry=https://registry.npmjs.org/'), out);
 });
 
+test('redactOutbound: a YAML block under a dotted, hyphenated, camelCase or quoted credential key loses the block', () => {
+  const yml = header('k8s/secret.yml');
+  for (const key of ['tls.key', 'private-key', 'privateKey', '"private_key"', "'clientSecret'"]) {
+    const out = redactOutbound(`${yml}+stringData:\n+  ${key}: |\n+    MIIEowIBAAKCAQEAfake0123\n+  next: 1`);
+    assert.equal(out.includes('MIIEowIBAAKCAQEAfake0123'), false, `${key}: the block survived: ${out}`);
+    assert.ok(out.endsWith('\n+  next: 1'), `${key}: ${out}`);
+  }
+  // a block under a name that is no credential crosses as written, with and without diff markers
+  for (const plain of ['  monkey: |\n    banana\n  run: |\n    gh pr list\n', '+  monkey: |\n+    banana\n+  run: |\n+    gh pr list\n']) {
+    assert.equal(redactOutbound(yml + plain), yml + plain);
+  }
+});
+
 // Round 3: the fence picks its rules by the file's path. Config files get the wide rules, source files the narrow ones.
 test('redactOutbound: every risk-review input under the path its spelling belongs to loses each literal', () => {
   const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAfake0123\n-----END RSA PRIVATE KEY-----';
