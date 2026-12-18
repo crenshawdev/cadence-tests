@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, backlogFile, epicFile, gitJournalFile, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
+import { addStoryToSprint, carryReserved, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -453,6 +453,26 @@ test('an interrupted multi-file write in a git working tree leaves its journal i
   assert.equal(existsSync(where), false);
   assert.deepEqual(writeTogether(agile, [{ path: backlogFile(agile), text: `${JSON.stringify({ order: [], items: [] }, null, 2)}\n` }]), { ok: true });
   assert.deepEqual([existsSync(where), existsSync(pendingFile(agile))], [false, false]);
+});
+
+test('a carried path with a .git segment in any spelling git refuses is refused, and look-alikes carry', () => {
+  const refused = [
+    'notes/.git/config', '.git/hooks/post-checkout', 'stories/.GIT/config', 'x/.git./config', 'x/.git /config', 'x/.g\u200cit/config', 'x/.\ufeffgit/config', 'x/.git\u202e/config',
+    'x/GIT~1/config', 'x/git~1./config', 'x/GIT~1 /config', 'x/.git:$INDEX_ALLOCATION/config', 'x/.GIT::$DATA', 'x\\.git\\config',
+  ];
+  for (const path of refused) {
+    const got = carryReserved([{ path }]);
+    assert.equal(got?.reason, 'carry-reserved', path);
+    assert.match(got.detail, new RegExp(`holds .*${path.replace(/[$\\.~]/g, '\\$&')}.*\\.git folder is never carried`), path);
+    assert.match(got.hint, /nothing was merged/, path);
+  }
+  // a removal is a carried path too, and one bad path among good ones is named alone
+  assert.equal(carryReserved([{ path: 'a/.git/b', text: null }])?.reason, 'carry-reserved');
+  const mixed = carryReserved([{ path: 'notes/ok.md' }, { path: 'x/.git/config' }]);
+  assert.match(mixed.detail, /holds x\/\.git\/config, and/);
+  assert.doesNotMatch(mixed.detail, /ok\.md/);
+  const kept = ['notes/.gitkeep', '.github/workflows/x.yml', 'stories/ST-3.json.records/REVIEW-1.md', 'x/.gitignore', 'x/git/config', 'x/git~12/config', 'x/.gitx/config', 'x/my.git/config', 'x/x.git:y'];
+  assert.equal(carryReserved(kept.map((path) => ({ path }))), null);
 });
 
 test('a journal that is not JSON or leaves the agile folder refuses the next locked call, naming it, and writes nothing', (t) => {
