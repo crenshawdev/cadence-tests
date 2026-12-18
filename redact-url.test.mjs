@@ -386,6 +386,9 @@ test('cost: a whole ARTIFACT is linear, not quadratic (#167)', () => {
     'an ordinary diff of ordinary code': Array(6000).fill(
       '+  const value = compute(alpha, beta); // https://cad:tok@host.invalid/r.git').join('\n'),
     'dense @ with no other delimiter': ('x'.repeat(100) + '@').repeat(4752),
+    // a name may start after a run-opening `-` and with underscores, so long runs of each must not multiply the starts
+    'a long underscore run': '_'.repeat(480000) + '=',
+    'double hyphens before every word': '--a'.repeat(160000) + '=',
   };
   for (const [name, body] of Object.entries(cases)) {
     const started = Date.now();
@@ -631,6 +634,32 @@ test('redactOutbound: under a .yml path, a YAML block scalar under a credential 
   assert.ok(!redactOutbound(yml + lower).includes('MIIEowIBAAKCAQEAfake0123'));
   const script = '  steps:\n    - run: |\n        echo "$GITHUB_TOKEN" | gh auth login --with-token\n        gh pr list\n';
   assert.equal(redactOutbound(yml + script), yml + script);
+});
+
+test('redactOutbound: a credential on a removed diff line or in a --flag goes, as on an added line', () => {
+  for (const [path, body, values] of [
+    ['config/app.yml', '-password: hunter2\n+password: ${DB_PASSWORD}\n', ['hunter2']],
+    ['config/app.ini', '-aws_secret_access_key = AKIAfake0123\n-DB_PASS=pw-literal\n', ['AKIAfake0123', 'pw-literal']],
+    ['deploy.sh', '+  mysql --password=hunter2 --token=tok0123 -u root\n', ['hunter2', 'tok0123']],
+    ['.github/workflows/ci.yml', '+    - run: mysql --password=hunter2 --token=tok0123\n', ['hunter2', 'tok0123']],
+  ]) {
+    const out = redactOutbound(header(path) + body);
+    for (const value of values) assert.equal(out.includes(value), false, `${path}: ${value} survived: ${out}`);
+  }
+});
+
+test('redactOutbound: a name joined to a word by its hyphen still starts at the word, so look-alikes cross unchanged', () => {
+  const lookAlike = '+monkey=1 git --no-verify\n';
+  // the .sh path takes the wide rules a config part runs, and redactCredentials is the rules themselves
+  assert.equal(redactOutbound(header('deploy.sh') + lookAlike), header('deploy.sh') + lookAlike);
+  assert.equal(redactCredentials('monkey=1 git --no-verify'), 'monkey=1 git --no-verify');
+});
+
+test("redactOutbound: npm's underscored .npmrc credentials go", () => {
+  const body = '+//registry.npmjs.org/:_authToken=npm_fake0123\n+_password=cGFzc3dvcmQ=\n+_auth=dXNlcjpwYXNz\n+registry=https://registry.npmjs.org/\n';
+  const out = redactOutbound(header('.npmrc') + body);
+  for (const value of ['npm_fake0123', 'cGFzc3dvcmQ=', 'dXNlcjpwYXNz']) assert.equal(out.includes(value), false, `${value} survived: ${out}`);
+  assert.ok(out.includes('registry=https://registry.npmjs.org/'), out);
 });
 
 // Round 3: the fence picks its rules by the file's path. Config files get the wide rules, source files the narrow ones.
