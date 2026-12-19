@@ -84,6 +84,11 @@ function listing(root) {
   return readdirSync(root, { recursive: true }).sort().map((p) => `${p}:${statSync(join(root, p)).size}`);
 }
 
+/** The request that saves one item with this name. */
+function saveOne(name) {
+  return JSON.stringify({ records: [{ kind: 'item', record: { name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] } }] });
+}
+
 /** One JSON object on one line, the way every script answers. */
 function oneAnswer(stdout) {
   assert.equal(stdout.split('\n').length, 2, `one line: ${stdout}`);
@@ -94,8 +99,7 @@ function oneAnswer(stdout) {
 test('the real program saves an item sent on stdin, reads it back and refuses an unknown command, all through the script', () => {
   const root = realPlugin();
 
-  const request = { records: [{ kind: 'item', record: { name: 'First', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] } }] };
-  const saved = start(root, ['save'], { input: JSON.stringify(request) });
+  const saved = start(root, ['save'], { input: saveOne('First') });
   assert.deepEqual([saved.code, saved.stderr, oneAnswer(saved.stdout)], [0, '', { ok: true, ids: ['BL-1'] }]);
 
   const read = start(root, ['read'], { input: JSON.stringify({ records: [{ kind: 'item' }] }) });
@@ -117,13 +121,11 @@ test('config.mjs set --global saves database.folder, and the real program starte
   const folder = join(home, 'big drive', 'cadence');
   mkdirSync(folder, { recursive: true });
   // the checkout's own settings are never touched: CADENCE_CONVERT is off and HOME is the test's
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CADENCE_CONVERT: 'off' };
-  delete env.CADENCE_GLOBAL_CONFIG;
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, CADENCE_CONVERT: 'off' };
   const set = spawnSync(process.execPath, [join(CHECKOUT, 'cadence-core', 'bin', 'config.mjs'), 'set', '--global', `database.folder=${folder}`], { cwd: home, encoding: 'utf8', env });
   assert.equal(JSON.parse(set.stdout).ok, true, set.stdout);
 
-  const request = { records: [{ kind: 'item', record: { name: 'Kept', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] } }] };
-  const saved = start(root, ['save'], { input: JSON.stringify(request), home });
+  const saved = start(root, ['save'], { input: saveOne('Kept'), home });
   assert.deepEqual([saved.code, saved.stderr, oneAnswer(saved.stdout)], [0, '', { ok: true, ids: ['BL-1'] }]);
   assert.ok(existsSync(join(folder, 'cadence.db')));
   assert.ok(!existsSync(join(home, '.claude', 'cadence', 'cadence.db')));
@@ -188,7 +190,7 @@ test('a missing copy is refused by its full path, the hint says to reinstall, an
   assert.deepEqual(listing(root), before);
 });
 
-test('a copy without run permission is refused with the system\'s error, and stdout holds only the refusal', () => {
+test('a copy without run permission is refused with the system\'s error, and the refusal comes back alone', () => {
   const root = plugin();
   standIn(root, OWN, 'echo never', 0o644);
   const answer = refused(runStorageProgram(['read'], root));
