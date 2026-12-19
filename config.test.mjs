@@ -884,7 +884,7 @@ test('keys --walk returns only question-bearing keys in position order, typed en
 });
 
 test('keys --walk on the shipped schema holds every walk key, in position order, under 25,000 bytes', () => {
-  const NOT_ASKED = ['workflow.config_menu', 'git.guard_bypass', 'workflow.max_plan_bytes', 'review.triggers.diff.when', 'workflow.max_dispatch_tokens.', 'review.providers.', 'review.decision_review.', 'git.release_branch_name'];
+  const NOT_ASKED = ['workflow.config_menu', 'git.guard_bypass', 'workflow.max_plan_bytes', 'database.folder', 'review.triggers.diff.when', 'workflow.max_dispatch_tokens.', 'review.providers.', 'review.decision_review.', 'git.release_branch_name'];
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
   const expected = Object.keys(shipped).filter((k) => !NOT_ASKED.some((p) => k.startsWith(p)));
   assert.ok(expected.length < Object.keys(shipped).length && expected.length > 0, 'the exclusion list names real keys');
@@ -1441,17 +1441,20 @@ test('get: all three keys at null - the shipped template shape - are silently dr
   assert.equal('warnings' in r, false, JSON.stringify(r.warnings));
 });
 
-test('get: all three keys are stripped, not just the first one in the set', () => {
+test('get: all four keys are stripped, not just the first one in the set', () => {
   const repo = {
     workflow: { test_command: 'repo-t', lint_command: 'repo-l' },
     review: { key_file: '/repo/keys.env' },
+    database: { folder: '/repo/data' },
   };
   const global = {
     workflow: { test_command: 'global-t', lint_command: 'global-l' },
     review: { key_file: '/global/keys.env' },
+    database: { folder: '/global/data' },
   };
   for (const [key, want] of [['workflow.test_command', 'global-t'],
-    ['workflow.lint_command', 'global-l'], ['review.key_file', '/global/keys.env']]) {
+    ['workflow.lint_command', 'global-l'], ['review.key_file', '/global/keys.env'],
+    ['database.folder', '/global/data']]) {
     const { r } = scoped(`all-${key}`, repo, global, key);
     assert.equal(r.values[key], want, `${key}: ${JSON.stringify(r)}`);
   }
@@ -1470,7 +1473,7 @@ test('get --global: the user-global layer sets these keys, and is never stripped
   assert.equal('warnings' in r, false, JSON.stringify(r.warnings));
 });
 
-test('get: an unrelated repo key still merges - the strip is exactly three keys', () => {
+test('get: an unrelated repo key still merges - the strip is exactly four keys', () => {
   const { r } = scoped('sibling',
     { workflow: { test_command: 'repo-cmd', max_plan_tasks: 4 } }, undefined,
     'workflow.max_plan_tasks');
@@ -2300,14 +2303,14 @@ test('set routes user keys intact and rejects a mixed or explicitly misplaced ba
   const gp = join(dir, 'user.json');
   const file = join(dir, 'project.json');
   writeFileSync(file, '{}');
-  const pairs = ['workflow.test_command=npm run x,y', 'workflow.lint_command=lint', 'review.key_file=/a,b'];
+  const pairs = ['workflow.test_command=npm run x,y', 'workflow.lint_command=lint', 'review.key_file=/a,b', 'database.folder=/mnt/big,drive'];
   assert.equal(run(['set', ...pairs, 'testing.scope=focused'], gp).ok, false);
   assert.equal(run(['set', '--file', file, ...pairs], gp).ok, false);
   assert.equal(existsSync(gp), false);
   assert.equal(readFileSync(file, 'utf8'), '{}');
   assert.equal(run(['set', ...pairs], gp).file, gp);
   assert.deepEqual(run(['get', '--file', file, ...pairs.map((p) => p.split('=')[0])], gp).values,
-    { 'workflow.test_command': 'npm run x,y', 'workflow.lint_command': 'lint', 'review.key_file': '/a,b' });
+    { 'workflow.test_command': 'npm run x,y', 'workflow.lint_command': 'lint', 'review.key_file': '/a,b', 'database.folder': '/mnt/big,drive' });
 });
 
 test('set writes the rendered testing policy, preserving commas, and leaves unchanged bytes alone', () => {

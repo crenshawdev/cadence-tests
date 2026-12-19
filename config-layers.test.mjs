@@ -229,7 +229,7 @@ test('layers: auto_close and guard_bypass need both layers and a repo test_comma
 
 test('layers: a fresh template repo sets 39, 38 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 77);
+  assert.equal(json.totals.settings, 78);
   assert.equal(json.totals.repo, 39);
   assert.equal(json.totals.at_default, 38);
   assert.equal(json.totals.global, 0);

@@ -347,7 +347,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     // so these two go through the <role> placeholder expand() carries.
     '`roles.<role>.model` `roles.<role>.effort`\n' +
     '`workflow.plan_check`\n' +
-    '`workflow.test_command`\n' +
+    '`workflow.test_command` `database.folder`\n' +
     '`workflow.lint_command` `workflow.max_plan_tasks` `workflow.max_plan_bytes` `workflow.config_menu`\n' +
     '`parallelization.enabled` `parallelization.max_concurrent_agents`\n' +
     '`parallelization.use_worktrees`\n' +

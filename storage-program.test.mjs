@@ -26,6 +26,9 @@ const SYSTEMS = [
   ['win32', 'x64', 'windows-x86_64.exe'],
 ];
 
+/** The name of this machine's copy; the stand-ins and the real program are laid out under it. */
+const OWN = SYSTEMS.find(([p, a]) => p === process.platform && a === process.arch)?.[2];
+
 let folders = 0;
 /** A plugin as an install lays it out: the script, its library and an empty storage/programs. */
 function plugin() {
@@ -35,6 +38,19 @@ function plugin() {
   for (const f of ['storage.mjs', 'lib/seam-io.mjs', 'lib/storage-program.mjs']) {
     copyFileSync(join(CHECKOUT, 'cadence-core', 'bin', f), join(root, 'cadence-core', 'bin', f));
   }
+  return root;
+}
+
+/** A plugin holding the real program, built from storage/ and laid out under this machine's name. */
+function realPlugin() {
+  const build = spawnSync('cargo', ['build', '--offline', '--locked', '--manifest-path', join(CHECKOUT, 'storage', 'Cargo.toml')], { encoding: 'utf8' });
+  assert.equal(build.status, 0, `the program did not build: ${build.stderr}`);
+  const targetDir = process.env.CARGO_TARGET_DIR ?? join(CHECKOUT, 'storage', 'target');
+  const built = join(targetDir, 'debug', process.platform === 'win32' ? 'cadence-storage.exe' : 'cadence-storage');
+  assert.ok(OWN, `no storage program for ${process.platform} ${process.arch}`);
+  const root = plugin();
+  copyFileSync(built, join(root, 'storage', 'programs', OWN));
+  chmodSync(join(root, 'storage', 'programs', OWN), 0o755);
   return root;
 }
 
@@ -51,9 +67,8 @@ function asSystem(platform, arch) {
   return ['--import', `data:text/javascript,${encodeURIComponent(code)}`];
 }
 
-/** Starts the script of `root` (or the checkout's own) with an empty PATH and a home inside WORK. */
-function start(root, args, { system = [], input = '', script } = {}) {
-  const home = join(WORK, 'home');
+/** Starts the script of `root` (or the checkout's own) with an empty PATH and a home inside WORK, `home` unless the test gave its own. */
+function start(root, args, { system = [], input = '', script, home = join(WORK, 'home') } = {}) {
   mkdirSync(home, { recursive: true });
   const r = spawnSync(process.execPath, [...system, script ?? join(root, 'cadence-core', 'bin', 'storage.mjs'), ...args], {
     input, encoding: 'utf8', maxBuffer: Infinity, env: { PATH: '', HOME: home, USERPROFILE: home },
@@ -74,14 +89,7 @@ function oneAnswer(stdout) {
 }
 
 test('the real program saves an item sent on stdin, reads it back and refuses an unknown command, all through the script', () => {
-  const build = spawnSync('cargo', ['build', '--offline', '--locked', '--manifest-path', join(CHECKOUT, 'storage', 'Cargo.toml')], { encoding: 'utf8' });
-  assert.equal(build.status, 0, `the program did not build: ${build.stderr}`);
-  const targetDir = process.env.CARGO_TARGET_DIR ?? join(CHECKOUT, 'storage', 'target');
-  const built = join(targetDir, 'debug', process.platform === 'win32' ? 'cadence-storage.exe' : 'cadence-storage');
-  const [, , name] = SYSTEMS.find(([p, a]) => p === process.platform && a === process.arch) ?? assert.fail(`no storage program for ${process.platform} ${process.arch}`);
-  const root = plugin();
-  copyFileSync(built, join(root, 'storage', 'programs', name));
-  chmodSync(join(root, 'storage', 'programs', name), 0o755);
+  const root = realPlugin();
 
   const request = { records: [{ kind: 'item', record: { name: 'First', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] } }] };
   const saved = start(root, ['save'], { input: JSON.stringify(request) });
@@ -98,6 +106,24 @@ test('the real program saves an item sent on stdin, reads it back and refuses an
   assert.equal(refused.code, 1);
   assert.deepEqual([refusal.ok, refusal.reason], [false, 'bad-arguments']);
   assert.match(refusal.detail, /frobnicate/);
+});
+
+test('config.mjs set --global saves database.folder, and the real program started through the script keeps its database in that folder', () => {
+  const root = realPlugin();
+  const home = join(WORK, 'database-folder-home');
+  const folder = join(home, 'big drive', 'cadence');
+  mkdirSync(folder, { recursive: true });
+  // the checkout's own settings are never touched: CADENCE_CONVERT is off and HOME is the test's
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CADENCE_CONVERT: 'off' };
+  delete env.CADENCE_GLOBAL_CONFIG;
+  const set = spawnSync(process.execPath, [join(CHECKOUT, 'cadence-core', 'bin', 'config.mjs'), 'set', '--global', `database.folder=${folder}`], { cwd: home, encoding: 'utf8', env });
+  assert.equal(JSON.parse(set.stdout).ok, true, set.stdout);
+
+  const request = { records: [{ kind: 'item', record: { name: 'Kept', epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] } }] };
+  const saved = start(root, ['save'], { input: JSON.stringify(request), home });
+  assert.deepEqual([saved.code, saved.stderr, oneAnswer(saved.stdout)], [0, '', { ok: true, ids: ['BL-1'] }]);
+  assert.ok(existsSync(join(folder, 'cadence.db')));
+  assert.ok(!existsSync(join(home, '.claude', 'cadence', 'cadence.db')));
 });
 
 test('each of the five systems starts its own copy', () => {
@@ -208,9 +234,9 @@ test('the packer makes a zip with the checkout\'s tracked files and all five pro
     if (!name.endsWith('.exe')) assert.ok(statSync(file).mode & 0o100, `${name} keeps its run permission`);
   }
   // the unpacked script starts this machine's copy
-  const own = SYSTEMS.find(([p, a]) => p === process.platform && a === process.arch) ?? assert.fail(`no storage program for ${process.platform} ${process.arch}`);
+  assert.ok(OWN, `no storage program for ${process.platform} ${process.arch}`);
   const r = start(unpacked, ['read']);
-  assert.deepEqual([r.code, oneAnswer(r.stdout)], [0, { ok: true, program: own[2] }]);
+  assert.deepEqual([r.code, oneAnswer(r.stdout)], [0, { ok: true, program: OWN }]);
 });
 
 test('the packer names a program that is missing, exits 1 and writes no zip', () => {
