@@ -87,11 +87,11 @@ test('the real program saves an item sent on stdin, reads it back and refuses an
   const saved = start(root, ['save'], { input: JSON.stringify(request) });
   assert.deepEqual([saved.code, saved.stderr, oneAnswer(saved.stdout)], [0, '', { ok: true, ids: ['BL-1'] }]);
 
-  const read = start(root, ['read', 'backlog']);
+  const read = start(root, ['read'], { input: JSON.stringify({ records: [{ kind: 'item' }] }) });
   const answer = oneAnswer(read.stdout);
   assert.equal(read.code, 0);
   assert.equal(answer.ok, true);
-  assert.deepEqual(answer.record.items.map((i) => i.name), ['First']);
+  assert.deepEqual(answer.records.map((r) => [r.kind, r.record.name]), [['item', 'First']]);
 
   const refused = start(root, ['frobnicate']);
   const refusal = oneAnswer(refused.stdout);
@@ -104,7 +104,7 @@ test('each of the five systems starts its own copy', () => {
   const root = plugin();
   for (const [, , name] of SYSTEMS) standIn(root, name, `printf '{"ok":true,"program":"${name}"}\\n'`);
   for (const [platform, arch, name] of SYSTEMS) {
-    const r = start(root, ['read', 'backlog'], { system: asSystem(platform, arch) });
+    const r = start(root, ['read'], { system: asSystem(platform, arch) });
     assert.deepEqual([r.code, oneAnswer(r.stdout)], [0, { ok: true, program: name }], `${platform} ${arch}`);
   }
 });
@@ -129,7 +129,7 @@ test('a system not in the list is refused by name, with the folder as it was, by
   standIn(root, 'linux-x86_64', 'echo never');
   const before = listing(root);
   const system = asSystem('freebsd', 'riscv64');
-  for (const [where, r] of [['a plugin', start(root, ['read', 'backlog'], { system })], ['the checkout', start(null, ['read', 'backlog'], { system, script: SCRIPT })]]) {
+  for (const [where, r] of [['a plugin', start(root, ['read'], { system })], ['the checkout', start(null, ['read'], { system, script: SCRIPT })]]) {
     const answer = oneAnswer(r.stdout);
     assert.equal(r.code, 1, where);
     assert.deepEqual([answer.ok, answer.reason], [false, 'unsupported-system'], where);
@@ -144,7 +144,7 @@ test('a system not in the list is refused by name, with the folder as it was, by
 test('a missing copy is refused by its full path, the hint says to reinstall, and nothing is built or fetched', () => {
   const root = plugin();
   const before = listing(root);
-  const r = start(root, ['read', 'backlog'], { system: asSystem('darwin', 'arm64') });
+  const r = start(root, ['read'], { system: asSystem('darwin', 'arm64') });
   const answer = oneAnswer(r.stdout);
   assert.equal(r.code, 1);
   assert.deepEqual([answer.ok, answer.reason], [false, 'program-missing']);
@@ -157,7 +157,7 @@ test('a missing copy is refused by its full path, the hint says to reinstall, an
 test('a copy without run permission is refused with the system\'s error, and stdout holds only the refusal', () => {
   const root = plugin();
   standIn(root, 'linux-x86_64', 'echo never', 0o644);
-  const r = start(root, ['read', 'backlog'], { system: asSystem('linux', 'x64') });
+  const r = start(root, ['read'], { system: asSystem('linux', 'x64') });
   const answer = oneAnswer(r.stdout);
   assert.equal(r.code, 1);
   assert.deepEqual([answer.ok, answer.reason], [false, 'program-not-started']);
@@ -170,7 +170,7 @@ test('a copy that ends any other way than exit code 0 or 1 is refused, and no ha
   const root = plugin();
   for (const [body, said] of [[`printf '{"ok":tr'; exit 3`, /exit code 3/], [`printf '{"ok":tr'; kill -9 $$`, /SIGKILL/]]) {
     standIn(root, 'linux-x86_64', body);
-    const r = start(root, ['read', 'backlog'], { system: asSystem('linux', 'x64') });
+    const r = start(root, ['read'], { system: asSystem('linux', 'x64') });
     const answer = oneAnswer(r.stdout);
     assert.equal(r.code, 1, body);
     assert.deepEqual([answer.ok, answer.reason], [false, 'program-failed'], body);
@@ -209,7 +209,7 @@ test('the packer makes a zip with the checkout\'s tracked files and all five pro
   }
   // the unpacked script starts this machine's copy
   const own = SYSTEMS.find(([p, a]) => p === process.platform && a === process.arch) ?? assert.fail(`no storage program for ${process.platform} ${process.arch}`);
-  const r = start(unpacked, ['read', 'backlog']);
+  const r = start(unpacked, ['read']);
   assert.deepEqual([r.code, oneAnswer(r.stdout)], [0, { ok: true, program: own[2] }]);
 });
 
