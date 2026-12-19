@@ -6,13 +6,14 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(CHECKOUT, 'cadence-core', 'bin', 'storage.mjs');
+const PACK = join(CHECKOUT, 'storage', 'pack.mjs');
 // the stand-ins use only what a shell has built in, because the refusal cases run with an empty PATH
 const WORK = mkdtempSync(join(tmpdir(), 'cad-storage-'));
 after(() => rmSync(WORK, { recursive: true, force: true }));
@@ -176,4 +177,47 @@ test('a copy that ends any other way than exit code 0 or 1 is refused, and no ha
     assert.match(answer.detail, said, body);
     assert.ok(!r.stdout.includes('"tr'), r.stdout);
   }
+});
+
+/** The folder the packer takes: five stand-ins without run permission, as GitHub's artifact step leaves them. */
+function fiveCopies(name, left = []) {
+  const dir = join(WORK, name);
+  mkdirSync(dir, { recursive: true });
+  for (const [, , file] of SYSTEMS.filter(([, , f]) => !left.includes(f))) {
+    writeFileSync(join(dir, file), `#!/bin/sh\nprintf '{"ok":true,"program":"${file}"}\\n'\n`, { mode: 0o644 });
+  }
+  return dir;
+}
+
+test('the packer makes a zip with the checkout\'s tracked files and all five programs, run permission on the Linux and Mac ones', () => {
+  const zip = join(WORK, 'plugin.zip');
+  // a zip already at the path is replaced, never added to
+  writeFileSync(join(WORK, 'stale.txt'), 'old');
+  assert.equal(spawnSync('zip', ['-q', '-j', zip, join(WORK, 'stale.txt')]).status, 0);
+  const packed = spawnSync(process.execPath, [PACK, fiveCopies('five'), zip], { encoding: 'utf8' });
+  assert.deepEqual([packed.status, packed.stdout, packed.stderr], [0, '', '']);
+
+  const unpacked = join(WORK, 'unpacked');
+  assert.equal(spawnSync('unzip', ['-q', zip, '-d', unpacked]).status, 0);
+  assert.ok(!existsSync(join(unpacked, 'stale.txt')));
+  assert.ok(existsSync(join(unpacked, '.claude-plugin', 'plugin.json')));
+  assert.ok(!existsSync(join(unpacked, 'tests')));
+  for (const [, , name] of SYSTEMS) {
+    const file = join(unpacked, 'storage', 'programs', name);
+    assert.ok(readFileSync(file, 'utf8').includes(`"program":"${name}"`), name);
+    if (!name.endsWith('.exe')) assert.ok(statSync(file).mode & 0o100, `${name} keeps its run permission`);
+  }
+  // the unpacked script starts this machine's copy
+  const own = SYSTEMS.find(([p, a]) => p === process.platform && a === process.arch) ?? assert.fail(`no storage program for ${process.platform} ${process.arch}`);
+  const r = start(unpacked, ['read', 'backlog']);
+  assert.deepEqual([r.code, oneAnswer(r.stdout)], [0, { ok: true, program: own[2] }]);
+});
+
+test('the packer names a program that is missing, exits 1 and writes no zip', () => {
+  const zip = join(WORK, 'none.zip');
+  const r = spawnSync(process.execPath, [PACK, fiveCopies('four', ['macos-aarch64']), zip], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /macos-aarch64/);
+  assert.ok(!existsSync(zip));
+  assert.equal(spawnSync(process.execPath, [PACK, 'only-one'], { encoding: 'utf8' }).status, 1);
 });
