@@ -1,7 +1,8 @@
 // Tests for the storage program's Node script (cadence-core/bin/storage.mjs, lib/storage-program.mjs) and the packer
-// (storage/pack.mjs). Everything runs through the shipped scripts, laid out in a temp folder the way a plugin is, with
-// HOME and USERPROFILE in that folder so the real database is never touched. The systems this machine isn't are
-// covered by the workflow (.github/workflows/storage.yml); here they are faked by redefining process.platform and arch.
+// (storage/pack.mjs). The script runs from a temp folder laid out the way a plugin is, with HOME and USERPROFILE in a
+// folder of the test's own so the real database is never touched; the checkout's own library is called directly with
+// such a folder as its plugin, so its lines count as covered. The systems this machine isn't are covered by the
+// workflow (.github/workflows/storage.yml); here they are faked by redefining process.platform and arch.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,6 +11,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { runStorageProgram } from '../cadence-core/bin/lib/storage-program.mjs';
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(CHECKOUT, 'cadence-core', 'bin', 'storage.mjs');
@@ -54,7 +57,7 @@ function realPlugin() {
   return root;
 }
 
-/** A stand-in program: a shell script, which runs on Linux and Mac whatever its name. */
+/** A stand-in program: a shell script, which runs on Linux and Mac whatever its name. It must not read stdin: a direct call hands it the test's own. */
 function standIn(root, name, body, mode = 0o755) {
   const file = join(root, 'storage', 'programs', name);
   writeFileSync(file, `#!/bin/sh\n${body}\n`);
@@ -167,14 +170,19 @@ test('a system not in the list is refused by name, with the folder as it was, by
   assert.deepEqual(listing(root), before);
 });
 
+/** What a refused call gives back: the refusal alone, with no half of an answer beside it. */
+function refused(result) {
+  assert.deepEqual(Object.keys(result), ['refusal']);
+  assert.equal(result.refusal.ok, false);
+  return result.refusal;
+}
+
 test('a missing copy is refused by its full path, the hint says to reinstall, and nothing is built or fetched', () => {
   const root = plugin();
   const before = listing(root);
-  const r = start(root, ['read'], { system: asSystem('darwin', 'arm64') });
-  const answer = oneAnswer(r.stdout);
-  assert.equal(r.code, 1);
-  assert.deepEqual([answer.ok, answer.reason], [false, 'program-missing']);
-  assert.ok(answer.detail.includes(join(root, 'storage', 'programs', 'macos-aarch64')), answer.detail);
+  const answer = refused(runStorageProgram(['read'], root));
+  assert.equal(answer.reason, 'program-missing');
+  assert.ok(answer.detail.includes(join(root, 'storage', 'programs', OWN)), answer.detail);
   assert.match(answer.hint, /reinstall the plugin/);
   assert.match(answer.hint, /git checkout holds none/);
   assert.deepEqual(listing(root), before);
@@ -182,26 +190,32 @@ test('a missing copy is refused by its full path, the hint says to reinstall, an
 
 test('a copy without run permission is refused with the system\'s error, and stdout holds only the refusal', () => {
   const root = plugin();
-  standIn(root, 'linux-x86_64', 'echo never', 0o644);
-  const r = start(root, ['read'], { system: asSystem('linux', 'x64') });
-  const answer = oneAnswer(r.stdout);
-  assert.equal(r.code, 1);
-  assert.deepEqual([answer.ok, answer.reason], [false, 'program-not-started']);
+  standIn(root, OWN, 'echo never', 0o644);
+  const answer = refused(runStorageProgram(['read'], root));
+  assert.equal(answer.reason, 'program-not-started');
   assert.match(answer.detail, /EACCES/);
-  assert.ok(answer.detail.includes(join(root, 'storage', 'programs', 'linux-x86_64')), answer.detail);
+  assert.ok(answer.detail.includes(join(root, 'storage', 'programs', OWN)), answer.detail);
   assert.match(answer.hint, /reinstall the plugin/);
 });
 
 test('a copy that ends any other way than exit code 0 or 1 is refused, and no half of its answer comes before the refusal', () => {
   const root = plugin();
   for (const [body, said] of [[`printf '{"ok":tr'; exit 3`, /exit code 3/], [`printf '{"ok":tr'; kill -9 $$`, /SIGKILL/]]) {
-    standIn(root, 'linux-x86_64', body);
-    const r = start(root, ['read'], { system: asSystem('linux', 'x64') });
-    const answer = oneAnswer(r.stdout);
-    assert.equal(r.code, 1, body);
-    assert.deepEqual([answer.ok, answer.reason], [false, 'program-failed'], body);
+    standIn(root, OWN, body);
+    const answer = refused(runStorageProgram(['read'], root));
+    assert.equal(answer.reason, 'program-failed', body);
     assert.match(answer.detail, said, body);
-    assert.ok(!r.stdout.includes('"tr'), r.stdout);
+    assert.ok(!JSON.stringify(answer).includes('"ok":tr'), JSON.stringify(answer));
+  }
+});
+
+test('a copy that answers has its stdout and its exit code come back, for exit code 0 and for 1', () => {
+  const root = plugin();
+  for (const [body, code] of [[`printf '{"ok":true}\\n'`, 0], [`printf '{"ok":false}\\n'; exit 1`, 1]]) {
+    standIn(root, OWN, body);
+    const r = runStorageProgram(['read'], root);
+    assert.deepEqual(Object.keys(r).sort(), ['code', 'stdout']);
+    assert.deepEqual([r.code, r.stdout.toString()], [code, `{"ok":${code === 0}}\n`]);
   }
 });
 
