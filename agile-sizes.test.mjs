@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const WORKFLOWS = ['agile', 'agile-setup', 'agile-epic', 'next', 'refine', 'sprint-planning'].map((n) => `cadence-core/workflows/${n}.md`);
+const WORKFLOWS = ['agile', 'agile-setup', 'next', 'refine', 'sprint-planning'].map((n) => `cadence-core/workflows/${n}.md`);
 const SKILLS = ['cad-agile', 'cad-next'].map((n) => `skills/${n}/SKILL.md`);
 const LIBS = 'cadence-core/bin/lib';
 
@@ -56,7 +56,7 @@ test('the two exclusions cover their own line in their own file and nothing else
   assert.equal(scan(refine, `${read(refine)}\nsized by hours or days`).length, 1);
 });
 
-test('the files scanned hold the six workflows, both skills and every agile lib in the folder', () => {
+test('the files scanned hold the five workflows, both skills and every agile lib in the folder', () => {
   const files = scanned();
   for (const f of [...WORKFLOWS, ...SKILLS]) assert.ok(files.includes(f), f);
   const libs = readdirSync(join(ROOT, LIBS)).filter((f) => f.startsWith('agile-') && f.endsWith('.mjs'));

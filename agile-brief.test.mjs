@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, fileTree, payloadFile, startedAgile } from './planning.test.mjs';
+import { addEpicWithItems, agileCli, fileTree, payloadFile, startedAgile } from './planning.test.mjs';
 import { agileDir, rulesFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const DONE_WHEN = ['a book is listed', 'every section is done  when its lines hold '];
@@ -50,11 +50,10 @@ Left out of the brief.
 /** A project with epic E-01, its item BL-1 cut into ST-1 and ST-2 (ST-2 builds on ST-1), a standalone ST-3, and sprint 1 listing all three. */
 function world(t) {
   const dir = startedAgile('cad-sbrief-', t);
-  const epic = agileCli(dir, 'epic', 'intake', '--payload', payloadFile(dir, {
+  addEpicWithItems(dir, {
     name: 'Lending', outcome: 'A reader can borrow a book',
     items: [{ name: 'Catalog', done_when: DONE_WHEN, outcome: 'the shelf is listed', requirements: ['CAT-01'], spine_decisions: [DECISION] }],
-  }));
-  assert.equal(epic.ok, true, JSON.stringify(epic));
+  });
   const half = (name, builds_on) => ({ delivers: `${name} delivers`, acceptance: [`${name} first line`, `${name} second line`], files: [`${name}.mjs`, 'lib/'], size: 'S', builds_on });
   const cut = agileCli(dir, 'backlog', 'cut', '--id', 'BL-1', '--payload', payloadFile(dir, { stories: [half('one', []), half('two', [1])] }));
   assert.equal(cut.ok, true, JSON.stringify(cut));

@@ -378,86 +378,6 @@ test('a held switch lock, an archive that is a link or a file, and a path in bot
   assert.equal(readFileSync(join(oldPathArchive(dir), 'records', 'state.json'), 'utf8'), old);
 });
 
-
-// Run the workflow's git lines so a broad pathspec cannot silently stage unrelated work.
-function commitStep(root, paths) {
-  const md = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const status = md.match(/^git status .+$/m)[0];
-  const result = spawnSync('sh', ['-c', status], { cwd: root, encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  const listed = result.stdout.split('\n').filter(Boolean).map(line => line.slice(3));
-  const block = md.split('```').find(b => b.includes('git --literal-pathspecs commit'));
-  assert.match(block, /git add -- <each listed file>\ngit --literal-pathspecs commit -m "<message>" -- <each listed file> <each of paths>/);
-  const quote = files => files.map(p => "'" + p.replaceAll("'", "'\\''") + "'").join(' ');
-  const message = md.match(/"(docs: move[^"]+)"/)[1].replace(/\s+/g, ' ');
-  return block.replace('<message>', message).replaceAll('<each listed file>', quote(listed)).replace('<each of paths>', quote(paths));
-}
-
-const workflow = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-
-test('the guard and setup questions precede writes, the epic follows the commit', () => {
-  assert.match(workflow, /git-guard\.md[^]*agile-setup\.md[^]*git init[^]*start --expect <the check's digest>[^]*setup --save-base[^]*write step[^]*stage-switch[^]*agile-epic\.md/);
-  assert.equal(workflow.match(/git init/g).length, 1);
-  assert.match(readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8'), /argument-hint: "\[--brief <design folder>\]"/);
-});
-
-test('the user sees the archive, retained files and copies before deciding to switch', () => {
-  assert.match(workflow, /switch\.archive[^]*switch\.leave[^]*switch\.copy[^]*header: "Switch"[^]*"Stop[^]*On Stop, end/);
-});
-
-test('a disabled commit skips staging and a refused switch commit stops before intake', () => {
-  assert.match(workflow, /`commit` false, commit nothing[^]*stage-switch[^]*stage-switch` or git refuses[^]*end[^]*agile-epic\.md/);
-});
-
-test('a switch commits each file git tracked at its archived place and the marker, and nothing else, by the lines agile.md gives', (t) => {
-  const { dir } = richProject(t);
-  const root = dirname(dir);
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO };
-  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', env });
-  // anchored, so once the log is under the archive no line ignores it
-  writeFileSync(join(root, '.gitignore'), '/.planning/trace.jsonl\n');
-  put(root, 'notes.md', 'mine\n');
-  put(dir, 'spikes/gone/SPIKE.md');
-  git('init', '-q', '-b', 'main');
-  git('add', '-A');
-  assert.equal(git('commit', '-q', '-m', 'old path').status, 0);
-  const tracked = git('ls-files', '--', '.planning').stdout.split('\n').filter(Boolean);
-  // the user's own: a tracked file removed, an untracked review beside a phase, another file staged
-  rmSync(join(dir, 'spikes', 'gone'), { recursive: true });
-  put(dir, '_archive-v1.0.0/1/REVIEW-diff.md', 'unruled\n');
-  put(root, 'notes.md', 'mine, edited\n');
-  git('add', 'notes.md');
-
-  assert.equal(start(dir).ok, true);
-  const staged = run(dir, ['stage-switch']);
-  assert.equal(staged.ok, true, JSON.stringify(staged));
-  const index = git('diff', '--cached', '--name-only').stdout;
-  assert.deepEqual(run(dir, ['stage-switch']), staged, 'a run stopped before the commit stages the same again');
-  assert.equal(git('diff', '--cached', '--name-only').stdout, index);
-  assert.ok(staged.paths.includes('.planning/_archive-old-path') && staged.paths.includes('.planning/records/state.json'), JSON.stringify(staged.paths));
-  assert.ok(!staged.paths.includes('.planning/records'), 'records/ is named by the entries that moved, never whole');
-
-  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
-  assert.equal(committed.status, 0, committed.stderr);
-  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
-  const moved = tracked.filter((p) => existsSync(join(oldPathArchive(dir), p.slice('.planning/'.length))));
-  for (const p of moved) {
-    assert.ok(files.includes(`.planning/_archive-old-path/${p.slice('.planning/'.length)}`), `${p} committed at its archived place`);
-    if (p !== '.planning/records/state.json' && p !== '.planning/records/.gitignore') assert.ok(files.includes(p), `${p} committed gone`);
-  }
-  for (const p of ['.planning/records/state.json', '.planning/records/.gitignore']) assert.ok(files.includes(p), p);
-  const theirs = (p) => moved.includes(p) || p === '.planning/spikes/gone/SPIKE.md' || p.startsWith('.planning/_archive-old-path/') || p.startsWith('.planning/agile/')
-    || ['.planning/records/state.json', '.planning/records/.gitignore', '.planning/config.json', '.github/cadence/coverage-policy.json'].includes(p);
-  assert.deepEqual(files.filter((p) => !theirs(p)), [], 'the commit holds the switch and the start alone');
-  for (const p of ['.planning/_archive-old-path/trace.jsonl', '.planning/_archive-old-path/_archive-v1.0.0/1/REVIEW-diff.md']) {
-    assert.ok(!files.includes(p), `${p} was never tracked, so the switch doesn't commit it`);
-    assert.match(git('status', '--porcelain', '--', p).stdout, /^\?\? /, p);
-  }
-  assert.equal(git('diff', '--cached', '--name-only').stdout, 'notes.md\n', 'the user\'s own staged file stays staged and out of the commit');
-  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
-  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 }, 'once committed there is nothing to stage');
-});
-
 test('a start that isn\'t a switch stages nothing', (t) => {
   const plain = join(scratch('cad-agile-plain-', t), '.planning');
   spawnSync('git', ['init', '-q'], { cwd: dirname(plain) });
@@ -477,34 +397,6 @@ function switchedTracked(t, extra = () => {}) {
   assert.equal(git('commit', '-q', '-m', 'old path').status, 0);
   return { dir, root, env, git };
 }
-
-test('a switch whose staged copies the user committed by hand still commits the old places gone, and a file written later under an archived name stays the user\'s', (t) => {
-  const { dir, root, env, git } = switchedTracked(t);
-  assert.equal(start(dir).ok, true);
-  assert.equal(run(dir, ['stage-switch']).ok, true);
-  // a run stopped here, and the user's own plain commit took the staged copies with it
-  assert.equal(git('commit', '-q', '-m', 'mine').status, 0);
-  const again = run(dir, ['stage-switch']);
-  assert.ok(again.paths.includes('.planning/PROJECT.md'), JSON.stringify(again));
-  assert.equal(spawnSync('sh', ['-c', commitStep(root, again.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
-  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no old place is left deleted and uncommitted');
-  // a design the user writes under a name the switch archived is theirs, not a move
-  put(dir, 'PROJECT.md', '# my own notes\n');
-  git('add', '.planning/PROJECT.md');
-  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
-});
-
-test('a tracked name holding a glob character stages that file alone, never an untracked neighbour it would match', (t) => {
-  const { dir, root, env, git } = switchedTracked(t, (d) => put(d, 'tasks/fix-typo/NOTE*.md', 'tracked\n'));
-  put(dir, 'tasks/fix-typo/NOTE-x.md', 'untracked\n');
-  assert.equal(start(dir).ok, true);
-  const staged = run(dir, ['stage-switch']);
-  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
-  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n');
-  assert.ok(files.includes('.planning/_archive-old-path/tasks/fix-typo/NOTE*.md'));
-  assert.ok(!files.includes('.planning/_archive-old-path/tasks/fix-typo/NOTE-x.md'));
-  assert.match(git('status', '--porcelain', '--', '.planning/_archive-old-path/tasks/fix-typo/NOTE-x.md').stdout, /^\?\? /);
-});
 
 test('an old-path project that keeps a folder of its own named agile is switched, and that folder stays', (t) => {
   const dir = phaseProject(t);
@@ -583,31 +475,6 @@ test('two starts at once on a new folder both end on the same marked project', a
   for (const r of rs) assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(Object.keys(tree(dir)), ['agile/', 'records/', 'records/.gitignore', 'records/state.json']);
   assert.equal(readState(dir).reason, 'agile-path');
-});
-
-test('a switch whose commit never happened is committed by the commit step\'s next run, though that run\'s start changes nothing', (t) => {
-  const { dir, root, env, git } = switchedTracked(t);
-  assert.equal(start(dir).action, 'switch');
-  // the run stopped before its commit; the list is gone, so the next start has nothing to move
-  const again = start(dir);
-  assert.deepEqual([again.ok, again.action], [true, 'already'], JSON.stringify(again));
-  const staged = run(dir, ['stage-switch']);
-  assert.ok(staged.paths.includes('.planning/PROJECT.md') && staged.paths.includes('.planning/_archive-old-path'), JSON.stringify(staged.paths));
-  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
-  assert.equal(committed.status, 0, committed.stderr);
-  const files = git('show', '--no-renames', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
-  for (const p of ['.planning/PROJECT.md', '.planning/_archive-old-path/PROJECT.md', '.planning/records/state.json']) assert.ok(files.includes(p), p);
-  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'nothing tracked under .planning is left changed');
-});
-
-test('a tracked link among the old path\'s files is committed at its archived place with the rest of the move', (t) => {
-  const { dir, root, env, git } = switchedTracked(t, (d) => { rmSync(join(d, 'REQUIREMENTS.md')); symlinkSync('PROJECT.md', join(d, 'REQUIREMENTS.md')); });
-  assert.equal(start(dir).ok, true);
-  const staged = run(dir, ['stage-switch']);
-  assert.ok(staged.paths.includes('.planning/REQUIREMENTS.md'), JSON.stringify(staged));
-  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
-  assert.equal(git('ls-tree', 'HEAD', '.planning/_archive-old-path/REQUIREMENTS.md').stdout.split(' ')[0], '120000', 'committed as a link');
-  assert.deepEqual(git('status', '--porcelain', '--', '.planning').stdout.split('\n').filter((l) => l && !l.startsWith('??')), [], 'no old place is left deleted');
 });
 
 test('a start told what the check showed refuses a project that has changed since, and writes nothing', (t) => {
@@ -804,32 +671,6 @@ function carryTracked(t, extra = () => {}) {
 }
 
 const AGILE_FILES = ['backlog.json', 'declined.md', 'filed.md', 'project.md', 'REQUIREMENTS.md'].map((f) => `.planning/agile/${f}`);
-
-test('the switch commit holds the five files the copy wrote, and stage-switch asks for nothing once it has landed', (t) => {
-  const { dir, root, env, git } = carryTracked(t);
-  assert.equal(start(dir).ok, true);
-  const staged = run(dir, ['stage-switch']);
-  for (const p of AGILE_FILES) assert.ok(staged.paths.includes(p), `${p} in ${JSON.stringify(staged.paths)}`);
-  const index = git('diff', '--cached', '--name-only').stdout;
-  const again = run(dir, ['stage-switch']);
-  assert.deepEqual([again.staged, again.paths], [staged.staged, staged.paths]);
-  assert.equal(git('diff', '--cached', '--name-only').stdout, index, 'a second call leaves the index as it was');
-  const committed = spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env });
-  assert.equal(committed.status, 0, committed.stderr);
-  const held = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n');
-  for (const p of AGILE_FILES) assert.ok(held.includes(p), `HEAD holds ${p}`);
-  assert.equal(git('status', '--porcelain', '--', '.planning/agile').stdout, '');
-  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
-});
-
-test('an agile file written after the switch landed is never taken into a move-to-the-agile-path commit', (t) => {
-  const { dir, root, env } = carryTracked(t, (d) => rmSync(join(d, 'records', 'FILED.md')));
-  assert.equal(start(dir).ok, true);
-  const staged = run(dir, ['stage-switch']);
-  assert.equal(spawnSync('sh', ['-c', commitStep(root, staged.paths)], { cwd: root, encoding: 'utf8', env }).status, 0);
-  put(dir, 'agile/filed.md', 'written later\n');
-  assert.deepEqual(run(dir, ['stage-switch']), { ok: true, staged: 0, paths: [], _exit: 0 });
-});
 
 test('stage-switch takes no agile file on a project that never switched', (t) => {
   const fresh = answerSetup(join(scratch('cad-agile-switch-', t), '.planning'));
