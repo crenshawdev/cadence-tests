@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync,
 import { dirname, join } from 'node:path';
 import { branchHolds, deleteBranchAt, pickOnto, treeEnd } from '../cadence-core/bin/lib/agile-git.mjs';
 import { projectNames } from '../cadence-core/bin/lib/config-merge.mjs';
-import { AGILE_BIN, WHO, agileCli, agileEnv, answerSetup, fileTree, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, WHO, agileEnv, answerSetup, fileTree, payloadFile, projectSettings, scratch, startAgile, startedAgile } from './planning.test.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
 
@@ -43,7 +43,7 @@ const rewrite = (file, over) => writeFileSync(file, `${JSON.stringify({ ...readJ
 /** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
 function startedBelow(prefix, t) {
   const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
-  assert.equal(agileCli(dir, 'start').ok, true);
+  startAgile(dir);
   return dir;
 }
 

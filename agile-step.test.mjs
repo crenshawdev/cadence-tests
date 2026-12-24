@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, lstatSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, projectSettings, scratch } from './planning.test.mjs';
+import { answerSetup, projectSettings, scratch, startAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -28,7 +28,7 @@ function project(t) {
   execFileSync('git', ['config', '--local', 'user.name', 'A'], { cwd: root, env });
   execFileSync('git', ['config', '--local', 'user.email', 'a@b.c'], { cwd: root, env });
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   return dir;
 }
 

@@ -166,10 +166,16 @@ export function payloadFile(dir, body) {
   return file;
 }
 
-/** A scratch project with its setup answered and an agile start made on it; its planning folder. */
+/** Puts a project on the agile path, with its agile folder made. */
+export function startAgile(dir) {
+  mkdirSync(join(dir, 'agile'), { recursive: true });
+  assert.equal(markAgile(dir).ok, true);
+}
+
+/** A scratch project with its setup answered, on the agile path; its planning folder. */
 export function startedAgile(prefix, t) {
   const dir = answerSetup(join(scratch(prefix, t), '.planning'));
-  assert.equal(agileCli(dir, 'start').ok, true);
+  startAgile(dir);
   return dir;
 }
 

@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { answerSetup, scratch } from './planning.test.mjs';
+import { answerSetup, scratch, startAgile } from './planning.test.mjs';
 import { agileDir, backlogFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { STORY_STATUSES } from '../cadence-core/bin/lib/agile-records.mjs';
 
@@ -33,7 +33,7 @@ const story = (builds_on = []) => ({ delivers: 'd', acceptance: ['a'], files: ['
 /** A started project holding `count` standalone stories, ST-1 ... ST-count, with the builds-on lists `lists` names by number. */
 function world(t, count = 1, lists = {}) {
   const dir = answerSetup(join(scratch('cad-moves-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   for (let n = 1; n <= count; n++) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(lists[n] ?? []))).ok, true);
   return dir;
 }
