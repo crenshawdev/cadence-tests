@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { answerSetup, scratch, startAgile } from './planning.test.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, backlogFile, epicFile, gitJournalFile, gitTreeWithoutJournal, pendingFile, sprintFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { addStoryToSprint, carryFiles, carryReserved, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory, writeTogether, applyJournal } from '../cadence-core/bin/lib/agile-records.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
@@ -135,7 +135,7 @@ function payload(dir, name, body) {
 /** A project started through agile.mjs start. */
 function started(t) {
   const dir = answerSetup(join(scratch('cad-records-cli-', t), '.planning'));
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   return dir;
 }
 

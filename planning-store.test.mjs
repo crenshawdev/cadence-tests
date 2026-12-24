@@ -10,7 +10,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   appendFile, makeDir, movePath, unlinkFile, removeTree, writeFile, writeFileNew, linkFile,
-  recordsDir, recordsPath, ensureRecordsDir, statePath,
+  recordsDir, recordsPath, ensureRecordsDir, ensureRecordsIgnore, statePath,
   phaseRecordsDir,
 } from '../cadence-core/bin/lib/planning-store.mjs';
 
@@ -126,6 +126,7 @@ test('the records folder gets its .gitignore when created, once, and a hand-edit
   assert.match(written, /^\/risk-carry\/$/m);
 
   writeFileSync(ignore, '# mine\n');
+  assert.equal(ensureRecordsIgnore(root), false);
   assert.deepEqual(ensureRecordsDir(root), { ok: true });
   assert.equal(readFileSync(ignore, 'utf8'), '# mine\n');
 

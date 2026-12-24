@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import {
-  agileLockFile, backlogFile, epicFile, gitJournalFile, gitTreeWithoutJournal, itemId, isRecordPath, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
-  storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
+  agileLockFile, backlogFile, convertArchive, convertListFile, epicFile, gitJournalFile, gitTreeWithoutJournal, itemId, isRecordPath, itemIdNumber, landingFile, landingGlob, pendingFile, rulesFile, sprintFile, sprintNumberOfDir, sprintRetroFile, storyId, storyIdNumber, storyIdOfFile,
+  oldPathArchive, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const AGILE = join('/p', '.planning', 'agile');
@@ -152,4 +152,14 @@ test('a record path is one of the files Cadence keeps, exact in case, and nothin
   for (const bad of ['notes.txt', 'x/.git/config', '.git/config', 'Backlog.json', 'BACKLOG.json', 'requirements.md', 'pending.json', 'stories/ST-1.txt', 'stories/ST-01.json', 'stories/ST-1.json/x', 'stories/ST-1.json.records/REVIEW-1.md',
     'sprints/0/sprint.json', 'sprints/03/sprint.json', 'sprints/3/landing.json', 'epics/E-2/epic.json', 'epics/E-02/epic.md', 'releases/..bad/release.json', 'releases/6.0.1/release.md', 'releases/6.0.1/.git/release.json',
     'stories//ST-1.json', 'stories/../backlog.json', '', '.', 'releases/6.0.1/x/release.json', null, 5]) assert.equal(isRecordPath(bad), false, String(bad));
+});
+
+test('the conversion archives inside the agile folder under a name of its own, and keeps its list beside the switch\'s', () => {
+  const planning = join('/p', '.planning');
+  const archive = convertArchive(AGILE);
+  assert.equal(dirname(archive), AGILE);
+  assert.ok(!relative(AGILE, archive).startsWith('..'));
+  // oldPathName reads every top-level _archive-* folder as the old path's, and the switch already owns _archive-old-path
+  assert.notEqual(basename(archive), basename(oldPathArchive(planning)));
+  assert.equal(dirname(convertListFile(planning)), planning);
 });

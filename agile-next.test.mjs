@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, addEpicWithItems, answerSetup, ignoreScratch, scratch, startAgile, topSettings } from './planning.test.mjs';
+import { WHO, answerSetup, ignoreScratch, scratch, topSettings } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -133,7 +133,7 @@ const payload = (dir, body) => {
 
 test('the calls next.md names, run on two items, end with four ready stories in the items\' places, each naming its item, and no sprint', (t) => {
   const dir = answerSetup(join(scratch('cad-next-', t), '.planning'));
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'in an epic', epic: 'E-02', done_when: ['it works'] })).ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
@@ -160,7 +160,7 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   const main = git('rev-parse', 'main');
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
   assert.equal(cli(dir, 'step').step, 'refinement');
   const release = cli(dir, 'release-branch');
@@ -186,7 +186,7 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   const main = git('rev-parse', 'main');
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   const made = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'one', acceptance: ['it works'], files: ['f.mjs'], builds_on: [], size: 'S' }));
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
@@ -210,15 +210,16 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   assert.equal(cli(dir, 'step').step, 'build');
 });
 
-test('the calls next.md, refine.md and sprint-planning.md name, run in order from a new epic on a repository on main, end with a planned sprint holding each item\'s done-when lines and the build next', (t) => {
+test('the calls next.md, refine.md and sprint-planning.md name, run in order from epic intake on a repository on main, end with a planned sprint holding each item\'s done-when lines and the build next', (t) => {
   const dir = answerSetup(join(scratch('cad-next-whole-', t), '.planning'));
   const root = dirname(dir);
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   const items = [{ name: 'Catalog', done_when: ['a book is listed', 'a section is browsable'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
-  addEpicWithItems(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items });
+  const intake = cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items }));
+  assert.equal(intake.ok, true, JSON.stringify(intake));
   git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
   git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
   // refinement
@@ -269,9 +270,9 @@ function runToReview(t) {
   const ok = (got) => { assert.equal(got.ok, true, JSON.stringify(got)); return got; };
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  startAgile(dir);
+  ok(cli(dir, 'start'));
   const items = [{ name: 'Catalog', done_when: ['a book is listed'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
-  addEpicWithItems(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items });
+  ok(cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items })));
   git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
   git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
 
@@ -359,7 +360,7 @@ function runToReview(t) {
   return { dir, root, git, ok, release, first, before, built, planned, stepOf, buildStory, records };
 }
 
-test('the calls next.md, refine.md, sprint-planning.md and build.md name, run in order from a new epic through two builds, end with every story done, and the step call answering review, so the run ends with the review next', (t) => {
+test('the calls next.md, refine.md, sprint-planning.md and build.md name, run in order from epic intake through two builds, end with every story done, and the step call answering review, so the run ends with the review next', (t) => {
   const { dir, root, git, release, first, before, built } = runToReview(t);
 
   // the end state: every story done through the result call, with a plan, a result and its one range
@@ -439,7 +440,7 @@ function endState({ dir, git }) {
   assert.equal(git('ls-files', '--others', '--cached', '--', '*PLAN.md', '.planning/phases'), '');
 }
 
-test('the calls next.md and review.md name, run from a new epic through the review, accept the sprint onto the release branch and leave main where it was', (t) => {
+test('the calls next.md and review.md name, run from epic intake through the review, accept the sprint onto the release branch and leave main where it was', (t) => {
   const ctx = runToReview(t);
   const { dir, git, ok, release, before, built, planned } = ctx;
   showReview(ctx);
@@ -454,7 +455,7 @@ test('the calls next.md and review.md name, run from a new epic through the revi
   endState(ctx);
 });
 
-test('the calls next.md and review.md name, run from a new epic through the review, send back a story another builds on, land the one left and put both at the top of the backlog as ready', (t) => {
+test('the calls next.md and review.md name, run from epic intake through the review, send back a story another builds on, land the one left and put both at the top of the backlog as ready', (t) => {
   const ctx = runToReview(t);
   const { dir, git, ok, release, before } = ctx;
   showReview(ctx);
@@ -491,7 +492,7 @@ test('the calls next.md and review.md name, run from a new epic through the revi
   endState(ctx);
 });
 
-test('the calls next.md and review.md name, run from a new epic through the review, fix inside the sprint, build the fix story, review again and accept with the fix on the release branch', (t) => {
+test('the calls next.md and review.md name, run from epic intake through the review, fix inside the sprint, build the fix story, review again and accept with the fix on the release branch', (t) => {
   const ctx = runToReview(t);
   const { dir, git, ok, release, before, built, planned, stepOf, buildStory, records } = ctx;
   showReview(ctx);
@@ -565,7 +566,7 @@ function closedEnd(ctx, { read, change }) {
   endState(ctx);
 }
 
-test('the calls next.md, review.md and retrospective.md name, run from a new epic through the retrospective, close an accepted sprint on the release branch with two docs commits and put its two Change next items at the bottom of the backlog', (t) => {
+test('the calls next.md, review.md and retrospective.md name, run from epic intake through the retrospective, close an accepted sprint on the release branch with two docs commits and put its two Change next items at the bottom of the backlog', (t) => {
   const ctx = runToReview(t);
   const { dir, ok } = ctx;
   showReview(ctx);
@@ -584,7 +585,7 @@ test('the calls next.md, review.md and retrospective.md name, run from a new epi
   for (const e of backlog) assert.deepEqual([e.kind, e.record.epic ?? '', e.record.stories ?? []], ['item', '', []], e.id);
 });
 
-test('the calls next.md, review.md and retrospective.md name, run from a new epic through the retrospective, close a sent-back sprint and leave the stories that went back ready above the two Change next items', (t) => {
+test('the calls next.md, review.md and retrospective.md name, run from epic intake through the retrospective, close a sent-back sprint and leave the stories that went back ready above the two Change next items', (t) => {
   const ctx = runToReview(t);
   const { dir, git, ok, release, before } = ctx;
   showReview(ctx);

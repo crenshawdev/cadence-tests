@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { WHO, answerSetup, scratch, startAgile } from './planning.test.mjs';
+import { WHO, answerSetup, scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -70,7 +70,7 @@ test('the calls the workflow names, run in its order on the release branch, plan
   git('config', '--local', 'user.name', 'A');
   git('config', '--local', 'user.email', 'a@b.c');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   for (const id of ['E-01', 'E-02']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   const made = (epic, size) => {
     const add = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: `${epic || 'standalone'} ${size}`, acceptance: ['it works'], files: ['f.mjs'], builds_on: [], epic, size }));

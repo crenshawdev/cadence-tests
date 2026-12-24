@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join } from 'node:path';
 import { sprintFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { changedByBoth, changedPaths, changedSince, copiesAt, mergeInto } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, agileCli, answerSetup, ignoreScratch, payloadFile, projectSettings, scratch, startAgile, startedAgile } from './planning.test.mjs';
+import { WHO, agileCli, answerSetup, ignoreScratch, payloadFile, projectSettings, scratch, startedAgile } from './planning.test.mjs';
 
 // the lib's git children read this process's environment, so the dev's own git config stays out of them
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO });
@@ -582,7 +582,7 @@ test('merge-back answers a collision with exactly the conflicted path, and the r
 /** `startedAgile` with the project one folder below the scratch folder, which is where the repository goes: its planning folder. */
 function startedBelow(prefix, t) {
   const dir = answerSetup(join(scratch(prefix, t), 'proj', '.planning'));
-  startAgile(dir);
+  assert.equal(agileCli(dir, 'start').ok, true);
   return dir;
 }
 const keep = (dir, msg) => { gd(dir, 'add', '-A', '--', '.planning'); gd(dir, 'commit', '-q', '-m', msg); };

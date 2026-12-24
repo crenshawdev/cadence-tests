@@ -9,7 +9,7 @@ import { join, basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import {
-  normalize, readFrontmatterList, isRequirementId,
+  normalize, readFrontmatterList, parseRoadmapPhases, phaseCriteriaItems, isRequirementId,
   parseCaptureSnippets, parseArchiveRows, parseFiledRows, appendFiledRow,
   parseDeclinedRows, appendDeclinedRow, parseTaskRecordSnippets, planTaskTitles,
 } from '../cadence-core/bin/lib/planning-files.mjs';
@@ -468,6 +468,62 @@ for (const row of NORMALIZE_ROWS) {
     assert.equal(normalize(row.input), row.expected);
   });
 }
+const ROADMAP_LF = '# Roadmap\n\n## Phases\n\n- [x] **Phase 1: A** - a\n' +
+  '- [ ] **Phase 2: B** - b\n\n## Phase Details\n\n### Phase 1: A\n\none\n';
+const asCr = (s) => s.replace(/\n/g, '\r');
+const asCrlf = (s) => s.replace(/\n/g, '\r\n');
+
+test('parseRoadmapPhases: a CRLF checkout parses to real phases', () => {
+  assert.deepEqual(
+    parseRoadmapPhases(asCrlf(ROADMAP_LF)).map((p) => p.n), [1, 2],
+  );
+});
+
+test('parseRoadmapPhases: a lone-CR file has no readable phase list', () => {
+  assert.deepEqual(parseRoadmapPhases(asCr(ROADMAP_LF)), []);
+});
+
+const criteriaRoadmap = (spelling) => `# Roadmap\n\n## Phase Details\n\n`
+  + `### Phase 1: A\n**Goal:** a\n**Requirements:** CAT-01\n${spelling}\n`
+  + '1. first, which wraps\n   onto a second line\n2. second\n3. third\n\n'
+  + `### Phase 2: B\n**Goal:** b\n${spelling}\n1. only one here\n`;
+
+test('phaseCriteriaItems: the template spelling `**Success Criteria:**` returns all criteria', () => {
+  assert.deepEqual(phaseCriteriaItems(criteriaRoadmap('**Success Criteria:**'), 1),
+    ['first, which wraps onto a second line', 'second', 'third']);
+});
+
+test('phaseCriteriaItems: the bare `Success criteria:` spelling returns the same criteria', () => {
+  assert.deepEqual(phaseCriteriaItems(criteriaRoadmap('Success criteria:'), 1),
+    ['first, which wraps onto a second line', 'second', 'third']);
+});
+
+test('phaseCriteriaItems: a block with no criteria heading has no items', () => {
+  const text = '# Roadmap\n\n## Phase Details\n\n### Phase 1: A\n**Goal:** a\n'
+    + '**Requirements:** CAT-01\n';
+  assert.deepEqual(phaseCriteriaItems(text, 1), []);
+  assert.deepEqual(phaseCriteriaItems(text, 9), []);
+});
+
+test("phaseCriteriaItems: a phase's block ends at the next heading, so the next phase's criteria are not its own", () => {
+  const text = criteriaRoadmap('Success criteria:');
+  assert.equal(phaseCriteriaItems(text, 1).length, 3);
+  assert.equal(phaseCriteriaItems(text, 2).length, 1);
+});
+
+test('phaseCriteriaItems: a fenced example inside the block does not inflate the count', () => {
+  const text = '# Roadmap\n\n## Phase Details\n\n### Phase 1: A\n**Goal:** a\n'
+    + 'Success criteria:\n1. first\n2. second\n\n'
+    + 'Write them like this:\n\n```\nSuccess criteria:\n1. a\n2. b\n3. c\n'
+    + '4. d\n5. e\n6. f\n```\n';
+  assert.deepEqual(phaseCriteriaItems(text, 1), ['first', 'second']);
+});
+
+test('phaseCriteriaItems: a heading that exists only inside a fence returns no items', () => {
+  const text = '# Roadmap\n\n## Phase Details\n\n### Phase 1: A\n**Goal:** a\n\n'
+    + '```\nSuccess criteria:\n1. a\n2. b\n```\n';
+  assert.deepEqual(phaseCriteriaItems(text, 1), []);
+});
 
 test('isRequirementId: the whole string and nothing else, in both shipped spellings', () => {
   for (const yes of ['AUD-01', 'GRM-01', 'AB-1', 'ABCDEFGH-12', '#41', 'A11Y-01',
@@ -916,6 +972,16 @@ test('the RECORD and CAPTURE snippet readers give a CRLF checkout the same snipp
     assert.deepEqual(read(text), expected, `${read.name} on LF`);
     assert.deepEqual(read(crlf(text)), expected, `${read.name} on CRLF`);
   }
+});
+
+test('phaseCriteriaItems: a fenced `# ` line inside the criteria list does not end the block', () => {
+  const text = [
+    '# Roadmap', '', '## Phase Details', '', '### Phase 1: A', '**Goal:** a',
+    '**Success Criteria:**', '', '1. first', '2. second', '```sh', '# a comment', '```', '3. third', '',
+    '### Phase 2: B', '**Goal:** b', '**Success Criteria:**', '1. only one', '',
+  ].join('\n');
+  assert.deepEqual(phaseCriteriaItems(text, 1), ['first', 'second', 'third']);
+  assert.deepEqual(phaseCriteriaItems(text, 2), ['only one']);
 });
 
 test('planTaskTitles: a fenced `### Task 9:` example inside a task is not counted', () => {

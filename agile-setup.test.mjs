@@ -147,7 +147,7 @@ const askStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="ask">'), WORKFLOW.i
 const writeStep = WORKFLOW.slice(WORKFLOW.indexOf('<step name="write">'));
 const WRITES = ['config.mjs" set', 'git config --local', 'test-policy render'];
 
-test('a rule hiding only the marker leaves the records question open and permits no commit', (t) => {
+test('a rule hiding only the marker keeps the epic and switch out of the index too', (t) => {
   const { root, dir } = project(t);
   answered(dir);
   who(root);
@@ -156,6 +156,8 @@ test('a rule hiding only the marker leaves the records question open and permits
   assert.equal(r.commit, false);
   assert.deepEqual(r.open, ['records']);
   assert.ok(r.ignored.includes('.planning/records/state.json'));
+  assert.equal(run(dir, ['stage-switch']).commit, false);
+  assert.equal(execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }), '');
 });
 
 test('setup --save-base makes the local master branch the release base in the project\'s section, and does not write twice', (t) => {
@@ -243,6 +245,8 @@ test('nothing makes a project file any more: the write step drops the empty-file
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
   const { root, dir } = project(t);
   env.CADENCE_GLOBAL_CONFIG = join(root, 'no-global.json');
+  const started = spawnSync('node', [AGILE, 'start', '--dir', dir], { encoding: 'utf8', env, cwd: root });
+  assert.equal(JSON.parse(started.stdout).ok, true, started.stdout);
   const set = JSON.parse(spawnSync('node', [CONFIG, 'set', 'git.base_branch=main'], { encoding: 'utf8', env, cwd: root }).stdout);
   assert.deepEqual([set.ok, set.section], [true, realpathSync(root)]);
   assert.equal(existsSync(join(root, '.planning', 'config.json')), false);

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch, startAgile } from './planning.test.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 import { agileDir, epicFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,7 @@ function payload(dir, body) {
 /** Epics E-02 and E-03, with ST-1 and ST-2 in E-02 and ST-3 in E-03. */
 function world(t) {
   const dir = answerSetup(join(scratch('cad-epics-', t), '.planning'));
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   for (const epic of ['E-02', 'E-02', 'E-03']) {
     assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic, size: 'S' })).ok, true);
@@ -98,7 +98,7 @@ test('closing an epic that is already done is refused', (t) => {
 /** Epics E-02 and E-03, the item BL-1 of E-02 and the item BL-2 of E-03, no stories. */
 function itemsWorld(t) {
   const dir = answerSetup(join(scratch('cad-epics-', t), '.planning'));
-  startAgile(dir);
+  assert.equal(cli(dir, 'start').ok, true);
   for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   for (const epic of ['E-02', 'E-03']) assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: `item of ${epic}`, epic })).ok, true);
   return dir;

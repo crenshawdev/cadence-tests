@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch, startAgile, topSettings } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, scratch, topSettings } from './planning.test.mjs';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).trim();
@@ -21,7 +21,7 @@ function project(t) {
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.name', 'A');
   git(root, 'config', 'user.email', 'a@b.c');
-  startAgile(dir);
+  assert.equal(agileCli(dir, 'start').ok, true);
   writeFileSync(join(root, 'a.txt'), 'a\n');
   git(root, 'add', 'a.txt');
   git(root, 'commit', '-q', '-m', 'root');
@@ -215,6 +215,7 @@ test('promoting a linked lesson with a commit in the story\'s range creates rule
   assert.deepEqual(got.rule, rule);
   assert.deepEqual(got.paths, ['.planning/agile/rules.json']);
   assert.equal(readdirSync(w.dir).includes('PROJECT.md'), false);
+  assert.equal(agileCli(w.dir, 'check').action, 'already');
   // the same promotion again adds nothing and leaves the file's bytes
   const held = bytes(file);
   const again = promote(w.dir, 2, 1, w.last);

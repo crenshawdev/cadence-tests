@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, scratch, startAgile } from './planning.test.mjs';
+import { answerSetup, scratch } from './planning.test.mjs';
 import { statePath } from '../cadence-core/bin/lib/project-state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ test('every kind of caller refuses a layout-2 agile project with a hint that nam
   const root = scratch('cad-stop-converting-', t);
   mkdirSync(join(root, '.planning', 'records'), { recursive: true });
   writeFileSync(statePath(join(root, '.planning')), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
-  const calls = [['planning.mjs', 'trace', 'render', '--phase', '0'], ['agile.mjs', 'step'], ['agile.mjs', 'backlog', 'show']];
+  const calls = [['planning.mjs', 'trace', 'render', '--phase', '0'], ['agile.mjs', 'step'], ['agile.mjs', 'backlog', 'show'], ['agile.mjs', 'check']];
   for (const [script, ...args] of calls) {
     const before = tree(root);
     const r = JSON.parse(spawnSync('node', [join(CORE, 'bin', script), ...args], { cwd: root, encoding: 'utf8' }).stdout);
@@ -40,7 +40,7 @@ test('planning calls leave an agile project with a missing or damaged marker unt
   ];
   for (const [name, spoil] of cases) {
     const dir = join(scratch('cad-stray-', t), '.planning');
-    startAgile(answerSetup(dir));
+    assert.equal(seam('agile.mjs', 'start', '--dir', answerSetup(dir)).ok, true);
     spoil(dir);
     const link = join(scratch('cad-stray-link-', t), '.planning');
     symlinkSync(dir, link);

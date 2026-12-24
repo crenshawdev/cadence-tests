@@ -166,28 +166,11 @@ export function payloadFile(dir, body) {
   return file;
 }
 
-/** Puts a project on the agile path, with its agile folder made. */
-export function startAgile(dir) {
-  mkdirSync(join(dir, 'agile'), { recursive: true });
-  assert.equal(markAgile(dir).ok, true);
-}
-
-/** A scratch project with its setup answered, on the agile path; its planning folder. */
+/** A scratch project with its setup answered and an agile start made on it; its planning folder. */
 export function startedAgile(prefix, t) {
   const dir = answerSetup(join(scratch(prefix, t), '.planning'));
-  startAgile(dir);
+  assert.equal(agileCli(dir, 'start').ok, true);
   return dir;
-}
-
-/** Epic E-01 with its rough items, by the script's own calls. No call takes an item's other fields, such as its requirements, so those go straight into backlog.json. */
-export function addEpicWithItems(dir, { name, outcome, items }) {
-  const add = (kind, body) => { const got = agileCli(dir, kind, 'add', '--payload', payloadFile(dir, body)); assert.equal(got.ok, true, JSON.stringify(got)); };
-  add('epic', { id: 'E-01', name, outcome });
-  for (const item of items) add('backlog', { name: item.name, epic: 'E-01', done_when: item.done_when });
-  const file = join(dir, 'agile', 'backlog.json');
-  const backlog = JSON.parse(readFileSync(file, 'utf8'));
-  backlog.items.forEach((item, i) => Object.assign(item, items[i]));
-  writeFileSync(file, `${JSON.stringify(backlog, null, 2)}\n`);
 }
 
 /** Every path under `root` with its bytes, a link as its target; null when there's nothing there. */

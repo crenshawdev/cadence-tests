@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { agileDir, epicsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { addEpicWithItems, agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, projectSettings, scratch, startAgile, topSettings } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, projectSettings, scratch, topSettings } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REL = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'release.md'), 'utf8');
@@ -118,7 +118,7 @@ test('the /cad-release row of COMMANDS.md, the README paragraph and the guide ro
   assert.match(REL, /agile\.mjs" release close/);
 });
 
-// ---- the run: a new epic through two releases on one scratch repository with no remote ----
+// ---- the run: epic intake through two releases on one scratch repository with no remote ----
 
 const gitIn = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: agileEnv(join(root, '.planning')) }).trim();
 const ok = (got) => { assert.equal(got.ok, true, JSON.stringify(got)); return got; };
@@ -134,14 +134,14 @@ function world(t) {
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   ignoreScratch(dir);
-  startAgile(dir);
+  ok(agileCli(dir, 'start'));
   const items = [
     { name: 'Catalog', done_when: ['a book is listed'], requirements: ['CAT-01'] },
     { name: 'Loans', done_when: ['a loan is recorded'], requirements: ['LOAN-01'] },
     { name: 'Returns', done_when: ['a return is recorded'], requirements: ['RET-01', 'RET-02'] },
     { name: 'Fines', done_when: ['a fine is charged'], requirements: ['FINE-01'] },
   ];
-  addEpicWithItems(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items });
+  ok(agileCli(dir, 'epic', 'intake', '--payload', payloadFile(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items })));
   git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
   git('commit', '-q', '-m', 'docs: add epic E-01', '--', '.planning/agile/epics', '.planning/agile/backlog.json');
   const release = ok(agileCli(dir, 'release-branch'));
@@ -251,7 +251,7 @@ function cutRelease(w, version) {
   return { calls, gathered, filed, beforeFiles, filesAt, written, merged, tagged, closed };
 }
 
-test('one run from a new epic through two releases: the first ships the two finished sprints and leaves the third out, its branch is deleted, and the second ships the third from a branch of its own', (t) => {
+test('one run from epic intake through two releases: the first ships the two finished sprints and leaves the third out, its branch is deleted, and the second ships the third from a branch of its own', (t) => {
   const w = world(t);
   const { dir, git } = w;
   const epicBytes = () => fileTree(epicsDir(agileDir(dir)));

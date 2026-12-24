@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startAgile, startedAgile } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, payloadFile, scratch, startedAgile } from './planning.test.mjs';
 import { agileDir, backlogFile, gitJournalFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const SPRINT = '.planning/agile/sprints/1/sprint.json';
@@ -141,7 +141,7 @@ function sentBackLanded(t, { built = false } = {}) {
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.name', 'A');
   git(root, 'config', 'user.email', 'a@b.c');
-  startAgile(dir);
+  assert.equal(agileCli(dir, 'start').ok, true);
   const made = agileCli(dir, 'story', 'add', '--payload', payloadFile(dir, { delivers: 'd', acceptance: ['a'], files: ['f.mjs'], builds_on: [], epic: '', size: 'S' }));
   assert.equal(made.ok, true, JSON.stringify(made));
   move(dir, 'story', 'ST-1', 'ready');
@@ -220,7 +220,7 @@ function acceptedSprint(t, merge) {
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.name', 'A');
   git(root, 'config', 'user.email', 'a@b.c');
-  startAgile(dir);
+  assert.equal(agileCli(dir, 'start').ok, true);
   writeFileSync(join(root, 'a.txt'), 'a\n');
   git(root, 'add', 'a.txt');
   git(root, 'commit', '-q', '-m', 'root');
