@@ -196,7 +196,7 @@ test('capture requires a queue file, recall finds backlog items, and --cadence w
   const capture = (...args) => planning(root, 'capture', ...args);
   for (const kind of ['todo', 'seed', 'note']) {
     const r = capture('--kind', kind, '--text', 'x');
-    assert.deepEqual([r.ok, r.reason, /\/cad-capture/.test(r.hint)], [false, 'bad-args', true], JSON.stringify(r));
+    assert.deepEqual([r.ok, r.reason, /\/cad-backlog add/.test(r.hint)], [false, 'bad-args', true], JSON.stringify(r));
   }
   assert.equal(existsSync(join(dir, 'agile', 'backlog.md')), false);
   assert.deepEqual(readdirSync(dir).sort(), top);
@@ -270,7 +270,7 @@ test('the urgent fix starts on its own branch and is reviewed before recording a
   assert.match(start, /task-record --start task --slug <name>/);
   assert.match(start, /git branch --show-current[^]*agile\.mjs" fix-branch --slug <slug>/);
   assert.match(start, /fix-branch[^]*ok:false[^]*detail[^]*hint[^]*end[^]*git switch --no-overwrite-ignore '<branch>'[^]*end if git refuses[^]*git-guard\.md/);
-  assert.match(start, /\/cad-capture/);
+  assert.match(start, /\/cad-backlog add/);
   assert.doesNotMatch(start, /release-branch|- header:/);
   assert.match(TASK, /fix-branch[^]*header: "Still red"[^]*risk-check run --phase 0 --base <start> --head <HEAD>[^]*--repo <dir>[^]*task-record --slug <slug> --base <start> --head HEAD --text-file <that file>[^]*git merge --no-ff/);
 });

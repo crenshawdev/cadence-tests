@@ -86,7 +86,7 @@ test('next routes one step and passes the sprint to build, review and retrospect
     assert.equal(NEXT.split(name + '.md').length, 2);
     assert.doesNotMatch(route, /node |agile\.mjs/);
   }
-  assert.match(NEXT, /\| `nothing` .*\/cad-agile.*\/cad-capture.*\/cad-release.*End/);
+  assert.match(NEXT, /\| `nothing` .*\/cad-agile.*\/cad-backlog add.*\/cad-release.*End/);
 });
 
 test('refinement and sprint planning enter the release branch and recheck the next step after switching', () => {

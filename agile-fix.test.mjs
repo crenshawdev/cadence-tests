@@ -236,14 +236,14 @@ test('the command docs say /cad-task on an agile project is the urgent-fix flow 
   assert.match(task, /agile\.mjs" fix-branch/);
   assert.match(task, /agile\.mjs" pull-in/);
   assert.match(task, /Nothing is pushed/);
-  assert.match(task, /goes to \/cad-capture/);
+  assert.match(task, /goes to \/cad-backlog add/);
   const docs = { COMMANDS: read('cadence-core', 'references', 'COMMANDS.md'), README: read('README.md'), guide: read('docs', 'guide', 'reference', 'commands.md') };
   for (const [name, text] of Object.entries(docs)) {
     const row = text.split('\n').filter((l) => /cad-task/.test(l) && /urgent/i.test(l)).join('\n');
     assert.match(row, /off (?:the )?main/i, name);
     assert.match(row, /(?:merges )?into (?:main|it)\b/i, name);
     assert.match(row, name === 'README' ? /pulled into the open release/ : /release(?:'s)? branch/, name);
-    assert.match(row, /cad-capture/, name);
+    assert.match(row, /cad-backlog add/, name);
     assert.match(row, /pushes nothing/i, name);
     assert.doesNotMatch(text, /merge-back|merges back|cherry-pick/i, name);
   }

@@ -516,10 +516,9 @@ test('a Verify command with external effects requires a decision before running 
   assert.match(task, /Don't run.*network.*pushes.*outside the repository.*`decision` checkpoint/);
 });
 
-test('an oversized task stops before branching and points to capture', () => {
+test('an oversized task stops before branching and points to the backlog', () => {
   const scope = step(task, 'scope');
-  ordered(scope, 'Too big', 'stop', '.planning/agile/', '/cad-capture <task>', 'grows');
-  assert.match(skill('capture'), /^argument-hint: "<text> \|/m);
+  ordered(scope, 'Too big', 'stop', '.planning/agile/', '/cad-backlog add <task>', 'grows');
   assert.equal(task.split('references/git-guard.md').length, 2);
   ordered(task, '<step name="scope">', '<step name="start">', 'fix-branch --slug', 'references/git-guard.md',
     'git rev-parse HEAD', '<step name="work">');
