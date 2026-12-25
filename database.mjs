@@ -26,11 +26,14 @@ export function start(t) {
   return project;
 }
 
-/** Every row of a table in the test's own database. */
-export function rows(table) {
-  const database = new DatabaseSync(join(process.env.HOME, '.claude', 'cadence', 'cadence.db'), { readOnly: true });
-  try { return database.prepare(`SELECT * FROM ${table}`).all(); } finally { database.close(); }
+/** Run one statement on the test's own database. */
+export function query(statement) {
+  const database = new DatabaseSync(join(process.env.HOME, '.claude', 'cadence', 'cadence.db'));
+  try { return database.prepare(statement).all(); } finally { database.close(); }
 }
+
+/** Every row of a table in the test's own database. */
+export const rows = (table) => query(`SELECT * FROM ${table}`);
 
 /** One round of a command's panel call, with the lookups handed in and what it asks by question name too. */
 export async function roundOf(run, dir, request, lookups) {

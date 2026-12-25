@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { roundOf, rows, start } from './database.mjs';
+import { query, roundOf, rows, start } from './database.mjs';
 
 const agile = await import('../cadence-core/bin/cad-agile.mjs');
 const backlog = await import('../cadence-core/bin/cad-backlog.mjs');
@@ -83,4 +83,21 @@ test('the list is printed top first without the window, and one line moves an it
   await refused('1 after 1', /itself/)(project);
   await refused('1 up a bit', /can't read "1 up a bit"/)(project);
   assert.deepEqual(await order(), [4, 2, 1, 3]);
+});
+
+test('drop shows the title and deletes only after a yes, and never an item with tasks', async (t) => {
+  const project = await filled(t, 'Reset links expire too early', 'Slow page');
+  const { asked } = await round(project, 'drop 1');
+  assert.equal(asked.Drop.ask, 'Drop item 1, "Reset links expire too early"? This deletes it.');
+  const left = () => rows('backlog').map((row) => row.id);
+  await round(project, 'drop 1', { answers: { Drop: 'No' } });
+  assert.deepEqual(left(), [1, 2]);
+  await round(project, 'drop 1', { answers: { Drop: 'Yes' } });
+  assert.deepEqual(left(), [2]);
+
+  query("INSERT INTO task (backlog_id, state_id, \"order\", description) VALUES (2, 1, 1, 'Measure it')");
+  for (const more of [{}, { answers: { Drop: 'Yes' } }]) {
+    await assert.rejects(round(project, 'drop 2', more), ({ refusal }) => /"Slow page", has tasks/.test(refusal.detail));
+  }
+  assert.deepEqual(left(), [2]);
 });
