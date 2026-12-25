@@ -180,6 +180,7 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
   const requests: unknown[] = []
   const logged: string[] = []
   const replies = [
+    { needs: 'questions', title: 'Set up this project', unsaved: 'no epic was saved', saved: '' },
     { ask: { title: 'Set up this project', questions: [SIZE] }, missing: 'openai can\'t review: no key', saved: '' },
     { ask: { title: 'Add an epic', questions: [{ name: 'Description', ask: 'What should this epic achieve?' }] }, missing: '', saved: 'Saved Size: Fifty' },
     { ask: null, missing: '', saved: 'Saved epic 1' },
@@ -201,6 +202,7 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
   await ui.input({ key: 'text-0', text: typed })
   await ui.press({ key: 'next' })
   expect(requests).toEqual([
+    { typed: title },
     { typed: title },
     { typed: title, answers: { Size: 'Fifty' } },
     { typed: title, answers: { Size: 'Fifty', Description: typed } },

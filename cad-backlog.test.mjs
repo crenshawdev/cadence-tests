@@ -44,6 +44,8 @@ test('a line with its type and epic is saved as typed at the bottom, and only wh
 test('with no epic the epic questions come with the item, after the setup questions in a new project, and both are saved together', async (t) => {
   const project = start(t);
   const typed = 'add --bug Reset links expire too early';
+  // the typed line is looked at before anything is asked, and that alone can't start the project
+  assert.equal((await backlog.run('line', project, { typed })).needs, 'questions');
   assert.deepEqual(Object.keys((await round(project, typed)).asked), Object.keys(SETUP));
   const { asked } = await round(project, typed, { answers: SETUP });
   assert.deepEqual(Object.keys(asked), ['Title', 'Description', 'Catch-all', 'Initiative']);
@@ -72,7 +74,7 @@ test('the list is printed top first without the window, and one line moves an it
   const print = async () => (await backlog.run('print', project, {})).text;
   assert.equal(await print(), '1  bug  One  1 Exports\n2  bug  Two  1 Exports\n3  bug  Three  1 Exports\n4  bug  Four  1 Exports');
 
-  const order = async () => (await round(project, '')).items.map((item) => item.id);
+  const order = async () => (await backlog.run('line', project, {})).items.map((item) => item.id);
   for (const [typed, place, after] of [['3 to top', 1, [3, 1, 2, 4]], ['3 to 3', 3, [1, 2, 3, 4]], ['4 before 2', 2, [1, 4, 2, 3]], ['1 after 2', 3, [4, 2, 1, 3]]]) {
     assert.match((await round(project, typed)).saved, new RegExp(`^Moved item ${typed[0]}, "\\w+", to place ${place}$`));
     assert.deepEqual(await order(), after, typed);
