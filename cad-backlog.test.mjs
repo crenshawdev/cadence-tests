@@ -54,3 +54,33 @@ test('with no epic the epic questions come with the item, after the setup questi
   assert.equal(done, true);
   assert.deepEqual([rows('epic').map((row) => row.title), rows('backlog').map((row) => [row.title, row.epic_id])], [['Logins'], [['Reset links expire too early', 1]]]);
 });
+
+/** A project whose backlog holds these items, numbered from 1, all in its one epic. */
+async function filled(t, ...titles) {
+  const project = start(t);
+  await addEpic(project, 'Exports');
+  for (const title of titles) await round(project, `add --bug ${title}`);
+  return project;
+}
+
+const refused = (typed, because) => (dir) => assert.rejects(round(dir, typed), ({ refusal }) => because.test(refusal.detail) && /no change was saved|Nothing was changed/.test(refusal.hint));
+
+test('the list is printed top first without the window, and one line moves an item or says why it changes nothing', async (t) => {
+  const project = await filled(t, 'One', 'Two', 'Three', 'Four');
+  const { other, epic } = await elsewhere(project);
+  const { item: foreign } = await round(other, `add --bug --epic ${epic} Not ours`);
+  const print = async () => (await backlog.run('print', project, {})).text;
+  assert.equal(await print(), '1  bug  One  1 Exports\n2  bug  Two  1 Exports\n3  bug  Three  1 Exports\n4  bug  Four  1 Exports');
+
+  const order = async () => (await round(project, '')).items.map((item) => item.id);
+  for (const [typed, place, after] of [['3 to top', 1, [3, 1, 2, 4]], ['3 to 3', 3, [1, 2, 3, 4]], ['4 before 2', 2, [1, 4, 2, 3]], ['1 after 2', 3, [4, 2, 1, 3]]]) {
+    assert.match((await round(project, typed)).saved, new RegExp(`^Moved item ${typed[0]}, "\\w+", to place ${place}$`));
+    assert.deepEqual(await order(), after, typed);
+  }
+  await refused(`${foreign} to top`, /isn't an open item of this project/)(project);
+  await refused(`1 before ${foreign}`, /isn't an open item of this project/)(project);
+  await refused('1 to 5', /no place 5/)(project);
+  await refused('1 after 1', /itself/)(project);
+  await refused('1 up a bit', /can't read "1 up a bit"/)(project);
+  assert.deepEqual(await order(), [4, 2, 1, 3]);
+});
