@@ -1232,7 +1232,7 @@ test('a 4.5.1 agile project is refused by `file` and `unfixed` before any forge 
       prepare: (d) => plantFile(join(d, '.planning', 'records', 'state.json'), marker),
     });
     assert.deepEqual([status, envelope.ok, envelope.reason], [1, false, 'agile-needs-converting'], JSON.stringify(envelope));
-    assert.match(envelope.hint, /needs converting/);
+    assert.match(envelope.hint, /starts fresh/);
     assert.deepEqual(calls, [], calls.join('\n'));
     assert.deepEqual(readdirSync(join(dir, '.planning', 'records')), ['state.json']);
     assert.equal(readFileSync(join(dir, '.planning', 'records', 'state.json'), 'utf8'), marker);

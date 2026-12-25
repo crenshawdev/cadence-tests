@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, rulesFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, projectSettings, scratch, topSettings } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, payloadFile, projectSettings, scratch, startAgile, topSettings } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RETRO = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'retrospective.md'), 'utf8');
@@ -126,7 +126,7 @@ function world(t, { back = false, commitDocs = true } = {}) {
   topSettings(dir, (top) => { top.workflow = { test_command: 'exit 0' }; });
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  ok(agileCli(dir, 'start'));
+  startAgile(dir);
   // an item captured on main, so main tracks the agile folder as /cad-next finds it
   ok(agileCli(dir, 'backlog', 'add', '--payload', payloadFile(dir, { name: 'seed item' })));
   git('add', '--', '.planning/agile');

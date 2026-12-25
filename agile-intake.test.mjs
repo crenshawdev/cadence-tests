@@ -6,9 +6,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileDir, backlogFile } from '../cadence-core/bin/lib/agile-paths.mjs';
+import { HIGHEST_HEADING } from '../cadence-core/bin/lib/agile-carry.mjs';
+import { agileDir, backlogFile, requirementsFile } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { DESIGN_FILES, readDesign } from '../cadence-core/bin/lib/seldon-design.mjs';
-import { AGILE_BIN, agileCli as cli, agileEnv as envFor, answerSetup, payloadFile as payload, projectSettings, scratch, stampState, startedAgile } from './planning.test.mjs';
+import { AGILE_BIN, agileCli as cli, agileEnv as envFor, payloadFile as payload, projectSettings, startedAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const started = (t) => startedAgile('cad-intake-', t);
@@ -264,21 +265,16 @@ test('--brief with --payload, with neither, or with a path that is not a folder 
   assert.deepEqual(tree(dir), before);
 });
 
-// The switch carries a single requirement from REQUIREMENTS.md.
-function switched(t, line) {
-  const dir = answerSetup(join(scratch('cad-intake-switch-', t), '.planning'));
-  stampState(dir);
-  writeFileSync(join(dir, 'PROJECT.md'), '# Toolshed\n');
-  writeFileSync(join(dir, 'ROADMAP.md'), '# Roadmap: Toolshed\n\n## Phases\n');
-  writeFileSync(join(dir, 'REQUIREMENTS.md'), `# Requirements: Toolshed\n\n## Active\n\n${line}\n`);
-  const r = cli(dir, 'start');
-  assert.equal(r.ok, true, JSON.stringify(r));
+/** A project whose requirements file carries one highest ID from the old path. */
+function carried(t, highest) {
+  const dir = started(t);
+  writeFileSync(requirementsFile(agileDir(dir)), `# Requirements\n\n${HIGHEST_HEADING}\n\n- ${highest}\n`);
   return dir;
 }
 
-test('after a switch that carried CAT-02, a design using CAT-01 and CAT-02 is refused naming both and writes nothing, however the highest is padded', (t) => {
-  for (const line of ['- [ ] **CAT-02**: search', '- [ ] **CAT-2**: search']) {
-    const dir = switched(t, line);
+test('on a project that carried CAT-02, a design using CAT-01 and CAT-02 is refused naming both and writes nothing, however the highest is padded', (t) => {
+  for (const highest of ['CAT-02', 'CAT-2']) {
+    const dir = carried(t, highest);
     const before = tree(dir);
     const got = brief(dir, designCopy(dir));
     assert.equal(got.ok, false, JSON.stringify(got));
@@ -290,8 +286,8 @@ test('after a switch that carried CAT-02, a design using CAT-01 and CAT-02 is re
   }
 });
 
-test('the same switched project adds the design renumbered past the carried highest, and an --payload item naming CAT-01', (t) => {
-  const dir = switched(t, '- [ ] **CAT-02**: search');
+test('the same project adds the design renumbered past the carried highest, and an --payload item naming CAT-01', (t) => {
+  const dir = carried(t, 'CAT-02');
   const renumber = (f) => {
     for (const name of DESIGN_FILES) writeFileSync(join(f, name), readFileSync(join(f, name), 'utf8').replaceAll('CAT-02', 'CAT-04').replaceAll('CAT-01', 'CAT-03'));
   };
@@ -300,20 +296,6 @@ test('the same switched project adds the design renumbered past the carried high
   assert.ok(got.record.requirements.includes('CAT-03') && got.record.requirements.includes('CAT-04'), JSON.stringify(got.record.requirements));
   const viaPayload = intake(dir, { ...TWO, items: [{ name: 'Old name', done_when: ['it is done'], requirements: ['CAT-01'] }] });
   assert.equal(viaPayload.ok, true, JSON.stringify(viaPayload));
-});
-
-// /cad-agile reads agile-epic.md to add an epic.
-const EPIC_MD = readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'agile-epic.md'), 'utf8');
-
-test('intake asks placement only for a populated backlog and passes it on both paths', () => {
-  assert.match(EPIC_MD, /agile\.mjs backlog show[^]*none recommended[^]*`bottom` and don't ask[^]*"Top -[^]*"Bottom -/);
-  assert.deepEqual([...EPIC_MD.matchAll(/agile\.mjs" (.*)$/gm)].map(m => m[1]), [
-    "epic intake --brief '<folder>' --at <top|bottom>", 'epic intake --payload <D>/payload.json --at <top|bottom>',
-  ]);
-});
-
-test('only a successful intake that permits commits stages its own paths', () => {
-  assert.match(EPIC_MD, /ok:false[^]*report[^]*`paths`[^]*`commit` is true[^]*git-guard\.md[^]*git add -- <each path>\ngit commit -m "docs: add epic <epic ID>" -- <each path>/);
 });
 
 function trackedIntake(t, capture = false) {
@@ -341,15 +323,13 @@ test('ignored records and disabled documentation commits keep the epic local', (
 });
 
 test('after an interrupted intake the committed backlog has a record for every epic it names', (t) => {
-  const { root, dir, env, git } = trackedIntake(t);
+  const { dir, git } = trackedIntake(t);
   const first = intake(dir, { ...TWO, name: 'First' });
   assert.deepEqual(first.paths, ['.planning/agile/epics/E-01/epic.json', '.planning/agile/backlog.json']);
   const second = intake(dir, { ...TWO, name: 'Second' });
   assert.deepEqual([second.ok, second.commit, second.record.id], [true, true, 'E-02']);
-  const commands = EPIC_MD.match(/^git add .+\ngit commit .+$/m)[0];
-  const run = spawnSync('sh', ['-c', commands.replaceAll('<each path>', second.paths.join(' ')).replace('<epic ID>', second.record.id)],
-    { cwd: root, encoding: 'utf8', env });
-  assert.equal(run.status, 0, run.stderr);
+  git('add', '--', ...second.paths);
+  assert.equal(git('commit', '-qm', 'docs: add epic E-02', '--', ...second.paths).status, 0);
   const committed = JSON.parse(git('show', 'HEAD:.planning/agile/backlog.json').stdout);
   const ids = [...new Set(committed.items.map(item => item.epic))];
   assert.deepEqual(ids, ['E-01', 'E-02']);

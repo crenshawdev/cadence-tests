@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileCli, agileEnv, answerSetup, scratch } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, scratch, startAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'cadence-core', 'bin', 'clear-point.mjs');
@@ -179,7 +179,7 @@ function agileRepo(t, { answered = true } = {}) {
   const dir = join(root, '.planning');
   if (answered) answerSetup(dir);
   else mkdirSync(dir);
-  assert.equal(agileCli(dir, 'start').ok, true);
+  startAgile(dir);
   return { root, dir, point };
 }
 

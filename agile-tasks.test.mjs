@@ -222,7 +222,7 @@ test('a marked project with no agile folder refuses task records and issue filin
   const top = readdirSync(dir).sort();
   const r = record(root, base);
   assert.deepEqual([r.ok, r.written], [true, false], JSON.stringify(r));
-  assert.match(r.reason, /\/cad-agile/);
+  assert.match(r.reason, /the agile folder isn't there/);
   const { env, log } = fakeForge(root);
   const answers = file(root, 'answers.json', { entries: [{ finding: YES, disposition: 'accept' }] });
   for (const sub of ['file', 'unfixed']) {

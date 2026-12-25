@@ -104,7 +104,7 @@ test('cleanup on a 4.5.1 agile project skips and reaps nothing, even with a merg
   writeFileSync(join(dir, '.planning', 'records', 'state.json'), '{\n  "layout": 2,\n  "path": "agile"\n}\n');
   const r = seam(['cleanup', '--dir', dir]);
   assert.deepEqual([r.ok, r.action, r.reap, r.returnToBase, r.branch], [true, 'skip', false, false, null], JSON.stringify(r));
-  assert.match(r.reason, /needs converting/);
+  assert.match(r.reason, /starts fresh/);
 });
 
 test('cleanup --merged true forced but branch not in merged list (deleted at merge): reap false, branch null', (t) => {

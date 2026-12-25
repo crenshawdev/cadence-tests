@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, lstatSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintFile, sprintRetroFile } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { answerSetup, projectSettings, scratch } from './planning.test.mjs';
+import { answerSetup, projectSettings, scratch, startAgile } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE = join(HERE, '..', 'cadence-core', 'bin', 'agile.mjs');
@@ -28,7 +28,7 @@ function project(t) {
   execFileSync('git', ['config', '--local', 'user.name', 'A'], { cwd: root, env });
   execFileSync('git', ['config', '--local', 'user.email', 'a@b.c'], { cwd: root, env });
   const dir = answerSetup(join(root, '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   return dir;
 }
 
@@ -107,14 +107,14 @@ test('a building sprint with every story done makes its review next, and an acce
   assert.deepEqual([reviewed.step, reviewed.sprint], ['retrospective', 1]);
 });
 
-test('with a setup question unanswered the call refuses, naming it and /cad-agile, and writes nothing', (t) => {
+test('with a setup question unanswered the call refuses, naming it and /cad-config, and writes nothing', (t) => {
   const dir = project(t);
   projectSettings(dir, (config) => { delete config.review.reviewers; });
   const before = tree(agileDir(dir));
   const got = cli(dir, 'step');
   assert.equal(got.ok, false);
   assert.match(got.detail, /reviewers/);
-  assert.match(got.hint, /\/cad-agile/);
+  assert.match(got.hint, /\/cad-config/);
   assert.deepEqual(tree(agileDir(dir)), before);
 });
 

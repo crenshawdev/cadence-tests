@@ -166,10 +166,16 @@ export function payloadFile(dir, body) {
   return file;
 }
 
-/** A scratch project with its setup answered and an agile start made on it; its planning folder. */
+/** Puts a project on the agile path, with its agile folder made. */
+export function startAgile(dir) {
+  mkdirSync(join(dir, 'agile'), { recursive: true });
+  assert.equal(markAgile(dir).ok, true);
+}
+
+/** A scratch project with its setup answered, on the agile path; its planning folder. */
 export function startedAgile(prefix, t) {
   const dir = answerSetup(join(scratch(prefix, t), '.planning'));
-  assert.equal(agileCli(dir, 'start').ok, true);
+  startAgile(dir);
   return dir;
 }
 
@@ -287,14 +293,14 @@ for (const [name, spec] of [
   ['with no state file', {}],
   ['whose state file is damaged', { text: '{not json' }],
 ]) {
-  test(`a phase project ${name} is sent to /cad-agile and left as it was`, (t) => {
+  test(`a phase project ${name} is refused and left as it was`, (t) => {
     const dir = makeTree({ roadmap: [{ n: 1, name: 'One' }], phases: { 1: { plan: true } } }, t);
     if (spec.stamp) phaseState(dir);
     if (spec.text) { mkdirSync(join(dir, 'records')); writeFileSync(join(dir, 'records', 'state.json'), spec.text); }
     const before = treeOf(dir);
     const r = run(['trace', 'render'], dir);
     assert.equal(r.reason, 'old-path', JSON.stringify(r));
-    assert.match(r.hint, /\/cad-agile/);
+    assert.match(r.hint, /starts fresh/);
     assert.deepEqual(treeOf(dir), before);
   });
 }

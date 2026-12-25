@@ -1634,8 +1634,8 @@ test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) =>
   assert.deepEqual(mergeProblems(binFixture(t, { 'seam.test.mjs': BARE_CALL })), []);
 });
 
-// CADENCE-CENSUS: self-verify-merge-layers | asserts: 19 mergeLayers callsites over 14 files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is 19 callsites over 14 files, each in an arm', () => {
+// CADENCE-CENSUS: self-verify-merge-layers | asserts: 18 mergeLayers callsites over 14 files, each in one of the two warning-surfacing arms
+test('check 12: the live tree is 18 callsites over 14 files, each in an arm', () => {
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
   /** @param {string} dir @returns {string[]} */
@@ -1668,7 +1668,7 @@ test('check 12: the live tree is 19 callsites over 14 files, each in an arm', ()
       }
     }
   }
-  assert.equal(total, 19, `callsites: ${files.join(', ')}`);
+  assert.equal(total, 18, `callsites: ${files.join(', ')}`);
   assert.equal(files.length, 14, files.join(', '));
   // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
   const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');

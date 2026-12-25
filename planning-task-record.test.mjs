@@ -344,14 +344,14 @@ test('task-record: a record path that is a directory is a collision, not an over
   assert.equal(r.written, false);
 });
 
-test('task-record: on an agile project with no agile folder the write is refused and says to open a release', (t) => {
+test('task-record: on an agile project with no agile folder the write is refused and says the folder is missing', (t) => {
   const { root, dir, shas } = taskRepo(TASK_COMMITS, {}, t);
   mkdirSync(join(dir, 'records'), { recursive: true });
   writeFileSync(join(dir, 'records', 'state.json'), AGILE_STATE);
   const r = runIn(root, ['task-record', '--slug', 'no-release', ...RANGE_ARGS(shas), '--text', 'x'], dir);
   assert.equal(r.ok, true);
   assert.equal(r.written, false);
-  assert.match(r.reason, /agile is not a real folder, so the agile folder isn't there - run \/cad-agile/);
+  assert.match(r.reason, /agile is not a real folder, so the agile folder isn't there/);
   assert.equal(existsSync(join(dir, 'agile')), false);
 });
 

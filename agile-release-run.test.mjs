@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { agileDir, epicsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
-import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, projectSettings, scratch, topSettings } from './planning.test.mjs';
+import { agileCli, agileEnv, answerSetup, fileTree, ignoreScratch, nameRelease, payloadFile, projectSettings, scratch, startAgile, topSettings } from './planning.test.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REL = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'release.md'), 'utf8');
@@ -134,7 +134,7 @@ function world(t) {
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   ignoreScratch(dir);
-  ok(agileCli(dir, 'start'));
+  startAgile(dir);
   const items = [
     { name: 'Catalog', done_when: ['a book is listed'], requirements: ['CAT-01'] },
     { name: 'Loans', done_when: ['a loan is recorded'], requirements: ['LOAN-01'] },

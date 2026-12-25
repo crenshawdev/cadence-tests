@@ -490,28 +490,6 @@ test('skills that ask directly or through a workflow can notify the user', () =>
   }
 });
 
-function checkForge(text) {
-  const ask = step(text, 'ask');
-  const write = step(text, 'write');
-  ordered(text, '<step name="ask">', '<step name="write">', 'config.mjs" set', 'forge.mjs" create');
-  assert.match(ask, /`refuse`.*?end.*?nothing written/);
-  assert.match(ask, /On "None of these".*?end with nothing written/);
-  assert.doesNotMatch(ask, /config\.mjs" set|forge\.mjs" create/);
-  assert.match(ask, /question: "Create \{owner\}\/\{name\}.*?private/);
-  ordered(write, 'only after "Create it"', 'forge.mjs" create --provider <provider> --repo <owner/name> --confirmed');
-  const calls = text.split('\n').filter((l) => l.includes('forge.mjs" create'));
-  assert.equal(calls.length, 1);
-  checkFlags(calls[0], 'forge', 'create');
-}
-
-test('declining a forge stops before writes and repository creation needs confirmation', () => {
-  const text = workflow('agile-setup');
-  checkForge(text);
-  assert.throws(() => checkForge(text.replace('On "None of these"', '')));
-  const create = text.split('\n').find((l) => l.includes('forge.mjs" create'));
-  assert.throws(() => checkForge(create + '\n' + text.replace(create, '')));
-});
-
 function checkSuite(text) {
   const task = flat(text.split('<each_task>')[1].split('</each_task>')[0]);
   assert.match(task, /task's \*\*Verify\*\*.*run it and compare/);
@@ -538,9 +516,9 @@ test('a Verify command with external effects requires a decision before running 
   assert.match(task, /Don't run.*network.*pushes.*outside the repository.*`decision` checkpoint/);
 });
 
-test('an oversized task stops before branching and points to capture or setup', () => {
+test('an oversized task stops before branching and points to capture', () => {
   const scope = step(task, 'scope');
-  ordered(scope, 'Too big', 'stop', '.planning/agile/', '/cad-capture <task>', '/cad-agile', 'grows');
+  ordered(scope, 'Too big', 'stop', '.planning/agile/', '/cad-capture <task>', 'grows');
   assert.match(skill('capture'), /^argument-hint: "<text> \|/m);
   assert.equal(task.split('references/git-guard.md').length, 2);
   ordered(task, '<step name="scope">', '<step name="start">', 'fix-branch --slug', 'references/git-guard.md',

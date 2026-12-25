@@ -154,7 +154,6 @@ test('the unattended gate checks the branch before opening a request and merging
   const chain = workflow('unattended');
   assert.match(chain, /land-cleanup\.mjs" gate --dir <root> --base <base>[^]*action: "halt"[^.]*stop/);
   assert.match(chain, /gate --dir[^]*git-publish\.mjs" open[^]*test-policy check .* --commit <sha>[^]*ci-status .* --commit <sha> --wait 540[^]*git-publish\.mjs" merge/);
-  assert.match(readFileSync(join(HERE, '..', 'skills', 'cad-agile', 'SKILL.md'), 'utf8'), /^ {2}- SlashCommand$/m);
 });
 
 test('only a matching ruling clears each story, sprint or task review on the branch', (t) => {

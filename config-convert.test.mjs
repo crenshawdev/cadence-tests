@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { planConversion } from '../cadence-core/bin/lib/config-convert.mjs';
-import { writeSprint } from './planning.test.mjs';
+import { startAgile, writeSprint } from './planning.test.mjs';
 import { fill } from '../cadence-core/bin/planning/testing-policy.mjs';
 import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
@@ -156,8 +156,9 @@ test('git.release_files true in both files: release files still sets the version
   gitIn(p, 'add', 'package.json');
   gitIn(p, 'commit', '-q', '-m', 'root');
   const agile = (...args) => call(p, 'agile.mjs', [...args, '--dir', p.planning]);
-  const started = agile('start');
-  assert.equal(started.ok, true, JSON.stringify(started));
+  startAgile(p.planning);
+  const first = agile('backlog', 'show');
+  assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(existsSync(p.file), false, 'the first agile call converted');
   assert.equal(sectionsOf(p)[p.root].git.release_files, true, 'its yes stays: agile reads it from the project\'s layer alone');
   gitIn(p, 'branch', 'release/v1.2.0');
@@ -330,8 +331,8 @@ test('a linked worktree is read in place and left alone, and the file git tracks
 test('agile.mjs, config.mjs and route.mjs convert, and a reader, preview, keys, check, validate and a file elsewhere never do', (t) => {
   const settings = { workflow: { max_plan_tasks: 3 } };
   const agile = project(t, { settings });
-  const setup = call(agile, 'agile.mjs', ['setup', '--dir', agile.planning]);
-  assert.match(setup.warnings[0], MOVED);
+  const step = call(agile, 'agile.mjs', ['step', '--dir', agile.planning]);
+  assert.match(step.warnings[0], MOVED);
   assert.equal(existsSync(agile.file), false);
 
   for (const args of [['validate'], ['keys'], ['check', 'workflow.max_plan_tasks=3'], ['preview', 'workflow.max_plan_tasks=4'],

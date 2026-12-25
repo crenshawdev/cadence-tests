@@ -115,11 +115,11 @@ export function breaksIn(ask) {
 
 const PUBLISH = 'cadence-core/workflows/land-publish.md';
 const ASK_FILES = [
-  ['cadence-core/workflows/agile-setup.md', 4, ['**forge.**', '**surfaces.**'], ['Repository', 'Instance']],
+  ['cadence-core/workflows/config-testing.md', 4, ['Repository', 'Instance']],
   ['cadence-core/workflows/build.md', 3],
   ['cadence-core/workflows/task.md', 2],
   ['skills/cad-land/SKILL.md', 1],
-  [PUBLISH, 4, null, ['Tag name']],
+  [PUBLISH, 4, ['Tag name']],
   ['cadence-core/workflows/land-release.md', 3],
   ['cadence-core/workflows/land-after.md', 1],
   ['cadence-core/references/triage-gate.md', 4],
@@ -212,16 +212,9 @@ test('a plain ask has no break, and a header over 12 characters does', () => {
   assert.match(breaksIn(long).join('\n'), /over 12 characters/);
 });
 
-for (const [file, count, section, freeText] of ASK_FILES) {
-  const where = section ? file + ' forge setup' : file;
-  test(`${where} holds ${count} asks and every header, question and option line is plain`, () => {
-    let text = read(file);
-    if (section) {
-      const start = text.indexOf(section[0]);
-      const end = text.indexOf(section[1], start);
-      assert.ok(start >= 0 && end > start, where);
-      text = text.slice(start, end);
-    }
+for (const [file, count, freeText] of ASK_FILES) {
+  test(`${file} holds ${count} asks and every header, question and option line is plain`, () => {
+    const text = read(file);
     const headerLines = text.split('\n').filter((l) => HEADER_LINE.test(l)).length;
     assert.equal(headerLines, count, `${file} has ${headerLines} header lines, the table says ${count}`);
     const { asks, problems } = asksIn(text, freeText);

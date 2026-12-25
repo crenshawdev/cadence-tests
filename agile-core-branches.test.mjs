@@ -90,12 +90,12 @@ test('a missing or malformed flag is refused by name before the project is read'
   assert.match(cli(OFF, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1,story-2').detail, /"story-2"/);
 });
 
-test('a marked project whose agile folder is gone is told to run /cad-agile', () => {
+test('a marked project whose agile folder is gone is told to put it back', () => {
   const dir = agileProject('gone');
   rmSync(agileDir(dir), { recursive: true });
   const got = cli(dir, 'story', 'show', '--id', 'ST-1');
   assert.equal(got.reason, 'no-agile-folder');
-  assert.match(got.hint, /\/cad-agile/);
+  assert.match(got.hint, /put the folder back/);
 });
 
 test('outside a repository the calls that read git refuse as not-git, and the record calls refuse what they can\'t find', () => {

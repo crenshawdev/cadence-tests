@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agileDir, sprintsDir } from '../cadence-core/bin/lib/agile-paths.mjs';
 import { readRange } from '../cadence-core/bin/lib/agile-git.mjs';
-import { WHO, answerSetup, ignoreScratch, scratch, topSettings } from './planning.test.mjs';
+import { WHO, answerSetup, ignoreScratch, scratch, startAgile, topSettings } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -133,7 +133,7 @@ const payload = (dir, body) => {
 
 test('the calls next.md names, run on two items, end with four ready stories in the items\' places, each naming its item, and no sprint', (t) => {
   const dir = answerSetup(join(scratch('cad-next-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id: 'E-02', name: 'e', outcome: 'o' })).ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'in an epic', epic: 'E-02', done_when: ['it works'] })).ok, true);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
@@ -160,7 +160,7 @@ test('the calls next.md names, run in its order on a repository on main, commit 
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   const main = git('rev-parse', 'main');
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'standalone' })).ok, true);
   assert.equal(cli(dir, 'step').step, 'refinement');
   const release = cli(dir, 'release-branch');
@@ -186,7 +186,7 @@ test('the calls next.md names, run in its order for sprint planning on a reposit
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
   const main = git('rev-parse', 'main');
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   const made = cli(dir, 'story', 'add', '--payload', payload(dir, { delivers: 'one', acceptance: ['it works'], files: ['f.mjs'], builds_on: [], size: 'S' }));
   assert.equal(made.ok, true, JSON.stringify(made));
   assert.equal(cli(dir, 'story', 'move', '--id', made.record.id, '--to', 'ready').ok, true);
@@ -216,7 +216,7 @@ test('the calls next.md, refine.md and sprint-planning.md name, run in order fro
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...WHO } }).trim();
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   const items = [{ name: 'Catalog', done_when: ['a book is listed', 'a section is browsable'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
   const intake = cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items }));
   assert.equal(intake.ok, true, JSON.stringify(intake));
@@ -270,7 +270,7 @@ function runToReview(t) {
   const ok = (got) => { assert.equal(got.ok, true, JSON.stringify(got)); return got; };
   git('init', '-q', '-b', 'main');
   git('commit', '--allow-empty', '-q', '-m', 'root');
-  ok(cli(dir, 'start'));
+  startAgile(dir);
   const items = [{ name: 'Catalog', done_when: ['a book is listed'] }, { name: 'Loans', done_when: ['a loan is recorded'] }];
   ok(cli(dir, 'epic', 'intake', '--payload', payload(dir, { name: 'Lending', outcome: 'A reader can borrow a book', items })));
   git('add', '--', '.planning/agile/epics', '.planning/agile/backlog.json');

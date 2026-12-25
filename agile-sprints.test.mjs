@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerSetup, fileTree, scratch } from './planning.test.mjs';
+import { answerSetup, fileTree, scratch, startAgile } from './planning.test.mjs';
 import { agileDir, backlogFile, sprintFile, sprintRetroFile, storyRecord } from '../cadence-core/bin/lib/agile-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,7 +37,7 @@ const ready = (dir, ...ids) => { for (const id of ids) assert.equal(cli(dir, 'st
 /** A started project with epics E-02 and E-03, and ready stories ST-1 ST-2 ST-5 (E-02), ST-3 (E-03), ST-4 (standalone). */
 function world(t) {
   const dir = answerSetup(join(scratch('cad-sprints-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   for (const id of ['E-02', 'E-03']) assert.equal(cli(dir, 'epic', 'add', '--payload', payload(dir, { id, name: id, outcome: 'o' })).ok, true);
   for (const epic of ['E-02', 'E-02', 'E-03', '', 'E-02']) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(epic))).ok, true);
   ready(dir, 'ST-1', 'ST-2', 'ST-3', 'ST-4', 'ST-5');
@@ -380,7 +380,7 @@ test('a sprint sent back to building drops its review outcome, so the next round
 /** A started project with the item BL-1 and the standalone ready stories ST-1 and ST-2. */
 function waiting(t) {
   const dir = answerSetup(join(scratch('cad-sprints-', t), '.planning'));
-  assert.equal(cli(dir, 'start').ok, true);
+  startAgile(dir);
   assert.equal(cli(dir, 'backlog', 'add', '--payload', payload(dir, { name: 'rough' })).ok, true);
   for (let n = 0; n < 2; n++) assert.equal(cli(dir, 'story', 'add', '--payload', payload(dir, story(''))).ok, true);
   ready(dir, 'ST-1', 'ST-2');
