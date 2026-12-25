@@ -2,6 +2,8 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import { register } from '../hooks/panel'
+
 const PANE = {
   plugin: 'cadence', component: 'Pane', requestId: 'ask', surface: 'terminal',
   props: { title: 'Orders', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
@@ -103,6 +105,32 @@ test('a required text box is not saved empty, and Done hands over what was typed
   await ui.press({ key: 'next' })
   expect(await asked).toContain('What is this for?\n  Answer: Finding old orders')
   await ui.unmount()
+})
+
+test('Left moves inside the text box, and is held when the keyboard is on a button below it', async () => {
+  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
+  const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+  register(((event: string, matcher: { requestId?: string }, hook: never) => {
+    if (matcher.requestId === 'ask' || event === 'tool.call') hooks[event] = hook
+  }) as never, {})
+  const state = new Map<string, unknown>()
+  const $ = {
+    state: {
+      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
+      set: async (at: { key: string }, value: unknown) => {
+        state.set(at.key, value)
+        return { isSet: true, version: 0 }
+      },
+    },
+    ui: { panes: async () => [], focus: async () => ({}), open: async () => ({ isPlaced: true }) },
+  }
+  const next = async () => ({ isPassed: true })
+  const left = () => hooks['ui.key']!($, { key: 'left' }, next)
+  await hooks['tool.call']!($, { title: 'Orders', questions: [{ name: 'Goal', ask: 'What is this for?' }] })
+  await hooks['ui.focus']?.($, { element: 'text-0' }, next)
+  expect(await left()).toEqual({ isPassed: true })
+  await hooks['ui.focus']?.($, { element: 'talk' }, next)
+  expect(await left()).toEqual({})
 })
 
 test('a panel that can\'t open is closed, and the question box takes over', async ($, on) => {
