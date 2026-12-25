@@ -18,7 +18,7 @@ execFileSync('cargo', ['build', '--release', '--quiet'], { cwd: join(ROOT, 'data
 // no settings, keys or git identity of this machine's, and no lookup that could reach the network
 for (const name of ['XDG_CONFIG_HOME', 'EMAIL', ...Object.keys(process.env).filter((key) => /^GIT_|_API_KEY$/.test(key))]) delete process.env[name];
 Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: '1', CADENCE_GLOBAL_CONFIG: join(tmpdir(), 'cad-agile-no-settings.json') });
-const { look } = await import(SCRIPT);
+const { look, run } = await import(SCRIPT);
 const { bodyExcerpt } = await import('../cadence-core/bin/review-provider.mjs');
 
 /** A new home folder, so a new database, and a project folder beside it. */
@@ -48,11 +48,12 @@ const GEMINI_REFUSED = failed('http', { status: 400, body: bodyExcerpt(JSON.stri
   details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com', metadata: { service: 'generativelanguage.googleapis.com' } }] } }, null, 2)) });
 const LOOKUPS = { openai: ANSWERED, gemini: GEMINI_REFUSED, deepseek: failed('no-key'), deepinfra: failed('http', { status: 503, body: 'down for repairs' }) };
 
-/** What a first look asks, by question name, with the lookups handed in. */
-async function asked(dir, lookups = LOOKUPS) {
-  const { ask } = await look(dir, async () => lookups);
-  return Object.fromEntries((ask?.questions ?? []).map((q) => [q.name, q]));
+/** One round of the panel's call, with the lookups handed in and what it asks by question name too. */
+async function round(dir, request = {}, lookups = LOOKUPS) {
+  const answer = await run('panel', dir, request, async () => lookups);
+  return { ...answer, asked: Object.fromEntries((answer.ask?.questions ?? []).map((q) => [q.name, q])) };
 }
+const asked = async (dir, lookups) => (await round(dir, {}, lookups)).asked;
 const settings = (row = 0) => JSON.parse(rows('project')[row].settings);
 
 /** Run one call of the script as /cad-agile does. */
@@ -78,8 +79,8 @@ test('the first look asks the setup questions, and answered ones are never asked
   for (const name of ['Reviewers', 'Code host', 'Tests']) assert.ok(first[name].reasons && first[name].downside, name);
   assert.deepEqual(first.Reviewers.recommended, [first.Reviewers.choices[0]]);
 
-  const saved = call(project, 'save-setup', Object.fromEntries(SETUP.map((name) => [name, first[name].choices[0]])));
-  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const { saved } = await round(project, { answers: Object.fromEntries(SETUP.map((name) => [name, first[name].choices[0]])) });
+  for (const name of SETUP) assert.match(saved, new RegExp(`Saved ${name}: `));
   const below = join(project, 'src', 'deep');
   mkdirSync(below, { recursive: true });
   const clone = join(dirname(project), 'clone');
@@ -93,22 +94,22 @@ test('the first look asks the setup questions, and answered ones are never asked
 
 test('every reviewer that could not be looked up is named with its reason, also when none is left to ask about', async (t) => {
   const project = start(t);
-  const some = await look(project, async () => LOOKUPS);
-  assert.deepEqual(some.failures, [
-    { reviewer: 'gemini', why: 'the key was refused' },
-    { reviewer: 'deepseek', why: 'no key' },
-    { reviewer: 'deepinfra', why: 'it answered 503: down for repairs' },
+  const some = await round(project);
+  assert.deepEqual(some.missing.split('\n'), [
+    "gemini can't review: the key was refused",
+    "deepseek can't review: no key",
+    "deepinfra can't review: it answered 503: down for repairs",
   ]);
-  const none = await look(project, async () => ({ ...LOOKUPS, openai: REFUSED, deepinfra: NO_CONNECTION }));
-  assert.deepEqual(none.failures.map((f) => f.why), ['the key was refused', 'the key was refused', 'no key', 'no connection']);
-  assert.ok(!none.ask.questions.some((q) => q.name === 'Reviewers'));
+  const none = await round(project, {}, { ...LOOKUPS, openai: REFUSED, deepinfra: NO_CONNECTION });
+  assert.deepEqual(none.missing.split('\n').map((line) => line.split(': ')[1]), ['the key was refused', 'the key was refused', 'no key', 'no connection']);
+  assert.equal(none.asked.Reviewers, undefined);
 });
 
 test('the models shown are the models saved, no keys saves Claude alone, and only failed lookups save nothing', async (t) => {
   const project = start(t);
   const { Reviewers } = await asked(project);
   assert.deepEqual(Reviewers.choices, ['openai - flagship big-2, balanced mid-1, cheap small-1', 'Claude alone']);
-  call(project, 'save-setup', { Reviewers: Reviewers.choices[0] });
+  await round(project, { answers: { Reviewers: Reviewers.choices[0] } });
   assert.deepEqual(settings(), {
     'review.reviewers': ['claude-subagent', 'openai'],
     'review.providers.openai.tiers.flagship': 'big-2',
@@ -117,15 +118,17 @@ test('the models shown are the models saved, no keys saves Claude alone, and onl
   });
 
   const keyless = start(t);
-  assert.equal((await asked(keyless, Object.fromEntries(Object.keys(LOOKUPS).map((name) => [name, failed('no-key')])))).Reviewers, undefined);
-  call(keyless, 'save-setup', {});
+  const noKeys = Object.fromEntries(Object.keys(LOOKUPS).map((name) => [name, failed('no-key')]));
+  assert.equal((await asked(keyless, noKeys)).Reviewers, undefined);
+  await round(keyless, { answers: {} }, noKeys);
   assert.deepEqual(settings(), { 'review.reviewers': ['claude-subagent'] });
 
   const offline = start(t);
   process.env.OPENAI_API_KEY = 'not-a-real-key';
   t.after(() => delete process.env.OPENAI_API_KEY);
-  assert.equal((await asked(offline, { ...LOOKUPS, openai: NO_CONNECTION })).Reviewers, undefined);
-  call(offline, 'save-setup', {});
+  const down = { ...LOOKUPS, openai: NO_CONNECTION };
+  assert.equal((await asked(offline, down)).Reviewers, undefined);
+  await round(offline, { answers: {} }, down);
   assert.deepEqual(settings(), {});
   assert.ok((await asked(offline)).Reviewers);
 });
@@ -145,14 +148,14 @@ test('a GitHub address is saved with no question, any other is asked about, and 
   const known = start(t);
   repository(known, 'git@github.com:team/app.git');
   assert.equal((await asked(known))['Code host'], undefined);
-  call(known, 'save-setup', {});
+  await round(known, { answers: {} });
   assert.equal(settings()['git.forge_provider'], 'github');
   assert.equal(settings()['git.forge_repo'], 'team/app');
 
   const unknown = start(t);
   repository(unknown, 'https://git.example.com/team/app.git');
   assert.ok((await asked(unknown))['Code host']);
-  call(unknown, 'save-setup', { 'Code host': 'None' });
+  await round(unknown, { answers: { 'Code host': 'None' } });
   assert.equal(settings()['git.forge_provider'], 'none');
   assert.equal((await asked(unknown))['Code host'], undefined);
 });
@@ -187,14 +190,13 @@ test('the save command in agile.md keeps the title exactly as typed, and the new
   assert.deepEqual(initiatives, [{ id: 1, title: 'Version 7' }]);
 });
 
-test('a catch-all epic with no review date, or one that does not exist, is refused and nothing is saved', (t) => {
+test('a catch-all epic asks for its review date, one that does not exist is asked again with the reason, and nothing is saved', async (t) => {
   const project = start(t);
-  const epic = { title: 'Small fixes', description: '', catch_all: true, initiative: { title: 'Upkeep', description: '' } };
-  const none = call(project, 'add-epic', { ...epic, review_date: null });
-  assert.equal(none.ok, false);
-  assert.match(none.detail, /needs a review date/);
-  const unreal = call(project, 'add-epic', { ...epic, review_date: '2027-02-30' });
-  assert.equal(unreal.ok, false);
-  assert.match(unreal.detail, /2027-02-30.* isn't a real date/);
+  const answers = { Description: '', 'Catch-all': 'Yes', Initiative: 'A new one', 'New title': 'Upkeep', 'New purpose': '' };
+  const { asked: first } = await round(project, { title: 'Small fixes', answers });
+  assert.deepEqual(Object.keys(first), ['Review date']);
+  const { asked: again } = await round(project, { title: 'Small fixes', answers: { ...answers, 'Review date': '2027-02-30' } });
+  assert.deepEqual(Object.keys(again), ['Review date']);
+  assert.match(again['Review date'].reasons, /^"2027-02-30" isn't a real date/);
   assert.deepEqual([rows('epic'), rows('initiative')], [[], []]);
 });
