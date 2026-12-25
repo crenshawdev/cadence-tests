@@ -18,7 +18,7 @@ execFileSync('cargo', ['build', '--release', '--quiet'], { cwd: join(ROOT, 'data
 // no settings, keys or git identity of this machine's, and no lookup that could reach the network
 for (const name of ['XDG_CONFIG_HOME', 'EMAIL', ...Object.keys(process.env).filter((key) => /^GIT_|_API_KEY$/.test(key))]) delete process.env[name];
 Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: '1', CADENCE_GLOBAL_CONFIG: join(tmpdir(), 'cad-agile-no-settings.json') });
-const { look, run } = await import(SCRIPT);
+const { run } = await import(SCRIPT);
 const { bodyExcerpt } = await import('../cadence-core/bin/review-provider.mjs');
 
 /** A new home folder, so a new database, and a project folder beside it. */
@@ -55,12 +55,6 @@ async function round(dir, request = {}, lookups = LOOKUPS) {
 }
 const asked = async (dir, lookups) => (await round(dir, {}, lookups)).asked;
 const settings = (row = 0) => JSON.parse(rows('project')[row].settings);
-
-/** Run one call of the script as /cad-agile does. */
-function call(dir, name, answers) {
-  const run = spawnSync('node', [SCRIPT, name], { cwd: dir, encoding: 'utf8', input: JSON.stringify(answers) });
-  return JSON.parse(run.stdout);
-}
 
 /** Every row of a table in the test's own database. */
 function rows(table) {
@@ -160,34 +154,63 @@ test('a GitHub address is saved with no question, any other is asked about, and 
   assert.equal((await asked(unknown))['Code host'], undefined);
 });
 
-test('any of nine risky areas can be picked, or none, and nothing is recommended', async (t) => {
+test('any of nine risky areas can be picked, or none, in the panel, in the question box and from printed questions', async (t) => {
   const project = start(t);
-  const areas = (await asked(project))['Risky areas'];
-  assert.equal(areas.choices.length, 10);
-  for (const choice of areas.choices.slice(0, 9)) assert.match(choice, /^[a-z_]+ - .+/);
-  assert.equal(areas.choices[9], 'None');
-  assert.equal(areas.recommended, undefined);
-  assert.match(areas.reasons, /extra review.*uses tokens[^]*https:\/\/cwe\.mitre\.org\/top25\/$/);
+  const { choices, reasons, recommended } = (await asked(project))['Risky areas'];
+  assert.equal(choices.length, 10);
+  for (const choice of choices.slice(0, 9)) assert.match(choice, /^[a-z_]+ - .+/);
+  assert.equal(choices[9], 'None');
+  assert.equal(recommended, undefined);
+  assert.match(reasons, /extra review.*uses tokens[^]*https:\/\/cwe\.mitre\.org\/top25\/$/);
 
-  call(project, 'save-setup', { 'Risky areas': [areas.choices[0], areas.choices[8]].join('; ') });
-  const other = join(dirname(project), 'other');
-  mkdirSync(other);
-  call(other, 'save-setup', { 'Risky areas': 'None' });
-  assert.deepEqual([0, 1].map((row) => settings(row)['review.triggers.risk_surface.surfaces']), [['auth', 'memory'], []]);
+  const { text } = await run('print', project, {}, async () => LOOKUPS);
+  for (const part of [...choices, 'What is this epic called?', 'Is this epic part of an initiative?']) assert.ok(text.includes(part), part);
+
+  const { calls } = await run('box', project, {}, async () => LOOKUPS);
+  for (const { questions } of calls) {
+    assert.ok(questions.length <= 4);
+    for (const { header, options } of questions) assert.ok(header.length <= 12 && options.length >= 2 && options.length <= 4, header);
+  }
+  const parts = calls.map(({ questions }) => questions.filter((q) => q.header.startsWith('Risky'))).filter((some) => some.length);
+  assert.equal(parts.length, 1);
+  assert.deepEqual(new Set(parts[0].flatMap((q) => q.options.map((o) => o.label))), new Set(choices));
+
+  const [first, second, third] = parts[0].map((q) => q.header);
+  const picks = {
+    panel: [choices[0], choices[8]].join('; '),
+    box: { [first]: `${choices[0]}, ${choices[1]}`, [second]: choices[3], [third]: 'None' },
+    none: { [first]: 'None', [second]: 'None', [third]: 'None' },
+  };
+  const saved = [];
+  for (const [row, [name, answer]] of Object.entries(picks).entries()) {
+    const dir = join(dirname(project), name);
+    mkdirSync(dir);
+    await round(dir, { answers: typeof answer === 'string' ? { 'Risky areas': answer } : answer });
+    saved.push(settings(row)['review.triggers.risk_surface.surfaces']);
+  }
+  assert.deepEqual(saved, [['auth', 'memory'], ['auth', 'migrations', 'concurrency'], []]);
 });
 
-test('the save command in agile.md keeps the title exactly as typed, and the new initiative is offered next time', async (t) => {
+test('the call in agile.md keeps the title exactly as typed and never asks for it, and an initiative is offered once there is one', async (t) => {
   const project = start(t);
   const title = `"Exports" and 'imports' \\ \`touch ran\` $(touch ran) $HOME`;
   const workflow = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'agile.md'), 'utf8');
-  const [, command, end] = /```\n(node [^\n]* add-epic <<'(\w+)'\n)/.exec(workflow);
-  const epic = { title, description: '', catch_all: false, review_date: null, initiative: { title: 'Version 7', description: 'The rewrite' } };
-  const run = spawnSync('bash', ['-c', `${command}${JSON.stringify(epic)}\n${end}\n`], { cwd: project, encoding: 'utf8', env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT } });
-  assert.equal(JSON.parse(run.stdout).ok, true, run.stdout);
+  const [, command, end] = /```\n(node [^\n]* box <<'(\w+)'\n)/.exec(workflow);
+  const call = (answers) => {
+    const run = spawnSync('bash', ['-c', `${command}${JSON.stringify({ title, answers })}\n${end}\n`], { cwd: project, encoding: 'utf8', env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT } });
+    return JSON.parse(run.stdout);
+  };
+  const { calls, text } = call({ Description: '' });
+  assert.deepEqual(calls.flatMap(({ questions }) => questions.map((q) => q.header)), ['Catch-all', 'Initiative']);
+  assert.equal(text, '');
+  assert.ok(!JSON.stringify(calls).includes('One you already have'));
+
+  const { epic } = call({ Description: '', 'Catch-all': 'No (recommended)', Initiative: 'A new one', 'New title': 'Version 7', 'New purpose': 'The rewrite' });
+  assert.equal(epic, 1);
   assert.deepEqual(rows('epic').map((row) => row.title), [title]);
   assert.equal(existsSync(join(project, 'ran')), false);
-  const { initiatives } = await look(project, async () => LOOKUPS);
-  assert.deepEqual(initiatives, [{ id: 1, title: 'Version 7' }]);
+  const { Initiative } = (await round(project, { answers: { Description: '' } })).asked;
+  assert.ok(Initiative.choices.includes('One you already have'));
 });
 
 test('a catch-all epic asks for its review date, one that does not exist is asked again with the reason, and nothing is saved', async (t) => {
