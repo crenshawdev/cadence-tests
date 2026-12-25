@@ -22,8 +22,6 @@ const step = (name) => {
 };
 const flat = (s) => s.replace(/\s+/g, ' ');
 const branch = readFileSync(join(ROOT, 'cadence-core', 'references', 'release-branch.md'), 'utf8');
-const backlog = readFileSync(join(ROOT, 'skills', 'cad-backlog', 'SKILL.md'), 'utf8');
-const commands = readFileSync(join(ROOT, 'cadence-core', 'references', 'COMMANDS.md'), 'utf8');
 
 test('one approval covers the count, sizes and cost of the proposed stories before any write', () => {
   const ask = step('ask');
@@ -70,21 +68,11 @@ test('a failed refinement still commits saved stories under the branch guard, us
   assert.ok(commit.includes(`git add -- ${paths} git commit -m "docs: refine the backlog" -- ${paths}`));
 });
 
-test('backlog commits respect commit_docs and include a migrated capture file deletion', () => {
-  const capture = readFileSync(join(ROOT, 'skills', 'cad-capture', 'SKILL.md'), 'utf8');
-  for (const text of [capture, backlog, step('commit')]) {
-    assert.match(text, /config\.mjs" get planning\.commit_docs/);
-    assert.match(flat(text), /commit_docs` is false[^]*git commit/);
-    assert.match(text, /git status --porcelain -- \.planning\/agile\/backlog\.md[^]*git rm --cached --quiet --ignore-unmatch -- \.planning\/agile\/backlog\.md/);
-  }
-});
-
-test('backlog edits pass a payload file and commit every affected sprint', () => {
-  assert.match(backlog, /^argument-hint: .*edit <item> <done-when lines>/m);
-  assert.match(backlog, /^  - Write$/m);
-  assert.match(backlog, /agile\.mjs"[^]*backlog edit --id <item> --payload <file>/);
-  assert.match(flat(backlog), /"done_when": \["<one line>"\][^]*Write tool[^]*\.planning\/agile\/sprints\/<n>\/sprint\.json[^]*both commands[^]*`sprints`/);
-  assert.match(commands, /\/cad-backlog .*edit <item> <done-when lines>/);
+test('the refinement commit respects commit_docs and includes a migrated capture file deletion', () => {
+  const text = step('commit');
+  assert.match(text, /config\.mjs" get planning\.commit_docs/);
+  assert.match(flat(text), /commit_docs` is false[^]*git commit/);
+  assert.match(text, /git status --porcelain -- \.planning\/agile\/backlog\.md[^]*git rm --cached --quiet --ignore-unmatch -- \.planning\/agile\/backlog\.md/);
 });
 
 test('next routes one step and passes the sprint to build, review and retrospective', () => {

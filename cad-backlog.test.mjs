@@ -101,3 +101,32 @@ test('drop shows the title and deletes only after a yes, and never an item with 
   }
   assert.deepEqual(left(), [2]);
 });
+
+test('an edit saves its flags at once, and new text only after a yes to the two versions the user saw', async (t) => {
+  const project = await filled(t, 'Reset links expire too early');
+  const second = await addEpic(project, 'Logins');
+  const item = () => rows('backlog')[0];
+  assert.equal((await round(project, `edit 1 --spike --epic ${second}`)).done, true);
+  assert.deepEqual([item().type_id, item().epic_id], [3, second]);
+  assert.equal((await roundOf(agile.run, project, { typed: 'edit 1 --catch-all yes --review 2027-03-01' }, {})).done, true);
+  assert.deepEqual([rows('epic')[0].catch_all, rows('epic')[0].review_date], [1, '2027-03-01']);
+
+  query(`UPDATE backlog SET acceptance_criteria = '[{"text":"It lasts a day","met":true}]'`);
+  const typed = 'edit 1 --bug say how long';
+  const { write } = await round(project, typed);
+  assert.deepEqual(write, { words: 'say how long', now: { title: 'Reset links expire too early', description: '', acceptance_criteria: ['It lasts a day'] } });
+  const text = { description: 'After ten minutes.', acceptance_criteria: ['It lasts a day', 'The mail says so'] };
+  const { asked, hash } = await round(project, typed, { text });
+  for (const part of ['It lasts a day', 'After ten minutes.', 'The mail says so']) assert.ok(asked['Save this'].reasons.includes(part), part);
+
+  const yes = { answers: { 'Save this': 'Yes' }, hash };
+  assert.ok((await round(project, typed, { ...yes, text: { description: 'Something else' } })).asked['Save this']);
+  query("UPDATE backlog SET description = 'From another session'");
+  const again = await round(project, typed, { ...yes, text });
+  assert.match(again.asked['Save this'].reasons, /From another session/);
+  assert.equal(item().description, 'From another session');
+
+  assert.equal((await round(project, typed, { ...yes, text, hash: again.hash })).done, true);
+  assert.equal(item().description, 'After ten minutes.');
+  assert.deepEqual(JSON.parse(item().acceptance_criteria), [{ text: 'It lasts a day', met: true }, { text: 'The mail says so', met: false }]);
+});
