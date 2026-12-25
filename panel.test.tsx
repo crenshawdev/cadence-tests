@@ -201,9 +201,9 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
   await ui.input({ key: 'text-0', text: typed })
   await ui.press({ key: 'next' })
   expect(requests).toEqual([
-    { title },
-    { title, answers: { Size: 'Fifty' } },
-    { title, answers: { Size: 'Fifty', Description: typed } },
+    { typed: title },
+    { typed: title, answers: { Size: 'Fifty' } },
+    { typed: title, answers: { Size: 'Fifty', Description: typed } },
   ])
   expect(logged).toEqual(['Saved Size: Fifty', 'Saved epic 1'])
   expect(seen.panes).toEqual([])
