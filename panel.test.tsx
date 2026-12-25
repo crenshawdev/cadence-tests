@@ -1,0 +1,80 @@
+import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'cadence', component: 'Pane', requestId: 'ask', surface: 'terminal',
+  props: { title: 'Orders', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+} as const
+
+const SIZE = { name: 'Size', ask: 'How many orders per page?', choices: ['Fifty', 'A hundred'], reasons: 'Fifty loads fast.', downside: 'More pages to click.' }
+const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JSON'], reasons: 'CSV opens in a spreadsheet.', downside: 'It has no types.' }
+
+// Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
+function terminal(on: On, isPlaced = true) {
+  const seen = { panes: [] as { id: string }[], opened: 0, tools: [] as string[] }
+  let close = (_: unknown) => {}
+  const closed = () => new Promise(resolve => { close = resolve })
+  on('ui.open', (async (_: unknown, e: { id: string; wait?: true }) => {
+    if (e.wait) return { value: await closed() }
+    seen.opened += 1
+    seen.panes = [{ id: e.id }]
+    return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'The terminal is too narrow.' } }
+  }) as never)
+  on('ui.close', ((_: unknown, e: { value?: unknown }) => {
+    seen.panes = []
+    close({ isPlaced: true, value: e.value })
+    return { value: undefined }
+  }) as never)
+  on('ui.panes', (() => ({ value: seen.panes })) as never)
+  on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', ((_: unknown, e: { name: string }) => {
+    seen.tools.push(e.name)
+    return { value: { tool: 'mcp__cadence__' + e.name } }
+  }) as never)
+  return seen
+}
+
+const ask = async ($: Engine, ...questions: object[]) =>
+  String((await $.tool.call({ tool: 'mcp__cadence__ask', title: 'Orders', questions } as never)).result)
+
+test('a one-pick question shows its choices, the recommendation, the reasons and the downside, with nothing picked', async ($, on) => {
+  terminal(on)
+  const asked = ask($, SIZE)
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ key: 'choice-0' }))?.text).toBe('○ Fifty  (recommended)')
+  expect((await ui.find({ key: 'choice-1' }))?.text).toBe('○ A hundred')
+  expect(await ui.find({ type: 'Markdown', text: /Fifty loads fast\.[^]*More pages to click\./ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /●/ })).toHaveLength(0)
+  await ui.press({ key: 'talk' })
+  await asked
+  await ui.unmount()
+})
+
+test('a pick is saved and stays until Next, and Done hands over every answer', async ($, on) => {
+  terminal(on)
+  const asked = ask($, SIZE, FORMAT)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'choice-1' })
+  expect((await ui.find({ type: 'Text', text: /^● A hundred/ }))?.props.color).toBe('success')
+  expect(await ui.find({ type: 'Text', text: '✓ Saved' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: SIZE.ask })).toBeDefined()
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'own' })
+  await ui.input({ key: 'text', text: 'Excel, please' })
+  expect((await ui.find({ key: 'next' }))?.text).toBe('Done')
+  await ui.press({ key: 'next' })
+  const result = await asked
+  expect(result).toContain(SIZE.ask + '\n  Answer: A hundred')
+  expect(result).toContain(FORMAT.ask + '\n  Answer: Excel, please')
+  await ui.unmount()
+})
+
+test('a session nobody can answer in is not offered the tool', async ($, on) => {
+  const seen = terminal(on)
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  expect(seen.tools).toEqual([])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(seen.tools).toEqual(['ask'])
+})
