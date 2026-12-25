@@ -172,3 +172,40 @@ test('a session nobody can answer in is not offered the tool', async ($, on) => 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(seen.tools).toEqual(['ask'])
 })
+
+test('the panel goes from the first question of /cad-agile to the saved epic without Claude', async ($, on) => {
+  const seen = terminal(on)
+  const title = `"Exports" and 'imports' \\ \`touch ran\` $(touch ran) $HOME`
+  const typed = 'Take "it" all with you, $(even this)'
+  const requests: unknown[] = []
+  const logged: string[] = []
+  const replies = [
+    { ask: { title: 'Set up this project', questions: [SIZE] }, missing: 'openai can\'t review: no key', saved: '' },
+    { ask: { title: 'Add an epic', questions: [{ name: 'Description', ask: 'What should this epic achieve?' }] }, missing: '', saved: 'Saved Size: Fifty' },
+    { ask: null, missing: '', saved: 'Saved epic 1' },
+  ]
+  on('process.run', ((_: unknown, e: { init?: { stdin?: string } }) => {
+    requests.push(JSON.parse(e.init?.stdin ?? ''))
+    return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...replies[requests.length - 1] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  on('ui.log', ((_: unknown, e: { text: string }) => {
+    logged.push(e.text)
+    return { value: undefined }
+  }) as never)
+  await $.command.run({ command: 'cadence:cad-agile', args: title, origin: { kind: 'composer' } } as never)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /openai can't review/ })).toBeDefined()
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'next' })
+  expect(await ui.find({ type: 'Text', text: 'What should this epic achieve?' })).toBeDefined()
+  await ui.input({ key: 'text-0', text: typed })
+  await ui.press({ key: 'next' })
+  expect(requests).toEqual([
+    { title },
+    { title, answers: { Size: 'Fifty' } },
+    { title, answers: { Size: 'Fifty', Description: typed } },
+  ])
+  expect(logged).toEqual(['Saved Size: Fifty', 'Saved epic 1'])
+  expect(seen.panes).toEqual([])
+  await ui.unmount()
+})
