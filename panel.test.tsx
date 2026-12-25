@@ -71,6 +71,26 @@ test('a pick is saved and stays until Next, and Done hands over every answer', a
   await ui.unmount()
 })
 
+test('several picks are ticked one by one, None clears the rest, and Done hands over the picks', async ($, on) => {
+  terminal(on)
+  const asked = ask($, { name: 'Risks', ask: 'Which risky areas does it touch?', choices: ['Secrets', 'Payments', 'None of these'], several: true, none: 'None of these' })
+  const ui = await $.ui.mount(PANE)
+  const ticked = async () => (await ui.findAll({ type: 'Text', text: /^■/ })).map(mark => mark.text)
+  expect(await ticked()).toEqual([])
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'choice-1' })
+  expect(await ticked()).toEqual(['■ Secrets', '■ Payments'])
+  await ui.press({ key: 'choice-2' })
+  expect(await ticked()).toEqual(['■ None of these'])
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'choice-1' })
+  expect(await ticked()).toEqual(['■ Secrets', '■ Payments'])
+  expect((await ui.find({ key: 'next' }))?.text).toBe('Done')
+  await ui.press({ key: 'next' })
+  expect(await asked).toContain('Answer: Secrets; Payments')
+  await ui.unmount()
+})
+
 test('a session nobody can answer in is not offered the tool', async ($, on) => {
   const seen = terminal(on)
   await $.session.start({ cwd: '/', surface: null, isInteractive: false })
