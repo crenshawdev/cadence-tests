@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -171,6 +171,20 @@ test('any of nine risky areas can be picked, or none, and nothing is recommended
   mkdirSync(other);
   call(other, 'save-setup', { 'Risky areas': 'None' });
   assert.deepEqual([0, 1].map((row) => settings(row)['review.triggers.risk_surface.surfaces']), [['auth', 'memory'], []]);
+});
+
+test('the save command in agile.md keeps the title exactly as typed, and the new initiative is offered next time', async (t) => {
+  const project = start(t);
+  const title = `"Exports" and 'imports' \\ \`touch ran\` $(touch ran) $HOME`;
+  const workflow = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'agile.md'), 'utf8');
+  const [, command, end] = /```\n(node [^\n]* add-epic <<'(\w+)'\n)/.exec(workflow);
+  const epic = { title, description: '', catch_all: false, review_date: null, initiative: { title: 'Version 7', description: 'The rewrite' } };
+  const run = spawnSync('bash', ['-c', `${command}${JSON.stringify(epic)}\n${end}\n`], { cwd: project, encoding: 'utf8', env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT } });
+  assert.equal(JSON.parse(run.stdout).ok, true, run.stdout);
+  assert.deepEqual(rows('epic').map((row) => row.title), [title]);
+  assert.equal(existsSync(join(project, 'ran')), false);
+  const { initiatives } = await look(project, async () => LOOKUPS);
+  assert.deepEqual(initiatives, [{ id: 1, title: 'Version 7' }]);
 });
 
 test('a catch-all epic with no review date, or one that does not exist, is refused and nothing is saved', (t) => {
