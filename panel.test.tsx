@@ -62,7 +62,7 @@ test('a pick is saved and stays until Next, and Done hands over every answer', a
   expect(await ui.find({ type: 'Text', text: SIZE.ask })).toBeDefined()
   await ui.press({ key: 'next' })
   await ui.press({ key: 'own' })
-  await ui.input({ key: 'text', text: 'Excel, please' })
+  await ui.input({ key: 'text-1', text: 'Excel, please' })
   expect((await ui.find({ key: 'next' }))?.text).toBe('Done')
   await ui.press({ key: 'next' })
   const result = await asked
@@ -88,6 +88,20 @@ test('several picks are ticked one by one, None clears the rest, and Done hands 
   expect((await ui.find({ key: 'next' }))?.text).toBe('Done')
   await ui.press({ key: 'next' })
   expect(await asked).toContain('Answer: Secrets; Payments')
+  await ui.unmount()
+})
+
+test('a required text box is not saved empty, and Done hands over what was typed', async ($, on) => {
+  terminal(on)
+  const asked = ask($, { name: 'Goal', ask: 'What is this for?', required: true })
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'text-0', text: '' })
+  expect(await ui.find({ type: 'Text', text: /needs an answer/ })).toBeDefined()
+  expect(await ui.find({ key: 'next' })).toBeUndefined()
+  await ui.input({ key: 'text-0', text: 'Finding old orders' })
+  expect((await ui.find({ key: 'next' }))?.text).toBe('Done')
+  await ui.press({ key: 'next' })
+  expect(await asked).toContain('What is this for?\n  Answer: Finding old orders')
   await ui.unmount()
 })
 
