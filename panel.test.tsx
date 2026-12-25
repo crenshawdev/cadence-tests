@@ -38,6 +38,12 @@ function terminal(on: On, isPlaced = true) {
   return seen
 }
 
+// Stands in for the program: what each request gets back.
+const program = (on: On, answer: (request: { typed?: string }) => object) =>
+  on('process.run', ((_: unknown, e: { init?: { stdin?: string } }) => ({
+    value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? '')) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  })) as never)
+
 const ask = async ($: Engine, ...questions: object[]) =>
   String((await $.tool.call({ tool: 'mcp__cadence__ask', title: 'Orders', questions } as never)).result)
 
@@ -185,10 +191,10 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
     { ask: { title: 'Add an epic', questions: [{ name: 'Description', ask: 'What should this epic achieve?' }] }, missing: '', saved: 'Saved Size: Fifty' },
     { ask: null, missing: '', saved: 'Saved epic 1' },
   ]
-  on('process.run', ((_: unknown, e: { init?: { stdin?: string } }) => {
-    requests.push(JSON.parse(e.init?.stdin ?? ''))
-    return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...replies[requests.length - 1] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  }) as never)
+  program(on, request => {
+    requests.push(request)
+    return replies[requests.length - 1]!
+  })
   on('ui.log', ((_: unknown, e: { text: string }) => {
     logged.push(e.text)
     return { value: undefined }
@@ -209,5 +215,47 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
   ])
   expect(logged).toEqual(['Saved Size: Fifty', 'Saved epic 1'])
   expect(seen.panes).toEqual([])
+  await ui.unmount()
+})
+
+test('the window moves and drops items with the keys, saves each change without Claude, and says why a save failed', async ($, on) => {
+  terminal(on)
+  const item = (id: number, title: string) =>
+    ({ id, title, type: 'bug', epic: { id: 3, title: 'Exports' }, description: 'About ' + title, has_tasks: false, acceptance_criteria: [] })
+  let items = [item(1, 'One'), item(2, 'Two'), item(3, 'Three')]
+  const requests: object[] = []
+  program(on, request => {
+    if (!request.typed) return { done: true, text: 'the list', items }
+    requests.push(request)
+    if (request.typed === '3 to top') return { ok: false, detail: 'the disk is full' }
+    items = request.typed === '1 before 3' ? [items[1]!, items[0]!, items[2]!] : items.filter(one => one.id !== 1)
+    return { done: true, saved: 'Done as asked', items }
+  })
+  await $.command.run({ command: 'cadence:cad-backlog', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 150 } } as never)
+  const ui = await $.ui.mount({ ...PANE, requestId: 'backlog', props: { ...PANE.props, title: 'Backlog', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 20 } } })
+  const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text, in: 'backlog' })).map(one => one.text)
+  const order = async () => (await drawn(/^\d  bug /)).map(line => line[0])
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await ui.key({ key })
+  }
+  await ui.resize({ columns: 150, rows: 20 })
+  expect((await drawn(/^1  bug /))[0]).toMatch(/^1  bug +One +3 Exports/)
+  expect(await drawn(/^About/)).toEqual(['About One'])
+
+  await press('m', 'down')
+  expect(requests).toEqual([])
+  await press('return')
+  expect(await order()).toEqual(['2', '1', '3'])
+  await press('d')
+  expect(await drawn(/^Drop 1, One\? This deletes it/)).toHaveLength(1)
+  await press('y')
+  expect(await order()).toEqual(['2', '3'])
+
+  await ui.resize({ columns: 100, rows: 20 })
+  expect(await drawn(/^About/)).toEqual(['About Three'])
+  await press('t')
+  expect(await order()).toEqual(['2', '3'])
+  expect(await drawn(/the disk is full/)).toHaveLength(1)
+  expect(requests).toEqual([{ typed: '1 before 3' }, { typed: 'drop 1', answers: { Drop: 'Yes' } }, { typed: '3 to top' }])
   await ui.unmount()
 })

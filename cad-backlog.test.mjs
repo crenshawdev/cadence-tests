@@ -76,7 +76,7 @@ test('the list is printed top first without the window, and one line moves an it
 
   const order = async () => (await backlog.run('line', project, {})).items.map((item) => item.id);
   for (const [typed, place, after] of [['3 to top', 1, [3, 1, 2, 4]], ['3 to 3', 3, [1, 2, 3, 4]], ['4 before 2', 2, [1, 4, 2, 3]], ['1 after 2', 3, [4, 2, 1, 3]]]) {
-    assert.match((await round(project, typed)).saved, new RegExp(`^Moved item ${typed[0]}, "\\w+", to place ${place}$`));
+    assert.match((await round(project, typed)).saved, new RegExp(`^Moved item ${typed[0]} to place ${place}: \\w+$`));
     assert.deepEqual(await order(), after, typed);
   }
   await refused(`${foreign} to top`, /isn't an open item of this project/)(project);
