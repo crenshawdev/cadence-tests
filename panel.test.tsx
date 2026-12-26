@@ -29,6 +29,7 @@ function terminal(on: On, isPlaced = true) {
     return { value: undefined }
   }) as never)
   on('ui.panes', (() => ({ value: seen.panes })) as never)
+  on('session.info', (() => ({ value: { platform: 'linux' } })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', ((_: unknown, e: { name: string }) => {
