@@ -260,3 +260,44 @@ test('the window moves and drops items with the keys, saves each change without 
   expect(requests).toEqual([{ typed: '1 before 3' }, { typed: 'drop 1', answers: { Drop: 'Yes' } }, { typed: '3 to top' }])
   await ui.unmount()
 })
+
+test('/cad-next opens the window with the marks and the epics, and c starts the selected one or says why it cannot', async ($, on) => {
+  const seen = terminal(on)
+  const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', has_tasks: false, is_ready: true }
+  const list = { items: [item], epics: [{ id: 3, title: 'Logins', description: 'Signing in' }] }
+  const happened: string[] = []
+  program(on, request => {
+    if (!request.typed) return { done: true, text: 'the list', ...list }
+    happened.push('line ' + request.typed)
+    if (request.typed === '3') return { ok: false, detail: 'Item 3 is ready, and it can\'t be built yet', hint: 'pick another' }
+    return { needs: 'claude', saved: 'Switched to v7' }
+  })
+  on('ui.log', ((_: unknown, e: { text: string }) => {
+    happened.push(e.text)
+    return { value: undefined }
+  }) as never)
+  on('command.run', ((_: unknown, e: { command: string; args: string }) => {
+    happened.push((seen.panes.length ? 'window open, ' : '') + e.command + ' ' + e.args)
+    return {}
+  }) as never)
+  await $.command.run({ command: 'cadence:cad-next', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 150 } } as never)
+  const ui = await $.ui.mount({ ...PANE, requestId: 'backlog', props: { ...PANE.props, title: 'Backlog', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 20 } } })
+  const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text, in: 'backlog' })).map(one => one.text)
+  await ui.resize({ columns: 150, rows: 20 })
+  expect((await drawn(/^✓ 3  story +One/))).toHaveLength(1)
+  expect((await drawn(/^  3  epic +Logins/))).toHaveLength(1)
+  expect(await drawn(/recommended because you put it there/)).toHaveLength(1)
+
+  await ui.key({ key: 'c' })
+  expect(await drawn(/^✗ Item 3 is ready, and it can't be built yet$/)).toHaveLength(1)
+  expect(seen.panes).toHaveLength(1)
+
+  await ui.key({ key: 'down' })
+  expect(await drawn(/^epic 3, no stories yet/)).toHaveLength(1)
+  await ui.key({ key: 'c' })
+  expect(happened).toEqual([
+    'line 3', 'Item 3 is ready, and it can\'t be built yet', 'pick another',
+    'line epic 3', 'Switched to v7', 'cadence:cad-next epic 3',
+  ])
+  await ui.unmount()
+})
