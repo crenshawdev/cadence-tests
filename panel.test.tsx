@@ -129,7 +129,7 @@ test('Left moves inside the text box, and is held when the keyboard is on a butt
         return { isSet: true, version: 0 }
       },
     },
-    ui: { panes: async () => [], focus: async () => ({}), open: async () => ({ isPlaced: true }) },
+    ui: { panes: async () => [], focus: async () => ({}), scroll: async () => ({}), open: async () => ({ isPlaced: true }) },
   }
   const next = async () => ({ isPassed: true })
   const left = () => hooks['ui.key']!($, { key: 'left' }, next)
@@ -325,6 +325,7 @@ test('closing a panel asks first when something would be lost, from Escape in th
     ui: {
       panes: async () => (isOpen ? [{ id: 'ask' }] : []),
       focus: async () => ({}),
+      scroll: async () => ({}),
       open: (pane: { wait?: true; focus?: true }) => {
         if (pane.wait) return new Promise(resolve => { close = resolve })
         isOpen = true
