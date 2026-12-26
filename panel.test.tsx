@@ -312,6 +312,7 @@ test('closing a panel asks first when something would be lost, from Escape in th
     if (matcher.component === 'Prompt' && !matcher.key) hooks['typed'] = hook
   }) as never, {})
   const state = new Map<string, unknown>()
+  const focused: string[] = []
   let isOpen = false
   let close = (_: unknown) => {}
   const $ = {
@@ -324,7 +325,10 @@ test('closing a panel asks first when something would be lost, from Escape in th
     },
     ui: {
       panes: async () => (isOpen ? [{ id: 'ask' }] : []),
-      focus: async () => ({}),
+      focus: async ({ key }: { key: string }) => {
+        focused.push(key)
+        return {}
+      },
       scroll: async () => ({}),
       open: (pane: { wait?: true; focus?: true }) => {
         if (pane.wait) return new Promise(resolve => { close = resolve })
@@ -349,8 +353,12 @@ test('closing a panel asks first when something would be lost, from Escape in th
   const asked = call({ unsaved: 'nothing was saved', drafted: true, seal: '83fd0e15' })
   await new Promise(resolve => setTimeout(resolve, 0))
   for (const way of [() => press('escape'), escapeInChat, mark]) {
+    await hooks['ui.focus']!($, { element: 'next' }, next)
+    focused.length = 0
     expect(await way()).not.toEqual({ isPassed: true })
     expect([state.get('leaving'), isOpen]).toEqual(['the drafted text', true])
+    // opening it again puts the keyboard on the first choice, so it's put back where it was
+    expect(focused).toEqual(['next'])
     expect(await press('n')).toEqual({})
     expect([state.get('leaving'), isOpen]).toEqual(['', true])
   }
