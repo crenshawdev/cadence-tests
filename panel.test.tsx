@@ -306,9 +306,10 @@ test('closing a panel asks first when something would be lost, from Escape in th
   // The test kit can't press a key in a pane, so this runs the panel's own hooks.
   type Hook = (...args: unknown[]) => Promise<unknown>
   const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { requestId?: string; id?: string; key?: string; tool?: string }, hook: Hook) => {
+  register(((event: string, matcher: { requestId?: string; id?: string; key?: string; tool?: string; component?: string }, hook: Hook) => {
     if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') hooks[event] = hook
     if (matcher.key === 'escape') hooks['chat'] = hook
+    if (matcher.component === 'Prompt' && !matcher.key) hooks['typed'] = hook
   }) as never, {})
   const state = new Map<string, unknown>()
   let isOpen = false
@@ -338,6 +339,7 @@ test('closing a panel asks first when something would be lost, from Escape in th
   const next = async () => ({ isPassed: true })
   const press = (key: string) => hooks['ui.key']!($, { key }, next)
   const escapeInChat = () => hooks['chat']!($, { key: 'escape' }, next)
+  const typeInChat = (key: string) => hooks['typed']!($, { key }, next)
   const mark = () => hooks['ui.close']!($, { id: 'ask', origin: { kind: 'person' } }, next)
   const call = (more: object) =>
     hooks['tool.call']!($, { title: 'Orders', questions: [{ name: 'Draft 1', ask: 'Save this?' }], ...more }) as Promise<{ result: string }>
@@ -351,9 +353,14 @@ test('closing a panel asks first when something would be lost, from Escape in th
     expect(await press('n')).toEqual({})
     expect([state.get('leaving'), isOpen]).toEqual(['', true])
   }
-  await press('escape')
-  await press('y')
-  expect(isOpen).toBe(false)
+  // with text in the chat box the keyboard stays there, and the next key answers without ending up in it
+  for (const [key, staysOpen] of [['n', true], ['y', false]] as const) {
+    await mark()
+    expect(await typeInChat(key)).toEqual({})
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect([state.get('leaving'), isOpen]).toEqual(['', staysOpen])
+    if (staysOpen) expect(await typeInChat(key)).toEqual({ isPassed: true })
+  }
   expect((await asked).result).toContain('nothing was saved. Nothing from it was saved. Stop here')
 
   // with nothing to lose, the chat's Escape and the ✕ go through, and Escape in the panel just closes it
