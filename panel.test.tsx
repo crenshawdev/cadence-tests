@@ -67,7 +67,7 @@ test('a pick is saved and stays until Next, and Done hands over every answer', a
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'choice-1' })
   expect((await ui.find({ type: 'Text', text: /^● A hundred/ }))?.props.color).toBe('success')
-  expect(await ui.find({ type: 'Text', text: '✓ Saved' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '✓ Answered' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: SIZE.ask })).toBeDefined()
   await ui.press({ key: 'next' })
   await ui.press({ key: 'own' })
@@ -286,7 +286,7 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   await ui.resize({ columns: 150, rows: 20 })
   expect((await drawn(/^✓ 3  story +One/))).toHaveLength(1)
   expect((await drawn(/^  3  epic +Logins/))).toHaveLength(1)
-  expect(await drawn(/recommended because you put it there/)).toHaveLength(1)
+  expect(await drawn(/recommended because it's first in your backlog/)).toHaveLength(1)
 
   await ui.key({ key: 'c' })
   expect(await drawn(/^✗ Item 3 is ready, and it can't be built yet$/)).toHaveLength(1)
@@ -370,7 +370,7 @@ test('closing a panel asks first when something would be lost, from Escape in th
     expect([state.get('leaving'), isOpen]).toEqual(['', staysOpen])
     if (staysOpen) expect(await typeInChat(key)).toEqual({ isPassed: true })
   }
-  expect((await asked).result).toContain('nothing was saved. Nothing from it was saved. Stop here')
+  expect((await asked).result).toContain('The panel was closed. Nothing from it was saved. What was saved earlier stays saved. Stop here')
 
   // with nothing to lose, the chat's Escape and the ✕ go through, and Escape in the panel just closes it
   // Claude fills the program's fields in for its own questions too, and without the seal they count for nothing
