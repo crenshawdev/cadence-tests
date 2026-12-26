@@ -342,7 +342,8 @@ test('closing a panel asks first when something would be lost, from Escape in th
   const call = (more: object) =>
     hooks['tool.call']!($, { title: 'Orders', questions: [{ name: 'Draft 1', ask: 'Save this?' }], ...more }) as Promise<{ result: string }>
 
-  const asked = call({ unsaved: 'nothing was saved', drafted: true })
+  // the seal is what says the program made these questions
+  const asked = call({ unsaved: 'nothing was saved', drafted: true, seal: '83fd0e15' })
   await new Promise(resolve => setTimeout(resolve, 0))
   for (const way of [() => press('escape'), escapeInChat, mark]) {
     expect(await way()).not.toEqual({ isPassed: true })
@@ -356,7 +357,8 @@ test('closing a panel asks first when something would be lost, from Escape in th
   expect((await asked).result).toContain('nothing was saved. Nothing from it was saved. Stop here')
 
   // with nothing to lose, the chat's Escape and the ✕ go through, and Escape in the panel just closes it
-  const plain = call({})
+  // Claude fills the program's fields in for its own questions too, and without the seal they count for nothing
+  const plain = call({ unsaved: 'the stories are not saved', drafted: true })
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(await escapeInChat()).toEqual({ isPassed: true })
   expect(await mark()).toEqual({ isPassed: true })
