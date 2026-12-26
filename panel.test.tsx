@@ -301,3 +301,66 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   ])
   await ui.unmount()
 })
+
+test('closing a panel asks first when something would be lost, from Escape in the panel or the chat and from the ✕', async () => {
+  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: { requestId?: string; id?: string; key?: string; tool?: string }, hook: Hook) => {
+    if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') hooks[event] = hook
+    if (matcher.key === 'escape') hooks['chat'] = hook
+  }) as never, {})
+  const state = new Map<string, unknown>()
+  let isOpen = false
+  let close = (_: unknown) => {}
+  const $ = {
+    state: {
+      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
+      set: async (at: { key: string }, value: unknown) => {
+        state.set(at.key, value)
+        return { isSet: true, version: 0 }
+      },
+    },
+    ui: {
+      panes: async () => (isOpen ? [{ id: 'ask' }] : []),
+      focus: async () => ({}),
+      open: (pane: { wait?: true; focus?: true }) => {
+        if (pane.wait) return new Promise(resolve => { close = resolve })
+        isOpen = true
+        return Promise.resolve({ isPlaced: true })
+      },
+      close: async ({ value }: { value?: unknown }) => {
+        isOpen = false
+        close({ isPlaced: true, value })
+      },
+    },
+  }
+  const next = async () => ({ isPassed: true })
+  const press = (key: string) => hooks['ui.key']!($, { key }, next)
+  const escapeInChat = () => hooks['chat']!($, { key: 'escape' }, next)
+  const mark = () => hooks['ui.close']!($, { id: 'ask', origin: { kind: 'person' } }, next)
+  const call = (more: object) =>
+    hooks['tool.call']!($, { title: 'Orders', questions: [{ name: 'Draft 1', ask: 'Save this?' }], ...more }) as Promise<{ result: string }>
+
+  const asked = call({ unsaved: 'nothing was saved', drafted: true })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  for (const way of [() => press('escape'), escapeInChat, mark]) {
+    expect(await way()).not.toEqual({ isPassed: true })
+    expect([state.get('leaving'), isOpen]).toEqual(['the drafted text', true])
+    expect(await press('n')).toEqual({})
+    expect([state.get('leaving'), isOpen]).toEqual(['', true])
+  }
+  await press('escape')
+  await press('y')
+  expect(isOpen).toBe(false)
+  expect((await asked).result).toContain('nothing was saved. Nothing from it was saved. Stop here')
+
+  // with nothing to lose, the chat's Escape and the ✕ go through, and Escape in the panel just closes it
+  const plain = call({})
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(await escapeInChat()).toEqual({ isPassed: true })
+  expect(await mark()).toEqual({ isPassed: true })
+  await press('escape')
+  expect(isOpen).toBe(false)
+  expect((await plain).result).toContain('closed the panel early')
+})
