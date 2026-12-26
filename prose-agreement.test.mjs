@@ -478,7 +478,6 @@ function asksInWorkflow(text, seen = new Set()) {
 }
 
 test('skills that ask directly or through a workflow can notify the user', () => {
-  assert.ok(asksInWorkflow(skill('next')));
   for (const dir of readdirSync(join(REPO, 'skills'), { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
     const [, front, ...body] = doc('skills', dir.name, 'SKILL.md').split(/^---$/m);

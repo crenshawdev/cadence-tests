@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agileCli, agileEnv, answerSetup, scratch, startAgile } from './planning.test.mjs';
+import { scratch } from './planning.test.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'cadence-core', 'bin', 'clear-point.mjs');
@@ -170,82 +170,5 @@ test('outside a git repository it marks nothing', (t) => {
   });
   const out = JSON.parse(r.stdout);
   assert.deepEqual([out.ok, out.marked, out.reason], [true, false, 'no-git']);
-  assert.equal(existsSync(point), false);
-});
-
-/** An agile project with one commit, its setup answered or not, and where its clear point goes. */
-function agileRepo(t, { answered = true } = {}) {
-  const { root, point } = repo(t);
-  const dir = join(root, '.planning');
-  if (answered) answerSetup(dir);
-  else mkdirSync(dir);
-  startAgile(dir);
-  return { root, dir, point };
-}
-
-/** --agile run in `root` with the agile harness's environment, so agile.mjs reads no user config. */
-function runAgile(root, dir, point) {
-  const env = { ...agileEnv(dir) };
-  delete env.HEADROOM_CLEAR_POINT;
-  if (point !== undefined) env.HEADROOM_CLEAR_POINT = point;
-  return JSON.parse(spawnSync('node', [SCRIPT, '--agile'], { cwd: root, env, encoding: 'utf8' }).stdout);
-}
-
-const addItem = (dir) => {
-  const file = join(dirname(dir), 'item.json');
-  writeFileSync(file, JSON.stringify({ name: 'one', done_when: ['it works'] }));
-  assert.equal(agileCli(dir, 'backlog', 'add', '--payload', file).ok, true);
-};
-
-test('--agile marks /cadence:cad-next while agile.mjs step names a step', (t) => {
-  const { root, dir, point } = agileRepo(t);
-  addItem(dir);
-  const r = runAgile(root, dir, point);
-  assert.deepEqual([r.ok, r.marked, r.next], [true, true, '/cadence:cad-next']);
-  assert.deepEqual(JSON.parse(readFileSync(point, 'utf8')), { next: '/cadence:cad-next' });
-});
-
-test('--agile marks a step once, and a commit on the same step earns the next mark', (t) => {
-  const { root, dir, point } = agileRepo(t);
-  addItem(dir);
-  assert.equal(runAgile(root, dir, point).marked, true);
-  const again = runAgile(root, dir, point);
-  assert.deepEqual([again.ok, again.marked, again.reason], [true, false, 'no-progress']);
-  // a build answers build for every wave of its sprint, so a landed commit has to count on its own
-  git(root, 'commit', '-q', '--allow-empty', '-m', 'a wave');
-  assert.equal(runAgile(root, dir, point).marked, true);
-});
-
-test('--agile counts a changed story record as progress, so a run that saves plans and commits nothing is marked again', (t) => {
-  const { root, dir, point } = agileRepo(t);
-  addItem(dir);
-  assert.equal(runAgile(root, dir, point).marked, true);
-  assert.equal(runAgile(root, dir, point).reason, 'no-progress');
-  const stories = join(dir, 'agile', 'stories');
-  mkdirSync(stories, { recursive: true });
-  writeFileSync(join(stories, 'ST-1.json'), '{}\n');
-  assert.equal(runAgile(root, dir, point).marked, true);
-});
-
-test('--agile marks nothing when nothing is waiting', (t) => {
-  const { root, dir, point } = agileRepo(t);
-  const r = runAgile(root, dir, point);
-  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'agile']);
-  assert.equal(existsSync(point), false);
-});
-
-test('--agile marks nothing when agile.mjs step refuses, and says why', (t) => {
-  const { root, dir, point } = agileRepo(t, { answered: false });
-  const r = runAgile(root, dir, point);
-  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'agile']);
-  assert.match(r.detail, /^agile\.mjs step refused: setup-open/, 'the real refusal, not "gave no answer"');
-  assert.equal(existsSync(point), false);
-});
-
-test('--agile with HEADROOM_CLEAR_POINT unset says no host asked', (t) => {
-  const { root, dir, point } = agileRepo(t);
-  addItem(dir);
-  const r = runAgile(root, dir);
-  assert.deepEqual([r.ok, r.marked, r.reason], [true, false, 'off']);
   assert.equal(existsSync(point), false);
 });

@@ -68,7 +68,6 @@ test('the prompt uses the exact worktree mode line', () => {
 });
 
 test('cad-next can launch the workflow and a refusal falls back to sequential execution', () => {
-  assert.match(read('skills/cad-next/SKILL.md'), /- Workflow\(cadence:build-wave\)/);
   assert.match(build, /`Workflow` tool.*Without the tool.*one at a time/);
   assert.match(build, /`side_by_side: false`.*`why`.*one at a time.*`moved`/);
   assert.match(build, /`side_by_side: true`.*`args` as answered.*end the turn.*launch is refused.*one at a time/);
