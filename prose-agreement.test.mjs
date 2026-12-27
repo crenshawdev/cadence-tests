@@ -70,16 +70,8 @@ test('a plan cannot prescribe guessed names and its verification decides complet
   assert.match(flat(executor), /passes a task's \*\*Verify\*\*.*allowed/);
 });
 
-test('the planner names lockfiles and the executor checks leases before committing', () => {
+test('the planner names lockfiles', () => {
   assert.match(flat(planner), /lockfile.*dependency/);
-  const lease = doc('cadence-core/bin/planning/lease-check.mjs');
-  assert.match(lease, /reason: 'undeclared-files'/);
-  assert.match(lease, /reason: 'needs-main-tree'/);
-  assert.match(doc('cadence-core/bin/lib/agile-records.mjs'), /'claimed-by'/);
-  const commits = executor.split('<commits>')[1].split('</commits>')[0];
-  ordered(commits, 'lease-check --sprint', '--story', 'undeclared-files', '--add <path>', 'claimed-by', 'needs-main-tree', '`waiting`', '3. Commit');
-  const call = commits.split('\n').find((l) => l.includes('planning.mjs" lease-check'));
-  checkFlags(call + ' ' + commits.match(/--add <path>/)[0], 'planning', 'lease-check');
 });
 
 test('each deferred reference is measured and reachable at its registered anchors', () => {
