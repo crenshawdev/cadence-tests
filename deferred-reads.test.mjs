@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'b7508ae07adf6610ba23a34ed4f255924f57196f20445c84e2e2057fb69b53a8';
+const REGISTER_SHA256 = 'cc49edf22fcee788480fb7c181591b9a25f42caa9ac18c76fffa2240a6ec76a9';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
@@ -51,8 +51,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(createHash('sha256').update(src.slice(start, end + 3)).digest('hex'), REGISTER_SHA256);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 26 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 26);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 11 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 11);
 });
 
 const CONTRACT = 'skills/cad-executor-contract/SKILL.md';
@@ -137,85 +137,6 @@ test('grammar: every shipped row\'s Read line still carries that row\'s anchor',
     assert.deepEqual(found, [...row.anchors].sort(),
       `${rel} / ${row.reference}: every line naming the path must sit in one of the row's anchored regions`);
   }
-});
-
-const BUILD_WF = 'cadence-core/workflows/build.md';
-const BUILD_OPEN = '<step name="one-at-a-time">';
-const BUILD_ITEM_2 = '\n2. ';
-
-function buildRoot(t, where) {
-  const root = emptyRoot(t);
-  copyReal(root, 'skills/cad-next/SKILL.md');
-  copyReal(root, BUILD_WF, (t) => {
-    if (where === 'body') {
-      return t.replace(BUILD_OPEN, `${BUILD_OPEN}\n${readSentence(REFERENCE)}`);
-    }
-    if (where === 'item1') {
-      return t.replace(BUILD_ITEM_2, `\n${readSentence(REFERENCE)}${BUILD_ITEM_2}`);
-    }
-    return t;
-  });
-  return root;
-}
-
-/** A register row anchored in `workflows/build.md`. */
-const buildRow = (anchors) => ({
-  skill: 'cad-next',
-  reference: REFERENCE,
-  anchors,
-  read_paragraphs: anchors.length,
-  file: BUILD_WF,
-});
-
-test('a <step name="..."> anchor is clean while its Read sentence stands', (t) => {
-  const root = buildRoot(t, 'body');
-  const text = readFileSync(join(root, ...BUILD_WF.split('/')), 'utf8');
-  assert.ok(text.includes(readSentence(REFERENCE)), 'fixture must carry the inserted sentence');
-  assert.deepEqual(deferredReadIssues(root, [buildRow(['one-at-a-time'])]), []);
-});
-
-test('deleting that sentence reports exactly one deferred-read-unread', (t) => {
-  const issues = deferredReadIssues(buildRoot(t, 'none'), [buildRow(['one-at-a-time'])]);
-  assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.equal(issues[0].file, BUILD_WF);
-  assert.match(issues[0].detail, /one-at-a-time/);
-});
-
-test('a Read in item 1 of a named step does not satisfy item 3 of the same step', (t) => {
-  // A numbered item belongs to its enclosing step.
-  const root = buildRoot(t, 'item1');
-  const issues = deferredReadIssues(root, [buildRow(['one-at-a-time(3)'])]);
-  assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.match(issues[0].detail, /one-at-a-time\(3\)/);
-  // The read must still satisfy the item it moved to.
-  assert.deepEqual(deferredReadIssues(root, [buildRow(['one-at-a-time(1)'])]), []);
-});
-
-test('the named step is not a PREFIX match for its own numbered items', (t) => {
-  const issues = deferredReadIssues(buildRoot(t, 'item1'), [buildRow(['one-at-a-time'])]);
-  assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-});
-
-test('a <step name="..."> with NO <process> wrapper is still a region', (t) => {
-  const wf = 'cadence-core/workflows/build-wave.md';
-  const row = (anchors) => ({
-    skill: 'cad-next', reference: REFERENCE, anchors, read_paragraphs: 1, file: wf,
-  });
-  const mk = (withRead) => {
-    const root = emptyRoot(t);
-    copyReal(root, 'skills/cad-next/SKILL.md');
-    copyReal(root, wf, (t) => (withRead
-      ? t.replace('<step name="suite">', `<step name="suite">\n${readSentence(REFERENCE)}`)
-      : t));
-    return root;
-  };
-  assert.deepEqual(deferredReadIssues(mk(true), [row(['suite'])]), []);
-  const issues = deferredReadIssues(mk(false), [row(['suite'])]);
-  assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.match(issues[0].detail, /suite/);
-  // A sibling step is a different region, not a looser one.
-  assert.deepEqual(deferredReadIssues(mk(true), [row(['handed-back'])]).map((i) => i.kind),
-    [CODES.unread]);
 });
 
 const CONFIG_WF = 'cadence-core/workflows/config.md';
@@ -334,17 +255,6 @@ test('label EXACTNESS, not null-ness, is what blocks a relocation', (t) => {
   assert.deepEqual(deferredReadIssues(root, [contractRow(['limits'])]), []);
 });
 
-test('grammar: a nested close does not switch the enclosing frame off', () => {
-  const text = readFileSync(join(REPO, ...BUILD_WF.split('/')), 'utf8');
-  const labelOf = regionLabels(text);
-  const labels = new Set(text.split('\n').map((_, i) => labelOf(i)));
-  for (const name of ['branch', 'wave', 'side-by-side', 'one-at-a-time', 'report']) {
-    assert.ok(labels.has(name), `${name} must be a labelled region`);
-  }
-  assert.ok(labels.has('one-at-a-time(3)'), 'nested items take nested labels');
-  assert.ok(!labels.has('3'), 'a nested item must never take a bare number');
-});
-
 test('grammar: a numbered item with an EMPTY frame stack stays regionless', () => {
   // Bare numbers must not collide with numbered steps in a process.
   const labelOf = regionLabels('preamble\n\n1. A step with no block around it.\n');
@@ -410,22 +320,4 @@ function assertPromotedRow(t, skill, reference, anchor) {
 
 test('cad-debug / references/recall.md is unread without its one sentence', (t) => {
   assertPromotedRow(t, 'cad-debug', 'references/recall.md', 'Finding the cause/1');
-});
-
-test('cad-executor-contract / references/worktree-executor.md is unread without its one sentence', (t) => {
-  // A contract reads the reference in its own skill file.
-  assertPromotedRow(t, 'cad-executor-contract', 'references/worktree-executor.md', 'before_you_start');
-});
-
-test('file: still-eager watches the SKILL.md even when the anchor is a workflow', (t) => {
-  // Eager includes live in the skill even when the read belongs to a workflow.
-  const root = emptyRoot(t);
-  copyReal(root, CONTRACT, (t) =>
-    `@\${CLAUDE_PLUGIN_ROOT}/cadence-core/${REFERENCE}\n${t}`);
-  mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
-  copyReal(root, 'cadence-core/workflows/build.md');
-  const kinds = deferredReadIssues(root, [workflowRow]).map((i) => i.kind);
-  assert.ok(kinds.includes(CODES.stillEager), JSON.stringify(kinds));
-  assert.equal(deferredReadIssues(root, [workflowRow])
-    .find((i) => i.kind === CODES.stillEager).file, CONTRACT);
 });

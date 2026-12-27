@@ -967,20 +967,6 @@ test('adjudication --repo: a directory that is no ignored clone is refused with 
   assert.equal(existsSync(join(repo, '.planning', FIRE_HOME)), false);
 });
 
-test('risk checks, diff reviews and their records use the nested repository and its own range', () => {
-  const read = (path) => readFileSync(join(HERE, '..', path), 'utf8').replace(/\s+/g, ' ');
-  const review = read('workflows/build-review.md');
-  assert.match(review, /--sprint <the sprint file> --story <the story's file>/);
-  assert.match(review, /--repo <dir>` to every call/);
-  assert.match(review, /git -C '<dir>' diff <first>\.\.<last>/);
-  assert.match(review, /risk-check run <story flags> --base <first> --head <last>/);
-  assert.match(review, /risk-check status <story flags> --base <first> --head <last>/);
-  assert.match(review, /fire `diff` over the same ranges/);
-  assert.match(read('workflows/build-unfinished.md'), /<step name="reviews-owed">.*build-review\.md.*risk status of every closed range/);
-  const record = read('references/review-record.md');
-  assert.match(record, /--repo <dir>` to every call.*adjudication <whose>.*--base <base> --head <head>/);
-});
-
 test('risk-check status: a named range is required even when its return never landed', (t) => {
   const { repo, dir } = repoFixture(t, [FIRST_RUN[0]]);
   const a = commitFile(repo, 'README.md', 'start\n');

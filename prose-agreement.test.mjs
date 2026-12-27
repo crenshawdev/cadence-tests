@@ -48,8 +48,6 @@ function checkFlags(line, bin, command) {
 }
 
 const task = workflow('task');
-const build = workflow('build');
-const review = workflow('build-review');
 const executor = skill('executor-contract');
 const planner = skill('planner-contract');
 const risk = reference('risk-surface');
@@ -147,20 +145,6 @@ test('the turn bound: every rung file and the spawn-agent seam name one maxTurns
     + `which no rung file carries - the 25 rung files carry ${bound}`);
 });
 
-test('the story prompt carries the resolved risk surfaces and the story commit scope', () => {
-  const send = step(build, 'executor');
-  ordered(send, 'story range --id <story> --start', 'sprint exec-prompt --id <N> --story <story> --out-dir',
-    '<prompt_file>', 'story range --id <story> --last HEAD');
-  const wave = doc('cadence-core/bin', 'lib/agile-wave-run.mjs');
-  assert.match(wave, /route\.surfaces_answered === false\s*\? .*route\.surfaces\.join.*\n\s*: .*route\.surfaces \|\| \[\]/);
-  assert.match(wave, /Commit scope: \${n}-\${id}/);
-  const role = executor.split('<role>')[1].split('</role>')[0];
-  const names = [...role.split('risk surfaces')[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
-  assert.ok(names.length);
-  for (const name of names) assert.ok(CATEGORIES.includes(name), name);
-  assert.match(step(task, 'work'), /`surfaces`/);
-});
-
 test('land checks both config layers before choosing a publish path', () => {
   const land = skill('land');
   assert.doesNotMatch(land, /config\.mjs" get .*git\.auto_close/);
@@ -193,47 +177,6 @@ test('the land setting controls tagging only after the base is updated', () => {
     'git.create_tag', 'git tag -a', 'question:', 'never pushed', 'reap: true', 'git-publish.mjs" reap');
 });
 
-test('each story range is checked before status can allow review', () => {
-  assert.match(review, /`<story flags>` is `--sprint <the sprint file> --story <the story's file>`/);
-  assert.match(step(review, 'ranges'), /--repo <dir>.*git -C '<dir>' diff <first>\.\.<last>/);
-  const body = step(review, 'risk');
-  const scope = '<story flags> --base <first> --head <last>';
-  ordered(body, 'risk-check run ' + scope, 'references/risk-surface.md', 'references/review-triggers.md',
-    'risk-check status ' + scope, '`wanted`', '`recorded`', '`skipped`');
-  for (const line of review.split('\n')) {
-    const command = line.match(/planning\.mjs" (risk-check (?:run|status))/)?.[1];
-    if (command) checkFlags(line.replace('<story flags>', '--sprint <file> --story <file>'), 'planning', command);
-  }
-  assert.match(body, /doesn't pass isn't moved or checked/);
-  assert.match(flat(risk), /`matches`.*?`inconclusive: true`.*?fire `risk_surface`/);
-  assert.match(flat(triggers), /`risk_surface`.*?always `blocking`/);
-});
-
-test('a story with no commits records a skip against its starting commit', () => {
-  const line = review.split('\n').find((l) => l.includes('--event risk_check_skipped'));
-  assert.match(line, /trace append <story flags> --family outcome --event risk_check_skipped --sha <that HEAD>/);
-  checkFlags(line, 'planning', 'trace append');
-  assert.match(step(review, 'risk'), /committed nothing.*risk_check_skipped/);
-});
-
-test('a fix uses the story executor, its own range and the shared recheck', () => {
-  const fixes = step(review, 'fixes');
-  ordered(fixes, '`cad-executor`', '`build.md`', 'risk run', 'references/triage-gate.md');
-  assert.match(fixes, /`risk_surface`.*whether or not/);
-});
-
-test('a wave runs all ranges before status and advances only stories whose own ranges pass', () => {
-  const reviews = step(workflow('build-wave'), 'reviews');
-  ordered(reviews, 'workflows/build-review.md', 'story show --id <story>', 'run for every range',
-    'Fire the risk reviews', 'status of every range', 'story move --id <story> --to review', 'workflows/build-check.md');
-  assert.match(reviews, /doesn't pass stays `in-progress`/);
-  const wave = doc('cadence-core/bin', 'lib/agile-wave-run.mjs');
-  for (const command of ['run', 'status']) {
-    assert.ok(wave.includes(`'risk-check', '${command}', '--sprint', p.sprint, '--story', p.story(s.story), '--base', s.first, '--head', s.last`));
-  }
-  assert.ok(wave.includes("'story', 'range', '--id', id, '--first', pre, '--last', tip.out"));
-});
-
 test('every risk check uses a committed range and the right scope', () => {
   const sites = [];
   for (const dir of ['workflows', 'references']) {
@@ -248,14 +191,14 @@ test('every risk check uses a committed range and the right scope', () => {
       }
     }
   }
-  for (const name of ['build-review.md', 'risk-surface.md', 'task.md', 'debug.md']) assert.ok(sites.includes(name), name);
+  for (const name of ['risk-surface.md', 'task.md', 'debug.md']) assert.ok(sites.includes(name), name);
   for (const text of [task, workflow('debug')]) {
     assert.match(text, /risk-check run --phase 0 --base/);
     assert.match(text, /--repo <dir>/);
   }
   ordered(workflow('debug'), 'Check it before committing', 'Commit it', 'risk-check run');
   assert.doesNotMatch(executor, /git diff --cached|risk-check run/);
-  assert.doesNotMatch(step(review, 'risk') + step(task, 'risk'), /git add|git diff --cached/);
+  assert.doesNotMatch(step(task, 'risk'), /git add|git diff --cached/);
   assert.match(reference('review-workflow'), /write the diff to a file in the scratch folder/);
 });
 
@@ -367,30 +310,6 @@ test('the catalog goes to a fresh file before the menu reads it back', () => {
   const redirects = BULK_OUTPUT.filter((row) => row.transport === 'redirect');
   assert.deepEqual(redirects.map((row) => row.call), ['catalog']);
   ordered(doc(redirects[0].surface), 'mktemp -d', 'config.mjs" catalog > "$D/catalog.json"', "node -e '");
-});
-
-test('the byte figure never makes the planner return STORY TOO BIG', () => {
-  const spec = schema['workflow.max_plan_tasks'];
-  assert.equal(Number(/such as (\d+)/.exec(spec.hint)[1]), spec.default);
-  assert.match(spec.purpose, /## STORY TOO BIG/);
-  const script = doc('cadence-core/bin/lib/agile-plan-run.mjs');
-  assert.match(script, /Task ceiling: \${v\['workflow\.max_plan_tasks'\]} tasks/);
-  assert.match(flat(planner), /Task ceiling.*byte figure is only reported.*## STORY TOO BIG` - no plan file/);
-  const reasons = flat(planner.split('<returns>')[1].split('</returns>')[0].split('## STORY TOO BIG')[1]);
-  assert.match(reasons, /ceiling/);
-  assert.doesNotMatch(reasons, /byte|KB/);
-});
-
-test('the build holds oversized plans and checks each rewritten plan before marking it ready', () => {
-  const plan = workflow('build-plan');
-  const back = step(plan, 'handed-back');
-  for (const reason of ['too-big', 'over-ceiling']) assert.ok(back.includes('`' + reason + '` | Hold'));
-  assert.match(back, /story hold --id <story> --why-file <that file>/);
-  const revised = step(plan, 'plan-review');
-  ordered(revised, 'sprint plan-step --id <N> --story <story>', '--step write', 'brief_ok: false', 'over_tasks: true', 'story edit --id');
-  const wave = doc('workflows/plan-wave.js');
-  assert.match(wave, /if \(w\.over_tasks\).*'over-ceiling'/);
-  assert.match(wave, /if \(!again\.w\.brief_ok\).*'brief-refused'/);
 });
 
 function checkRecommendation(text, scans) {
@@ -529,7 +448,7 @@ test('contracts and review handoffs treat supplied text as data', () => {
     assert.ok(skill(name + '-contract').includes(DATA_RULE), name);
   }
   for (const file of ['references/review-triggers', 'references/triage-gate-unfixed', 'references/consult',
-    'workflows/build-review', 'workflows/build-check', 'workflows/task']) {
+    'workflows/task']) {
     assert.ok(flat(doc('cadence-core', file + '.md')).includes(DATA_RULE), file);
   }
 });

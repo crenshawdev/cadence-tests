@@ -1760,7 +1760,7 @@ test('check 13: the live tree satisfies every register row', () => {
   const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
   assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
   for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 26);
+  assert.equal(DEFERRED_READS.length, 11);
   assert.throws(() => DEFERRED_READS.push({}));
   assert.throws(() => roles.anchors.push('elsewhere'));
 });
@@ -1876,23 +1876,23 @@ test('check 13: self-verify files the issue and names the check in `checked`', (
 /** A root holding a real command SKILL.md, its real workflow, and a rows file. */
 function workflowAnchoredRoot(t, { withRead }) {
   const root = tempRoot(t, 'cad-selfverify-wfrow-');
-  const rel = 'cadence-core/workflows/build.md';
-  mkdirSync(join(root, 'skills', 'cad-next'), { recursive: true });
+  const rel = 'cadence-core/workflows/task.md';
+  mkdirSync(join(root, 'skills', 'cad-task'), { recursive: true });
   mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
     join(root, 'cadence-core', 'config.schema.json'));
-  cpSync(join(REPO, 'skills', 'cad-next', 'SKILL.md'),
-    join(root, 'skills', 'cad-next', 'SKILL.md'));
-  const open = '<step name="side-by-side">';
+  cpSync(join(REPO, 'skills', 'cad-task', 'SKILL.md'),
+    join(root, 'skills', 'cad-task', 'SKILL.md'));
+  const open = '<step name="scope">';
   const text = readFileSync(join(REPO, ...rel.split('/')), 'utf8');
   writeFileSync(join(root, ...rel.split('/')), withRead
     ? text.replace(open, `${open}\n${readSentence('references/recall.md')}`)
     : text);
   const rows = join(root, 'rows.json');
   writeFileSync(rows, JSON.stringify([{
-    skill: 'cad-next',
+    skill: 'cad-task',
     reference: 'references/recall.md',
-    anchors: ['side-by-side'],
+    anchors: ['scope'],
     read_paragraphs: 1,
     file: rel,
   }]));
@@ -1904,8 +1904,8 @@ test('check 13: the CLI files a workflow-anchored row when its Read sentence goe
   const p = run(['--root', root], { CADENCE_DEFERRED_READS: rows }).problems;
   const unread = p.filter((x) => x.kind === 'deferred-read-unread');
   assert.equal(unread.length, 1, JSON.stringify(p));
-  assert.equal(unread[0].file, 'cadence-core/workflows/build.md');
-  assert.match(unread[0].detail, /side-by-side/);
+  assert.equal(unread[0].file, 'cadence-core/workflows/task.md');
+  assert.match(unread[0].detail, /scope/);
 });
 
 test('check 13: the CLI files nothing while that sentence stands', (t) => {

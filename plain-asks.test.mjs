@@ -116,7 +116,6 @@ export function breaksIn(ask) {
 const PUBLISH = 'cadence-core/workflows/land-publish.md';
 const ASK_FILES = [
   ['cadence-core/workflows/config-testing.md', 4, ['Repository', 'Instance']],
-  ['cadence-core/workflows/build.md', 3],
   ['cadence-core/workflows/task.md', 2],
   ['skills/cad-land/SKILL.md', 1],
   [PUBLISH, 4, ['Tag name']],

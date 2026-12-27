@@ -65,11 +65,9 @@ test('every record, landing and release call refuses a project off the agile pat
   const calls = [
     ['release', 'notes', '--version', '1.0.0'], ['release', 'write', '--version', '1.0.0'], ['release', 'merge', '--version', '1.0.0'],
     ['sprint', 'retro-write', '--id', '1', '--payload', 'p.json'], ['sprint', 'promote', '--id', '1', '--lesson', '1', '--commit', 'abc'],
-    ['story', 'brief', '--id', 'ST-1', '--sprint', '1', '--role', 'story'], ['story', 'size', '--id', 'ST-1'],
     ['sprint', 'branch', '--id', '1'], ['sprint', 'merge-back', '--id', '1'], ['pull-in'],
     ['sprint', 'landing-start', '--id', '1', '--back', 'ST-1'], ['sprint', 'landing-pick', '--id', '1'], ['sprint', 'landing-suite', '--id', '1'],
     ['sprint', 'landing-finish', '--id', '1'], ['sprint', 'landing-drop', '--id', '1'],
-    ['sprint', 'wave-state', '--id', '1', '--stories', 'ST-1'], ['sprint', 'plan-step', '--id', '1', '--out-dir', ROOT, '--story', 'ST-1', '--step', 'write'],
   ];
   for (const args of calls) assert.equal(cli(OFF, ...args).reason, 'not-agile', args.join(' '));
   assert.equal(existsSync(dirname(OFF)), false);
@@ -80,7 +78,7 @@ test('every record, landing and release call refuses a project off the agile pat
 test('a missing or malformed flag is refused by name before the project is read', () => {
   const cases = [
     [['release', 'notes'], 'missing-flag'], [['release', 'write'], 'missing-flag'], [['release', 'tag'], 'missing-flag'],
-    [['story', 'size'], 'missing-flag'], [['sprint', 'branch'], 'missing-flag'], [['sprint', 'branch', '--id', 'one'], 'bad-id'],
+    [['sprint', 'branch'], 'missing-flag'], [['sprint', 'branch', '--id', 'one'], 'bad-id'],
     [['sprint', 'merge-back', '--id', 'one'], 'bad-id'], [['sprint', 'landing-start'], 'missing-flag'], [['sprint', 'landing-start', '--id', '1'], 'missing-flag'],
     [['sprint', 'landing-start', '--id', '1', '--back', ' , '], 'no-stories'], [['sprint', 'landing-start', '--id', '1', '--back', 'ST-1,story-2'], 'bad-id'],
     [['sprint', 'landing-pick', '--id', 'one'], 'bad-id'], [['sprint', 'landing-suite'], 'missing-flag'], [['sprint', 'landing-finish'], 'missing-flag'],
@@ -104,12 +102,10 @@ test('outside a repository the calls that read git refuse as not-git, and the re
     ['sprint', 'landing-pick', '--id', '1'], ['story', 'range', '--id', 'ST-1', '--start']]) {
     assert.equal(cli(dir, ...args).reason, 'not-git', args.join(' '));
   }
-  assert.equal(cli(dir, 'story', 'size', '--id', 'ST-9').reason, 'no-record');
+  assert.equal(cli(dir, 'story', 'show', '--id', 'ST-9').reason, 'no-record');
   assert.equal(cli(dir, 'release', 'notes', '--version', '1.0.0').reason, 'no-release');
   assert.equal(cli(dir, 'sprint', 'outcome', '--id', '9', '--to', 'accepted').reason, 'no-record');
   assert.equal(cli(dir, 'sprint', 'fix-story', '--id', '9', '--payload', payload({ ...STORY, size: 'S' })).reason, 'no-record');
-  assert.equal(cli(dir, 'sprint', 'wave-prep', '--id', '1').reason, 'bad-args');
-  assert.equal(cli(dir, 'sprint', 'wave-settle', '--id', '1', '--out-dir', ROOT, '--pre', 'a'.repeat(40)).reason, 'bad-args');
   // a payload that is a folder, or not JSON, is refused before anything is read
   const notJson = join(ROOT, 'not-json.json');
   writeFileSync(notJson, '{ name: ');

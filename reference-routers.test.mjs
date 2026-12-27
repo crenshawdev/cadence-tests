@@ -308,10 +308,3 @@ test('the first review fits its reference budget, including fallback and unfixed
     assert.ok(size <= limit && size <= 95000, `${size} bytes exceeds ${Math.min(limit, 95000)} for ${files.join(', ')}`);
   }
 });
-
-test('a fix to an ignored plan records its file without requiring a commit', () => {
-  const record = readFileSync(join(REPO, 'cadence-core/references/review-record.md'), 'utf8');
-  assert.match(record, /`fix_file`:[^:]+no commit/);
-  const plan = readFileSync(join(REPO, 'cadence-core/workflows/build-plan.md'), 'utf8');
-  assert.match(plan, /no commit[^.]+`fix_file`/);
-});
