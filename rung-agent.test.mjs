@@ -614,7 +614,7 @@ const CONTRACT_SURFACE_DIGESTS = {
   'cadence-core/templates/PLAN.md': '6cc87254fe53e7e63cdc952c6737e7dbcf71c1c2bb59c006ab259025924e3250',
   'skills/cad-executor-contract/SKILL.md': 'f8d9598040a594d118a7d37569990e77fd91806957cda577beb84397c929912f',
   'skills/cad-plan-checker-contract/SKILL.md': '5ca18e82bf90dafb5311c9fdb8b742c3be172e7962dd1a691c0c5acd05076fdb',
-  'skills/cad-planner-contract/SKILL.md': 'b2e46db32f49152073f5ebceeddcfea7c2b96bd1b37a6845d773fb92ff3be19d',
+  'skills/cad-planner-contract/SKILL.md': '2cc18ebd33c3ad486e20b883e5029e96fe4777e9856650c198015daf3333dbe0',
   'skills/cad-reviewer-contract/SKILL.md': '5b9a180de46e5acc09b56f152305e3dab71277ae36c03520ff62a795cf523669',
   'skills/cad-verifier-contract/SKILL.md': 'dd6c90906bd223c0019e5beff26df1cb3df68653c506371b51794c7ad9134d24',
 };
