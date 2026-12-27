@@ -224,7 +224,7 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
 test('the window moves and drops items with the keys, saves each change without Claude, and says why a save failed', async ($, on) => {
   terminal(on)
   const item = (id: number, title: string) =>
-    ({ id, title, type: 'bug', epic: { id: 3, title: 'Exports' }, description: 'About ' + title, has_tasks: false, acceptance_criteria: [] })
+    ({ id, title, type: 'bug', epic: { id: 3, title: 'Exports' }, description: 'About ' + title, is_started: id === 1, acceptance_criteria: [] })
   let items = [item(1, 'One'), item(2, 'Two'), item(3, 'Three')]
   const requests: object[] = []
   program(on, request => {
@@ -250,7 +250,7 @@ test('the window moves and drops items with the keys, saves each change without 
   await press('return')
   expect(await order()).toEqual(['2', '1', '3'])
   await press('d')
-  expect(await drawn(/^Drop 1, One\? This deletes it/)).toHaveLength(1)
+  expect(await drawn(/^Drop 1, One\? It's planned or partly built, and its tasks go too\./)).toHaveLength(1)
   await press('y')
   expect(await order()).toEqual(['2', '3'])
 
@@ -266,7 +266,7 @@ test('the window moves and drops items with the keys, saves each change without 
 
 test('/cad-next opens the window with the marks and the epics, and c starts the selected one or says why it cannot', async ($, on) => {
   const seen = terminal(on)
-  const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', has_tasks: true, is_ready: true, is_started: true }
+  const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', is_ready: true, is_started: true }
   const list = { items: [item], epics: [{ id: 3, title: 'Logins', description: 'Signing in' }] }
   const happened: string[] = []
   program(on, request => {
