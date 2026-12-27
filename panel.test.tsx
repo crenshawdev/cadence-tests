@@ -30,6 +30,8 @@ function terminal(on: On, isPlaced = true) {
   }) as never)
   on('ui.panes', (() => ({ value: seen.panes })) as never)
   on('session.info', (() => ({ value: { platform: 'linux' } })) as never)
+  on('session.id', (() => ({ value: 'own' })) as never)
+  on('agent.list', (() => ({ value: [] })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', ((_: unknown, e: { name: string }) => {
@@ -209,7 +211,7 @@ test('the panel goes from the first question of /cad-agile to the saved epic wit
   await ui.input({ key: 'text-0', text: typed })
   await ui.press({ key: 'next' })
   expect(requests).toEqual([
-    { typed: title },
+    { typed: title, session: 'own', agentsWorking: false },
     { typed: title },
     { typed: title, answers: { Size: 'Fifty' } },
     { typed: title, answers: { Size: 'Fifty', Description: typed } },
@@ -257,19 +259,20 @@ test('the window moves and drops items with the keys, saves each change without 
   await press('t')
   expect(await order()).toEqual(['2', '3'])
   expect(await drawn(/the disk is full/)).toHaveLength(1)
-  expect(requests).toEqual([{ typed: '1 before 3' }, { typed: 'drop 1', answers: { Drop: 'Yes' } }, { typed: '3 to top' }])
+  const own = { session: 'own', agentsWorking: false }
+  expect(requests).toEqual([{ typed: '1 before 3', ...own }, { typed: 'drop 1', answers: { Drop: 'Yes' }, ...own }, { typed: '3 to top', ...own }])
   await ui.unmount()
 })
 
 test('/cad-next opens the window with the marks and the epics, and c starts the selected one or says why it cannot', async ($, on) => {
   const seen = terminal(on)
-  const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', has_tasks: false, is_ready: true }
+  const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', has_tasks: true, is_ready: true, is_started: true }
   const list = { items: [item], epics: [{ id: 3, title: 'Logins', description: 'Signing in' }] }
   const happened: string[] = []
   program(on, request => {
     if (!request.typed) return { done: true, text: 'the list', ...list }
     happened.push('line ' + request.typed)
-    if (request.typed === '3') return { ok: false, detail: 'Item 3 is ready, and it can\'t be built yet', hint: 'pick another' }
+    if (request.typed === '3') return { ok: false, detail: 'Another Claude Code session is busy in this project', hint: 'wait for it' }
     return { needs: 'claude', saved: 'Switched to v7' }
   })
   on('ui.log', ((_: unknown, e: { text: string }) => {
@@ -284,19 +287,19 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   const ui = await $.ui.mount({ ...PANE, requestId: 'backlog', props: { ...PANE.props, title: 'Backlog', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 20 } } })
   const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text, in: 'backlog' })).map(one => one.text)
   await ui.resize({ columns: 150, rows: 20 })
-  expect((await drawn(/^✓ 3  story +One/))).toHaveLength(1)
+  expect((await drawn(/^▶ 3  story +One/))).toHaveLength(1)
   expect((await drawn(/^  3  epic +Logins/))).toHaveLength(1)
-  expect(await drawn(/recommended because it's first in your backlog/)).toHaveLength(1)
+  expect(await drawn(/, started, recommended because it's the highest one that's started/)).toHaveLength(1)
 
   await ui.key({ key: 'c' })
-  expect(await drawn(/^✗ Item 3 is ready, and it can't be built yet$/)).toHaveLength(1)
+  expect(await drawn(/^✗ Another Claude Code session is busy in this project$/)).toHaveLength(1)
   expect(seen.panes).toHaveLength(1)
 
   await ui.key({ key: 'down' })
   expect(await drawn(/^epic 3, no stories yet/)).toHaveLength(1)
   await ui.key({ key: 'c' })
   expect(happened).toEqual([
-    'line 3', 'Item 3 is ready, and it can\'t be built yet', 'pick another',
+    'line 3', 'Another Claude Code session is busy in this project', 'wait for it',
     'line epic 3', 'Switched to v7', 'cadence:cad-next epic 3',
   ])
   await ui.unmount()
