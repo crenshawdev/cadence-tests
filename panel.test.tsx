@@ -385,3 +385,19 @@ test('closing a panel asks first when something would be lost, from Escape in th
   expect(isOpen).toBe(false)
   expect((await plain).result).toContain('closed the panel early')
 })
+
+test('all of the buttons and the answered mark take a second line in a terminal of 110 by 32', async ($, on) => {
+  terminal(on)
+  const asked = ask($, SIZE, FORMAT)
+  // the panel such a terminal gives
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 44, scroll: { offset: 0, bodyRows: 30 } } })
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'choice-0' })
+  const rows = (await ui.findAll({ type: 'Box' })).filter(box => box.props.flexWrap === 'wrap')
+  expect(rows).toHaveLength(1)
+  for (const shown of ['Back', 'Done', 'Talk to Claude about it', '✓ Answered']) expect(rows[0]?.text).toContain(shown)
+  await ui.press({ key: 'talk' })
+  await asked
+  await ui.unmount()
+})
