@@ -267,7 +267,8 @@ test('the window moves and drops items with the keys, saves each change without 
 test('/cad-next opens the window with the marks and the epics, and c starts the selected one or says why it cannot', async ($, on) => {
   const seen = terminal(on)
   const item = { id: 3, title: 'One', type: 'story', epic: { id: 1, title: 'Exports' }, description: 'About One', is_ready: true, is_started: true }
-  const list = { items: [item], epics: [{ id: 3, title: 'Logins', description: 'Signing in' }] }
+  const spike = { ...item, id: 2, title: 'Try it', type: 'spike' }
+  const list = { items: [spike, item], epics: [{ id: 3, title: 'Logins', description: 'Signing in' }] }
   const happened: string[] = []
   program(on, request => {
     if (!request.typed) return { done: true, text: 'the list', ...list }
@@ -289,6 +290,9 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   await ui.resize({ columns: 150, rows: 20 })
   expect((await drawn(/^▶ 3  story +One/))).toHaveLength(1)
   expect((await drawn(/^  3  epic +Logins/))).toHaveLength(1)
+  // a started spike above it is passed over
+  expect(await drawn(/^spike 2, .*, started$/)).toHaveLength(1)
+  await ui.key({ key: 'down' })
   expect(await drawn(/, started, recommended because it's the highest one that's started/)).toHaveLength(1)
 
   await ui.key({ key: 'c' })
