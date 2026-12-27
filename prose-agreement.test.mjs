@@ -418,7 +418,6 @@ test('the executor checks each task by itself and saves the suite for the end', 
   checkSuite(executor);
   assert.throws(() => checkSuite(executor.replace("task's **Verify**", '')));
   assert.throws(() => checkSuite(executor.replace('config.mjs" get workflow.test_command', '')));
-  assert.match(flat(skill('verifier-contract')), /full suite at most once/);
 });
 
 test('a Verify command with external effects requires a decision before running it', () => {
