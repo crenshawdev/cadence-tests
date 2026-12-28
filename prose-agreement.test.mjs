@@ -65,7 +65,7 @@ test('the schema, detector and surface interview offer the same categories', () 
 
 test('a plan cannot prescribe guessed names and its verification decides completion', () => {
   assert.match(doc('cadence-core/templates/PLAN.md'), /\*\*Action:\*\*[\s\S]*?\*\*Verify:\*\*/);
-  assert.match(flat(planner), /Don't name ones that don't exist/);
+  assert.match(flat(planner), /name it and mark it as new/);
   assert.match(flat(skill('plan-checker-contract')), /name for code that doesn't exist is wrong/);
   assert.match(flat(executor), /passes a task's \*\*Verify\*\*.*allowed/);
 });
