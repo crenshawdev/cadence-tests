@@ -15,8 +15,8 @@ import {
   unholdStory, updateLanding,
 } from '../cadence-core/bin/lib/agile-records.mjs';
 import {
-  appliedOutside, changedOnlyUnder, commitsPast, deleteBranchAt, dirtyOutside, ensureReleaseBranch, ignoreLandingFiles, makeBranch, makeFixBranch, makeTag,
-  mergeBaseOf, deleteLocalBranch, newestChange, pathsOutside, rangeLine, rangeSubjects, readBranch, readCommit, readMain, untrackedOutside,
+  changedOnlyUnder, commitsPast, deleteBranchAt, dirtyOutside, ensureReleaseBranch, ignoreLandingFiles, makeBranch, makeFixBranch,
+  mergeBaseOf, rangeLine, rangeSubjects, readBranch, readCommit, readMain, untrackedOutside,
 } from '../cadence-core/bin/lib/agile-git.mjs';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
 
@@ -61,9 +61,8 @@ const OFF = join(ROOT, 'off', '.planning');
 
 // --- agile.mjs ---
 
-test('every record, landing and release call refuses a project off the agile path and makes no folder', () => {
+test('every record and landing call refuses a project off the agile path and makes no folder', () => {
   const calls = [
-    ['release', 'notes', '--version', '1.0.0'], ['release', 'write', '--version', '1.0.0'], ['release', 'merge', '--version', '1.0.0'],
     ['sprint', 'retro-write', '--id', '1', '--payload', 'p.json'], ['sprint', 'promote', '--id', '1', '--lesson', '1', '--commit', 'abc'],
     ['sprint', 'branch', '--id', '1'], ['sprint', 'merge-back', '--id', '1'], ['pull-in'],
     ['sprint', 'landing-start', '--id', '1', '--back', 'ST-1'], ['sprint', 'landing-pick', '--id', '1'], ['sprint', 'landing-suite', '--id', '1'],
@@ -77,7 +76,6 @@ test('every record, landing and release call refuses a project off the agile pat
 
 test('a missing or malformed flag is refused by name before the project is read', () => {
   const cases = [
-    [['release', 'notes'], 'missing-flag'], [['release', 'write'], 'missing-flag'], [['release', 'tag'], 'missing-flag'],
     [['sprint', 'branch'], 'missing-flag'], [['sprint', 'branch', '--id', 'one'], 'bad-id'],
     [['sprint', 'merge-back', '--id', 'one'], 'bad-id'], [['sprint', 'landing-start'], 'missing-flag'], [['sprint', 'landing-start', '--id', '1'], 'missing-flag'],
     [['sprint', 'landing-start', '--id', '1', '--back', ' , '], 'no-stories'], [['sprint', 'landing-start', '--id', '1', '--back', 'ST-1,story-2'], 'bad-id'],
@@ -103,7 +101,6 @@ test('outside a repository the calls that read git refuse as not-git, and the re
     assert.equal(cli(dir, ...args).reason, 'not-git', args.join(' '));
   }
   assert.equal(cli(dir, 'story', 'show', '--id', 'ST-9').reason, 'no-record');
-  assert.equal(cli(dir, 'release', 'notes', '--version', '1.0.0').reason, 'no-release');
   assert.equal(cli(dir, 'sprint', 'outcome', '--id', '9', '--to', 'accepted').reason, 'no-record');
   assert.equal(cli(dir, 'sprint', 'fix-story', '--id', '9', '--payload', payload({ ...STORY, size: 'S' })).reason, 'no-record');
   // a payload that is a folder, or not JSON, is refused before anything is read
@@ -189,12 +186,9 @@ test('a fix branch is made from main once, and its name is taken after', () => {
   assert.equal(cli(REPO_DIR, 'fix-branch', '--slug', 'login-timeout').reason, 'branch-taken');
 });
 
-test('with no release branch yet a landing start and a release say so, and a range takes only an ignored clone as its repo', () => {
+test('with no release branch yet a landing start says so, and a range takes only an ignored clone as its repo', () => {
   assert.equal(cli(REPO_DIR, 'sprint', 'landing-start', '--id', '1', '--back', 'ST-1').reason, 'no-release-branch');
   assert.equal(cli(REPO_DIR, 'story', 'range', '--id', 'ST-1', '--start', '--repo', 'nope').reason, 'bad-repo');
-  // a release is written on the release branch and merged from it, so neither runs from main
-  assert.equal(cli(REPO_DIR, 'release', 'write', '--version', 'v5.0').reason, 'wrong-branch');
-  assert.equal(cli(REPO_DIR, 'release', 'merge', '--version', 'v5.0').reason, 'no-release-branch');
 });
 
 test('a merge-back refuses a sprint record that doesn\'t read, not as a missing one', () => {
@@ -343,21 +337,6 @@ test('a branch is made once at the commit asked, and a name git can\'t take is r
   assert.equal(readMain(G, 'bad..name', 'start from').reason, 'no-main');
 });
 
-test('a branch is deleted only at the commit it was read at, and never while it is checked out', () => {
-  assert.equal(deleteLocalBranch(G, 'main', A).reason, 'branch-checked-out');
-  assert.equal(makeBranch(G, 'to-delete', A).created, true);
-  assert.equal(deleteLocalBranch(G, 'to-delete', B).reason, 'git-failed');
-  assert.deepEqual(deleteLocalBranch(G, 'to-delete', A), { ok: true });
-  assert.equal(readBranch(G, 'to-delete').sha, null);
-});
-
-test('a tag is never moved, and its message file never stays behind', () => {
-  assert.deepEqual(makeTag(G, '9.9.9', A, 'notes\n'), { ok: true });
-  assert.equal(makeTag(G, '9.9.9', B, 'other\n').reason, 'git-failed');
-  assert.equal(git(G, 'rev-parse', '9.9.9^{commit}'), A);
-  assert.equal(existsSync(join(G, '.git', `cadence-tag-${process.pid}.msg`)), false);
-});
-
 test('two histories that share no commit meet nowhere', () => {
   assert.deepEqual(mergeBaseOf(G, A, B), { ok: true, sha: A });
   const orphan = git(G, 'commit-tree', `${A}^{tree}`, '-m', 'unrelated');
@@ -370,15 +349,11 @@ test('the range and history reads answer a commit they can\'t use as empty or re
   assert.deepEqual(rangeLine(G, { first: 'f'.repeat(40), last: B }), { ok: true, ids: [], merges: [] });
   assert.deepEqual(commitsPast(G, { last: A, built: 'short', agile: join(G, '.planning', 'agile') }), { ok: true, holds: false, commits: [] });
   assert.match(rangeSubjects(G, A, { first: A, last: B }).why, /doesn't hold/);
-  assert.equal(newestChange(G, 'no-such-ref', 'a.txt').reason, 'git-failed');
-  assert.equal(appliedOutside(G, { mainTip: 'no-such-ref', cutAt: A, pin: B, dir: '.planning/agile/releases/1.0.0', version: '1.0.0' }).reason, 'git-failed');
   assert.equal(changedOnlyUnder(G, { from: 'no-such-ref', to: B, dir: '.planning' }).reason, 'git-failed');
-  assert.equal(pathsOutside(G, { from: 'no-such-ref', to: B, dir: '.planning' }).reason, 'git-failed');
 });
 
 test('the working-tree reads refuse a folder outside any repository', () => {
-  for (const got of [dirtyOutside(OUTSIDE, ''), untrackedOutside(OUTSIDE, '', 'run'), changedOnlyUnder(OUTSIDE, { from: A, to: B, dir: 'x' }),
-    pathsOutside(OUTSIDE, { from: A, to: B, dir: 'x' })]) {
+  for (const got of [dirtyOutside(OUTSIDE, ''), untrackedOutside(OUTSIDE, '', 'run'), changedOnlyUnder(OUTSIDE, { from: A, to: B, dir: 'x' })]) {
     assert.equal(got.reason, 'git-failed');
   }
 });

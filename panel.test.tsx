@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
@@ -14,18 +14,20 @@ const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JS
 
 // Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
 function terminal(on: On, isPlaced = true) {
-  const seen = { panes: [] as { id: string }[], opened: 0, tools: [] as string[] }
+  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], isPlaced }
   let close = (_: unknown) => {}
   const closed = () => new Promise(resolve => { close = resolve })
+  const without = (id: string) => seen.panes.filter(pane => pane.id !== id)
   on('ui.open', (async (_: unknown, e: { id: string; wait?: true }) => {
     if (e.wait) return { value: await closed() }
     seen.opened += 1
-    seen.panes = [{ id: e.id }]
-    return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'The terminal is too narrow.' } }
+    seen.panes = [...without(e.id), { id: e.id, isPlaced: seen.isPlaced }]
+    return { value: seen.isPlaced ? { isPlaced: true } : { isPlaced: false, reason: 'The terminal is too narrow.' } }
   }) as never)
-  on('ui.close', ((_: unknown, e: { value?: unknown }) => {
-    seen.panes = []
-    close({ isPlaced: true, value: e.value })
+  on('ui.close', ((_: unknown, e: { id: string; value?: unknown }) => {
+    seen.panes = without(e.id)
+    // only the panel that asks is ever waited on
+    if (e.id === 'ask') close({ isPlaced: true, value: e.value })
     return { value: undefined }
   }) as never)
   on('ui.panes', (() => ({ value: seen.panes })) as never)
@@ -179,7 +181,7 @@ test('a session nobody can answer in is not offered the tool', async ($, on) => 
   await $.session.start({ cwd: '/', surface: null, isInteractive: false })
   expect(seen.tools).toEqual([])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(seen.tools).toEqual(['ask'])
+  expect(seen.tools).toEqual(['release', 'ask'])
 })
 
 test('the panel goes from the first question of /cad-agile to the saved epic without Claude', async ($, on) => {
@@ -404,4 +406,170 @@ test('all of the buttons and the answered mark take a second line in a terminal 
   await ui.press({ key: 'talk' })
   await asked
   await ui.unmount()
+})
+
+const RELEASE_PANE = { ...PANE, requestId: 'release', props: { ...PANE.props, title: 'Release v7.0.0', isFocused: false } } as const
+
+test('the release panel counts every second and looks every five, also once closed, and every ending reaches the chat', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-28T10:00:00Z') })
+  const seen = terminal(on)
+  const logged: string[] = []
+  const under: (string | undefined)[] = []
+  const heard: (readonly string[] | undefined)[] = []
+  on('ui.log', ((_: unknown, e: { text: string }) => {
+    logged.push(e.text)
+    return { value: undefined }
+  }) as never)
+  on('ui.status', ((_: unknown, e: { text?: string }) => {
+    under.push(e.text)
+    return { value: undefined }
+  }) as never)
+  on('prompt.submit', (_, e) => {
+    heard.push(e.context)
+    return { text: e.text, origin: e.origin }
+  })
+
+  const follow = { version: 'v7.0.0', main: { needs_request: true, checks: ['self-verify'] } }
+  const job = { mark: '●', text: 'self-verify', note: 'Run it', started_at: '2026-12-28T10:00:00Z', is_under: true }
+  const lines = [{ mark: '✓', text: 'Merged into main and tagged here' }, { mark: '●', text: 'Checks: 0 of 1 passed' }, job]
+  const onItsWay = 'v7.0.0 is on its way, and you can follow it in the panel. Closing the panel doesn\'t stop the release.'
+  const released = 'v7.0.0 has been released, and everything is up to date on the remote.'
+  const done = [{ mark: '✓', text: 'Merged into main and tagged here' }, { mark: '✓', text: 'Checks: all 1 passed' }]
+  const local = 'v8.0.0 has been released. This project doesn\'t have a remote, so it is only local.\n\nExports\n- Write CSV'
+  const requests: object[] = []
+  // what was open each time the program was called
+  const open: string[] = []
+  const replies: object[] = [
+    { saved: '', text: onItsWay, lines, follow },
+    // a look that saw nothing
+    { saved: '', follow },
+    { saved: '', follow },
+    { saved: '', done: true, text: released, lines: done },
+    { needs: 'questions', title: 'Release', unsaved: 'nothing was released', saved: '' },
+    { ask: { title: 'Release', questions: [{ name: 'Version', ask: 'What version is this release?', required: true }] }, missing: '', saved: '' },
+    { ask: null, missing: '', saved: '', done: true, text: local },
+  ]
+  program(on, request => {
+    requests.push(request)
+    open.push(seen.panes.map(pane => pane.id).join(' '))
+    return replies[requests.length - 1]!
+  })
+  const type = (args: string) => $.command.run({ command: 'cadence:cad-release', args, origin: { kind: 'composer' } } as never) as Promise<{ text: string }>
+
+  expect((await type('v7.0.0')).text).toBe(onItsWay)
+  expect(seen.panes).toEqual([{ id: 'release', isPlaced: true }])
+  const ui = await $.ui.mount(RELEASE_PANE)
+  const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text })).map(one => one.text)
+  expect(await drawn(/^Release v7\.0\.0$/)).toHaveLength(1)
+  expect(await drawn(/self-verify  Run it  0:00$/)).toHaveLength(1)
+  await clock.advance(1000)
+  expect(await drawn(/self-verify  Run it  0:01$/)).toHaveLength(1)
+  expect(requests).toHaveLength(1)
+  await clock.advance(4000)
+  const own = { session: 'own', agentsWorking: false }
+  expect(requests[1]).toEqual({ typed: 'v7.0.0', follow, ...own })
+  // the old lines stay
+  expect(await drawn(/self-verify  Run it  0:05$/)).toHaveLength(1)
+  await ui.unmount()
+
+  // closed by hand, which takes it off the list. It goes on looking, and nothing turns up under the prompt.
+  seen.panes = []
+  await clock.advance(5000)
+  expect(requests).toHaveLength(3)
+  expect(under.filter(Boolean)).toEqual([])
+
+  // typed again where it can't be drawn: nothing new starts, and there's one line under the prompt
+  seen.isPlaced = false
+  expect((await type('v7.0.0')).text).toBe(onItsWay)
+  expect(requests).toHaveLength(3)
+  expect(under.at(-1)).toBe('v7.0.0 · checks: 0 of 1 passed · 0:10')
+  await clock.advance(5000)
+  expect(logged).toEqual([released])
+  expect(under.at(-1)).toBeUndefined()
+  expect(seen.panes).toEqual([])
+  await clock.advance(10_000)
+  expect(requests).toHaveLength(4)
+  const say = () => $.prompt.submit({ text: 'and now?', wait: false, origin: { kind: 'composer' } })
+  await say()
+  await say()
+  expect(heard).toEqual([['This is how /cad-release ended. The user has seen it:\n' + released], undefined])
+
+  // asked for the version, the release panel opens behind the question and closes when there's nothing to follow
+  seen.isPlaced = true
+  logged.length = 0
+  await type('')
+  const question = await $.ui.mount(PANE)
+  await question.input({ key: 'text-0', text: 'v8.0.0' })
+  await question.press({ key: 'next' })
+  expect(requests.at(-1)).toEqual({ typed: '', answers: { Version: 'v8.0.0' }, ...own })
+  expect(open.at(-1)).toBe('ask release')
+  expect(logged.join('\n')).toBe(local.replace('\n\n', '\n'))
+  expect(seen.panes).toEqual([])
+  await question.unmount()
+})
+
+test('after a failed check Claude gets what the program gave, and its tool brings the release back', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = terminal(on)
+  const submitted: { text: string; context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push({ text: e.text, context: e.context })
+    return { text: e.text, origin: e.origin }
+  })
+  on('ui.log', (() => ({ value: undefined })) as never)
+  on('fs.read', (() => ({ value: 'Before.\n<step name="failed-check">\nAsk before you fix it.\n</step>\nAfter.' })) as never)
+  const follow = { version: 'v7.0.0' }
+  const failed = 'v7.0.0 has not been released because self-verify failed. You can look at the run here:\nhttps://github.com/team/app/actions/runs/5/job/9'
+  const check = { log: 'gh api repos/team/app/actions/jobs/9/logs', branch: 'v7' }
+  const lines = [{ mark: '✗', text: 'Checks: self-verify failed' }]
+  const requests: object[] = []
+  const replies: object[] = [
+    { saved: '', text: 'on its way', lines: [{ mark: '●', text: 'Checks: 0 of 1 passed' }], follow },
+    { saved: '', done: true, text: failed, failed: check, lines },
+    { saved: '', text: 'on its way again', lines: [{ mark: '●', text: 'Checks: 0 of 1 passed' }], follow },
+  ]
+  program(on, request => {
+    requests.push(request)
+    return replies[requests.length - 1]!
+  })
+  const again = () => $.tool.call({ tool: 'mcp__cadence__release' } as never)
+
+  expect(JSON.stringify(await again())).toContain('no failed check')
+  expect(requests).toEqual([])
+  await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind: 'composer' } } as never)
+  await clock.advance(5000)
+  expect(submitted.map(one => one.text)).toEqual([
+    failed + '\n\nfailed: ' + JSON.stringify(check) + '\n\n<step name="failed-check">\nAsk before you fix it.\n</step>',
+  ])
+  // it stays for you to see what failed
+  expect(seen.panes.map(pane => pane.id)).toEqual(['release'])
+  // Claude has heard, so your next message carries nothing
+  await $.prompt.submit({ text: 'yes', wait: false, origin: { kind: 'composer' } })
+  expect(submitted.at(-1)).toEqual({ text: 'yes', context: undefined })
+
+  expect(String((await again()).result)).toBe('on its way again')
+  expect(requests.at(-1)).toEqual({ typed: 'v7.0.0', session: 'own', agentsWorking: false })
+  const ui = await $.ui.mount(RELEASE_PANE)
+  expect(await ui.find({ type: 'Text', text: /● Checks: 0 of 1 passed/ })).toBeDefined()
+  await ui.unmount()
+  // it's on its way, so there's nothing to run again
+  expect(JSON.stringify(await again())).toContain('no failed check')
+  expect(requests).toHaveLength(3)
+})
+
+test('from a phone or a headless run, /cad-release goes straight to Claude', async ($, on) => {
+  terminal(on)
+  const called: object[] = []
+  const passed: string[] = []
+  program(on, request => {
+    called.push(request)
+    return {}
+  })
+  on('command.run', ((_: unknown, e: { command: string; args: string }) => {
+    passed.push(e.command + ' ' + e.args)
+    return {}
+  }) as never)
+  for (const kind of ['bridge', 'sdk']) await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind } } as never)
+  expect(passed).toEqual(['cadence:cad-release v7.0.0', 'cadence:cad-release v7.0.0'])
+  expect(called).toEqual([])
 })

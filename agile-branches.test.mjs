@@ -150,7 +150,7 @@ test('a release branch whose version is already tagged is a finished release and
   const before = heads(dir);
   const r = agileCli(dir, 'release-branch');
   assert.deepEqual([r.ok, r.reason, r.version, r.branch], [false, 'release-branch-released', 'v5.0', 'release/v5.0'], JSON.stringify(r));
-  assert.match(r.hint, /cad-release/);
+  assert.match(r.hint, /git branch -d release\/v5\.0\) and unset cadence\.releaseBranch/);
   assert.equal(heads(dir), before);
 });
 

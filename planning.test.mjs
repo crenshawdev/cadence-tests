@@ -135,11 +135,6 @@ export function answerSetup(dir, { old = false } = {}) {
   return dir;
 }
 
-/** Names the open release's branch in the project's settings, as release-branch --version records it. @param {string} dir @param {string} name */
-export function nameRelease(dir, name) {
-  projectSettings(dir, (s) => { s.git = { ...s.git, release_branch_name: name }; });
-}
-
 // The agile.mjs test harness: the agile-* siblings import these rather than each carrying a copy.
 export const AGILE_BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'agile.mjs');
 export const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };

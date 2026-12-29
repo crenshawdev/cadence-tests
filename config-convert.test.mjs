@@ -150,7 +150,7 @@ test('route: a story that touches a risk surface routes the same plan review bef
   }
 });
 
-test('git.release_files true in both files: release files still sets the version after converting', (t) => {
+test('git.release_files true in both files: release-files.mjs still sets the version after converting', (t) => {
   const p = project(t, { settings: { git: { release_files: true, release_branch_name: 'release/v1.2.0' } }, top: { git: { release_files: true } } });
   writeFileSync(join(p.root, 'package.json'), '{\n  "name": "toolshed",\n  "version": "0.9.0"\n}\n');
   gitIn(p, 'add', 'package.json');
@@ -160,10 +160,8 @@ test('git.release_files true in both files: release files still sets the version
   const first = agile('backlog', 'show');
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(existsSync(p.file), false, 'the first agile call converted');
-  assert.equal(sectionsOf(p)[p.root].git.release_files, true, 'its yes stays: agile reads it from the project\'s layer alone');
-  gitIn(p, 'branch', 'release/v1.2.0');
-  gitIn(p, 'switch', '-q', 'release/v1.2.0');
-  const done = agile('release', 'files', '--version', 'v1.2.0');
+  assert.equal(sectionsOf(p)[p.root].git.release_files, true, 'its yes stays: the script reads it from the project\'s layer alone');
+  const done = call(p, 'release-files.mjs', ['--version', '1.2.0']);
   assert.deepEqual([done.ok, done.changed], [true, ['package.json']], JSON.stringify(done));
   assert.match(readFileSync(join(p.root, 'package.json'), 'utf8'), /"version": "1\.2\.0"/);
 });
