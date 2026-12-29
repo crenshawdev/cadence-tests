@@ -67,7 +67,7 @@ test('a plan cannot prescribe guessed names and its verification decides complet
   assert.match(doc('cadence-core/templates/PLAN.md'), /\*\*Action:\*\*[\s\S]*?\*\*Verify:\*\*/);
   assert.match(flat(planner), /name it and mark it as new/);
   assert.match(flat(skill('plan-checker-contract')), /name for code that doesn't exist is wrong/);
-  assert.match(flat(executor), /passes a task's \*\*Verify\*\*.*allowed/);
+  assert.match(flat(executor), /\*\*Verify says when a task is done,\*\*/);
 });
 
 test('the planner names lockfiles', () => {
