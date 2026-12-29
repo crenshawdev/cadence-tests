@@ -27,17 +27,6 @@ export const seamSource = () => [PLANNING, ...readdirSync(PLANNING_DIR)
   .filter((f) => f.endsWith('.mjs')).sort().map((f) => join(PLANNING_DIR, f))]
   .map((f) => readFileSync(f, 'utf8')).join('\n');
 
-// Give the project a roadmap for the old-path check.
-export function ensureRoadmap(dir) {
-  const file = join(dir, 'ROADMAP.md');
-  if (existsSync(file)) return;
-  let names = [];
-  try { names = readdirSync(join(dir, 'phases')); } catch { /* no folders, an empty list is a closed roadmap */ }
-  const legal = names.filter((n) => /^[1-9]\d*(?:\.[1-9]\d*)?$/.test(n)).sort((a, b) => Number(a) - Number(b));
-  const lines = legal.map((n) => `- [ ] **Phase ${n}: Phase ${n}** - fixture`);
-  writeFileSync(file, `# Roadmap: Fixture\n\n## Phases\n\n${lines.join('\n')}${lines.length ? '\n' : ''}`);
-}
-
 /** Stamp a planning directory with the empty state file, as if an earlier seam call had met it. */
 export function stampState(dir) {
   const r = stampEmpty(dir);

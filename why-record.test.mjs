@@ -573,7 +573,7 @@ test('a non-survived entry does not return', () => {
   // the v3.6.0 close (`d8173830`) deleted that directory; the bytes are the
   // same bytes, committed here so a LATER close cannot delete them out from
   // under this case (D-05). Copying a real record is still reading a real
-  // record - `fixtures/verbatim.trace.jsonl` is the same move.
+  // record.
   const onDisk = readFileSync(join(TESTS, 'fixtures', 'why.adjudication-v3.6.0-1-1.json'), 'utf8');
   const live = parseAdjudication(onDisk);
   assert.equal(live.ok, true);
