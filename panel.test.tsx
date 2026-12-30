@@ -557,6 +557,210 @@ test('after a failed check Claude gets what the program gave, and its tool bring
   expect(requests).toHaveLength(3)
 })
 
+const OUT = { version: 'v6.0.3', is_out: true }
+const RELEASED = 'v6.0.3 has been released, and everything is up to date on the remote.'
+const IN_V7 = 'patch-6.0.3 is in v7 now.'
+const BRING = { name: 'Bring in', ask: 'Do you want to bring patch-6.0.3 into v7 now?', choices: ['Yes', 'Not now'], reasons: 'v7 doesn\'t have these fixes yet.', downside: 'The two can clash, and then you have that to settle first.' }
+// What a panel call or a look gets once the release is out with that question left.
+const LEFT = { ask: { title: 'Release', questions: [BRING] }, missing: '', unsaved: 'patch-6.0.3 isn\'t in v7 yet', follow: OUT }
+// What a typed line gets then.
+const LEFT_ON_LINE = { saved: RELEASED, needs: 'questions', title: 'Release', unsaved: LEFT.unsaved, follow: OUT }
+const OWN = { session: 'own', agentsWorking: false }
+
+// What the chat shows, and what goes to Claude.
+function chat(on: On) {
+  const seen = { clock: mock.clock(on), logged: [] as string[], submitted: [] as { text: string; context?: readonly string[] }[] }
+  on('ui.log', ((_: unknown, e: { text: string }) => {
+    seen.logged.push(e.text)
+    return { value: undefined }
+  }) as never)
+  on('ui.status', (() => ({ value: undefined })) as never)
+  on('prompt.submit', (_, e) => {
+    seen.submitted.push({ text: e.text, context: e.context })
+    return { text: e.text, origin: e.origin }
+  })
+  return seen
+}
+
+// Each request gets the next of these, and is kept.
+const answersInTurn = (on: On, replies: object[]) => {
+  const requests: object[] = []
+  program(on, request => {
+    requests.push(request)
+    return replies[requests.length - 1]!
+  })
+  return requests
+}
+
+const release = ($: Engine, args: string) => $.command.run({ command: 'cadence:cad-release', args, origin: { kind: 'composer' } } as never) as Promise<{ text: string }>
+const say = ($: Engine) => $.prompt.submit({ text: 'and now?', wait: false, origin: { kind: 'composer' } })
+const news = (...lines: string[]) => ['This is how /cad-release ended. The user has seen it:\n' + lines.join('\n')]
+
+const yes = async ($: Engine) => {
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'next' })
+  await ui.unmount()
+}
+
+test('a look that finds the release out with a question asks it, and Claude gets both texts', async ($, on) => {
+  const seen = terminal(on)
+  const heard = chat(on)
+  const { clock } = heard
+  const follow = { version: 'v6.0.3' }
+  const requests = answersInTurn(on, [
+    { saved: '', text: 'on its way', lines: [{ mark: '●', text: 'Checks: 0 of 1 passed' }], follow },
+    { ...LEFT, saved: RELEASED, lines: [{ mark: '✓', text: 'Checks: all 1 passed' }] },
+    { ...LEFT, saved: '' },
+    { ask: null, missing: '', saved: '', done: true, text: IN_V7 },
+  ])
+
+  await release($, 'v6.0.3')
+  await clock.advance(5000)
+  expect(heard.logged).toEqual([RELEASED])
+  expect(seen.panes.map(pane => pane.id)).toEqual(['ask'])
+  await yes($)
+
+  expect(requests.slice(2)).toEqual([
+    { typed: 'v6.0.3', follow: OUT, ...OWN },
+    { typed: 'v6.0.3', answers: { 'Bring in': 'Yes' }, follow: OUT, ...OWN },
+  ])
+  expect(heard.logged).toEqual([RELEASED, IN_V7])
+  expect(seen.panes).toEqual([])
+  // nothing is looked at anymore
+  await clock.advance(10_000)
+  expect(requests).toHaveLength(4)
+  await say($)
+  expect(heard.submitted.map(one => one.context)).toEqual([news(RELEASED, IN_V7)])
+})
+
+test('a version typed on the line or given in the panel gets the same question and the same news', async ($, on) => {
+  const seen = terminal(on)
+  const heard = chat(on)
+  const requests = answersInTurn(on, [
+    LEFT_ON_LINE,
+    { ...LEFT, saved: '' },
+    { ask: null, missing: '', saved: '', done: true, text: IN_V7 },
+    { needs: 'questions', title: 'Release', unsaved: 'nothing was released', saved: '' },
+    { ask: { title: 'Release', questions: [{ name: 'Version', ask: 'What version is this release?', required: true }] }, missing: '', saved: '' },
+    { ...LEFT, saved: RELEASED },
+    { ask: null, missing: '', saved: '', done: true, text: IN_V7 },
+  ])
+
+  expect((await release($, 'v6.0.3')).text).toBe(RELEASED + '\nThe questions are in the panel.')
+  await heard.clock.advance(0)
+  await yes($)
+  await say($)
+  expect(heard.submitted.at(-1)?.context).toEqual(news(RELEASED, IN_V7))
+
+  await release($, '')
+  await heard.clock.advance(0)
+  const ui = await $.ui.mount(PANE)
+  await ui.input({ key: 'text-0', text: 'v6.0.3' })
+  await ui.press({ key: 'next' })
+  // the question about the patch comes in the same panel
+  expect(await ui.find({ type: 'Text', text: BRING.ask })).toBeDefined()
+  expect(seen.panes.map(pane => pane.id)).toEqual(['ask'])
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'next' })
+  await ui.unmount()
+  expect(requests.at(-1)).toEqual({ typed: '', answers: { Version: 'v6.0.3', 'Bring in': 'Yes' }, follow: OUT, ...OWN })
+  await say($)
+  expect(heard.submitted.at(-1)?.context).toEqual(news(RELEASED, IN_V7))
+})
+
+test('closing the panel on the question about a patch says it is not in yet', async () => {
+  // The test kit can't close a pane the way a person does, so this runs the panel's own hooks.
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: { command?: string; id?: string }, hook: Hook) => {
+    if (matcher.command === 'cadence:cad-release') hooks['typed'] = hook
+    if (event === 'ui.close' && matcher.id === 'ask') hooks['close'] = hook
+  }) as never, {})
+  const state = new Map<string, unknown>()
+  const logged: string[] = []
+  const replies = [LEFT_ON_LINE, { ...LEFT, saved: '' }]
+  // the panel puts the keyboard on the question last of all
+  let isShown = () => {}
+  const shown = new Promise<void>(resolve => { isShown = resolve })
+  const $ = {
+    plugin: { root: '/plugin' },
+    state: {
+      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
+      set: async (at: { key: string }, value: unknown) => {
+        state.set(at.key, value)
+        return { isSet: true, version: 0 }
+      },
+    },
+    session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
+    agent: { list: async () => [] },
+    clock: { now: async () => 0 },
+    process: { run: async () => ({ stdout: JSON.stringify({ ok: true, ...replies.shift() }), stderr: '' }) },
+    ui: {
+      panes: async () => [],
+      open: async () => ({ isPlaced: true }),
+      close: async () => {},
+      log: (text: string) => logged.push(text),
+      focus: async () => {
+        isShown()
+        return {}
+      },
+      scroll: async () => ({}),
+    },
+  }
+  const next = async () => ({})
+
+  await hooks['typed']!($, { args: 'v6.0.3', origin: { kind: 'composer' } }, next)
+  await shown
+  // and then the run that asked has to end
+  for (let turn = 0; turn < 100; turn += 1) await undefined
+  await hooks['close']!($, { id: 'ask', origin: { kind: 'person' } }, next)
+  expect(logged).toEqual(['The panel was closed, so patch-6.0.3 isn\'t in v7 yet.'])
+})
+
+test('when the panel cannot take the question about a patch, Claude is asked to ask it', async ($, on) => {
+  const seen = terminal(on, false)
+  const heard = chat(on)
+  on('fs.read', (() => ({ value: '"program" <command> <call> <<\'CADENCE\'' })) as never)
+  on('tool.list', (() => ({ value: [{ name: 'AskUserQuestion' }] })) as never)
+  const requests = answersInTurn(on, [LEFT_ON_LINE, LEFT_ON_LINE])
+  const asked = (text: string) => {
+    expect(text).toContain('cad-release box <<')
+    expect(text).toContain('{"typed":"v6.0.3","follow":{"version":"v6.0.3","is_out":true}}')
+  }
+
+  expect((await release($, 'v6.0.3')).text).toBe(RELEASED)
+  await heard.clock.advance(0)
+  expect(heard.submitted).toHaveLength(1)
+  asked(heard.submitted[0]!.text)
+
+  // other questions are in the panel, and what's shown isn't that nothing was saved
+  seen.isPlaced = true
+  seen.panes = [{ id: 'ask', isPlaced: true }]
+  expect((await release($, 'v6.0.3')).text).toBe(RELEASED)
+  await heard.clock.advance(0)
+  expect(heard.submitted).toHaveLength(2)
+  asked(heard.submitted[1]!.text)
+  expect(requests).toHaveLength(2)
+})
+
+test('a clash that Claude is to settle goes to it at once, with the step for it', async ($, on) => {
+  terminal(on)
+  const heard = chat(on)
+  on('fs.read', (() => ({ value: '<step name="failed-check">\nNo.\n</step>\n<step name="clash">\nSettle it.\n</step>\nAfter.' })) as never)
+  const clashed = 'patch-6.0.3 and v7 clash, and Claude is settling it now.'
+  const clash = { patch: 'patch-6.0.3', branch: 'v7', files: ['export.txt'], back: 'patch-6.0.3' }
+  answersInTurn(on, [LEFT_ON_LINE, { ...LEFT, saved: '' }, { ask: null, missing: '', saved: '', done: true, text: clashed, clash }])
+
+  await release($, 'v6.0.3')
+  await heard.clock.advance(0)
+  await yes($)
+  await heard.clock.advance(0)
+  expect(heard.submitted.map(one => one.text)).toEqual([
+    clashed + '\n\nclash: ' + JSON.stringify(clash) + '\n\n<step name="clash">\nSettle it.\n</step>',
+  ])
+})
+
 test('from a phone or a headless run, /cad-release goes straight to Claude', async ($, on) => {
   terminal(on)
   const called: object[] = []
