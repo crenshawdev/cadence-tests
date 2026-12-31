@@ -37,30 +37,51 @@ function git(args, opts = {}) {
   execFileSync('git', args, { stdio: 'ignore', env: GIT_ENV, ...opts });
 }
 
+/** A stand-in for Cadence's program, in `dir`: it prints this answer and ends with this code. */
+function standIn(dir, answer, code = 0) {
+  const file = join(dir, 'program');
+  writeFileSync(file, `#!/bin/sh\necho '${JSON.stringify(answer)}'\nexit ${code}\n`, { mode: 0o755 });
+  return file;
+}
+
+// The program knows no project unless a test says so: none depends on a built one, or reads the dev's own database.
+const SEAM = { CADENCE_TEST_SEAM: '1', CADENCE_PROGRAM: standIn(NO_GLOBAL_ROOT, { ok: true, project: null }) };
+
 /** Feed the hook a raw stdin payload; return trimmed stdout. */
-function guardRaw(input) {
+function guardRaw(input, env = {}) {
   return execFileSync('node', [GUARD], {
     encoding: 'utf8',
     input,
     // the push rail reads git config, so the dev's own ~/.gitconfig stays out of it
-    env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+      ...SEAM, ...env },
   }).trim();
 }
 
-/** Feed the hook a PreToolUse payload; return the parsed decision or null. */
-function guard(command, cwd) {
-  const stdout = guardRaw(JSON.stringify({ tool_input: { command }, cwd }));
-  return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
+/** Feed the hook a PreToolUse payload; return everything it printed, parsed, or null. */
+function printed(command, cwd, env) {
+  const stdout = guardRaw(JSON.stringify({ tool_input: { command }, cwd }), env);
+  return stdout ? JSON.parse(stdout) : null;
 }
 
-/** A Cadence project fixture: git repo on `branch` with a .planning dir. */
-function project(t, branch, config) {
-  const dir = tmp(t, 'cad-guard-repo-');
+/** The same, for the decision alone. */
+function guard(command, cwd, env) {
+  return printed(command, cwd, env)?.hookSpecificOutput ?? null;
+}
+
+/** A git repo on `branch` with one commit and no .planning dir, made in `dir`. */
+function repository(dir, branch) {
   git(['-C', dir, 'init', '-q', '-b', branch]);
   writeFileSync(join(dir, 'f.txt'), 'x');
   git(['-C', dir, 'add', '.']);
   git(['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t',
     'commit', '-q', '-m', 'init']);
+  return dir;
+}
+
+/** A Cadence project fixture: git repo on `branch` with a .planning dir. */
+function project(t, branch, config) {
+  const dir = repository(tmp(t, 'cad-guard-repo-'), branch);
   mkdirSync(join(dir, '.planning'), { recursive: true });
   if (config) writeFileSync(join(dir, '.planning', 'config.json'), JSON.stringify(config));
   return dir;
@@ -433,7 +454,7 @@ function guardWithGlobal(command, cwd, gpath) {
   const stdout = execFileSync('node', [GUARD], {
     encoding: 'utf8',
     input: JSON.stringify({ tool_input: { command }, cwd }),
-    env: { ...process.env, CADENCE_GLOBAL_CONFIG: gpath },
+    env: { ...process.env, CADENCE_GLOBAL_CONFIG: gpath, ...SEAM },
   }).trim();
   return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
 }
@@ -536,8 +557,11 @@ test('census: the protected-branch guard reads and imports no more than its rail
     './lib/git-head.mjs',
     './lib/git-segments.mjs',
     './lib/protected-branches.mjs',
+    './lib/test-seam.mjs',
+    'node:child_process',
     'node:fs',
     'node:path',
+    'node:url',
   ], 'git-guard.mjs gained an import. The guard is frozen at the rails it '
     + 'already holds; a routing seam imported here is exactly the plumbing '
     + 'D-11 forbids.');
@@ -900,4 +924,84 @@ test('the bypass and on_protected allow turn the moved-branch ask off where they
 test('a commit on a protected branch still asks after the push rail narrowed', (t) => {
   assert.equal(guard('git commit -m x', project(t, 'main')).permissionDecision, 'ask');
   assert.equal(guard('git commit -m x', project(t, 'feat')), null);
+});
+
+// --- A project only version 7 knows: no .planning, and the program says so. --
+
+/** The env where the program says the folder is in the project at `folder`, in its own repository or one inside it. */
+function knows(t, folder, isOwn) {
+  const answer = { ok: true, project: { folder: realpathSync(folder), is_own_repository: isOwn } };
+  return { CADENCE_PROGRAM: standIn(tmp(t, 'cad-guard-program-'), answer) };
+}
+
+/** The env where the project at `dir` has these git settings in its section of the global file. */
+function section(t, dir, settings) {
+  const text = JSON.stringify({ projects: { [realpathSync(dir)]: { git: settings } } });
+  return { CADENCE_GLOBAL_CONFIG: globalFile(t, text) };
+}
+
+const NOT_BUILT = { CADENCE_PROGRAM: join(NO_GLOBAL_ROOT, 'not-built') };
+
+test('in a project without .planning, a push that can reach a protected branch asks', (t) => {
+  const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
+  const known = knows(t, dir, true);
+  assert.equal(guard('git push origin main', dir, known)?.permissionDecision, 'ask');
+  assert.equal(guard('git push origin feat', dir, known), null);
+
+  // a linked worktree inside some other project goes by its own project's list
+  const wt = join(project(t, 'main'), 'wt');
+  git(['-C', dir, 'worktree', 'add', '-q', '-b', 'side', wt]);
+  const own = { ...knows(t, wt, true), ...section(t, dir, { protected_branches: ['trunk'] }) };
+  assert.match(guard('git push origin trunk', wt, own)?.permissionDecisionReason ?? '', /protected branch "trunk"/);
+
+  const refusal = { ok: false, reason: 'database', detail: 'the database is locked', hint: 'try again' };
+  const refuses = { CADENCE_PROGRAM: standIn(tmp(t, 'cad-guard-program-'), refusal, 1) };
+  for (const [env, why] of [[NOT_BUILT, /not-built isn't there, so run cargo build --release/], [refuses, /the database is locked/]]) {
+    const d = guard('git push origin feat', dir, env);
+    assert.equal(d?.permissionDecision, 'ask');
+    assert.match(d.permissionDecisionReason, /couldn't check whether this push can reach a protected branch/);
+    assert.match(d.permissionDecisionReason, why);
+  }
+});
+
+test('in a project without .planning, a commit or merge on a protected branch follows git.on_protected', (t) => {
+  const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
+  const known = knows(t, dir, true);
+  for (const command of ['git commit -m x', 'git merge feat']) {
+    for (const [setting, decision] of [['ask', 'ask'], ['refuse', 'deny'], ['allow', undefined]]) {
+      const env = { ...known, ...section(t, dir, { on_protected: setting }) };
+      assert.equal(guard(command, dir, env)?.permissionDecision, decision, `${command} on ${setting}`);
+    }
+    const unchecked = printed(command, dir, NOT_BUILT);
+    assert.equal(unchecked.hookSpecificOutput, undefined);
+    assert.match(unchecked.systemMessage, /wasn't checked for a protected branch: .*isn't there/);
+  }
+  // the line goes along with what another part of the command asks about
+  const both = printed('git commit -m x && git push', dir, NOT_BUILT);
+  assert.equal(both.hookSpecificOutput.permissionDecision, 'ask');
+  assert.match(both.systemMessage, /this commit wasn't checked/);
+});
+
+test('in a project without .planning, opening or merging a request asks', (t) => {
+  const dir = repository(tmp(t, 'cad-guard-v7-'), 'feat');
+  for (const command of ['gh pr create', 'gh pr merge 5']) {
+    for (const env of [knows(t, dir, true), NOT_BUILT]) {
+      const d = guard(command, dir, env);
+      assert.equal(d?.permissionDecision, 'ask', command);
+      assert.match(d.permissionDecisionReason, /pull or merge request \(gh\)/);
+    }
+  }
+  assert.match(guard('gh pr merge 5', dir, NOT_BUILT).permissionDecisionReason,
+    /this merges .*couldn't check whether it's for one of its projects.*mean to merge/);
+});
+
+test('in a repository inside a project the guard covers pushes and nothing else', (t) => {
+  const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
+  mkdirSync(join(dir, 'tests'));
+  const inner = repository(join(dir, 'tests'), 'trunk');
+  const env = { ...knows(t, dir, false), ...section(t, dir, { protected_branches: ['trunk'] }) };
+  assert.equal(guard('git push origin trunk', inner, env)?.permissionDecision, 'ask');
+  for (const command of ['git push origin main', 'git commit -m x', 'git merge feat', 'gh pr create']) {
+    assert.equal(printed(command, inner, env), null, command);
+  }
 });
