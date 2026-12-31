@@ -954,6 +954,16 @@ test('in a project without .planning, a push that can reach a protected branch a
   const own = { ...knows(t, wt, true), ...section(t, dir, { protected_branches: ['trunk'] }) };
   assert.match(guard('git push origin trunk', wt, own)?.permissionDecisionReason ?? '', /protected branch "trunk"/);
 
+  // saved in a folder under a .planning one with no .git of its own: its list counts, and .planning's when nobody can say
+  const component = join(project(t, 'main'), 'component');
+  mkdirSync(component);
+  const nested = { ...knows(t, component, true), ...section(t, component, { protected_branches: ['stable'] }) };
+  for (const [command, env, branch] of [['git push origin stable:stable', nested, 'stable'],
+    ['git push origin main', NOT_BUILT, 'main']]) {
+    const reason = guard(command, component, env)?.permissionDecisionReason ?? '';
+    assert.ok(reason.includes(`protected branch "${branch}"`), `${command}: ${reason}`);
+  }
+
   const refusal = { ok: false, reason: 'database', detail: 'the database is locked', hint: 'try again' };
   const refuses = { CADENCE_PROGRAM: standIn(tmp(t, 'cad-guard-program-'), refusal, 1) };
   for (const [env, why] of [[NOT_BUILT, /not-built isn't there, so run cargo build --release/], [refuses, /the database is locked/]]) {
