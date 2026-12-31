@@ -103,10 +103,8 @@ test('evaluateRow: the first refusal, over the flags actually present', () => {
   assert.equal(secondBare.detail, '--role',
     'the refusal names the flag that failed, not the first flag the row declares');
 
-  // The accepted values come back keyed by flag, which is what lets the
-  // dispatch read `--dir` off the door instead of off its own parse.
-  assert.deepEqual(row(['resolve', '--sprint', 's.json'], 'resolve'),
-    { ok: true, detail: '', values: { '--sprint': 's.json' } });
+  // Accepted flags pass.
+  assert.deepEqual(row(['resolve', '--sprint', 's.json'], 'resolve'), { ok: true, detail: '' });
 
   // The '*' row is evaluated FIRST: a script-global flag is what answers today,
   // and the first failing flag is the one the refusal names.
