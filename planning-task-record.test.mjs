@@ -115,9 +115,9 @@ test('task-record: a second identical run leaves the file byte-identical', (t) =
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
-test('starting a task, debug session or spike reserves a distinct slug that fits', (t) => {
+test('starting a task or debug session reserves a distinct slug that fits', (t) => {
   const { root, dir } = taskRepo([], {}, t);
-  for (const kind of ['task', 'debug', 'spike']) {
+  for (const kind of ['task', 'debug']) {
     const start = () => runIn(root, ['task-record', '--start', kind, '--slug', 'ab-'.repeat(30) + 'z'], dir);
     const first = start();
     assert.equal(first.slug.length, 64);
@@ -362,7 +362,7 @@ test('task-record --start: a bad kind, a bad slug or an extra flag is refused be
     ['no slug', ['--start', 'task']],
     ['upper-case slug', ['--start', 'task', '--slug', 'Bad']],
     ['a --base beside it', ['--start', 'task', '--slug', 'ok-name', '--base', shas[0]]],
-    ['a --text beside it', ['--start', 'spike', '--slug', 'ok-name', '--text', 'x']],
+    ['a --text beside it', ['--start', 'debug', '--slug', 'ok-name', '--text', 'x']],
   ];
   for (const [name, args] of rows) {
     const r = runIn(root, ['task-record', ...args], dir);
@@ -396,13 +396,13 @@ test('task-record --start: a records folder that is a link out of the planning f
 
 test('task-record --start: a held lock is a retry, not a clobber', (t) => {
   const { root, dir } = taskRepo([], {}, t);
-  mkdirSync(join(dir, 'spikes'), { recursive: true });
-  writeFileSync(join(dir, 'spikes', '.start.lock'), '');
-  const r = runIn(root, ['task-record', '--start', 'spike', '--slug', 'busy'], dir);
+  mkdirSync(join(dir, 'debug'), { recursive: true });
+  writeFileSync(join(dir, 'debug', '.start.lock'), '');
+  const r = runIn(root, ['task-record', '--start', 'debug', '--slug', 'busy'], dir);
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'record-locked');
   assert.equal(r.hint, 'retry once the other record writer finishes');
-  assert.deepEqual(readdirSync(join(dir, 'spikes')), ['.start.lock']);
+  assert.deepEqual(readdirSync(join(dir, 'debug')), ['.start.lock']);
 });
 
 test('task-record --start: with no planning folder a task reserves nothing but a debug session makes its own home', (t) => {
