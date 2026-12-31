@@ -396,38 +396,6 @@ test('git-guard: the two inert hostile spellings, as regression pins only', (t) 
   }
 });
 
-// --- the two repo-layer narrowings, encoded as EXPECTED divergences ---------
-//
-// These seams deliberately read NARROWER than the merged config, so their arms
-// assert the divergence rather than equality. Widening either narrowing later
-// fails a test instead of passing silently. (The file's third divergence is not
-// a narrowing at all - it is land-cleanup's `base_branch` fallback default, and
-// it is recorded with that seam's own arm above.)
-
-test('route: a retired risk.override is named by both faces, and routes nothing', (t) => {
-  // The eight `risk.override.*` keys were retired with the dispatch-time floor
-  // in v2.7.0. CER-01 gives the floor back WITHOUT giving them back: an existing
-  // config carrying one must WARN, not break, and must not move a single knob.
-  const spec = { workflow: { plan_check: true }, risk: { override: { auth: true } } };
-  const fx = layers({ global: {}, repo: spec }, t);
-  const r = seam('route.mjs', ['resolve', '--role', 'cad-executor', '--file', fx.repoFile], fx);
-  assert.equal(r.ok, true);
-  const named = (r.warnings || []).filter((w) => w.includes('risk.override.auth'));
-  assert.ok(named.length >= 1, JSON.stringify(r.warnings));
-  assert.match(named[0], /retired in v2\.7\.0/);
-
-  // THE CONTROL: the identical fixture with the key REMOVED routes byte-for-byte
-  // the same bundle, warnings aside. A waiver that lowered anything would show
-  // here as a difference.
-  const { risk, ...clean } = spec;
-  const noKey = layers({ global: {}, repo: clean }, t);
-  const c = seam('route.mjs', ['resolve', '--role', 'cad-executor', '--file', noKey.repoFile], noKey);
-  const { warnings: _w1, ...withKey } = r;
-  const { warnings: _w2, ...without } = c;
-  assert.deepEqual(withKey, without);
-  assert.equal('warnings' in c, false, JSON.stringify(c.warnings));
-});
-
 // --- the last two seams -----------------------------------------------------
 
 /**

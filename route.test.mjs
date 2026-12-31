@@ -144,39 +144,15 @@ test('a schema rung default naming no rung of the role degrades to unresolved', 
   assert.match(r.hint, /roles\.cad-planner\.effort/);
 });
 
-// --- the retired key, spoken rather than silently ignored ---------------------
+// --- removed settings are /cad-config's to report, not route's ----------------
 
-test('a config still holding model.profile warns and never reports a configured layer', () => {
-  const stale = rawCfg({ model: { profile: 'balanced' } }, 'stale-profile.json');
-  const r = resolve('cad-planner', stale);
-  assert.equal(r.ok, true);                       // never blocks the spine
-  assert.equal(r.effort, 'high');                 // resolved at the schema default
-  assert.equal(r.warnings.length, 1);
-  assert.match(r.warnings[0], /model\.profile/);  // names the key the user wrote
-  // ...and the reason must not claim a layer supplied a rung no layer carried
-  assert.match(r.reason.join(' '), /roles\.cad-planner\.effort default "high" \(unset in layers\)/);
-});
-
-test('a config still holding the dropped Codex keys resolves the Claude executor and says so', () => {
-  // Baley's repo layer carried `codex.enabled` and `codex.timeout_ms`, and the
-  // user-global layer carried `codex.sandbox`, when the Codex executor was
-  // dropped before 3.9.0 shipped, and the review transport went with it. Each
-  // must read as a warning naming its unset, never as a mode switch or a refusal.
-  const repo = rawCfg({ roles: { 'cad-executor': { effort: 'high',
-    codex: { enabled: true, timeout_ms: 1800000 } } },
-  review: { providers: { openai: { transport: 'codex' } } } }, 'stale-codex-repo.json');
-  const global = rawCfg({ roles: { 'cad-executor': { codex: { sandbox: 'danger-full-access' } } } },
-    'stale-codex-global.json');
-  const r = resolve('cad-executor', repo, [], { global });
-  assert.equal(r.ok, true);
-  assert.equal(r.codex_mode, undefined);
-  assert.equal(r.effort, 'high');
-  const w = (r.warnings || []).join(' ');
-  for (const k of ['enabled', 'timeout_ms', 'sandbox']) {
-    assert.match(w, new RegExp(`roles\\.cad-executor\\.codex\\.${k}" was retired in v3\\.9\\.0`), k);
-  }
-  assert.match(w, /config\.mjs unset --global roles\.cad-executor\.codex\.sandbox/);
-  assert.match(w, /review\.providers\.openai\.transport" was retired in v3\.9\.0/);
+test('removed settings in either config file change nothing, and nothing warns', () => {
+  const plain = resolve('cad-executor', rawCfg({}), [], { global: rawCfg({}) });
+  const stale = resolve('cad-executor', rawCfg({ stakes: 'critical', model: { profile: 'balanced' } }), [],
+    { global: rawCfg({ roles: { 'cad-executor': { codex: { sandbox: 'danger-full-access' } } } }) });
+  assert.equal(plain.ok, true);
+  assert.equal('warnings' in plain, false, JSON.stringify(plain.warnings));
+  assert.deepEqual(stale, plain);
 });
 
 test('the first reason names the LAYERS that were read, and claims nothing about them', () => {
@@ -415,9 +391,6 @@ test('a layer holding model.overrides and model.effort resolves as if they were 
   assert.equal(r.agent, 'cad-planner');
   assert.equal(r.model, null);
   assert.equal(r.model_source, 'session');
-  // Whatever a warning says about the leftovers, none may call them the deciding key.
-  assert.ok(!(r.warnings || []).some((w) => /wins over|does not apply|already the schema default/.test(w)),
-    JSON.stringify(r.warnings));
   assert.doesNotMatch(r.reason.join(' '), /model\.(overrides|effort)/);
   // The same config with the roles keys set resolves the roles values.
   const both = resolve('cad-planner', rawCfg({ ...left, roles: { 'cad-planner': { model: 'haiku', effort: 'xhigh' } } },
@@ -426,7 +399,6 @@ test('a layer holding model.overrides and model.effort resolves as if they were 
   assert.equal(both.model_source, 'roles.cad-planner.model');
   assert.equal(both.effort, 'xhigh');
   assert.equal(both.agent, 'cad-planner-xhigh');
-  assert.ok(!(both.warnings || []).some((w) => /wins over|does not apply/.test(w)), JSON.stringify(both.warnings));
 });
 
 // --- the model named outright: roles.<role>.model (ROL-01) -------------------
@@ -683,31 +655,34 @@ test('a roles entry that is not a map contributes nothing, and a leftover model.
 
 // --- ok:false carries what the config read found wrong (D-04) ----------------
 
-test('unknown-role still reports the retired key the config is holding', () => {
-  // The role check used to return BEFORE any layer was read, so a typo'd role
-  // answered with nothing about the key redirecting every other dispatch.
-  const stale = rawCfg({ model: { profile: 'balanced' } }, 'nofail-role-stale.json');
-  const r = resolve('cad-nonesuch', stale);
+/** A project file nobody can parse: the one thing wrong enough to ride on a refusal. */
+function brokenCfg(name) {
+  const p = join(dir, name);
+  writeFileSync(p, '{ not json');
+  return p;
+}
+
+test('unknown-role still says a config file cannot be read', () => {
+  // The role check once returned before any layer was read, so a typo'd role
+  // answered with nothing about a file every other dispatch was skipping.
+  const r = resolve('cad-nonesuch', brokenCfg('nofail-role-broken.json'));
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'unknown-role');
   assert.match(r.detail, /known roles:/);          // the existing contract stands
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
-  assert.match(r.warnings[0], /model\.profile/);
+  assert.match(r.warnings[0], /failed to parse and was skipped/);
 });
 
-test('unresolved still reports it too, where the whole array was dropped', () => {
-  const stale = rawCfg({ model: { profile: 'balanced' } },
-    'nofail-unres-stale.json');
+test('unresolved says it too, beside the schema default that resolved nothing', () => {
   const s = shippedSchema();
   s.keys['roles.cad-planner.effort'].default = null;
-  const r = resolve('cad-planner', stale, [],
+  const r = resolve('cad-planner', brokenCfg('nofail-unres-broken.json'), [],
     { schema: writeSchema(s, 'nofail-unres-schema.json') });
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'unresolved');
-  // Both diagnostics ride: the retired key the CONFIG holds, and the schema
-  // default that resolved nothing. Dropping either leaves the caller with the
-  // one thing it cannot act on.
-  assert.ok(r.warnings.some((w) => /model\.profile/.test(w)), JSON.stringify(r.warnings));
+  // Both diagnostics ride: dropping either leaves the caller with the one
+  // thing it cannot act on.
+  assert.ok(r.warnings.some((w) => /failed to parse and was skipped/.test(w)), JSON.stringify(r.warnings));
   assert.ok(r.warnings.some((w) => /roles\.cad-planner\.effort/.test(w)),
     JSON.stringify(r.warnings));
 });
