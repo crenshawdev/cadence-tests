@@ -73,7 +73,7 @@ test('group choices use layer values and send guided changes to their own setup'
   }
   assert.match(group, /layers --group "<name>" --advanced/);
   assert.match(group, /Risk surfaces.*`review\.providers`.*Review provider setup/);
-  assert.match(group, /`git\.auto_close`.*`review\.reviewers`.*file being written/);
+  assert.match(group, /`git\.guard_bypass`.*`review\.reviewers`.*file being written/);
   assert.match(group, /`done`.*Where worktrees start.*Before ending/);
 });
 
@@ -106,9 +106,9 @@ test('explicit assignments go through saving without an extra confirmation', () 
   assert.doesNotMatch(direct, /preview|AskUserQuestion/);
 });
 
-test('auto-close asks separately about the second file even if the project already opted in', () => {
-  assert.match(group, /already turns `git\.auto_close` on.*second file.*asked/);
-  inOrder(saving, 'config.mjs" set [--global]', '`git.auto_close`', '`second_file`', 'question:', 'options:');
+test('the two-yes key asks separately about the second file even if the project already opted in', () => {
+  assert.match(group, /already turns `git\.guard_bypass` on.*second file.*asked/);
+  inOrder(saving, 'config.mjs" set [--global]', '`git.guard_bypass`', '`second_file`', 'question:', 'options:');
   assert.match(saving, /every project.*stays off/);
 });
 
@@ -157,7 +157,7 @@ test('workflow.config_menu reads false when unset and true when the repo or the 
 });
 
 test('the repo write leaves each both-file key off, and the global write the menu offers turns it on', () => {
-  for (const key of ['git.auto_close']) {
+  for (const key of ['git.guard_bypass']) {
     const root = mkdtempSync(join(tmpdir(), 'cad-second-file-'));
     try {
       mkdirSync(join(root, '.planning'));

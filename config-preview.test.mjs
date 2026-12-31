@@ -61,8 +61,8 @@ test('pure: a key lands in the global file only for src: global', () => {
 });
 
 test('pure: roles.<role>.* resolves that role and any review.* resolves the reviewer, once each', () => {
-  assert.deepEqual(rolesFor(['roles.cad-planner.model', 'roles.cad-planner.effort', 'git.create_tag']), ['cad-planner']);
-  assert.deepEqual(rolesFor(['review.consult.tier', 'review.request_timeout_ms']), ['cad-reviewer']);
+  assert.deepEqual(rolesFor(['roles.cad-planner.model', 'roles.cad-planner.effort', 'parallelization.enabled']), ['cad-planner']);
+  assert.deepEqual(rolesFor(['review.triggers.plan.tier', 'review.request_timeout_ms']), ['cad-reviewer']);
   assert.deepEqual(rolesFor(['workflow.test_command']), []);
 });
 
@@ -83,7 +83,7 @@ test('a preview leaves every file byte-identical, the ones that are no setting i
   const f = fixture({ repo: { ...AUTH, ...THREE }, global: { review: { reviewers: ['openai'] } } });
   writeFileSync(join(f.root, '.planning', 'notes.txt'), 'keep 1\n');
   const before = hashes(f);
-  const r = preview(f, 'review.triggers.diff.gate=adjudicated', 'workflow.test_command=x', 'roles.cad-planner.effort=low');
+  const r = preview(f, 'review.triggers.diff.tier=flagship', 'workflow.test_command=x', 'roles.cad-planner.effort=low');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(hashes(f), before);
   // the negative control: a call that does write changes a file, so the hash compare can fail
@@ -91,51 +91,48 @@ test('a preview leaves every file byte-identical, the ones that are no setting i
   assert.notDeepEqual(hashes(f), before);
 });
 
-test('the diff gate to adjudicated names the repo file, the route change and the tier and effort starting', () => {
+test('the diff tier to flagship names the repo file and the route change', () => {
   const f = fixture({ repo: { ...AUTH, ...THREE }, global: { review: { reviewers: ['openai'] } } });
-  const r = preview(f, 'review.triggers.diff.gate=adjudicated', 'review.triggers.diff.tier=flagship');
+  const r = preview(f, 'review.triggers.diff.tier=flagship');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.files.length, 1);
   const repo = fileOf(r, 'repo');
   assert.equal(repo.file, f.repoFile);
-  assert.deepEqual([repo.pairs[0].key, repo.pairs[0].before, repo.pairs[0].after], ['review.triggers.diff.gate', 'off', 'adjudicated']);
+  assert.deepEqual([repo.pairs[0].key, repo.pairs[0].before, repo.pairs[0].after], ['review.triggers.diff.tier', 'cheap', 'flagship']);
   const reviewer = r.resolves.find((x) => x.role === 'cad-reviewer');
   assert.deepEqual(reviewer.changes, [{ field: 'reviewer_tiers.diff', before: 'cheap', after: 'flagship' }]);
-  const started = r.starts.map((s) => s.key).sort();
-  assert.deepEqual(started, ['review.triggers.diff.effort', 'review.triggers.diff.tier']);
-  assert.deepEqual(r.stops, []);
 });
 
-test('auto_close=true with no global names the global file and says it stays off; with global true it turns on', () => {
+test('guard_bypass=true with no global names the global file and says it stays off; with global true it turns on', () => {
   const alone = fixture({ repo: { ...AUTH } });
-  const r = preview(alone, 'git.auto_close=true');
+  const r = preview(alone, 'git.guard_bypass=true');
   const pair = fileOf(r, 'repo').pairs[0];
   assert.deepEqual([pair.before, pair.after], [false, false]);
   assert.deepEqual(pair.second_file, { layer: 'global', file: alone.g });
   assert.equal(pair.stays_off, true);
-  const both = fixture({ repo: { ...AUTH }, global: { git: { auto_close: true } } });
-  const on = fileOf(preview(both, 'git.auto_close=true'), 'repo').pairs[0];
+  const both = fixture({ repo: { ...AUTH }, global: { git: { guard_bypass: true } } });
+  const on = fileOf(preview(both, 'git.guard_bypass=true'), 'repo').pairs[0];
   assert.deepEqual([on.before, on.after], [false, true]);
   assert.equal('second_file' in on, false);
   assert.equal('stays_off' in on, false);
 });
 
-test('git.auto_close=false over a repo true shows the file storing true then false, off in force on both sides', () => {
-  const f = fixture({ repo: { ...AUTH, git: { auto_close: true } } });
-  const pair = fileOf(preview(f, 'git.auto_close=false'), 'repo').pairs[0];
+test('git.guard_bypass=false over a repo true shows the file storing true then false, off in force on both sides', () => {
+  const f = fixture({ repo: { ...AUTH, git: { guard_bypass: true } } });
+  const pair = fileOf(preview(f, 'git.guard_bypass=false'), 'repo').pairs[0];
   assert.deepEqual([pair.before, pair.after], [false, false]);
   assert.deepEqual([pair.stored.before.value, pair.stored.after.value], [true, false]);
   assert.equal('second_file' in pair, false);
 });
 
-test('a mixed batch reports a file each: test_command to the global file, create_tag to the repo file', () => {
+test('a mixed batch reports a file each: test_command to the global file, parallelization.enabled to the repo file', () => {
   const f = fixture({ repo: { ...AUTH }, global: {} });
-  const r = preview(f, 'workflow.test_command=x', 'git.create_tag=false');
+  const r = preview(f, 'workflow.test_command=x', 'parallelization.enabled=false');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.files.length, 2);
   assert.deepEqual(fileOf(r, 'global').pairs.map((p) => [p.key, p.after]), [['workflow.test_command', 'x']]);
   assert.equal(fileOf(r, 'global').file, f.g);
-  assert.deepEqual(fileOf(r, 'repo').pairs.map((p) => [p.key, p.after]), [['git.create_tag', false]]);
+  assert.deepEqual(fileOf(r, 'repo').pairs.map((p) => [p.key, p.after]), [['parallelization.enabled', false]]);
 });
 
 test('a timeout change leaves the reviewer decision unchanged', () => {
@@ -155,7 +152,7 @@ test('a retired key and a bad value are refused as set refuses them', () => {
   const retired = preview(f, 'model.effort.cad-planner=low');
   assert.deepEqual([retired.ok, retired.reason], [false, 'invalid']);
   assert.match(JSON.stringify(retired.detail), /retired/);
-  const bad = preview(f, 'git.create_tag=maybe');
+  const bad = preview(f, 'parallelization.enabled=maybe');
   assert.deepEqual([bad.ok, bad.reason], [false, 'invalid']);
   const none = preview(f);
   assert.deepEqual([none.ok, none.reason], [false, 'usage']);
@@ -163,19 +160,19 @@ test('a retired key and a bad value are refused as set refuses them', () => {
 
 test('a torn layer is refused naming the file, and a missing repo config is refused for a repo key', () => {
   const torn = fixture({ repo: { ...AUTH }, global: '{ nope' });
-  const r = preview(torn, 'git.create_tag=false');
+  const r = preview(torn, 'parallelization.enabled=false');
   assert.deepEqual([r.ok, r.reason], [false, 'read']);
   assert.ok(r.detail.includes(torn.g), r.detail);
   const tornRepo = fixture({ repo: '{ nope' });
-  assert.ok(preview(tornRepo, 'git.create_tag=false').detail.includes(tornRepo.repoFile));
+  assert.ok(preview(tornRepo, 'parallelization.enabled=false').detail.includes(tornRepo.repoFile));
   // no project file is wanted any more: the key lands in the project's new section of the user's file
   const none = fixture({});
-  const fresh = preview(none, 'git.create_tag=false');
+  const fresh = preview(none, 'parallelization.enabled=false');
   assert.equal(fresh.ok, true, JSON.stringify(fresh));
   assert.deepEqual([fileOf(fresh, 'repo').file, fileOf(fresh, 'repo').section], [none.g, realpathSync(none.root)]);
   // a user's file it cannot read has no section to preview into
   const tornGlobal = fixture({ global: '{ nope' });
-  const refused = preview(tornGlobal, 'git.create_tag=false');
+  const refused = preview(tornGlobal, 'parallelization.enabled=false');
   assert.deepEqual([refused.ok, refused.reason], [false, 'read']);
   assert.ok(refused.detail.includes(tornGlobal.g), refused.detail);
   // a global-only batch needs no repo config
@@ -206,16 +203,16 @@ function sectioned(section, top = {}) {
 }
 
 test('a project key previews into its section: the file and the section named, every real file left alone', () => {
-  const f = sectioned({ ...AUTH, git: { create_tag: true } }, { git: { auto_branch: 'auto' } });
+  const f = sectioned({ ...AUTH, parallelization: { enabled: true } }, { git: { on_protected: 'refuse' } });
   const before = hashes(f);
-  const r = preview(f, 'git.create_tag=false', 'git.auto_close=true');
+  const r = preview(f, 'parallelization.enabled=false', 'git.guard_bypass=true');
   assert.equal(r.ok, true, JSON.stringify(r));
   const repo = fileOf(r, 'repo');
   assert.deepEqual([repo.file, repo.section], [f.g, realpathSync(f.root)]);
-  const tag = repo.pairs.find((p) => p.key === 'git.create_tag');
+  const tag = repo.pairs.find((p) => p.key === 'parallelization.enabled');
   assert.deepEqual([tag.before, tag.after], [true, false]);
-  // the second place git.auto_close waits for is the top of the same file
-  const close = repo.pairs.find((p) => p.key === 'git.auto_close');
+  // the second place git.guard_bypass waits for is the top of the same file
+  const close = repo.pairs.find((p) => p.key === 'git.guard_bypass');
   assert.deepEqual([close.stays_off, close.second_file], [true, { layer: 'global', file: f.g }]);
   assert.deepEqual(hashes(f), before);
   assert.equal(readdirSync(join(f.root, '.planning')).length, 0, 'no project file made');
@@ -224,7 +221,7 @@ test('a project key previews into its section: the file and the section named, e
 test('a key for the top of the file previews beside a project key, in the one file under two names', () => {
   const f = sectioned({ ...AUTH });
   const before = hashes(f);
-  const r = preview(f, 'workflow.test_command=x', 'git.create_tag=false');
+  const r = preview(f, 'workflow.test_command=x', 'parallelization.enabled=false');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.files.length, 2);
   assert.equal(fileOf(r, 'repo').section, realpathSync(f.root));
@@ -232,9 +229,9 @@ test('a key for the top of the file previews beside a project key, in the one fi
   assert.deepEqual(hashes(f), before);
 });
 
-test('git.auto_close from the top of the file waits for the section: the second place is named with its section', () => {
-  const f = sectioned({ ...AUTH }, { git: { auto_close: true } });
-  const r = preview(f, 'git.auto_close=true');
+test('git.guard_bypass from the top of the file waits for the section: the second place is named with its section', () => {
+  const f = sectioned({ ...AUTH }, { git: { guard_bypass: true } });
+  const r = preview(f, 'git.guard_bypass=true');
   assert.equal(r.ok, true, JSON.stringify(r));
   const pair = fileOf(r, 'repo').pairs[0];
   assert.deepEqual([pair.before, pair.after], [false, true]);
@@ -250,6 +247,6 @@ test('a refusal by a section\'s scratch set names the real section, never the sc
 
 test('an old file with no section previews into that file, as before', () => {
   const f = fixture({ repo: { ...AUTH }, global: {} });
-  const r = preview(f, 'git.create_tag=false');
+  const r = preview(f, 'parallelization.enabled=false');
   assert.deepEqual([fileOf(r, 'repo').file, 'section' in fileOf(r, 'repo')], [f.repoFile, false]);
 });

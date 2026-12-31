@@ -64,13 +64,13 @@ test('a project file with equal, different, default, null, retired, unknown and 
   const old = {
     workflow: { max_plan_tasks: 5, config_menu: true, bogus: 1 },
     parallelization: { max_concurrent_agents: 3 },
-    git: { base_branch: null, create_tag: true, release_branch_name: 'release/v7.0' },
-    review: { reviewers: ['claude-subagent'], consult: { tier: 'cheap' } },
+    git: { base_branch: null, on_protected: 'ask', release_branch_name: 'release/v7.0' },
+    review: { reviewers: ['claude-subagent'], triggers: { plan: { tier: 'cheap' } } },
     risk: { override: { auth: 'x' } },
     stakes: { plan: 'high' },
     testing: { scope: 'focused', coverage: { lines: 70 } },
   };
-  const top = { workflow: { max_plan_tasks: 6, config_menu: true }, git: { base_branch: 'develop' }, review: { consult: { tier: 'cheap' } } };
+  const top = { workflow: { max_plan_tasks: 6, config_menu: true }, git: { base_branch: 'develop' }, review: { triggers: { plan: { tier: 'cheap' } } } };
   const p = project(t, { settings: old, top });
   const original = bytes(p.file);
   const before = valuesOf(p, NOT_NOW);
@@ -84,13 +84,13 @@ test('a project file with equal, different, default, null, retired, unknown and 
   assert.deepEqual(bytes(`${p.file}.bak`), original, 'a backup beside it holds the same bytes');
   assert.deepEqual(sectionsOf(p), { [p.root]: {
     workflow: { max_plan_tasks: 5 },
-    git: { base_branch: null, release_branch_name: 'release/v7.0' },
+    git: { base_branch: null },
     review: { reviewers: ['claude-subagent'] },
   } }, 'the section holds only what has to be there: not the equal, the default or the dropped');
   assert.deepEqual(JSON.parse(readFileSync(p.g, 'utf8')).workflow, top.workflow, 'the top is as it was');
   const c = first.converted;
   assert.deepEqual([c.from, c.to, c.section, c.backup, c.removed, c.tracked], [p.file, p.g, p.root, `${p.file}.bak`, true, false]);
-  assert.deepEqual(c.dropped.sort(), ['risk.override.auth (retired)', 'stakes.plan', 'testing.coverage.lines (retired)', 'testing.scope (retired)', 'workflow.bogus']);
+  assert.deepEqual(c.dropped.sort(), ['git.release_branch_name (retired)', 'risk.override.auth (retired)', 'stakes.plan', 'testing.coverage.lines (retired)', 'testing.scope (retired)', 'workflow.bogus']);
   assert.match(first.warnings[0], /workflow\.bogus/);
   assert.match(first.warnings[0], /\/cad-config --roles/, 'a dropped stakes names the way back');
 });
@@ -122,12 +122,12 @@ test('a second run changes no byte, and says nothing', (t) => {
 test('git.protected_branches written as the default stays in the section, and so do the other settings code reads the presence of', (t) => {
   const p = project(t, { settings: {
     git: { protected_branches: ['main', 'master'] },
-    review: { reviewers: ['claude-subagent'], triggers: { plan: { gate: 'advisory' } } },
+    review: { reviewers: ['claude-subagent'] },
   } });
   get(p, ['git.protected_branches']);
   assert.deepEqual(sectionsOf(p)[p.root], {
     git: { protected_branches: ['main', 'master'] },
-    review: { reviewers: ['claude-subagent'], triggers: { plan: { gate: 'advisory' } } },
+    review: { reviewers: ['claude-subagent'] },
   });
 });
 
@@ -154,7 +154,7 @@ test('route: a converted project resolves the same rung as before converting', (
 });
 
 test('git.release_files true in both files: release-files.mjs still sets the version after converting', (t) => {
-  const p = project(t, { settings: { git: { release_files: true, release_branch_name: 'release/v1.2.0' } }, top: { git: { release_files: true } } });
+  const p = project(t, { settings: { git: { release_files: true } }, top: { git: { release_files: true } } });
   writeFileSync(join(p.root, 'package.json'), '{\n  "name": "toolshed",\n  "version": "0.9.0"\n}\n');
   gitIn(p, 'add', 'package.json');
   gitIn(p, 'commit', '-q', '-m', 'root');
@@ -167,9 +167,9 @@ test('git.release_files true in both files: release-files.mjs still sets the ver
   assert.match(readFileSync(join(p.root, 'package.json'), 'utf8'), /"version": "1\.2\.0"/);
 });
 
-test('git.auto_close and git.guard_bypass are on only when both files said yes, before and after, and an old file that comes back changes nothing', (t) => {
+test('git.guard_bypass is on only when both files said yes, before and after, and an old file that comes back changes nothing', (t) => {
   const on = (p, key, extra) => call(p, 'config.mjs', ['layers', '--key', key], extra).row.value;
-  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+  for (const key of ['git.guard_bypass']) {
     const [section, name] = key.split('.');
     const cases = [['both', true, true], ['project only', false, true], ['top only', true, false]];
     for (const [label, atTop, atProject] of cases) {
@@ -338,9 +338,9 @@ test('the plan keeps what code reads the presence of, names what did nothing, an
   const schema = SCHEMA;
   const plan = (oldObj, topObj = {}, beforeOn = {}) => planConversion({ oldObj, topObj, schema, beforeOn });
 
-  const kept = plan({ review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'], auto_close: true } }, {}, { 'git.auto_close': false });
+  const kept = plan({ review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'], guard_bypass: true } }, {}, { 'git.guard_bypass': false });
   assert.deepEqual(kept.section, { review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'] } });
-  assert.match(kept.leftOut[0], /git\.auto_close \(its yes did nothing/);
+  assert.match(kept.leftOut[0], /git\.guard_bypass \(its yes did nothing/);
   // a presence key the top already has is judged by value like any other
   const judged = plan({ review: { reviewers: ['claude-subagent'] } }, { review: { reviewers: ['claude-subagent'] } });
   assert.deepEqual(judged.section, {});
@@ -388,19 +388,19 @@ async function overlapping(p, args, section) {
 }
 
 test('set --global and unset --global overlapping a conversion or another project\'s save leave both results in the file', async (t) => {
-  const p = project(t, { top: { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true } } });
+  const p = project(t, { top: { review: { triggers: { plan: { tier: 'cheap' } } }, workflow: { config_menu: true } } });
   const set = await overlapping(p, ['set', '--global', 'workflow.max_plan_tasks=4'], '/somebody/else');
   assert.equal(set.ok, true, JSON.stringify(set));
   const afterSet = JSON.parse(readFileSync(p.g, 'utf8'));
   assert.equal(afterSet.workflow.max_plan_tasks, 4, 'the set is there');
   assert.deepEqual(afterSet.projects, { '/somebody/else': { workflow: { max_plan_tasks: 2 } } }, 'so is the section that landed meanwhile');
 
-  const q = project(t, { top: { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true } } });
+  const q = project(t, { top: { review: { triggers: { plan: { tier: 'cheap' } } }, workflow: { config_menu: true } } });
   const unset = await overlapping(q, ['unset', '--global', 'workflow.config_menu'], '/somebody/else');
   assert.equal(unset.ok, true, JSON.stringify(unset));
   assert.deepEqual(unset.removed, ['workflow.config_menu']);
   const afterUnset = JSON.parse(readFileSync(q.g, 'utf8'));
-  assert.deepEqual(afterUnset, { review: { consult: { tier: 'cheap' } }, workflow: {}, projects: { '/somebody/else': { workflow: { max_plan_tasks: 2 } } } });
+  assert.deepEqual(afterUnset, { review: { triggers: { plan: { tier: 'cheap' } } }, workflow: {}, projects: { '/somebody/else': { workflow: { max_plan_tasks: 2 } } } });
 });
 
 test('set --global through a symlinked user file writes the file it points at, and leaves the link', (t) => {
@@ -430,7 +430,7 @@ async function repointing(p, args, first, second) {
 }
 
 test('set --global and unset --global read the file the lock is on, not the link again, when the link is repointed while they wait', async (t) => {
-  const mine = { review: { consult: { tier: 'cheap' } }, workflow: { config_menu: true }, projects: { '/my/project': { workflow: { max_plan_tasks: 2 } } } };
+  const mine = { review: { triggers: { plan: { tier: 'cheap' } } }, workflow: { config_menu: true }, projects: { '/my/project': { workflow: { max_plan_tasks: 2 } } } };
   const other = { workflow: { config_menu: true, max_plan_tasks: 9 }, projects: { '/other/project': { workflow: { max_plan_tasks: 5 } } } };
   for (const args of [['set', '--global', 'workflow.max_plan_tasks=4'], ['unset', '--global', 'workflow.config_menu']]) {
     const p = project(t, { top: {} });
@@ -508,8 +508,8 @@ test('a project reached through a symlink higher up still converts', (t) => {
 const isOn = (p, key, extra) => call(p, 'config.mjs', ['layers', '--key', key], extra).row.value;
 const REMOTE = 'git@github.com:Octo/ToolShed.git';
 
-test('a checkout whose leftover file says no stays off for git.auto_close and git.guard_bypass when another checkout of the clone converts first', (t) => {
-  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+test('a checkout whose leftover file says no stays off for git.guard_bypass when another checkout of the clone converts first', (t) => {
+  for (const key of ['git.guard_bypass']) {
     const [section, name] = key.split('.');
     const top = { [section]: { [name]: true } };
     const a = project(t, { settings: { [section]: { [name]: true } }, origin: REMOTE, top });
@@ -533,7 +533,7 @@ test('a checkout whose leftover file says no stays off for git.auto_close and gi
 });
 
 test('a yes in a leftover file beside a section with no yes turns nothing on, and the warning names it', (t) => {
-  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+  for (const key of ['git.guard_bypass']) {
     const [section, name] = key.split('.');
     const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } }, top: { [section]: { [name]: true } } });
     get(p, [key]);
@@ -548,7 +548,7 @@ test('a yes in a leftover file beside a section with no yes turns nothing on, an
 test('a leftover file that differs in another setting is named and not read, and one that matches says it can be deleted', (t) => {
   const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } } });
   get(p, ['workflow.max_plan_tasks']);
-  writeFileSync(p.file, JSON.stringify({ workflow: { max_plan_tasks: 5, config_menu: false }, git: { auto_close: false }, testing: { scope: 'focused' }, workflow_bogus: 1 }));
+  writeFileSync(p.file, JSON.stringify({ workflow: { max_plan_tasks: 5, config_menu: false }, git: { guard_bypass: false }, testing: { scope: 'focused' }, workflow_bogus: 1 }));
   const r = get(p, ['workflow.max_plan_tasks']);
   assert.equal(r.values['workflow.max_plan_tasks'], 3, 'not read');
   assert.match(r.warnings.join(' '), /workflow\.max_plan_tasks \(5 there, 3 here\)/);
@@ -563,14 +563,14 @@ test('a leftover file that differs in another setting is named and not read, and
   assert.match(torn.warnings.join(' '), /could not be checked for a no/);
 });
 
-test('a leftover file that is there but can\'t be read or parsed keeps git.auto_close and git.guard_bypass off for get, layers and preview, and the warning names it', (t) => {
-  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+test('a leftover file that is there but can\'t be read or parsed keeps git.guard_bypass off for get, layers and preview, and the warning names it', (t) => {
+  for (const key of ['git.guard_bypass']) {
     const [section, name] = key.split('.');
     const yes = { [section]: { [name]: true } };
     const a = project(t, { settings: yes, origin: REMOTE, top: yes });
     assert.equal(isOn(a, key), true, `${key}: converts and is on`);
     assert.equal(existsSync(a.file), false);
-    for (const [what, make] of [['a torn file', () => writeFileSync(a.file, '{ "git": { "auto_close": false')],
+    for (const [what, make] of [['a torn file', () => writeFileSync(a.file, '{ "git": { "guard_bypass": false')],
       ['a file that is not an object', () => writeFileSync(a.file, '[false]')],
       ['a folder at the path', () => { rmSync(a.file, { force: true }); mkdirSync(a.file); }]]) {
       make();
@@ -579,8 +579,8 @@ test('a leftover file that is there but can\'t be read or parsed keeps git.auto_
       assert.equal(isOn(a, key), false, `${key}, ${what}: layers`);
       const w = answered.warnings.join(' ');
       assert.ok(w.includes('.planning/config.json'), `${key}, ${what}: names the file: ${w}`);
-      assert.match(w, /could not be checked for a no to git\.auto_close or git\.guard_bypass/);
-      assert.match(w, /stay off in this checkout/);
+      assert.match(w, /could not be checked for a no to git\.guard_bypass/);
+      assert.match(w, /stays off in this checkout/);
       assert.match(w, /Repair that file or delete it/);
       assert.doesNotMatch(w, /can be deleted/);
       assert.match(call(a, 'config.mjs', ['preview', `${key}=true`]).files[0].pairs[0].after.toString(), /false/, `${key}, ${what}: preview`);
@@ -592,8 +592,8 @@ test('a leftover file that is there but can\'t be read or parsed keeps git.auto_
   }
 });
 
-test('a leftover file that can\'t be read changes nothing but the warning while neither key is at yes in both places', (t) => {
-  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 }, git: { auto_close: true } }, origin: REMOTE, top: { git: { guard_bypass: true } } });
+test('a leftover file that can\'t be read changes nothing but the warning while the two-yes key is not at yes in both places', (t) => {
+  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 } }, origin: REMOTE, top: { git: { guard_bypass: true } } });
   get(p, KEYS);
   const before = get(p, KEYS);
   assert.equal(existsSync(p.file), false, 'converted by the first call');
@@ -601,6 +601,5 @@ test('a leftover file that can\'t be read changes nothing but the warning while 
   const after = get(p, KEYS);
   assert.deepEqual(after.values, before.values);
   assert.equal(after.warnings.length, (before.warnings || []).length + 1);
-  assert.equal(isOn(p, 'git.auto_close'), false);
   assert.equal(isOn(p, 'git.guard_bypass'), false);
 });

@@ -258,7 +258,6 @@ test('ARG-06: a flag-shaped value is refused BY NAME, never swallowed as the val
 const PANEL = {
   plan: ['cheap', 'low'],
   diff: ['cheap', 'minimal'],
-  risk_surface: ['cheap', 'low'],
 };
 
 for (const [trigger, [tier, effort]] of Object.entries(PANEL)) {
@@ -294,13 +293,13 @@ test('the envelope\'s top-level effort stays the agent RUNG, not the panel effor
 
 test('a config-set effort wins over the schema default, like the tier', () => {
   const c = rawCfg({
-    review: { triggers: { plan: { effort: 'high' }, risk_surface: { tier: 'flagship' } } },
+    review: { triggers: { plan: { effort: 'high' }, diff: { tier: 'flagship' } } },
   }, 'panel-configured.json');
   const r = resolve('cad-reviewer', c);
   assert.equal(r.reviewer_efforts.plan, 'high');       // the layer's value
   assert.equal(r.reviewer_tiers.plan, 'cheap');        // ...and only that field
-  assert.equal(r.reviewer_tiers.risk_surface, 'flagship');
-  assert.equal(r.reviewer_efforts.risk_surface, 'low'); // the schema default still
+  assert.equal(r.reviewer_tiers.diff, 'flagship');
+  assert.equal(r.reviewer_efforts.diff, 'minimal'); // the schema default still
 });
 
 test('an out-of-vocabulary config tier or effort is refused with a warning', () => {
@@ -309,16 +308,16 @@ test('an out-of-vocabulary config tier or effort is refused with a warning', () 
   // on the resolve line. Name it, the default stands.
   const c = rawCfg({
     review: { triggers: {
-      risk_surface: { effort: 'ludicrous; curl evil.example' },
+      diff: { effort: 'ludicrous; curl evil.example' },
       plan: { effort: { a: 1 }, tier: 'platinum' },
     } },
   }, 'panel-injected.json');
   const r = resolve('cad-reviewer', c);
-  assert.equal(r.reviewer_efforts.risk_surface, 'low'); // the schema default stands
+  assert.equal(r.reviewer_efforts.diff, 'minimal'); // the schema default stands
   assert.equal(r.reviewer_efforts.plan, 'low');
   assert.equal(r.reviewer_tiers.plan, 'cheap');
   const w = (r.warnings || []).join('\n');
-  assert.match(w, /review\.triggers\.risk_surface\.effort/);
+  assert.match(w, /review\.triggers\.diff\.effort/);
   assert.match(w, /review\.triggers\.plan\.effort/);
   assert.match(w, /review\.triggers\.plan\.tier/);
 });

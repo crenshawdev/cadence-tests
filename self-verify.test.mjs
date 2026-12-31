@@ -335,13 +335,10 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
   // A fixture referencing every family generically must not report the
   // trigger keys as inert - <t> expands to all triggers.
   const root = fixture(t,
-    '`review.triggers.<t>.gate` `review.triggers.<t>.tier` `review.triggers.<t>.effort`\n' +
-    '`review.triggers.<t>.surfaces` `review.triggers.<t>.when` `review.triggers.<t>.waive_routing_floor`\n' +
-    '`review.providers.<name>.tiers` `review.consult.tier` `review.reviewers` `review.key_file`\n' +
+    '`review.triggers.<t>.tier` `review.triggers.<t>.effort`\n' +
+    '`review.triggers.<t>.surfaces` `review.triggers.<t>.waive_routing_floor`\n' +
+    '`review.providers.<name>.tiers` `review.reviewers` `review.key_file`\n' +
     '`review.request_timeout_ms` `review.max_prompt_tokens`\n' +
-    '`review.consult.enabled` `review.consult.tier` `review.consult.effort`\n' +
-    '`review.consult.attempt_threshold` `review.decision_review.tier`\n' +
-    '`review.decision_review.effort` `model.escalate_on_failure`\n' +
     // `roles` alone is one segment and 1b refuses a bare family name as a reader,
     // so these two go through the <role> placeholder expand() carries.
     '`roles.<role>.model` `roles.<role>.effort`\n' +
@@ -350,10 +347,8 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`workflow.lint_command` `workflow.max_plan_tasks` `workflow.max_plan_bytes` `workflow.config_menu`\n' +
     '`parallelization.enabled` `parallelization.max_concurrent_agents`\n' +
     '`parallelization.use_worktrees`\n' +
-    '`git.protected_branches` `git.on_protected`\n' +
-    '`git.auto_branch` `git.base_branch` `git.create_tag`\n' +
-    '`git.on_land_cleanup` `git.auto_close` `git.release_files` `git.issue_check` `git.guard_bypass`\n' +
-    '`planning.commit_docs` `memory.backend`\n' +
+    '`git.protected_branches` `git.on_protected` `git.base_branch`\n' +
+    '`git.release_files` `git.guard_bypass`\n' +
     '`risk.override.<surface>`\n');
   const r = run(['--root', root]);
   assert.equal(r.ok, true, JSON.stringify(r.problems));
@@ -1953,7 +1948,7 @@ test('check 16: the CLI reports an unnamed template added to a skill that includ
   assert.match(named[0].detail, /references\/design\.md/);
 });
 
-// --- check 18: the schema's nine trigger rows as DEFAULTS ------------------
+// --- check 18: the schema's trigger rows as DEFAULTS -----------------------
 // The rule and every failure class are pinned in gate-agreement.test.mjs. This
 // side pins the WIRING: that the issues reach `problems` filed against
 // config.schema.json, that `checked` names the check, that the prose half is
@@ -1968,18 +1963,16 @@ test('check 16: the CLI reports an unnamed template added to a skill that includ
 const GATE_KINDS = ['gate-default-invalid', 'gate-prose-missing',
   'gate-prose-drift', 'gate-row-malformed'];
 
-/** The `values` enum each of the three fields is judged against. */
+/** The `values` enum each of the two fields is judged against. */
 const GATE_VALUES = {
-  gate: ['off', 'advisory', 'blocking', 'adjudicated'],
   tier: ['flagship', 'balanced', 'cheap'],
   effort: ['minimal', 'low', 'medium', 'high'],
 };
 
 /** Synthetic defaults: valid members, and unlike the shipped rows. */
 const FIXTURE_DEFAULTS = {
-  plan: { gate: 'blocking', tier: 'flagship', effort: 'high' },
-  diff: { gate: 'adjudicated', tier: 'balanced', effort: 'medium' },
-  risk_surface: { gate: 'off', tier: 'flagship', effort: 'minimal' },
+  plan: { tier: 'flagship', effort: 'high' },
+  diff: { tier: 'balanced', effort: 'medium' },
 };
 
 /** The purpose a default makes true, as the mandatory clause. */
@@ -2025,16 +2018,16 @@ test('check 18: `checked` names the gate-agreement check and an agreeing schema 
 test('check 18: it runs on a tree holding nothing but a schema - the grids are gone', (t) => {
   const root = gateRoot(t);
   assert.deepEqual(readdirSync(join(root, 'cadence-core')), ['config.schema.json']);
-  const p = run(['--root', gateRoot(t, { 'plan.gate': { default: null } })]).problems;
+  const p = run(['--root', gateRoot(t, { 'plan.tier': { default: null } })]).problems;
   assert.ok(p.some((x) => x.kind === 'gate-default-invalid'), JSON.stringify(p));
 });
 
 test('check 18: a NULL default reaches problems - the sentinel is not exempt', (t) => {
-  const p = run(['--root', gateRoot(t, { 'plan.gate': { default: null } })]).problems;
+  const p = run(['--root', gateRoot(t, { 'plan.tier': { default: null } })]).problems;
   const hits = p.filter((x) => x.kind === 'gate-default-invalid');
   assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
   assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.plan\.gate/);
+  assert.match(hits[0].detail, /review\.triggers\.plan\.tier/);
 });
 
 test('check 18: a default outside its own values reaches problems, naming the value', (t) => {
@@ -2054,7 +2047,7 @@ test('check 18: a default outside its own values reaches problems, naming the va
 test('check 18: deleting the defaults clause from one purpose files exactly one problem', (t) => {
   // AC6's falsifier, proved through the CLI. The prose half is MANDATORY, so
   // the sentence cannot be removed to silence the check.
-  const root = gateRoot(t, { 'diff.gate': {
+  const root = gateRoot(t, { 'diff.tier': {
     purpose: 'Review the committed diff',
   } });
   const p = run(['--root', root]).problems;
@@ -2062,29 +2055,29 @@ test('check 18: deleting the defaults clause from one purpose files exactly one 
   assert.equal(gate.length, 1, JSON.stringify(gate));
   assert.equal(gate[0].kind, 'gate-prose-missing');
   assert.equal(gate[0].file, 'cadence-core/config.schema.json');
-  assert.match(gate[0].detail, /review\.triggers\.diff\.gate/);
+  assert.match(gate[0].detail, /review\.triggers\.diff\.tier/);
 });
 
 test('check 18: a purpose naming a value the row does not default to is reported', (t) => {
   // The v3.2.0 regression in miniature: the answer moves and the sentence
   // describing it does not.
-  const root = gateRoot(t, { 'diff.gate': {
-    purpose: 'How the diff review gates. Defaults to `off`',
+  const root = gateRoot(t, { 'diff.tier': {
+    purpose: 'Model tier for the diff review. Defaults to `cheap`',
   } });
   const p = run(['--root', root]).problems;
   const hits = p.filter((x) => x.kind === 'gate-prose-drift');
   assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
   assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.diff\.gate/);
-  assert.match(hits[0].detail, /"off"/);
+  assert.match(hits[0].detail, /review\.triggers\.diff\.tier/);
+  assert.match(hits[0].detail, /"cheap"/);
 });
 
 test('check 18: a row that is not an object reaches problems as gate-row-malformed', (t) => {
-  const p = run(['--root', gateRoot(t, { 'risk_surface.effort': 'low' })]).problems;
+  const p = run(['--root', gateRoot(t, { 'diff.effort': 'low' })]).problems;
   const hits = p.filter((x) => x.kind === 'gate-row-malformed');
   assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
   assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.risk_surface\.effort/);
+  assert.match(hits[0].detail, /review\.triggers\.diff\.effort/);
 });
 
 // --- check 14: every shipped seam is contracted -----------------------------
