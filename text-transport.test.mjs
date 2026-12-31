@@ -70,24 +70,13 @@ test('no two rows share a surface, flag and value', () => {
 });
 
 test('the watched flags match the text and file pairs in the command contracts', () => {
-  const rows = [...Object.values(CONTRACTS['planning.mjs']), ...Object.values(CONTRACTS['agile.mjs'])];
+  const rows = Object.values(CONTRACTS['planning.mjs']);
   const paired = new Set(rows.flatMap((spec) => Object.keys(spec).filter((flag) => `${flag}-file` in spec)));
   assert.deepEqual(new Set(TEXT_FLAGS.map((name) => `--${name}`)), paired);
   for (const { flag, surface } of TEXT_TRANSPORT) {
     if (flag !== '-m') assert.ok(paired.has(flag), `${surface} uses an undeclared text flag ${flag}`);
   }
   assert.equal(Object.isFrozen(TEXT_FLAGS), true);
-});
-
-test('--why is watched, and a story hold\'s reason from agent output must ride --why-file', () => {
-  assert.ok(TEXT_FLAGS.includes('why'));
-  const derived = [row({ flag: '--why', value: '<the planner\'s reason>' })];
-  const inline = issues('run story hold --id <story> --why "<the planner\'s reason>" now\n', derived);
-  assert.equal(inline.length, 1, JSON.stringify(inline));
-  assert.equal(inline[0].kind, CODES.inline);
-  assert.deepEqual(issues('run story hold --id <story> --why-file <that file> now\n', derived), []);
-  const unregistered = issues('run story hold --id <story> --why "<anything else>" now\n', derived);
-  assert.deepEqual(unregistered.map((i) => i.kind), [CODES.unregistered]);
 });
 
 // --- kind 1: the site still prescribes the inline form ------------------------

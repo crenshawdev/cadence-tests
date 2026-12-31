@@ -1,7 +1,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync, lstatSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -52,7 +52,7 @@ export function scratch(prefix, t) {
   return root;
 }
 
-/** The user's own config file the calls of a test read: the one `agileEnv` names, beside the planning folder. @param {string} dir the planning folder */
+/** The user's own config file the calls of a test read: `no-global.json` beside the planning folder. @param {string} dir the planning folder */
 export const globalFileFor = (dir) => join(dirname(dir), 'no-global.json');
 
 /**
@@ -124,57 +124,12 @@ export function answerSetup(dir, { old = false } = {}) {
   return dir;
 }
 
-// The agile.mjs test harness: the agile-* siblings import these rather than each carrying a copy.
-export const AGILE_BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'agile.mjs');
 export const WHO = { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c' };
-export const agileEnv = (dir) => ({ ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json'), ...WHO });
-
-/** One agile.mjs call, answered as the JSON object it prints. */
-export function agileCli(dir, ...args) {
-  return JSON.parse(spawnSync('node', [AGILE_BIN, ...args, '--dir', dir], { encoding: 'utf8', env: agileEnv(dir) }).stdout);
-}
-
-/** Keeps the files a test writes beside its planning folder (payloads, the user-global config, the testing policy answerSetup writes) out of git's untracked list, as a real run's scratch folder is: the landing's suite refuses any other. */
-export function ignoreScratch(dir) {
-  const root = dirname(dir);
-  const file = execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], { encoding: 'utf8' }).trim();
-  mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, '/payload-*.json\n/no-global.json\n/.github/cadence/\n');
-}
-
-let payloadSeq = 0;
-/** A JSON file for `--payload`, written beside the planning folder; its path. */
-export function payloadFile(dir, body) {
-  const file = join(dirname(dir), `payload-${payloadSeq++}.json`);
-  writeFileSync(file, JSON.stringify(body));
-  return file;
-}
 
 /** Puts a project on the agile path, with its agile folder made. */
 export function startAgile(dir) {
   mkdirSync(join(dir, 'agile'), { recursive: true });
   assert.equal(markAgile(dir).ok, true);
-}
-
-/** A scratch project with its setup answered, on the agile path; its planning folder. */
-export function startedAgile(prefix, t) {
-  const dir = answerSetup(join(scratch(prefix, t), '.planning'));
-  startAgile(dir);
-  return dir;
-}
-
-/** Every path under `root` with its bytes, a link as its target; null when there's nothing there. */
-export function fileTree(root, rel = '') {
-  if (!lstatSync(root, { throwIfNoEntry: false })) return null;
-  const out = {};
-  for (const name of readdirSync(join(root, rel)).sort()) {
-    const p = rel ? `${rel}/${name}` : name;
-    const st = lstatSync(join(root, p));
-    if (st.isSymbolicLink()) out[p] = `-> ${readlinkSync(join(root, p))}`;
-    else if (st.isDirectory()) Object.assign(out, { [`${p}/`]: '' }, fileTree(root, p));
-    else out[p] = readFileSync(join(root, p), 'utf8');
-  }
-  return out;
 }
 
 // Write the same sprint and story records read by lease, trace and risk checks.

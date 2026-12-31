@@ -1,10 +1,10 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PLANNING, makeTree, run, isEntryFile, scratch, agileCli, payloadFile, startedAgile } from './planning.test.mjs';
+import { PLANNING, makeTree, run, isEntryFile, scratch } from './planning.test.mjs';
 import { taskRepo, runIn, TASK_COMMITS } from './planning-task-record.test.mjs';
 import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 import { mkdirSync as plantMkdir, writeFileSync as plantWrite } from 'node:fs';
@@ -73,45 +73,6 @@ test('recall: bare words after the query are joined, not truncated (#47.2)', (t)
   assert.ok(sources.includes('tasks/formatting/RECORD.md'), JSON.stringify(sources));
   assert.ok(sources.includes('tasks/report/RECORD.md'), JSON.stringify(sources));
   assert.equal(bare.raw, quoted.raw);
-});
-
-function addItem(dir, name, done_when = []) {
-  const added = agileCli(dir, 'backlog', 'add', '--payload', payloadFile(dir, { name, done_when }));
-  assert.equal(added.ok, true, JSON.stringify(added));
-}
-
-test('recall: a backlog item comes back by its completion criteria', (t) => {
-  const dir = startedAgile('cad-recall-', t);
-  addItem(dir, 'Fix the handle leak', ['close the zarquon fixture']);
-  const r = recall('zarquon', dir);
-  assert.equal(r.json.ok, true);
-  assert.equal(r.json.results.length, 1);
-  const [hit] = r.json.results;
-  assert.equal(hit.source, 'agile/backlog.json');
-  assert.equal(hit.snippet, 'Fix the handle leak\nclose the zarquon fixture');
-  assert.equal('phase' in hit, false);
-});
-
-test('recall: two captures in the backlog both come back', (t) => {
-  const dir = startedAgile('cad-recall-', t);
-  addItem(dir, 'a zarquon scanner');
-  addItem(dir, 'zarquon bit us again');
-  const hits = recall('zarquon', dir).json.results;
-  assert.deepEqual(hits.map((h) => h.snippet).sort(), ['a zarquon scanner', 'zarquon bit us again']);
-  for (const h of hits) {
-    assert.equal(h.source, 'agile/backlog.json');
-    assert.equal('phase' in h, false);
-  }
-});
-
-test('recall: only project captures appear in the project backlog results', (t) => {
-  const dir = startedAgile('cad-recall-', t);
-  addItem(dir, 'a zarquon scanner');
-  const queue = join(dir, '..', 'queue', 'CAPTURE.md');
-  const w = run(['capture', '--kind', 'note', '--text', 'zarquon outside the project', '--file', queue], dir);
-  assert.equal(w.ok, true, JSON.stringify(w));
-  assert.match(readFileSync(queue, 'utf8'), /zarquon/);
-  assert.deepEqual(recall('zarquon', dir).json.results.map((h) => h.snippet), ['a zarquon scanner']);
 });
 
 test('recall: memory.backend none reports off with empty results, exit 0', (t) => {

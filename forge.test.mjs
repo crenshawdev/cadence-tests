@@ -6,29 +6,88 @@
 // what exercises the PRODUCTION resolver (lib/on-path.mjs reads no Cadence
 // override, deliberately) rather than a test-only branch beside it.
 //
-// `stub` and `GIT_ONLY` are IMPORTED from issue-check.test.mjs rather than
-// copied: that file exports them for exactly this reuse, and every stub it
-// writes appends its own name to $CAD_SPAWN_MARKER, which is what turns "no
-// forge CLI was spawned" (AC1) into an assertion about the filesystem instead
-// of about an empty list.
-// Importing a test file REGISTERS its arms in the importing process, which is
-// why that file binds `test` to a no-op unless it is itself the entry file.
-import test, { after } from 'node:test';
+// `stub` and `GIT_ONLY` are exported for planning-test-policy.test.mjs, and every
+// stub appends its own name to $CAD_SPAWN_MARKER, which is what turns "no forge
+// CLI was spawned" (AC1) into an assertion about the filesystem instead of about
+// an empty list. Importing a test file REGISTERS its arms in the importing
+// process, so `test` is a no-op unless this module IS the entry file.
+import { test as nodeTest, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, chmodSync, statSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { stub, GIT_ONLY } from './issue-check.test.mjs';
+import { isEntryFile } from './planning.test.mjs';
+
+/** `node:test`'s `test` when run directly, a no-op when imported (see header). */
+const test = isEntryFile(import.meta.url) ? nodeTest : () => {};
 
 const SEAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'forge.mjs');
 /** A user-global layer that does not exist, so a developer's own
  *  ~/.claude/cadence/config.json can never answer one of these cases. */
 const NO_GLOBAL_DIR = mkdtempSync(join(tmpdir(), 'cad-fg-'));
-after(() => rmSync(NO_GLOBAL_DIR, { recursive: true, force: true }));
+// the real `after`, not the shim: an importer made this and GIT_ONLY on load and owns them too
+after(() => {
+  rmSync(NO_GLOBAL_DIR, { recursive: true, force: true });
+  rmSync(GIT_ONLY, { recursive: true, force: true });
+});
 const NO_GLOBAL = join(NO_GLOBAL_DIR, 'no-global.json');
+
+/** A shell stub on PATH: records its argv, then prints `body` and exits `code`.
+ *  `sleep` seconds before printing proves the call bound. `login` is the body
+ *  the `tea login list` probe gets, so ONE `tea` stub answers every argv shape
+ *  the seam sends it. `issue` is the OPTIONAL third shape - a `{number: body}`
+ *  map answering `tea issues <index>`, where a number the map does not hold
+ *  exits 1 with no output, which is what tea does for an issue that is not
+ *  there. `issueSleep` sleeps that many seconds on THAT unmatched arm alone,
+ *  which is what a slow tracker looks like to the resolve loop while the list
+ *  call it follows still answers at once - `sleep` would slow both. Both extras
+ *  default to null and issueSleep to 0. */
+export function stub(dir, name, { body = '', login = null, issue = null, issueSleep = 0, code = 0, sleep = 0, stderr = '' } = {}) {
+  // `echo`, never a `cat` heredoc: under `bare: true` the child's PATH holds
+  // git and nothing else, and /bin/sh has no `cat` builtin - a heredoc stub
+  // silently printed nothing there and every bare case degraded for the wrong
+  // reason (caught 2026-08-15 by the reason-uniqueness assertion below).
+  const heredoc = (text) => `echo '${String(text).replace(/'/g, `'\\''`)}'`;
+  const script = ['#!/bin/sh',
+    '[ -n "$CAD_SPAWN_MARKER" ] && echo "' + name + '" >> "$CAD_SPAWN_MARKER"',
+    '[ -n "$CAD_ARGV_LOG" ] && echo "' + name + ' $*" >> "$CAD_ARGV_LOG"',
+    login === null ? '' : `if [ "$1" = "login" ]; then\n${heredoc(login)}\nexit 0\nfi`,
+    issue === null ? '' : [
+      'if [ "$1" = "issues" ] && [ "$2" != "list" ]; then',
+      'case "$2" in',
+      ...Object.entries(issue).map(([n, b]) => `${n}) ${heredoc(b)}; exit 0 ;;`),
+      `*) ${issueSleep ? `sleep ${issueSleep}; ` : ''}exit 1 ;;`,
+      'esac',
+      'fi',
+    ].join('\n'),
+    sleep ? `sleep ${sleep}` : '',
+    stderr ? `printf '%s' ${JSON.stringify(stderr)} >&2` : '',
+    body ? heredoc(body) : '',
+    `exit ${code}`,
+  ].join('\n');
+  const file = join(dir, name);
+  writeFileSync(file, script);
+  chmodSync(file, 0o755);
+}
+
+/** A directory holding ONLY a symlink to the real `git`. A case about an
+ *  ABSENT forge CLI cannot inherit the dev box's PATH - `gh` and `tea` are
+ *  installed at /usr/bin here - so `bare: true` builds the child's PATH out of
+ *  the stub dir plus this one, and nothing else resolves. Exported because
+ *  forge.test.mjs needs the same directory for the same reason. */
+export const GIT_ONLY = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'cad-ic-git-'));
+  for (const d of (process.env.PATH || '').split(':')) {
+    if (!d) continue;
+    try { statSync(join(d, 'git')); symlinkSync(join(d, 'git'), join(dir, 'git')); return dir; }
+    catch { /* next */ }
+  }
+  throw new Error('no git on PATH to link');
+})();
+
 
 /** A planning root carrying `git` config and nothing else. No git repo: this
  *  seam reads a config and PATH, and a repository is not among its inputs.

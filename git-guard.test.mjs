@@ -122,7 +122,7 @@ test('git push from a linked worktree beneath the project asks', (t) => {
   const d = guard('git push origin agent-x:main', wt);
   assert.notEqual(d, null);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /cad-land/);
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes\. Approve only if you are deliberately publishing\./);
   assert.equal(guard('git push origin agent-x', wt), null);
 });
 
@@ -158,18 +158,17 @@ test('a commit from a linked worktree is judged exactly as before: silent', (t) 
   assert.equal(guard('git commit -m x', wt), null);
 });
 
-test('a push asks only when it reaches a protected branch (publishing is /cad-land\'s call)', (t) => {
+test('a push asks only when it reaches a protected branch', (t) => {
   const dir = project(t, 'feature');
   assert.equal(guard('git push origin feature', dir), null);
   const d = guard('git push origin feature:main', dir);
   assert.equal(d.hookEventName, 'PreToolUse'); // the harness routes on this
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /cad-land/);
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes\. Approve only if you are deliberately publishing\./);
 });
 
 test('auto_close true exempts no push that reaches a protected branch', (t) => {
-  // auto_close is no push exemption: cad-land's sanctioned publish runs through
-  // the git-publish seam as a subprocess argv push this Bash hook never sees.
+  // auto_close is no push exemption.
   const dir = project(t, 'main', { git: { auto_close: true } });
   const d = guard('git push -u origin main', dir);
   assert.notEqual(d, null);
@@ -430,7 +429,7 @@ test('a torn layer still asks about a push and names the failed config', (t) => 
   const dir = tornProject(t, 'feature/x');
   const d = guard('git push', dir);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /\/cad-land/);
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes/);
   assert.ok(d.permissionDecisionReason.includes(join(dir, '.planning', 'config.json')));
 });
 
@@ -753,13 +752,21 @@ test('a request opened or merged from Bash asks, with the bypass in both layers 
   }
 });
 
-test('a request rail stays silent on a view, a mention, the seam, and outside a project', (t) => {
+test('a request rail stays silent on a view, a mention, a script, and outside a project', (t) => {
   const dir = project(t, 'main');
   for (const command of ['gh pr view 5', 'gh pr list', 'glab mr view 5', 'echo "gh pr merge"',
-    'node cadence-core/bin/git-publish.mjs merge --dir . --forge github']) {
+    'node scripts/publish.mjs merge --dir . --forge github']) {
     assert.equal(guard(command, dir), null, command);
   }
   assert.equal(guard('gh pr merge 5', tmp(t, 'cad-guard-plain-')), null);
+});
+
+test('the request rail says whether it opens or merges, and which command line', (t) => {
+  const dir = project(t, 'feat');
+  assert.equal(guard('gh pr create --fill', dir).permissionDecisionReason,
+    'Cadence rail: this opens a pull or merge request (gh). Approve only if you mean to open it yourself now.');
+  assert.equal(guard('gh pr merge 5', dir).permissionDecisionReason,
+    'Cadence rail: this merges a pull or merge request (gh). Approve only if you mean to merge it yourself now.');
 });
 
 test('git merge onto a protected branch asks, and onto a task branch is silent', (t) => {

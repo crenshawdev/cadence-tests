@@ -74,18 +74,6 @@ const HELPERS = [
       + 'the refusal surfaces as detail "[object Object]" (D-09).',
   },
   {
-    name: "the ''-on-failure file reader (readText)",
-    home: 'lib/seam-input.mjs',
-    // The try/catch pair, not the readFileSync call alone: the '' is the
-    // contract, and the null-returning readers elsewhere are different ones.
-    re: new RegExp("return readFileSync\\(file, 'utf8'\\);[\\s\\S]{0,20}?catch \\{ return ''; \\}", 'g'),
-    note: 'Import { readText } from ./lib/seam-input.mjs. Two OTHER file '
-      + 'readers in this tree are deliberately not it and are not exemptions: '
-      + 'lib/include-consumers.mjs returns null behind an isFile() guard and '
-      + "planning/core.mjs's read() returns null, because both callers act on the "
-      + "difference between absent and empty that '' collapses (D-04).",
-  },
-  {
     name: 'the current-branch reader (readCurrentBranch)',
     home: 'lib/git-head.mjs',
     // The spawn itself - the quoted argument pair as it appears in an
@@ -133,18 +121,6 @@ const HELPERS = [
       + 'PRODUCTION resolver runs, and detect-commands keeps its own gated '
       + 'override at its call site instead. A second copy would also drop the '
       + 'PATHEXT arm, which is the only reason npm/npx/tsc resolve on win32.',
-  },
-  {
-    name: 'the land-seam base check (refuseBase)',
-    home: 'lib/base-ref.mjs',
-    // The refusal checks the exit status of a quiet probe.
-    re: new RegExp("'--verify',\\s*'--quiet',\\s*`[$][{]base[}][\\^][{]commit[}]`", 'g'),
-    note: 'Import { refuseBase } from ./lib/base-ref.mjs. issue-check and '
-      + 'land-cleanup both spend a RESOLVED base in a git argv, and a base '
-      + 'that begins with - is an option to git rather than a ref. A second '
-      + 'copy is how one seam keeps refusing it after the other stops. Not '
-      + "planning/core.mjs's riskRef / resolveRef, which check a caller's refs "
-      + 'for risk-check.',
   },
   {
     name: 'the failure-text redact-and-cap (redactAndCap)',
@@ -278,10 +254,3 @@ for (const helper of HELPERS) {
       + `A second copy is what silently drifts. ${helper.note}`);
   });
 }
-
-test('the branch gate refuses unsafe bases before resolving a commit hash', () => {
-  const gate = SOURCE.get('land-cleanup.mjs').split('function branchFindings(')[1].split('\n}')[0];
-  const lookup = gate.indexOf("runGit(dir, 'rev-parse'");
-  assert.ok(lookup >= 0);
-  assert.match(gate.slice(0, lookup), /const (\w+) = refuseBase\(dir, base\);\s*if \(\1\) return failed\(\1\)/);
-});

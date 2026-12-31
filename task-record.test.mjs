@@ -5,10 +5,6 @@
 // ONE test() per row (the route-cells.test.mjs convention), and every fixture is
 // built in its own mkdtempSync directory so no row can see another's tree.
 //
-// The render rows assert the record READS BACK through the shipped parsers -
-// `parseCommitRows` and `taskDeclaredFiles` - rather than against a golden
-// string. A golden string pins the bytes and proves nothing about the join,
-// which is the whole reason the record is written in the corpus's own grammar.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
@@ -18,7 +14,6 @@ import {
   MAX_SLUG_LENGTH, RECORD_FILE, isTaskSlug, renderTaskRecord, taskRecordsIn,
 } from '../cadence-core/bin/lib/task-record.mjs';
 import { TASKS_DIR } from '../cadence-core/bin/lib/project-homes.mjs';
-import { parseCommitRows, taskDeclaredFiles } from '../cadence-core/bin/lib/why-record.mjs';
 
 /** A temp directory under `prefix`, gone when test `t` ends. */
 function scratch(t, prefix) {
@@ -203,34 +198,6 @@ test('the same inputs render byte-identical text', () => {
   assert.equal(rec(), rec());
 });
 
-test('the `## Commits` table reads back through parseCommitRows', () => {
-  const rows = parseCommitRows(rec());
-  assert.deepEqual(rows.map((r) => r.commit), [SHA_A, SHA_B]);
-  assert.deepEqual(rows.map((r) => r.task), ['1', '1']);
-  assert.deepEqual(rows.map((r) => r.description),
-    ['feat: declare the ceiling', 'feat: route TOO BIG']);
-});
-
-test('the `- **Files:**` line reads back through taskDeclaredFiles', () => {
-  const tasks = taskDeclaredFiles(rec());
-  assert.equal(tasks.length, 1);
-  assert.equal(tasks[0].ordinal, 1);
-  assert.equal(tasks[0].title, 'Bound plan size');
-  assert.deepEqual(tasks[0].files,
-    ['cadence-core/config.schema.json', 'cadence-core/templates/config.json']);
-});
-
-test('a subject carrying a `|` survives as ONE cell', () => {
-  // Unescaped, the row splits and the tail attaches to the wrong commit.
-  const text = rec({
-    commits: [{ commit: SHA_A, description: 'fix: a|b rails, both halves' }],
-  });
-  const rows = parseCommitRows(text);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].commit, SHA_A);
-  assert.equal(rows[0].description, 'fix: a|b rails, both halves');
-});
-
 test('the body becomes one `- ` bullet per non-empty line, under `## What shipped`', () => {
   const text = rec({ body: 'first line\n\n  second line  \n' });
   assert.match(text, /^## What shipped$/m);
@@ -254,6 +221,6 @@ test('the record opens with `# Task: <slug>` and ends with the Files section', (
 
 test('an empty commit list and an empty file list still render a readable record', () => {
   const text = rec({ commits: [], files: [], body: '' });
-  assert.deepEqual(parseCommitRows(text), []);
-  assert.deepEqual(taskDeclaredFiles(text).map((t) => t.files), [[]]);
+  assert.match(text, /^## Commits$/m);
+  assert.match(text, /^## Files$/m);
 });

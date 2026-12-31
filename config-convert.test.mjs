@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { planConversion } from '../cadence-core/bin/lib/config-convert.mjs';
-import { startAgile } from './planning.test.mjs';
 import { fill } from '../cadence-core/bin/planning/testing-policy.mjs';
 import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
@@ -148,11 +147,9 @@ test('git.release_files true in both files: release-files.mjs still sets the ver
   writeFileSync(join(p.root, 'package.json'), '{\n  "name": "toolshed",\n  "version": "0.9.0"\n}\n');
   gitIn(p, 'add', 'package.json');
   gitIn(p, 'commit', '-q', '-m', 'root');
-  const agile = (...args) => call(p, 'agile.mjs', [...args, '--dir', p.planning]);
-  startAgile(p.planning);
-  const first = agile('backlog', 'show');
+  const first = call(p, 'config.mjs', ['get', 'git.release_files']);
   assert.equal(first.ok, true, JSON.stringify(first));
-  assert.equal(existsSync(p.file), false, 'the first agile call converted');
+  assert.equal(existsSync(p.file), false, 'the first config call converted');
   assert.equal(sectionsOf(p)[p.root].git.release_files, true, 'its yes stays: the script reads it from the project\'s layer alone');
   const done = call(p, 'release-files.mjs', ['--version', '1.2.0']);
   assert.deepEqual([done.ok, done.changed], [true, ['package.json']], JSON.stringify(done));
@@ -319,12 +316,12 @@ test('a linked worktree is read in place and left alone, and the file git tracks
   assert.match(gitIn(p, 'status', '--porcelain'), /^ ?D .planning\/config\.json/m, 'nothing is committed for the user');
 });
 
-test('agile.mjs, config.mjs and route.mjs convert, and a reader, preview, keys, check, validate and a file elsewhere never do', (t) => {
+test('config.mjs and route.mjs convert, and a reader, preview, keys, check, validate and a file elsewhere never do', (t) => {
   const settings = { workflow: { max_plan_tasks: 3 } };
-  const agile = project(t, { settings });
-  const step = call(agile, 'agile.mjs', ['step', '--dir', agile.planning]);
-  assert.match(step.warnings[0], MOVED);
-  assert.equal(existsSync(agile.file), false);
+  const routed = project(t, { settings });
+  const answer = call(routed, 'route.mjs', ['resolve', '--role', 'cad-reviewer']);
+  assert.match(answer.warnings[0], MOVED);
+  assert.equal(existsSync(routed.file), false);
 
   for (const args of [['validate'], ['keys'], ['check', 'workflow.max_plan_tasks=3'], ['preview', 'workflow.max_plan_tasks=4'],
     ['get', '--file', join(tmp, 'elsewhere.json')]]) {

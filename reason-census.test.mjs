@@ -11,16 +11,15 @@ import { escapeRe } from '../cadence-core/bin/lib/text-util.mjs';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const REASON_TOKENS = Object.freeze([
-  'auto-close-off', 'bad-args', 'bad-command',
-  'bad-json', 'bad-payload', 'bad-provider', 'bad-query', 'bad-schema',
+  'bad-args', 'bad-command',
+  'bad-json', 'bad-payload', 'bad-provider', 'bad-schema',
   'bad-shape',
-  'config-parse-failed', 'create-failed',
-  'git-failed', 'http', 'invalid', 'line-count-drift', 'missing-file', 'no-diff',
+  'http', 'invalid', 'line-count-drift', 'missing-file', 'no-diff',
   'no-key', 'no-output', 'no-payload',
   'no-range', 'no-record', 'no-root',
   'no-staged-set',
-  'over-cap', 'push-failed',
-  'read', 'reap-failed', 'record-exists', 'surfaces-unanswered',
+  'over-cap',
+  'read', 'record-exists', 'surfaces-unanswered',
   'the repository selector is not an owner/name a forge serves',
   'this create was not confirmed: no repository is created without the user answering the question first',
   'undeclared-census-files', 'undeclared-files',

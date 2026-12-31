@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLANNING, scratch } from './planning.test.mjs';
-import { stub } from './issue-check.test.mjs';
+import { stub } from './forge.test.mjs';
 
 const POLICY = join('.github', 'cadence', 'coverage-policy.json');
 

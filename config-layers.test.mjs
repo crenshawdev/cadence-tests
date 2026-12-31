@@ -723,7 +723,7 @@ const writePolicy = (dir, body) => {
   writeFileSync(join(dir, POLICY_FILE), typeof body === 'string' ? body : JSON.stringify(body));
 };
 
-test('the policy file is config.testing and layers.repo.testing, and what the config file stores stays without it', async (t) => {
+test('the policy file is config.testing and layers.repo.testing', async (t) => {
   const { readTestingPolicy } = await import('../cadence-core/bin/lib/config-merge.mjs');
   const dir = projectAt(t);
   writeGlobal({});
@@ -733,14 +733,13 @@ test('the policy file is config.testing and layers.repo.testing, and what the co
   const m = mergeLayers(cfgOf(dir));
   assert.deepEqual(m.config.testing, { scope: 'focused', coverage: { lines: 90 } });
   assert.deepEqual(m.layers.repo.testing, m.config.testing);
-  assert.deepEqual(m.stored, { git: { auto_branch: 'auto' } });
   assert.deepEqual([m.warnings, m.scopeWarnings, m.tornLayers], [[], [], []]);
   const r = readTestingPolicy(cfgOf(dir));
   assert.deepEqual([r.accepted, r.invalidScope, r.tornLayers], [true, null, []]);
   // with no config file of any kind the policy still counts, and the layer holds nothing else
   rmSync(join(dir, '.planning'), { recursive: true });
   const bare = mergeLayers(cfgOf(dir));
-  assert.deepEqual([bare.layers.repo, bare.stored], [{ testing: m.config.testing }, null]);
+  assert.deepEqual(bare.layers.repo, { testing: m.config.testing });
   assert.equal(readTestingPolicy(cfgOf(dir)).accepted, true);
 });
 
@@ -763,8 +762,6 @@ test('a testing object in a section or an old file with none of its own counts f
   assert.equal(m.config.git.auto_branch, 'auto');
   const said = m.scopeWarnings.filter((w) => /"testing" in/.test(w) && w.includes('coverage-policy.json'));
   assert.equal(said.length, 2, JSON.stringify(m.scopeWarnings));
-  // the section as stored still has what it has: a writer must not lose it
-  assert.equal(m.stored.testing.scope, 'focused');
   assert.equal(Object.hasOwn(m.layers.repo.testing, 'scope'), false);
 });
 
@@ -775,7 +772,7 @@ test('an old project file\'s own testing object is read as before, and the polic
   writeFileSync(cfgOf(dir), JSON.stringify({ testing: { scope: 'focused' } }));
   writeGlobal({});
   const m = mergeLayers(cfgOf(dir));
-  assert.deepEqual([m.config.testing, m.layers.repo.testing, m.stored.testing], [{ scope: 'focused' }, { scope: 'focused' }, { scope: 'focused' }]);
+  assert.deepEqual([m.config.testing, m.layers.repo.testing], [{ scope: 'focused' }, { scope: 'focused' }]);
   // a testing that isn't an object is no testing of its own
   writeFileSync(cfgOf(dir), JSON.stringify({ testing: 'x' }));
   assert.equal(mergeLayers(cfgOf(dir)).config.testing.scope, 'thorough');
