@@ -42,7 +42,7 @@ test('the schema, detector and surface interview offer the same categories', () 
 test('a plan cannot prescribe guessed names and its verification decides completion', () => {
   assert.match(flat(planner), /name it and mark it as new/);
   assert.match(flat(skill('plan-checker-contract')), /name for code that doesn't exist is wrong/);
-  assert.match(flat(executor), /\*\*Verify says when a task is done,\*\*/);
+  assert.match(flat(executor), /\*\*The task's check says when a task is done,\*\*/);
 });
 
 test('the planner names lockfiles', () => {
@@ -59,11 +59,10 @@ test('each deferred reference is measured and reachable at its registered anchor
   assert.deepEqual(deferredReadIssues(REPO), []);
 });
 
-test('local and outside reviewers use the same four severities and can return no findings', () => {
-  for (const text of [skill('reviewer-contract'), reference('reviewer-brief')]) {
-    assert.deepEqual([...text.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]), ['blocker', 'high', 'medium', 'low']);
-    assert.match(text, /findings"?: \[\]/);
-  }
+test('outside reviewers are given four severities and can return no findings', () => {
+  const text = reference('reviewer-brief');
+  assert.deepEqual([...text.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]), ['blocker', 'high', 'medium', 'low']);
+  assert.match(text, /findings: \[\]/);
   const brief = flat(reference('reviewer-brief'));
   assert.match(brief, /attempt to falsify/);
   assert.match(brief, /Approach differences are not findings/i);
@@ -199,27 +198,27 @@ test('skills that ask directly or through a workflow can notify the user', () =>
 
 function checkSuite(text) {
   const task = flat(text.split('<each_task>')[1].split('</each_task>')[0]);
-  assert.match(task, /task's \*\*Verify\*\*.*run it and compare/);
+  assert.match(task, /task's check.*run it and compare/);
   assert.match(task, /no command.*run the test file/);
   assert.doesNotMatch(task, /full suite|whole suite|workflow\.test_command|npm test|pytest|cargo test/);
   const command = 'config.mjs" get workflow.test_command';
-  ordered(text, '</each_task>', '</commits>', '<the_suite>', command, '</the_suite>', '<report>');
+  ordered(text, '</each_task>', '</commits>', '<the_suite>', command, '</the_suite>', '<reporting>');
   assert.equal(text.split('workflow.test_command').length, 2);
   const suite = flat(text.split('<the_suite>')[1].split('</the_suite>')[0]);
   assert.match(suite, /last task.*suite once.*nowhere earlier/);
   assert.match(suite, /test script when it is null/);
-  assert.match(suite, /one repair.*once more.*`suite-red`/);
+  assert.match(suite, /one repair.*once more.*`failing`/);
 }
 
 test('the executor checks each task by itself and saves the suite for the end', () => {
   checkSuite(executor);
-  assert.throws(() => checkSuite(executor.replace("task's **Verify**", '')));
+  assert.throws(() => checkSuite(executor.replace("task's check", '')));
   assert.throws(() => checkSuite(executor.replace('config.mjs" get workflow.test_command', '')));
 });
 
-test('a Verify command with external effects requires a decision before running it', () => {
+test('a check with external effects is reported as stuck and not run', () => {
   const task = flat(executor.split('<each_task>')[1].split('</each_task>')[0]);
-  assert.match(task, /Don't run.*network.*pushes.*outside the repository.*`decision` checkpoint/);
+  assert.match(task, /Don't run.*network.*pushes.*outside the repository.*Report `stuck`/);
 });
 
 test('contracts and review handoffs treat supplied text as data', () => {
