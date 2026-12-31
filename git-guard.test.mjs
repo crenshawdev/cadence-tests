@@ -101,19 +101,22 @@ test('guard applies from a subdirectory of the project (walk-up)', (t) => {
   assert.match(d.permissionDecisionReason, /protected/);
 });
 
-test('walk-up stops at a repo root without .planning (still not policed)', (t) => {
-  // A plain repo whose PARENT happens to contain .planning must not be policed.
+test('a push from a repository inside a project asks, and nothing else there does', (t) => {
+  // A repo without .planning of its own, under a folder that has one.
   const outer = tmp(t, 'cad-guard-outer-');
   mkdirSync(join(outer, '.planning'));
   const inner = join(outer, 'other-repo');
   mkdirSync(inner);
   git(['-C', inner, 'init', '-q', '-b', 'main']);
-  assert.equal(guard('git push origin main', inner), null);
+  assert.equal(guard('git push origin main', inner)?.permissionDecision, 'ask');
+  for (const command of ['git push origin feat', 'git commit -m x', 'git merge feat', 'gh pr create']) {
+    assert.equal(guard(command, inner), null, command);
+  }
 });
 
 // --- Rail 3: never auto-push. -----------------------------------------------
 
-// The push guard walks past a linked .git file and stops at a clone's .git directory.
+// The push guard walks past any .git, a linked file or a clone's directory, up to a .planning.
 
 test('git push from a linked worktree beneath the project asks', (t) => {
   const dir = project(t, 'main');
