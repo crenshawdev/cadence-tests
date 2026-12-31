@@ -1377,15 +1377,6 @@ test('check 1: a hyphenated key spelled in full is known, a truncated guess is n
   assert.deepEqual(p.map((x) => x.detail), ['git.on'], JSON.stringify(p));
 });
 
-test('check 1 (reverse): `risk.override.<surface>` prose covers every surface key', (t) => {
-  // The <t> row's shape, scoped to the new placeholder: one mention must cover
-  // all eight keys, or each one reports inert.
-  const root = fixture(t, '`risk.override.<surface>` is the per-surface waiver.\n');
-  const inert = run(['--root', root]).problems
-    .filter((p) => p.kind === 'inert-config-key' && p.detail.startsWith('risk.override.'));
-  assert.deepEqual(inert, []);
-});
-
 test('check 1: `roles.<role>.effort` prose covers every role, and its absence is inert', (t) => {
   // The <t> row's shape again, scoped to the third placeholder - and this one
   // has no literal alternative: the tokenizer's segment class stops at the

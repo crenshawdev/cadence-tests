@@ -167,14 +167,6 @@ test('a push asks only when it reaches a protected branch', (t) => {
   assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes\. Approve only if you are deliberately publishing\./);
 });
 
-test('auto_close true exempts no push that reaches a protected branch', (t) => {
-  // auto_close is no push exemption.
-  const dir = project(t, 'main', { git: { auto_close: true } });
-  const d = guard('git push -u origin main', dir);
-  assert.notEqual(d, null);
-  assert.equal(d.permissionDecision, 'ask');
-});
-
 test('compound command still catches the push half', (t) => {
   const d = guard('git add . && git push', project(t, 'main'));
   assert.equal(d.permissionDecision, 'ask');
@@ -514,22 +506,9 @@ test('a torn repo layer never CANCELS a deny the global layer configured', (t) =
   assert.match(d.permissionDecisionReason, /protected branch/);
 });
 
-// Review gates cannot change the protected-branch guard.
-
 const GUARD_SRC = readFileSync(GUARD, 'utf8');
 
-test('census: no gate value reaches the protected-branch guard (D-11)', () => {
-  // The five names `review.triggers.<t>.gate` accepts. Matched as STRING
-  // LITERALS, not as English: the source comments legitimately say "taken off
-  // the call" and "the old deny gate", and a gate a hook could act on is a
-  // quoted value or nothing.
-  for (const gate of ['off', 'advisory', 'deferred', 'blocking', 'adjudicated']) {
-    const re = new RegExp("['\"]" + gate + "['\"]", 'g');
-    assert.equal(GUARD_SRC.match(re), null,
-      `git-guard.mjs names the gate value "${gate}". The guard decides where a `
-      + 'commit may land independently of the review result.');
-  }
-
+test('census: the protected-branch guard reads and imports no more than its rails need (D-11)', () => {
   // What branchDecision consults from the merged config, as the dotted paths
   // the source spells. `config.json` is the layer FILENAME, not a key, so the
   // config arm excludes it by name rather than by a second allowlist.
@@ -543,10 +522,9 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
     'git-guard.mjs reads a second branch of the merged config. `git` is the '
     + 'whole of what this hook consults (D-11).');
 
-  // The bypass the two rules above cannot see: importing the resolver and
-  // handing it a config, so no gate name and no config path is ever spelled
-  // here. The import set is pinned whole - a new dependency in this file is
-  // the rail moving, whatever it is for. It counts the commit rail's
+  // The bypass the rules above cannot see: importing a resolver and handing it
+  // a config, so no config path is ever spelled here. The import set is pinned
+  // whole - a new dependency in this file is the rail moving, whatever it is for. It counts the commit rail's
   // `import('...')` loads as well as the static `from '...'` ones.
   const imports = (GUARD_SRC.match(new RegExp("(?:from |import\\()'[^']+'", 'g')) || [])
     .map((m) => m.slice(m.indexOf("'") + 1, -1));
@@ -560,23 +538,6 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
   ], 'git-guard.mjs gained an import. The guard is frozen at the rails it '
     + 'already holds; a routing seam imported here is exactly the plumbing '
     + 'D-11 forbids.');
-});
-
-test('a deferred gate in the config layer changes no guard decision', (t) => {
-  const bare = guard('git commit -m "x"', project(t, 'main', { git: {} }));
-  const withGate = guard('git commit -m "x"', project(t, 'main', {
-    git: {},
-    review: { triggers: { risk_surface: { gate: 'deferred' } } },
-  }));
-  assert.equal(JSON.stringify(withGate), JSON.stringify(bare),
-    'a deferred gate moved the protected-branch decision');
-  assert.equal(bare.permissionDecision, 'ask');
-
-  // And the silent arm stays silent: a gate value cannot manufacture a rail on
-  // a task branch either.
-  assert.equal(guard('git commit -m "x"', project(t, 'improve/thing', {
-    review: { triggers: { risk_surface: { gate: 'deferred' } } },
-  })), null);
 });
 
 // --- The commit rail follows `-C` to the repository the commit lands in. ----

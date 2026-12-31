@@ -211,10 +211,7 @@ test('layers: each row value equals config.mjs get, group totals sum, and the se
     seen.push(...a.rows.map((r) => r.key), ...adv.rows.map((r) => r.key));
     shown += a.rows.length;
     const got = cli(f, ['get', ...a.rows.map((r) => r.key)]).json.values;
-    for (const r of a.rows) {
-      // review.reviewers is the one row `get` cannot match: it also drops the names global does not list
-      if (r.key !== 'review.reviewers') assert.deepEqual(r.value, got[r.key], r.key);
-    }
+    for (const r of a.rows) assert.deepEqual(r.value, got[r.key], r.key);
   }
   const all = Object.keys(cli(f, ['keys']).json.keys);
   assert.deepEqual([...seen].sort(), [...all].sort());
