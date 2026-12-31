@@ -451,12 +451,7 @@ test('a torn layer still asks about a push and names the failed config', (t) => 
 
 /** Feed the hook a commit payload with a chosen user-global config layer. */
 function guardWithGlobal(command, cwd, gpath) {
-  const stdout = execFileSync('node', [GUARD], {
-    encoding: 'utf8',
-    input: JSON.stringify({ tool_input: { command }, cwd }),
-    env: { ...process.env, CADENCE_GLOBAL_CONFIG: gpath, ...SEAM },
-  }).trim();
-  return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
+  return guard(command, cwd, { CADENCE_GLOBAL_CONFIG: gpath });
 }
 
 test('a torn USER-GLOBAL layer asks too, naming that layer - it carries the same keys', (t) => {
