@@ -19,10 +19,10 @@ const X = 'cadence-core/workflows/x.md';
 /** A synthetic register row. */
 const row = (over = {}) => ({
   surface: X,
-  shape: 'trace render',
-  call: 'trace render --sprint <file>',
-  bytes: 14857,
-  measured: '2026-08-17',
+  shape: 'config catalog',
+  call: 'catalog --group <name>',
+  bytes: 60763,
+  measured: '2026-11-08',
   transport: 'redirect',
   ...over,
 });
@@ -30,8 +30,8 @@ const row = (over = {}) => ({
 /** Run the rule over one synthetic surface. */
 const issues = (text, rows) => bulkOutputIssues(X, text, rows);
 
-/** A prescribing line for the two `planning.mjs` shapes. */
-const seamLine = (args) => `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" ${args}`;
+/** A prescribing line for the `config.mjs` shape. */
+const seamLine = (args) => `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" ${args}`;
 
 // --- the register itself -----------------------------------------------------
 
@@ -88,33 +88,33 @@ test('a converted row reports the site that goes back to riding the transcript',
   // states, so the tree holds no illustration of the fixed shared path SCR-01
   // removed - check 21 (lib/scratch-path.mjs) is what enforces that shape, and
   // this check is blind to it either way.
-  const clean = issues(seamLine('trace render --sprint <file> > "$D/render.json"'), rows);
+  const clean = issues(seamLine('catalog --group <name> > "$D/catalog.json"'), rows);
   assert.deepEqual(clean, [], JSON.stringify(clean));
-  const back = issues(seamLine('trace render --sprint <file>'), rows);
+  const back = issues(seamLine('catalog --group <name>'), rows);
   assert.equal(back.length, 1, JSON.stringify(back));
   assert.equal(back[0].kind, CODES.inline);
   assert.match(back[0].detail, /conventions\.md/);
 });
 
 test('a prescribed call no row classifies is reported, never passed over', () => {
-  const out = issues(seamLine('trace render --sprint <current>'), []);
+  const out = issues(seamLine('catalog --group <current>'), []);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
-  assert.match(out[0].detail, /--sprint <current>/);
+  assert.match(out[0].detail, /--group <current>/);
 });
 
 test('a call is matched on the call, not on the shape alone', () => {
   // Two prescriptions of one shape in one surface: the redirected one is
   // registered, the other is not, and the register must tell them apart.
-  const rows = [row({ call: 'trace render --sprint <file>' })];
-  const out = issues(seamLine('trace render --phase 0'), rows);
+  const rows = [row({ call: 'catalog --group <name>' })];
+  const out = issues(seamLine('catalog --advanced'), rows);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
 });
 
 test('a reasoned no-transport row is silent, redirect or not', () => {
   const rows = [row({ transport: 'none', reason: 'measured under the threshold' })];
-  assert.deepEqual(issues(seamLine('trace render --sprint <file>'), rows), []);
+  assert.deepEqual(issues(seamLine('catalog --group <name>'), rows), []);
 });
 
 test('a `file` row settles a site whose destination is named off the call line', () => {
@@ -141,11 +141,11 @@ test('a register row for that surface and shape settles an undelimitable one', (
 });
 
 test('prose that merely NAMES a call needs no row and is never reported', () => {
-  // Both discriminators at once: a sentence with no `planning.mjs` on it, and
+  // Both discriminators at once: a sentence with no `config.mjs` on it, and
   // one that has it but closes the call with a backtick.
-  assert.deepEqual(issues('a worker with none of them is what `trace render` reports as unpaired\n', []), []);
-  assert.deepEqual(issues('| `memory.backend` | universal | `bin/planning.mjs recall` - BM25 |\n', []), []);
-  assert.deepEqual(issues('`planning.mjs recall`. Every claim below about the TAG is pinned.\n', []), []);
+  assert.deepEqual(issues('the sentence match reads what `catalog` answers\n', []), []);
+  assert.deepEqual(issues('| `memory.backend` | universal | `bin/config.mjs catalog` - every setting |\n', []), []);
+  assert.deepEqual(issues('`config.mjs catalog`. Every claim below about the TAG is pinned.\n', []), []);
 });
 
 test('a `git diff` its own flags already bound is never reported', () => {
@@ -162,7 +162,7 @@ test('a `git diff` that is neither a range nor --cached is out of the watched se
 
 test('a row classifies its own surface only', () => {
   const out = bulkOutputIssues('cadence-core/workflows/y.md',
-    seamLine('trace render --sprint <file>'), [row()]);
+    seamLine('catalog --group <name>'), [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
   assert.equal(out[0].file, 'cadence-core/workflows/y.md');
@@ -170,7 +170,7 @@ test('a row classifies its own surface only', () => {
 
 test('an angle-bracket placeholder is not read as a redirect', () => {
   // The closing bracket of <file> is part of the placeholder.
-  const out = issues(seamLine('trace render --sprint <file>'), [row()]);
+  const out = issues(seamLine('catalog --group <name>'), [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.inline);
 });

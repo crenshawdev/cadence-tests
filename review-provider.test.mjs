@@ -22,7 +22,6 @@ import {
 // its assertions (what it is watching) instead of on module resolution.
 import * as reviewProvider from '../cadence-core/bin/review-provider.mjs';
 import { evaluateSchema } from '../cadence-core/bin/lib/schema-eval.mjs';
-import { stampState } from './planning.test.mjs';
 
 const FINDING_SCHEMA = reviewProvider.FINDING_SCHEMA;
 // The bounds FINDING_SCHEMA states, read OUT of it rather than restated here -
@@ -878,7 +877,6 @@ mkdirSync(join(faultCwd, '.planning'));
 // value reached the transport rather than a default nobody set.
 writeFileSync(join(faultCwd, '.planning', 'config.json'),
   JSON.stringify({ review: { request_timeout_ms: 25 } }));
-stampState(join(faultCwd, '.planning'));
 const FAULT_PAYLOAD = join(faultCwd, 'payload.json');
 writeFileSync(FAULT_PAYLOAD, JSON.stringify({
   instruction: 'refute this', artifact: 'the artifact under review',
@@ -1261,7 +1259,7 @@ function sourceCorpus() {
   const deleted = new Set(list('--deleted'));
   const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
   // A broken file listing would let both redaction checks pass on an empty corpus.
-  assert.ok(files.length >= 150, `only ${files.length} source files listed`);
+  assert.ok(files.length >= 110, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 

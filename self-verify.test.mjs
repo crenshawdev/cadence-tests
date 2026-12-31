@@ -273,12 +273,12 @@ const itemsFlagged = (t, prose) => run(['--root', fixture(t, prose)]).problems
 
 test('a phantom flag on a real subcommand is flagged (the --items regression)', (t) => {
   assert.ok(itemsFlagged(t,
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase 0 --items -\n'));
+    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-commands --root . --items -\n'));
 });
 
 test('#50: a CRLF backslash continuation joins like an LF one (the --items regression, CRLF spelling)', (t) => {
   assert.ok(itemsFlagged(t,
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase 0 \\\r\n  --items -\r\n'));
+    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-commands --root . \\\r\n  --items -\r\n'));
 });
 
 test('#50: an EVEN backslash run does NOT continue the line - the next line is a separate command (D-15 parity)', (t) => {
@@ -289,7 +289,7 @@ test('#50: an EVEN backslash run does NOT continue the line - the next line is a
   // it as escape state in a shell tokenizer; that tokenizer is deleted and
   // self-verify's prose join is now its only home.
   assert.ok(!itemsFlagged(t,
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase 0 \\\\\n--items -\n'));
+    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-commands --root . \\\\\n--items -\n'));
 });
 
 test('the weight.mjs contract entry has teeth: a phantom flag on `resident` is flagged', (t) => {
@@ -1595,8 +1595,8 @@ test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) =>
   assert.deepEqual(mergeProblems(binFixture(t, { 'seam.test.mjs': BARE_CALL })), []);
 });
 
-// CADENCE-CENSUS: self-verify-merge-layers | asserts: 8 mergeLayers callsites over 6 files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is 8 callsites over 6 files, each in an arm', () => {
+// CADENCE-CENSUS: self-verify-merge-layers | asserts: 6 mergeLayers callsites over 4 files, each in one of the two warning-surfacing arms
+test('check 12: the live tree is 6 callsites over 4 files, each in an arm', () => {
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
   /** @param {string} dir @returns {string[]} */
@@ -1629,8 +1629,8 @@ test('check 12: the live tree is 8 callsites over 6 files, each in an arm', () =
       }
     }
   }
-  assert.equal(total, 8, `callsites: ${files.join(', ')}`);
-  assert.equal(files.length, 6, files.join(', '));
+  assert.equal(total, 6, `callsites: ${files.join(', ')}`);
+  assert.equal(files.length, 4, files.join(', '));
   // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
   const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');
   assert.deepEqual(files.map((f) => f.split('\\').join('/')).filter((f) => !row?.subjects.includes(f)), [],
@@ -2119,7 +2119,7 @@ test('the contract table is ONE table, and this file is not its home (D-06)', ()
   for (const f of scripts) assert.ok(CONTRACTS[f], `${f} has no row in lib/arg-contract.mjs`);
   // The prose lint reads flag NAMES through the accessor rather than spreading
   // a row, which is what keeps check 2 working once a row carries a grammar.
-  assert.deepEqual(flagNames(CONTRACTS['planning.mjs']['lease-check']), ['--sprint', '--story', '--add']);
+  assert.deepEqual(flagNames(CONTRACTS['config.mjs'].layers), ['--group', '--advanced', '--key']);
 });
 
 test('check 14: a bin script with no CONTRACTS row is reported, not silently unlinted', (t) => {
@@ -2177,11 +2177,11 @@ test('entry: a valueless or empty --root refuses instead of linting the cwd', ()
   //
   // It reads that rule off its OWN declared row now (ARG-06) rather than off a
   // hand-written reader call: `--root` refuses the empty, bare and flag-shaped
-  // spellings because lib/arg-contract.mjs says `bare: 'refuse'` for it, and
+  // spellings because lib/arg-contract.mjs types it `string`, and
   // the throwing mechanism survives underneath because the catch arm is what
   // renders the seam object as this envelope.
   assert.deepEqual(CONTRACTS['self-verify.mjs']['*']['--root'],
-    { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    { required: false, type: 'string' },
     'the declaration IS the rule; loosening this row loosens the CLI');
   for (const args of [['--root'], ['--root', '']]) {
     const j = run(args);
@@ -2239,13 +2239,11 @@ test('check 2: a script with no bare form still reports one', (t) => {
     JSON.stringify(p));
 });
 
-// --- check 19: one transport for caller-derived text -------------------------
+// --- check 20: bulk tool output rides a file ---------------------------------
 // The CLI wiring only. The rule itself, the three kinds and the register's
-// shape are text-transport.test.mjs's; what has to be true HERE is that the
-// walk reaches the rule, that the envelope names it, and that a site the
-// register does not classify comes back as a problem rather than as silence.
-
-// Checks 19 and 20 share one CLI-wiring shape, so they share these four.
+// shape are bulk-output.test.mjs's; what has to be true HERE is that the walk
+// reaches the rule, that the envelope names it, and that a site the register
+// does not classify comes back as a problem rather than as silence.
 
 /** A synthetic x.md carrying `prose` gets exactly one `kind` problem, its detail
  *  matching `detail`, from a run whose `checked` matches `checked`. */
@@ -2280,38 +2278,6 @@ function assertLiveClean(kinds) {
   for (const kind of kinds) assert.deepEqual(p.filter((x) => x.kind === kind), []);
 }
 
-test('check 19: a prescribed value no register row classifies is reported', (t) => {
-  // `cadence-core/workflows/x.md` is a synthetic surface, so nothing in the
-  // shipped register speaks for it - which is exactly site seventeen.
-  assertUnregistered(t, 'close it with `--detail "<whatever the agent said>"` on that line\n',
-    /text-transport/, 'text-transport-unregistered', /whatever the agent said/);
-});
-
-test('check 19: a registered caller-derived site reports the inline form', (t) => {
-  // The review detail can contain shell metacharacters.
-  assertRegisteredInline(t, 'cadence-core/references/review-record.md',
-    'record the outcome with --detail "<trigger>: <n> survivors; voices <the reviewers that actually ran>"\n', 'text-transport-inline');
-});
-
-test('check 19: prose that merely names a flag stays green through the CLI', (t) => {
-  assertQuiet(t, 'OMIT `--detail` for a `PLAN COMPLETE` return; carry it otherwise.\n', 'text-transport-');
-});
-
-test('check 19: the LIVE tree is clean of all three text-transport codes', () => {
-  // The synthetic roots above prove the check can fail. This one proves the
-  // TREE passes it, which is the half a fixture can never state - and it is
-  // what makes a reintroduced inline site redden the suite as well as the
-  // linter, so a site that goes back to `--detail "<...>"` cannot ship on a
-  // green `node --test`.
-  assertLiveClean(['text-transport-inline', 'text-transport-unregistered', 'text-transport-unclear']);
-});
-
-// --- check 20: bulk tool output rides a file ---------------------------------
-// The CLI wiring only. The rule itself, the three kinds and the register's
-// shape are bulk-output.test.mjs's; what has to be true HERE is that the walk
-// reaches the rule, that the envelope names it, and that a site the register
-// does not classify comes back as a problem rather than as silence.
-
 test('check 20: a registered site back on the transcript reports the inline kind', (t) => {
   // Removing the redirect would print the entire catalog.
   assertRegisteredInline(t, 'cadence-core/workflows/config-menu.md',
@@ -2321,18 +2287,18 @@ test('check 20: a registered site back on the transcript reports the inline kind
 test('check 20: a prescribed bulk call no register row classifies is reported', (t) => {
   // `cadence-core/workflows/x.md` is a synthetic surface, so nothing in the
   // shipped register speaks for it - which is exactly the new site.
-  assertUnregistered(t, 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --all\n',
+  assertUnregistered(t, 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog --all\n',
     /bulk-output/, 'bulk-output-unregistered', /--all/);
 });
 
 test('check 20: prose that merely names a bulk call stays green through the CLI', (t) => {
-  assertQuiet(t, 'a worker with none of them is what `trace render` reports as unpaired.\n', 'bulk-output-');
+  assertQuiet(t, 'the sentence match reads what `catalog` answers.\n', 'bulk-output-');
 });
 
 test('check 20: the LIVE tree is clean of all three bulk-output codes', () => {
   // The synthetic roots above prove the check can fail. This one proves the
   // TREE passes it, which is the half a fixture can never state - and it is
-  // what makes a site that goes back to reading a 68,044 B render into the
+  // what makes a site that goes back to reading the whole catalog into the
   // transcript redden the suite as well as the linter.
   assertLiveClean(['bulk-output-inline', 'bulk-output-unregistered', 'bulk-output-unclear']);
 });
@@ -2400,41 +2366,6 @@ test('check 22: a hintless refusal reaches problems through the CLI, and a hinte
 
 test('check 22: the CLI names refusal-hints in `checked`', (t) => {
   assert.match(run(['--root', binFixture(t, {})]).checked, /refusal-hints/);
-});
-
-// --- check 23: who may write the transient queue ------------------------------
-// The rule's own fixtures - the replay of the retired close step, the two
-// shapes that count as issuing a write, the redirect kind and the mention that
-// instructs nothing - live in capture-writers.test.mjs. This side owns the
-// WIRING: that the rule reaches `problems` through the CLI at all, that
-// `checked` says so, and that the LIVE tree passes it. The last is the half a
-// fixture cannot state, and it is what makes an open-items filing call put back
-// into a close step redden the suite as well as the linter.
-
-test('check 23: an unregistered CAPTURE write reaches problems, naming the surface', (t) => {
-  const root = fixture(t, 'File each open item into the queue:\n'
-    + '`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" capture --kind todo --text-file <path> --file <queue>`\n');
-  const j = run(['--root', root]);
-  assert.match(j.checked, /capture-writers/);
-  const hits = j.problems.filter((p) => p.kind === 'capture-writer-unregistered');
-  assert.equal(hits.length, 1, JSON.stringify(j.problems));
-  assert.equal(hits[0].file, 'cadence-core/workflows/x.md');
-  assert.match(hits[0].detail, /agile\.mjs backlog add.*\.planning\/agile\/backlog\.json/);
-});
-
-test('check 23: a shell redirect at the capture path reaches problems through the CLI', (t) => {
-  const hits = run(['--root', fixture(t, '`printf \'%s\\n\' "<item>" >> .planning/CAPTURE.md`\n')])
-    .problems.filter((p) => p.kind === 'capture-writer-redirect');
-  assert.equal(hits.length, 1, JSON.stringify(hits));
-  assert.equal(hits[0].file, 'cadence-core/workflows/x.md');
-});
-
-test('check 23: the LIVE tree is clean of all three capture-writer codes', () => {
-  // The synthetic roots above prove the check can fail. This one proves the
-  const p = run(['--root', REPO]).problems;
-  assert.deepEqual(p.filter((x) => x.kind === 'capture-writer-unregistered'), []);
-  assert.deepEqual(p.filter((x) => x.kind === 'capture-writer-durable'), []);
-  assert.deepEqual(p.filter((x) => x.kind === 'capture-writer-redirect'), []);
 });
 
 // --- check 25: the hook event names Cadence registers ---------------------------

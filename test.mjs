@@ -3,7 +3,7 @@
 // test.mjs - run the suite by GROUP, so editing one seam does not re-run the
 // others. `node --test tests/*.test.mjs` is still correct, run from Cadence's
 // root, and still what CI's full arm runs; this exists because the whole suite is ~26s and a
-// routing change has no business re-running the git-publish seams.
+// routing change has no business re-running the git seams.
 //
 // Groups are declared HERE rather than in a manifest beside this file: the one
 // other reader is `test-groups.test.mjs`, which reads the
@@ -49,12 +49,9 @@ const GROUPS = Object.freeze({
     'config', 'config-seams', 'dispatch-phrasing'],
   // Everything that touches a real repository.
   git: ['git-guard', 'git-segments', 'worktree-base',
-    'publish-decision', 'redact-url', 'issue-decision'],
+    'redact-url'],
   // Include every planning-* test so the planning group covers all subcommands.
-  planning: ['planning', 'planning-adjudication', 'planning-detect',
-    'planning-files', 'planning-lease-check', 'planning-recall', 'planning-recall-fold', 'planning-review-file', 'planning-store',
-    'planning-task-record', 'planning-workflow-run', 'planning-writers',
-    'trace', 'bm25'],
+  planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],
   // The prose<->code drift linters. Slow because they read the whole tree.
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
     'include-consumers'],

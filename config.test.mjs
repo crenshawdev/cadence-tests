@@ -9,8 +9,6 @@ import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readLayer, GLOBAL_CONFIG } from '../cadence-core/bin/lib/config-merge.mjs';
-import { checkGrammar } from '../cadence-core/bin/lib/config-value.mjs';
-import { decideReap } from '../cadence-core/bin/lib/publish-decision.mjs';
 import { RUNG_FILES } from '../cadence-core/bin/lib/rung-agent.mjs';
 import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 
@@ -676,7 +674,7 @@ test('ARG-06: every subcommand that ACCEPTS --global declares it, and reads it o
   // declaration, so a subcommand accepting a `--global` it does not declare is
   // no longer expressible. Deleting the row below stops `get --global`
   // answering `source: "global"` - watched failing.
-  const declared = { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' };
+  const declared = { required: false, type: 'boolean' };
   // `check` joined the list when it learned the flag (SCP-01): the inspect face
   // has to be able to ASK about the layer the write face refuses at. `unset`
   // joined it as the migration's write path (D-06) - it edits ONE layer, so
@@ -2162,26 +2160,6 @@ test('set refuses a retired model.* key at either layer with one text, while set
     const ug = run(['unset', '--global', key], gpath);
     assert.equal(ug.ok, true, JSON.stringify(ug));
     assert.deepEqual(ug.removed, [key]);
-  }
-});
-
-const BRANCH_SPEC = { grammar: 'branch_name' };
-
-test('branch_name grammar: a themed name passes, what a shell or git would act on is refused', () => {
-  for (const ok of ['seldon/hardin', 'cadence/v4.0.0', 'release-2.x', 'a.b/c.d']) {
-    assert.equal(checkGrammar(BRANCH_SPEC, ok), null, ok);
-  }
-  for (const bad of ['-x', '--output=x', 'a b', '$(id)', 'a;b', 'a`id`', 'a..b', 'a/', 'a.lock', '',
-    'release/v1.', 'release/.hidden', 'a/.b/c', 'v1.']) {
-    assert.match(String(checkGrammar(BRANCH_SPEC, bad)), /branch name/, JSON.stringify(bad));
-  }
-});
-
-test('branch_name grammar: an accepted name is never one reap then refuses as bad-branch', () => {
-  for (const branch of ['seldon/hardin', 'cadence/v4.0.0', 'a.b_c-d/e']) {
-    assert.equal(checkGrammar(BRANCH_SPEC, branch), null, branch);
-    const d = decideReap({ branch, currentBranch: 'main', protectedBranches: ['main'], exists: true });
-    assert.notEqual(d.reason, 'bad-branch', branch);
   }
 });
 

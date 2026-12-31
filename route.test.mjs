@@ -9,8 +9,6 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rungFile, RUNG_FILES } from '../cadence-core/bin/lib/rung-agent.mjs';
-import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
-import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 
 const ROUTE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'route.mjs');
 const dir = mkdtempSync(join(tmpdir(), 'cad-route-'));
@@ -730,54 +728,16 @@ test('a usage refusal names no config layer, because none was read', () => {
   assert.equal('warnings' in r, false);
 });
 
-function traceRoot(t, name, breakTrace) {
-  const root = mkdtempSync(join(tmpdir(), `cad-route-${name}-`));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const planning = join(root, '.planning');
-  mkdirSync(planning, { recursive: true });
-  writeFileSync(join(planning, 'config.json'), JSON.stringify({}));
-  assert.equal(markAgile(planning).ok, true);
-  // trace.jsonl as a DIRECTORY is the unwritable case: appendFileSync fails
-  // EISDIR for ANY uid, where a chmod is silently a no-op under a root test
-  // runner and would make this pass without proving anything.
-  if (breakTrace) mkdirSync(join(recordsDir(planning), 'trace.jsonl'), { recursive: true });
-  return planning;
-}
-
-/** The raw stdout bytes, for the comparison that has to be byte-for-byte. */
-function resolveRaw(file, extra = []) {
-  const args = ['resolve', '--role', 'cad-executor', '--file', file, ...extra];
-  const env = { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL };
-  try {
-    return execFileSync('node', [ROUTE, ...args], { encoding: 'utf8', env });
-  } catch (e) {
-    return e.stdout;
-  }
-}
-
-test('a planning root that is not a directory resolves clean and records nothing', (t) => {
-  // The other unwritable shape: `.planning` is a REGULAR FILE, so every fs call
-  // under it fails ENOTDIR. The config layer is unreadable there too, which is
-  // its own (already-shipped) warning - the point here is that the trace adds
-  // no field, no second warning and no crash on top of it.
+test('a planning root that is not a directory resolves clean, with the one warning', (t) => {
+  // `.planning` is a REGULAR FILE, so every fs call under it fails ENOTDIR and the config layer is unreadable
   const base = mkdtempSync(join(tmpdir(), 'cad-route-notdir-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const planning = join(base, '.planning');
   writeFileSync(planning, 'not a directory');
   const r = resolve('cad-executor', join(planning, 'config.json'), []);
   assert.equal(r.ok, true);
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
   assert.match(r.warnings[0], /failed to parse and was skipped/);
-});
-
-test('an unwritable trace leaves the envelope byte-identical', (t) => {
-  const broken = traceRoot(t, 'bracket-broken', true);
-  const clean = traceRoot(t, 'bracket-clean', false);
-  const flags = [];
-  const a = resolveRaw(join(broken, 'config.json'), flags);
-  const b = resolveRaw(join(clean, 'config.json'), flags);
-  assert.equal(a, b);
 });
 
 // --- `replay` is gone --------------------------------------------------------
@@ -866,14 +826,9 @@ test('agent_type: roles.cad-reviewer.effort high names the bare base reviewer, p
   assert.equal(r.agent_type, `${SHIPPED_NAME}:cad-reviewer`);
 });
 
-test('a resolve writes nothing to the run record, and the removed record flags read as nothing', (t) => {
-  const planning = traceRoot(t, 'no-record', false);
-  const cfgPath = join(planning, 'config.json');
-  assert.equal(resolve('cad-executor', cfgPath).ok, true);
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
+test('a flag resolve does not have reads as nothing', () => {
   for (const flag of ['--bracket-read', '--bracket-plan', '--no-record']) {
-    const r = resolve('cad-executor', cfgPath, [flag, 'x']);
+    const r = resolve('cad-executor', cfg({}), [flag, 'x']);
     assert.equal(r.ok, true, `${flag} is not a resolve flag, so it reads as nothing: ${JSON.stringify(r)}`);
   }
-  assert.equal(existsSync(join(recordsDir(planning), 'trace.jsonl')), false);
 });

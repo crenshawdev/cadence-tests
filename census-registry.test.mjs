@@ -105,7 +105,7 @@ test('the walk reaches the whole bin tree and the tests repository - more than 6
   assert.ok(MODULES.length > 60, `only ${MODULES.length} .mjs files found`);
   for (const expected of ['cadence-core/bin/lib/census-registry.mjs',
     'tests/census-registry.test.mjs', 'cadence-core/bin/self-verify.mjs',
-    'cadence-core/bin/planning/lease-check.mjs']) {
+    'cadence-core/bin/planning/detect-commands.mjs']) {
     assert.ok(MODULES.includes(expected), `${expected} missing from the walk`);
   }
 });

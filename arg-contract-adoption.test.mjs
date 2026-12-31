@@ -10,24 +10,10 @@ import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 
-// Each malformed sample exercises the value rule.
-const MALFORMED = Object.freeze({
-  string: '   ',
-  int: 'abc',
-  'plan-key': ' 1',
-});
-
-/**
- * One WELL-FORMED sample per declared type, for the repeat arm below. Each is
- * a value its type's classifier accepts, so an earlier occurrence of the flag
- * under test reads as a clean one and the refusal the arm asserts can only be
- * coming from the LATER, malformed occurrence.
- */
-const WELL_FORMED = Object.freeze({
-  string: 'x',
-  int: '1',
-  'plan-key': '1',
-});
+// What a string flag is refused with, and a value it takes: the earlier occurrence in the repeat arm below, so
+// the refusal can only be coming from the later one.
+const MALFORMED = '   ';
+const WELL_FORMED = 'x';
 
 /** A scratch tree, so no invocation can reach this repository's own .planning. */
 const SCRATCH = mkdtempSync(join(tmpdir(), 'cad-adoption-'));
@@ -86,27 +72,19 @@ function census() {
 function argvFor(entry, axis, repeat) {
   const globalRow = CONTRACTS[entry.script]['*'];
   const prefix = globalRow['--dir'] && entry.flag !== '--dir' ? ['--dir', SCRATCH_DIR] : [];
-  const earlier = repeat ? [entry.flag, WELL_FORMED[entry.spec.type]] : [];
-  return [...entry.words, ...prefix, ...earlier, entry.flag,
-    ...(axis === 'value' ? [MALFORMED[entry.spec.type]] : [])];
+  const earlier = repeat ? [entry.flag, WELL_FORMED] : [];
+  return [...entry.words, ...prefix, ...earlier, entry.flag, ...(axis === 'value' ? [MALFORMED] : [])];
 }
 
-test('every declared REFUSAL is one the shipped CLI actually carries out', () => {
+test('every flag that takes a value is refused by the shipped CLI without one and with a wrong one', () => {
   const rows = census();
   let exercised = 0;
-  let skippedBoolean = 0;
-  let skippedDisposition = 0;
   const failures = [];
 
-  for (const entry of rows) {
-    if (entry.spec.type === 'boolean') {
-      // Presence is a boolean flag's whole grammar, so neither axis can fire:
-      // there is no value to be malformed and no bare form to be missing one.
-      skippedBoolean += 1;
-      continue;
-    }
+  // presence is a boolean flag's whole grammar: there is no value to be wrong and none to be missing
+  const valued = rows.filter((r) => r.spec.type !== 'boolean');
+  for (const entry of valued) {
     for (const axis of ['bare', 'value']) {
-      if (entry.spec[axis] !== 'refuse') { skippedDisposition += 1; continue; }
       for (const repeat of [false, true]) {
         const argv = argvFor(entry, axis, repeat);
         const where = `${entry.script} ${entry.sub || '(bare form)'} ${entry.flag} `
@@ -130,32 +108,8 @@ test('every declared REFUSAL is one the shipped CLI actually carries out', () =>
     + 'that states a rule its own bin never applies is the ARG-06 defect written into '
     + 'the fix:\n' + failures.join('\n'));
 
-  // The counts, asserted rather than reported, so an entry silently skipped
-  // reddens here instead of passing vacuously. Two axes per non-boolean entry;
-  // the pair below is that product split by whether the axis said `refuse`.
-  const nonBoolean = rows.filter((r) => r.spec.type !== 'boolean').length;
-  assert.equal(exercised + skippedDisposition, nonBoolean * 2,
-    'every axis of every non-boolean entry is either exercised or counted as a skip');
-  assert.equal(skippedBoolean + nonBoolean, rows.length,
-    'the walk reached every entry of the table');
-  assert.ok(exercised > 200,
-    `only ${exercised} refusals exercised - the walk has gone quiet`);
-});
-
-test('the census reports what it exercised and what it skipped, and why', () => {
-  // A census whose skips are invisible is a census that can be emptied without
-  // anyone noticing. These are the same three counts the arm above asserts,
-  // named so a reader knows what the green tick covers.
-  const rows = census();
-  const boolean = rows.filter((r) => r.spec.type === 'boolean');
-  const nonBoolean = rows.filter((r) => r.spec.type !== 'boolean');
-  const axes = nonBoolean.flatMap((r) => [r.spec.bare, r.spec.value]);
-  const refusing = axes.filter((d) => d === 'refuse').length;
-  const notRefusing = axes.length - refusing;
-  console.log(`adoption census: ${refusing} declared refusals exercised against the `
-    + `shipped CLI across ${rows.length} table entries; ${notRefusing} axes skipped as `
-    + `fallback or warn (proving either means the command RUNS, and can mutate files); ${boolean.length} boolean entries skipped on both axes `
-    + `(presence is their whole grammar).`);
-  assert.ok(refusing > 200 && boolean.length > 0 && notRefusing > 0,
-    'the three populations are all non-empty, so no count above is a vacuous zero');
+  // asserted, so an entry silently skipped reddens here instead of passing vacuously
+  assert.equal(exercised, valued.length * 2, 'every value flag was exercised on both axes');
+  assert.ok(valued.length < rows.length, 'the table holds booleans too, and they were left out on purpose');
+  assert.ok(exercised > 40, `only ${exercised} refusals exercised - the walk has gone quiet`);
 });

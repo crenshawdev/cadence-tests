@@ -430,42 +430,6 @@ test('route: a retired risk.override is named by both faces, and routes nothing'
 
 // --- the last two seams -----------------------------------------------------
 
-function taskRecord(fx) {
-  const dir = join(fx.root, '.planning', 'tasks', 'merge');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'RECORD.md'), '## What shipped\n\n- tokenkiller saturation race in the merge layer\n');
-}
-
-test('planning recall: the memory.backend it gates on is what get reports', (t) => {
-  // planning.mjs:1233 merges `<dir>/config.json`, and this seam's --dir IS the
-  // .planning directory - not the project root the git seams take.
-  const off = layers({
-    global: { memory: { backend: 'none' } },
-    repo: { workflow: { plan_check: true } },
-  }, t);
-  taskRecord(off);
-  assert.equal(getValue('memory.backend', off), 'none');
-  const r = seam('planning.mjs',
-    ['recall', 'tokenkiller', '--dir', join(off.root, '.planning')], off);
-  assert.equal(r.ok, true);
-  assert.equal(r.backend, 'none');
-  // Empty against a corpus that WOULD match, so this is the off switch rather
-  // than an absent corpus.
-  assert.deepEqual(r.results, []);
-
-  // The counterpart: no layer sets the key, so `get` answers with the schema
-  // default and recall runs on that same default.
-  const on = layers({ repo: { workflow: { plan_check: true } } }, t);
-  taskRecord(on);
-  assert.equal(getValue('memory.backend', on), 'builtin');
-  const r2 = seam('planning.mjs',
-    ['recall', 'tokenkiller', '--dir', join(on.root, '.planning')], on);
-  assert.equal(r2.ok, true);
-  assert.equal('backend' in r2, false, 'the off-switch field is absent when recall runs');
-  assert.ok(r2.results.length >= 1, JSON.stringify(r2));
-  assert.match(r2.results[0].snippet, /tokenkiller/);
-});
-
 /**
  * Drive `review-provider.mjs review` over `fx` with a payload sized to exceed
  * `cap` estimated tokens, and return the parsed refusal. D-08: this seam reads a

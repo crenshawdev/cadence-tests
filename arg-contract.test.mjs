@@ -1,112 +1,57 @@
 // The stated table for the argument contract in lib/arg-contract.mjs (ARG-06).
 // Run: node --test tests/arg-contract.test.mjs
 //
-// This tree's convention for a stated grammar is a unit table beside the seam
-// cases (plan-key.test.mjs, lease-grammar.test.mjs and planning-files.test.mjs
-// each say so in their own headers): the rows below ARE the grammar, one per
-// spelling, each carrying the reason it exists. Only node: builtins.
-//
-// The six DISPOSITION rows are the load-bearing ones. Each of the three words
-// is exercised on BOTH axes - a malformed value and a bare flag - because the
-// two axes are declared separately (D-05) and a table that only proved one of
-// them would leave the other free to be wired to the wrong arm.
+// This tree's convention for a stated grammar is a unit table beside the seam cases: the rows below ARE the grammar,
+// one per spelling, each carrying the reason it exists. Only node: builtins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import {
-  evaluateFlag, evaluateRow, evaluatePresence, subcommandKey,
-  CONTRACTS, PRESENCE_RULES, flagNames,
-} from '../cadence-core/bin/lib/arg-contract.mjs';
+import { evaluateFlag, evaluateRow, subcommandKey, CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 
-// Warnings keep the raw value and fallback treats the flag as absent.
-const DISPOSITIONS = Object.freeze(['refuse', 'warn', 'fallback']);
-
-const TYPES = Object.freeze(['string', 'boolean', 'int', 'plan-key']);
+const TYPES = Object.freeze(['string', 'boolean']);
 
 const MODULE_URL = new URL('../cadence-core/bin/lib/arg-contract.mjs', import.meta.url).href;
 
 /** A complete spec, so each row below states only the field it is about. */
-const spec = (over) => ({ required: false, type: 'string', value: 'refuse', bare: 'refuse', ...over });
+const spec = (over) => ({ required: false, type: 'string', ...over });
+
+/** The answer to a refused flag. @param {string} flag */
+const refused = (flag) => ({ ok: false, value: undefined, detail: flag });
 
 // [name, argv, flag, spec, expected {ok, value, detail}, why]
 const ROWS = [
-  // --- the three dispositions on the VALUE axis -----------------------------
-  ['value/refuse', ['--attempt', 'x'], '--attempt', spec({ type: 'int', value: 'refuse' }),
-    { ok: false, value: undefined, detail: '--attempt' },
-    'route.mjs refuses a non-integer --attempt with usage; a NaN reaching a routing decision is the #45 defect'],
-  ['value/warn', ['--limit', '1.x'], '--limit', spec({ type: 'int', value: 'warn' }),
-    { ok: true, value: '1.x', detail: '--limit' },
-    'the warn arm keeps the raw value and names the flag, so the caller can word the diagnostic and still resolve'],
-  ['value/fallback', ['--timeout-ms', 'abc'], '--timeout-ms', spec({ type: 'int', value: 'fallback' }),
-    { ok: true, value: undefined, detail: '' },
-    "issue-check.mjs falls back to its constant: that seam's whole contract is that it never fails a land"],
-
-  // --- the same three on the BARE axis --------------------------------------
-  ['bare/refuse', ['capture', '--dir'], '--dir', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--dir' },
-    'a valueless --dir names no tree'],
-  ['bare/warn', ['list', '--limit'], '--limit', spec({ type: 'int', bare: 'warn' }),
-    { ok: true, value: undefined, detail: '--limit' },
-    'the warn arm keeps resolving and says so, on the bare axis as on the value axis'],
-  ['bare/fallback', ['append', '--base'], '--base', spec({ bare: 'fallback' }),
-    { ok: true, value: undefined, detail: '' },
-    "trace append treats a bare --base as absent"],
-
   // --- what counts as BARE: three spellings, one answer ---------------------
-  ['bare: nothing after it', ['--dir'], '--dir', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--dir' },
+  ['bare: nothing after it', ['--dir'], '--dir', spec({}), refused('--dir'),
     'the trailing spelling a caller produces with an unset $TREE'],
-  ['bare: an empty value', ['--dir', ''], '--dir', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--dir' },
+  ['bare: an empty value', ['--dir', ''], '--dir', spec({}), refused('--dir'),
     'quoted "$VAR" on an unset variable passes an EMPTY token, and it is the same refusal'],
-  ['bare: a flag-shaped value', ['--role', '--attempt', '2'], '--role', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--role' },
-    'route.mjs resolve --role --attempt 2 swallowed --attempt and answered unknown-role about it (D-13)'],
+  ['bare: a flag-shaped value', ['--role', '--file', 'x'], '--role', spec({}), refused('--role'),
+    'route.mjs resolve --role --file x swallowed --file and answered unknown-role about it (D-13)'],
 
   // --- absent is NOT bare ---------------------------------------------------
-  ['absent + optional', ['capture'], '--dir', spec({ bare: 'refuse' }),
-    { ok: true, value: undefined, detail: '' },
+  ['absent + optional', ['resolve'], '--dir', spec({}), { ok: true, value: undefined, detail: '' },
     "a genuinely absent flag lets the caller's own default answer - flagValue's line, consulted not re-spelled"],
-  ['absent + required', ['run', '--phase', '0'], '--base', spec({ required: true }),
-    { ok: false, value: undefined, detail: '--base' },
-    'risk-check run requires the caller to state a base'],
+  ['absent + required', ['resolve'], '--role', spec({ required: true }), refused('--role'),
+    'route.mjs resolve requires the caller to name a role'],
 
   // --- a REPEATED flag: every occurrence is judged, not just the first ------
-  ['repeated: a later bare occurrence refuses', ['--role', 'valid', '--role'], '--role', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--role' },
+  ['repeated: a later bare occurrence refuses', ['--role', 'valid', '--role'], '--role', spec({}), refused('--role'),
     'a valid role must not hide a later bare flag'],
-  ['repeated: a later malformed value refuses', ['--attempt', '5', '--attempt', 'abc'], '--attempt', spec({ type: 'int' }),
-    { ok: false, value: undefined, detail: '--attempt' },
-    'the value axis has the same hole as the bare one, and one fix closes both'],
-  ['repeated: an EARLIER bare occurrence still refuses', ['--dir', '--dir', '.planning'], '--dir', spec({ bare: 'refuse' }),
-    { ok: false, value: undefined, detail: '--dir' },
+  ['repeated: a later blank value refuses', ['--root', 'a', '--root', '   '], '--root', spec({}), refused('--root'),
+    'the value has the same hole as the bare flag, and one fix closes both'],
+  ['repeated: an EARLIER bare occurrence still refuses', ['--dir', '--dir', '.planning'], '--dir', spec({}), refused('--dir'),
     'the refusing occurrence wins wherever it sits - a reader keeping the last one is not the only reader'],
   ['repeated: two well-formed values yield the FIRST', ['--dir', 'a', '--dir', 'b'], '--dir', spec({}),
     { ok: true, value: 'a', detail: '' },
     "no refusal fired, so flagValue's shipped answer stands rather than being re-picked"],
-  ['repeated: a warning occurrence wins over a clean one', ['--limit', '1', '--limit', '1.x'], '--limit', spec({ type: 'int', value: 'warn' }),
-    { ok: true, value: '1.x', detail: '--limit' },
-    'a declared warn that fires at the second spelling and is dropped is a rule the row states and nothing carries out'],
 
   // --- the type vocabulary, one accepted and one refused spelling each -------
-  ['string accepts', ['--dir', '.planning'], '--dir', spec({}),
-    { ok: true, value: '.planning', detail: '' }, 'the ordinary path value'],
-  ['string refuses whitespace-only', ['--root', '   '], '--root', spec({}),
-    { ok: false, value: undefined, detail: '--root' },
+  ['string accepts', ['--dir', '.planning'], '--dir', spec({}), { ok: true, value: '.planning', detail: '' },
+    'the ordinary path value'],
+  ['string refuses whitespace-only', ['--root', '   '], '--root', spec({}), refused('--root'),
     'planning.mjs\'s --root guards carry a trim clause: --root "   " fell through to a no-root ENOENT'],
-  ['int accepts', ['--attempt', '5'], '--attempt', spec({ type: 'int' }),
-    { ok: true, value: 5, detail: '' }, 'requireInt returns the NUMBER, not the string'],
-  ['int refuses an unsafe integer', ['--attempt', '9007199254740993'], '--attempt', spec({ type: 'int' }),
-    { ok: false, value: undefined, detail: '--attempt' },
-    'requireInt bounds range: this parses to a DIFFERENT number than the caller typed'],
-  ['plan-key accepts a worker key', ['--plan', '1-fix'], '--plan', spec({ type: 'plan-key' }),
-    { ok: true, value: '1-fix', detail: '' },
-    'the fix-pass key a coordinator actually bracketed (RSK-03)'],
-  ['plan-key refuses outer whitespace', ['--plan', ' 1'], '--plan', spec({ type: 'plan-key' }),
-    { ok: false, value: undefined, detail: '--plan' },
-    '" 1" and "1" would reach the join as two rows'],
   ['boolean: present is true', ['check', '--dry-run'], '--dry-run', spec({ type: 'boolean' }),
     { ok: true, value: true, detail: '' }, 'the bare form IS the value'],
   ['boolean: absent is false', ['check'], '--dry-run', spec({ type: 'boolean' }),
@@ -129,20 +74,15 @@ test('subcommandKey: the words a script was invoked with, resolved to its table 
   // the same key for a spelling it finds in a workflow, and an adopting
   // dispatch has to reach the same row for the same words.
   const ROWS = [
-    [['risk-check', 'run'], 'risk-check run', 'a declared two-word key consumes its second word'],
-    [['trace', 'append'], 'trace append', 'an event is appended'],
-    [['risk-check', 'run'], 'risk-check run', 'a hyphenated first word is still one word'],
-    [['capture'], 'capture', 'a one-word subcommand takes no second word'],
-    [['task-record'], 'task-record', 'a hyphenated one-word key'],
-    [['recall', 'some', 'query'], 'recall', "recall's trailing words are its QUERY, not a sub-subcommand"],
-    [['capture', '--dir'], 'capture', 'a flag after a one-word subcommand is a flag, not a key'],
+    [['detect-commands'], 'detect-commands', 'a hyphenated word is one key'],
+    [['resolve', 'some', 'words'], 'resolve', 'the words after the first are its arguments'],
+    [['validate', '--file'], 'validate', 'a flag after a subcommand is a flag, not a key'],
     [[], '', 'no words at all is the bare form'],
     [['--root', 'x'], '', "the bare form's first token is a FLAG: reading it as a subcommand "
       + 'reported unknown-subcommand on correct prose like weight.mjs --root <path>'],
-    [['trace', 'bogus'], 'trace', 'a second word the table does not declare is not consumed'],
   ];
   for (const [words, key, why] of ROWS) {
-    assert.equal(subcommandKey(words, CONTRACTS['planning.mjs']), key, `${JSON.stringify(words)} - ${why}`);
+    assert.equal(subcommandKey(words), key, `${JSON.stringify(words)} - ${why}`);
   }
 });
 
@@ -152,10 +92,7 @@ test('evaluateRow: the first refusal, over the flags actually present', () => {
     'resolve': {
       '--sprint': spec({ required: true }),
       '--role': spec({}),
-      '--attempt': spec({ type: 'int' }),
     },
-    'trace append': { '--plan': spec({ value: 'fallback', bare: 'fallback' }) },
-    'list': { '--limit': spec({ type: 'int', value: 'warn', bare: 'warn' }) },
   };
   const row = (argv, key) => evaluateRow(argv, table, key);
 
@@ -168,17 +105,8 @@ test('evaluateRow: the first refusal, over the flags actually present', () => {
 
   // The accepted values come back keyed by flag, which is what lets the
   // dispatch read `--dir` off the door instead of off its own parse.
-  const accepted = row(['resolve', '--sprint', 's.json', '--attempt', '5'], 'resolve');
-  assert.deepEqual(accepted, { ok: true, detail: '',
-    values: { '--sprint': 's.json', '--attempt': 5 }, warned: [] });
-
-  assert.deepEqual(row(['trace', 'append', '--plan'], 'trace append'),
-    { ok: true, detail: '', values: {}, warned: [] });
-
-  // A `warn` row keeps its raw value and is NAMED, so the disposition cannot
-  // be silently swallowed by a door that only knows refuse and accept.
-  assert.deepEqual(row(['list', '--limit', '1.x'], 'list'),
-    { ok: true, detail: '', values: { '--limit': '1.x' }, warned: ['--limit'] });
+  assert.deepEqual(row(['resolve', '--sprint', 's.json'], 'resolve'),
+    { ok: true, detail: '', values: { '--sprint': 's.json' } });
 
   // The '*' row is evaluated FIRST: a script-global flag is what answers today,
   // and the first failing flag is the one the refusal names.
@@ -191,146 +119,15 @@ test('evaluateRow: the first refusal, over the flags actually present', () => {
   assert.equal(row(['bogus', '--dir'], 'bogus').detail, '--dir');
 });
 
-// --- the conditional PRESENCE rule: a value that obliges another flag --------
-//
-// `evaluateRow` above answers nothing about an absent flag and that carve-out
-// stands. This is the one presence question a row CANNOT state - does a flag's
-// value oblige one of these other flags - declared in `PRESENCE_RULES` rather
-// than written out at a dispatch. The rule today is the settle receipt: a
-// `trace append` whose `--event` settles a review fire owes at least one of the
-// figures it settles on. Without it, the exact call the first row below spells
-// was appended over a record holding a survived blocker marked
-// `overridden: true`, and `risk-check status` then reported the range
-// `recorded` - a blocking range cleared by a receipt asserting nothing
-// (RSK-08, UAT item 3).
-//
-// Same idiom as `ROWS` above: argv in, the whole answer out, one row per
-// spelling, each carrying the reason it exists.
-
-/** The shipped rules for the one script that declares any. */
-const PRESENCE_TABLE = PRESENCE_RULES['planning.mjs'];
-
-/** A `trace append` receipt with its fixed words and join keys already spelled. */
-const receipt = (...tail) => ['trace', 'append', '--phase', '0', '--family', 'outcome',
-  '--trigger', 'risk_surface', '--plan', '1', '--base', 'aaaaaaa', '--sha', 'bbbbbbb', ...tail];
-
-/** The accepted answer: three empty fields, so no caller tests for undefined. */
-const CLEAR = { ok: true, flag: '', value: '', requires: [] };
-
-/** The refusal, naming the event that armed the rule and the flags owed. */
-const owed = (value) => ({
-  ok: false, flag: '--event', value, requires: ['--survivors', '--downgraded', '--refuted'],
-});
-
-// [name, argv, subcommand key, expected {ok, flag, value, requires}, why]
-const PRESENCE_ROWS = [
-  // --- each of the three settle events, carrying nothing --------------------
-  ['gate_pass with no figure', receipt('--event', 'gate_pass'), 'trace append', owed('gate_pass'),
-    'the measured hole: this exact call was appended and risk-check status then read the range `recorded`'],
-  ['adjudication with no figure', receipt('--event', 'adjudication'), 'trace append', owed('adjudication'),
-    'the record-writing receipt settles on the same three figures'],
-  ['override with no figure', receipt('--event', 'override'), 'trace append', owed('override'),
-    'the receipt that clears a halt is the one this rule most needs to bind'],
-
-  // --- ANY ONE of the three satisfies it, never all three -------------------
-  ['adjudication + --survivors', receipt('--event', 'adjudication', '--survivors', '0'), 'trace append', CLEAR,
-    'this door recounts nothing - recountReceipt is what needs a complete triple, and it states its own refusal'],
-  ['gate_pass + --downgraded', receipt('--event', 'gate_pass', '--downgraded', '0'), 'trace append', CLEAR,
-    'the same answer off the second flag: demanding the full set here would refuse a shape the seam accepts'],
-  ['override + --refuted', receipt('--event', 'override', '--refuted', '0'), 'trace append', CLEAR,
-    'and off the third, so no one flag is secretly the only one that counts'],
-
-  // --- rearm settles nothing ----------------------------
-  ['rearm is unbound', receipt('--event', 'rearm'), 'trace append', CLEAR,
-    "references/triage-gate.md's fenced re-arm receipt carries no figures by contract; binding it would refuse a documented line"],
-  // --- EVERY occurrence of the conditioning flag is judged ------------------
-  ['a settle event in the LAST --event', receipt('--event', 'rearm', '--event', 'gate_pass'), 'trace append',
-    owed('gate_pass'),
-    "planning.mjs's parseArgs keeps the LAST occurrence, so a door reading only the first would store a figureless gate_pass"],
-  ['a settle event in the FIRST --event', receipt('--event', 'gate_pass', '--event', 'rearm'), 'trace append',
-    owed('gate_pass'),
-    'the other order is judged too: the first CONDITIONED occurrence wins wherever it sits'],
-
-  // --- the value is compared AS GIVEN, and only against the stated set ------
-  ['a padded spelling is not this rule\'s business', receipt('--event', ' gate_pass '), 'trace append', CLEAR,
-    'trace append stores --event verbatim and risk-check.mjs joins FIRE_RECEIPTS by exact string, so this settles nothing downstream'],
-  ['an event outside the set', receipt('--event', 'phase_start'), 'trace append', CLEAR,
-    'a lifecycle event settles no fire and owes no figure'],
-  ['a bare --event at the end of argv', ['trace', 'append', '--event'], 'trace append', CLEAR,
-    'the value door already refused this one; reading past the end of argv must not throw here'],
-
-  // --- a subcommand no rule names ------------------------------------------
-  ['a subcommand with no rule', ['trace', 'render', '--phase', '0', '--event', 'gate_pass'], 'trace render', CLEAR,
-    'the presence rule only applies to append'],
-];
-
-test('evaluatePresence: the stated table', () => {
-  for (const [name, argv, key, expected, why] of PRESENCE_ROWS) {
-    assert.deepEqual(evaluatePresence(argv, PRESENCE_TABLE, key), expected, `${name} - ${why}`);
-  }
-  // A script the structure names no rules for at all, which is every script but
-  // one: the answer is the same clear one, and reading it must not throw.
-  assert.deepEqual(evaluatePresence(receipt('--event', 'gate_pass'), PRESENCE_RULES['route.mjs'], 'trace append'),
-    CLEAR, 'an absent script table is no rules, not a crash');
-});
-
-test('the settle-receipt presence rule is declared, and every flag it names is on the same row', () => {
-  // The `PINNED` idiom below, for the second structure: the reasons bind THESE
-  // values, so a rule that quietly stopped arming on one of the three events
-  // would be a guard nobody removed and nothing enforces.
-  const rule = PRESENCE_TABLE['trace append'];
-  assert.equal(rule.when, '--event');
-  assert.deepEqual(rule.is, ['adjudication', 'gate_pass', 'override'],
-    'the three receipts that SETTLE a fire - their figures are what trace.mjs recounts against the record');
-  assert.deepEqual(rule.requires, ['--survivors', '--downgraded', '--refuted'],
-    'the settled figures of that fire, any ONE of which arms the recount this door leaves to the seam');
-  for (const settlesNothing of ['rearm']) {
-    assert.equal(rule.is.includes(settlesNothing), false,
-      `${settlesNothing} settles nothing and its fenced command in references/triage-gate.md carries no `
-      + 'figures by contract, so arming on it would refuse a documented line');
-  }
-
-  // Every flag every rule names is declared on that same subcommand's own
-  // CONTRACTS row. A misspelled one is a rule that silently never fires, and a
-  // flag no row declares is a requirement self-verify check 2 reports the prose
-  // for spelling.
-  for (const [script, rules] of Object.entries(PRESENCE_RULES)) {
-    for (const [sub, r] of Object.entries(rules)) {
-      const row = (CONTRACTS[script] || {})[sub];
-      assert.ok(row, `${script} ${sub}: a presence rule on a subcommand the table declares no row for`);
-      for (const flag of [r.when, ...r.requires]) {
-        assert.ok(row[flag], `${script} ${sub} ${flag}: named by a presence rule and declared by no row`);
-      }
-    }
-  }
-});
-
-test('every disposition and every type in the table is one of the stated words', () => {
-  for (const [name, , , s] of ROWS) {
-    assert.ok(DISPOSITIONS.includes(s.value), `${name}: value disposition`);
-    assert.ok(DISPOSITIONS.includes(s.bare), `${name}: bare disposition`);
-    assert.ok(TYPES.includes(s.type), `${name}: type`);
-  }
-  assert.deepEqual([...DISPOSITIONS], ['refuse', 'warn', 'fallback'],
-    'the vocabulary is exactly three words (D-04); a fourth is a rule some seam is about to restate');
-});
-
 test('ONE FLAT shape on both paths: ok, value and detail, never a discriminated union', () => {
   // D-11. tsconfig.ci.json runs checkJs with strict:false, where narrowing a
   // JSDoc union by its boolean literal does not happen, so a union costs every
-  // adopting call site a cast - measured as a TS2339 at lib/text-flag-file.mjs's
-  // first call site.
+  // adopting call site a cast.
   const accepted = evaluateFlag(['--dir', '.planning'], '--dir', spec({}));
-  const refused = evaluateFlag(['--dir'], '--dir', spec({}));
-  const warned = evaluateFlag(['--limit', 'x'], '--limit', spec({ type: 'int', value: 'warn' }));
-  for (const [name, r] of [['accepted', accepted], ['refused', refused], ['warned', warned]]) {
+  const refusal = evaluateFlag(['--dir'], '--dir', spec({}));
+  for (const [name, r] of [['accepted', accepted], ['refused', refusal]]) {
     assert.deepEqual(Object.keys(r).sort(), ['detail', 'ok', 'value'], `${name} path`);
   }
-  // The three answers are read off two fields, which is what makes the flat
-  // shape sufficient: no caller needs a fourth key to tell them apart.
-  assert.equal(refused.ok, false);
-  assert.equal(accepted.ok === true && accepted.detail === '', true);
-  assert.equal(warned.ok === true && warned.detail !== '', true);
 });
 
 test('the evaluator emits nothing: not one byte on stdout or stderr', () => {
@@ -338,9 +135,7 @@ test('the evaluator emits nothing: not one byte on stdout or stderr', () => {
   // single channel the seam layer parses, so a helper that wrote anything at
   // all would corrupt the one JSON line of whichever seam adopted it.
   const probe = `const m = await import(${JSON.stringify(MODULE_URL)});
-    for (const s of [{ required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-                     { required: false, type: 'int', value: 'warn', bare: 'fallback' },
-                     { required: false, type: 'boolean', value: 'refuse', bare: 'refuse' }]) {
+    for (const s of [{ required: true, type: 'string' }, { required: false, type: 'boolean' }]) {
       for (const argv of [[], ['--x'], ['--x', ''], ['--x', '--y'], ['--x', 'v'], ['--x', '3']]) {
         m.evaluateFlag(argv, '--x', s);
       }
@@ -355,11 +150,8 @@ test('it never throws at its caller, whatever argv holds', () => {
   // module catches that and answers with a classification instead, because a
   // throwing contract in a file with no e.seam arm surfaces every argument
   // refusal as {"ok":false,"reason":"internal","detail":"[object Object]"}.
-  for (const disposition of DISPOSITIONS) {
-    for (const argv of [[], ['--x'], ['--x', ''], ['--x', '--y'], ['--x', 'v']]) {
-      const r = evaluateFlag(argv, '--x', spec({ bare: disposition, value: disposition }));
-      assert.equal(typeof r.ok, 'boolean', `${disposition} on ${JSON.stringify(argv)}`);
-    }
+  for (const argv of [[], ['--x'], ['--x', ''], ['--x', '--y'], ['--x', 'v']]) {
+    assert.equal(typeof evaluateFlag(argv, '--x', spec({})).ok, 'boolean', JSON.stringify(argv));
   }
 });
 
@@ -374,10 +166,8 @@ test('the module file itself is pure: no emit, no process, no filesystem', () =>
 // --- the table itself: every row carries a complete grammar ------------------
 
 test('every flag in every row declares a complete grammar', () => {
-  // A row added later WITHOUT one must redden here rather than picking up a
-  // silent default: a defaulted disposition is the same species of hole as a
-  // deleted CONTRACTS row, which self-verify check 14 exists to catch from the
-  // tree side. This is that check for the value grammar.
+  // A row added later WITHOUT one must redden here: a half-declared flag is the same species of hole as a
+  // deleted CONTRACTS row, which self-verify check 14 exists to catch from the tree side.
   let entries = 0;
   for (const [script, row] of Object.entries(CONTRACTS)) {
     for (const [sub, flags] of Object.entries(row)) {
@@ -388,52 +178,21 @@ test('every flag in every row declares a complete grammar', () => {
         assert.equal(typeof spec.required, 'boolean',
           `${at}: required-ness is per SUBCOMMAND and must be stated, true or false`);
         assert.ok(TYPES.includes(spec.type), `${at}: type "${spec.type}" is outside ${TYPES.join(' | ')}`);
-        assert.ok(DISPOSITIONS.includes(spec.value),
-          `${at}: value disposition "${spec.value}" is outside ${DISPOSITIONS.join(' | ')}`);
-        assert.ok(DISPOSITIONS.includes(spec.bare),
-          `${at}: bare-flag disposition "${spec.bare}" is outside ${DISPOSITIONS.join(' | ')}`);
-        assert.deepEqual(Object.keys(spec).sort(), ['bare', 'required', 'type', 'value'],
-          `${at}: a fifth field is a rule this table states in two places`);
+        assert.deepEqual(Object.keys(spec).sort(), ['required', 'type'],
+          `${at}: a third field is a rule this table states in two places`);
         entries += 1;
       }
     }
   }
   // The walk reached the whole table, so no arm above is vacuous.
-  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 123 flag entries across 13 top-level rows
-  assert.equal(entries, 123, `the table declares ${entries} flag entries`);
+  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 35 flag entries across 13 top-level rows
+  assert.equal(entries, 35, `the table declares ${entries} flag entries`);
   assert.equal(Object.keys(CONTRACTS).length, 13, 'one row per top-level bin script');
-});
-
-test('the shipped flags keep their refusal and fallback rules', () => {
-  // Not tidiness: each of these reverses a documented decision if it flips, and
-  // the flip would be invisible - the contract is declarative, so a wrong word
-  // here is a wrong REFUSAL at whichever seam adopts the row.
-  const PINNED = [
-    ['planning.mjs', '*', '--dir', { value: 'refuse', bare: 'refuse' },
-      'AC1: --dir "" answered ok:true about a tree the caller never named'],
-    ['self-verify.mjs', '*', '--root', { value: 'refuse', bare: 'refuse' },
-      'the same rail on the linter that reports about a tree'],
-    ['planning.mjs', 'trace append', '--trigger', { bare: 'refuse' }, 'D-05: a receipt with a blank trigger joins no fire'],
-    ['planning.mjs', 'trace append', '--sha', { bare: 'fallback' }, 'D-05, the drop arm'],
-    ['planning.mjs', 'trace append', '--base', { bare: 'fallback' }, 'D-05, the drop arm'],
-  ];
-  for (const [script, sub, flag, want, why] of PINNED) {
-    const spec = CONTRACTS[script][sub][flag];
-    for (const [field, value] of Object.entries(want)) {
-      assert.equal(spec[field], value, `${script} ${sub} ${flag} ${field} - ${why}`);
-    }
-  }
-  const run = CONTRACTS['planning.mjs']['risk-check run'];
-  assert.equal(run['--base'].required, true);
-  assert.equal(run['--head'].required, true);
-  assert.equal(run['--staged'], undefined);
-  assert.equal(CONTRACTS['planning.mjs']['risk-check status']['--head'].required, false,
-    "status takes its named range all-or-none, so requiring --head would state a bound that face does not hold");
 });
 
 test('every declared spec is one the evaluator can actually apply', () => {
   // The table and the evaluator are two halves of one file, and this is the
-  // seam between them: a type or disposition the evaluator has no arm for would
+  // seam between them: a type the evaluator has no arm for would
   // otherwise surface at whichever seam adopts the row, not here.
   for (const [script, row] of Object.entries(CONTRACTS)) {
     for (const [sub, flags] of Object.entries(row)) {

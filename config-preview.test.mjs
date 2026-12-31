@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appliesFlips, diffDecision, rolesFor, targetLayer } from '../cadence-core/bin/lib/config-preview.mjs';
-import { recordsDir } from '../cadence-core/bin/lib/planning-store.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG = join(ROOT, 'cadence-core', 'bin', 'config.mjs');
@@ -80,16 +79,15 @@ test('pure: an applies flip names why a stop stopped and why a start had not sta
   assert.deepEqual(appliesFlips(['k'], rows(true, []), rows(true, [])), { starts: [], stops: [] });
 });
 
-test('a preview leaves every file, trace.jsonl included, byte-identical', () => {
+test('a preview leaves every file byte-identical, the ones that are no setting included', () => {
   const f = fixture({ repo: { ...AUTH, ...THREE }, global: { review: { reviewers: ['openai'] } } });
-  mkdirSync(recordsDir(join(f.root, '.planning')), { recursive: true });
-  writeFileSync(join(recordsDir(join(f.root, '.planning')), 'trace.jsonl'), '{"keep":1}\n');
+  writeFileSync(join(f.root, '.planning', 'notes.txt'), 'keep 1\n');
   const before = hashes(f);
   const r = preview(f, 'review.triggers.diff.gate=adjudicated', 'workflow.test_command=x', 'roles.cad-planner.effort=low');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(hashes(f), before);
   // the negative control: a call that does write changes a file, so the hash compare can fail
-  writeFileSync(join(recordsDir(join(f.root, '.planning')), 'trace.jsonl'), '{"keep":2}\n');
+  writeFileSync(join(f.root, '.planning', 'notes.txt'), 'keep 2\n');
   assert.notDeepEqual(hashes(f), before);
 });
 

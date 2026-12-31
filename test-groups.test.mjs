@@ -80,7 +80,7 @@ test('the parse reads a real list out of test.mjs, never an empty one', () => {
   // are in `GROUPS.planning` today and are named here as anchors, not as a
   // count: adding or removing OTHER stems does not touch this arm.
   assert.ok(NAMED.length > 0, 'parsed no stems at all out of GROUPS.planning');
-  for (const anchor of ['planning', 'planning-lease-check', 'trace', 'bm25']) {
+  for (const anchor of ['planning', 'planning-detect', 'planning-store', 'planning-writers']) {
     assert.ok(NAMED.includes(anchor), `expected \`${anchor}\` among the parsed GROUPS.planning stems, got: ${NAMED.join(', ')}`);
   }
   assert.ok(ON_DISK.length > 0, 'found no planning-*.test.mjs files in the tests repository');

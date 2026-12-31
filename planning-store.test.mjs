@@ -1,52 +1,40 @@
 // Zero-dep tests for lib/planning-store.mjs - the one module script writes under .planning go through.
 // Run: node --test tests/planning-store.test.mjs
-// atomicWrite is pinned by planning-files.test.mjs and the lock by capture-file.test.mjs, both through the module;
-// what is here is one case per added primitive, and the builtins-only rule that keeps the hook path cheap.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, dirname, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
-  appendFile, makeDir, movePath, unlinkFile, removeTree, writeFile, writeFileNew, linkFile,
-  recordsDir, recordsPath, ensureRecordsDir, statePath,
-  phaseRecordsDir,
+  mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, rmSync, symlinkSync, lstatSync, utimesSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, basename, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import {
+  atomicWrite, makeDir, unlinkFile, removeTree, writeFile, withPlanningFileLock,
 } from '../cadence-core/bin/lib/planning-store.mjs';
 
 const STORE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'lib', 'planning-store.mjs');
+
 /** A fresh mkdtemp root, gone when test `t` ends. */
-const tmp = (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'cad-store-'));
+const scratch = (t, prefix = 'cad-store-') => {
+  const root = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 };
 
-test('appendFile creates the file and then appends', (t) => {
-  const f = join(tmp(t), 'a.jsonl');
-  appendFile(f, 'one\n');
-  appendFile(f, 'two\n');
-  assert.equal(readFileSync(f, 'utf8'), 'one\ntwo\n');
-});
+/** Temp-file leftovers beside `file`, by the `<basename>.*.tmp` shape. */
+const strays = (file) => readdirSync(dirname(file))
+  .filter((f) => f.startsWith(`${basename(file)}.`) && f.endsWith('.tmp'));
 
 test('makeDir creates parents and accepts an existing directory', (t) => {
-  const d = join(tmp(t), 'x', 'y', 'z');
+  const d = join(scratch(t), 'x', 'y', 'z');
   makeDir(d);
   makeDir(d);
   assert.ok(existsSync(d));
 });
 
-test('movePath renames, and throws ENOENT for a missing source', (t) => {
-  const root = tmp(t);
-  writeFileSync(join(root, 'from'), 'body');
-  movePath(join(root, 'from'), join(root, 'to'));
-  assert.equal(readFileSync(join(root, 'to'), 'utf8'), 'body');
-  assert.ok(!existsSync(join(root, 'from')));
-  assert.throws(() => movePath(join(root, 'from'), join(root, 'again')), { code: 'ENOENT' });
-});
-
 test('unlinkFile removes one file, and throws ENOENT when it is gone', (t) => {
-  const f = join(tmp(t), 'gone');
+  const f = join(scratch(t), 'gone');
   writeFileSync(f, '');
   unlinkFile(f);
   assert.ok(!existsSync(f));
@@ -54,86 +42,97 @@ test('unlinkFile removes one file, and throws ENOENT when it is gone', (t) => {
 });
 
 test('removeTree removes a directory with contents', (t) => {
-  const d = join(tmp(t), 'tree');
+  const d = join(scratch(t), 'tree');
   mkdirSync(join(d, 'inner'), { recursive: true });
   writeFileSync(join(d, 'inner', 'f'), 'x');
   removeTree(d);
   assert.ok(!existsSync(d));
 });
 
-test('writeFile overwrites, and writeFileNew refuses a file already there', (t) => {
-  const f = join(tmp(t), 'w');
+test('writeFile creates the file and overwrites it', (t) => {
+  const f = join(scratch(t), 'w');
   writeFile(f, 'one');
   writeFile(f, 'two');
   assert.equal(readFileSync(f, 'utf8'), 'two');
-  assert.throws(() => writeFileNew(f, 'three'), { code: 'EEXIST' });
-  assert.equal(readFileSync(f, 'utf8'), 'two');
-  const g = join(tmp(t), 'g');
-  writeFileNew(g, 'fresh');
-  assert.equal(readFileSync(g, 'utf8'), 'fresh');
 });
 
-test('linkFile hard-links, and throws EEXIST when the path is taken', (t) => {
-  const root = tmp(t);
-  writeFileSync(join(root, 'live'), 'body');
-  linkFile(join(root, 'live'), join(root, 'sibling'));
-  assert.equal(readFileSync(join(root, 'sibling'), 'utf8'), 'body');
-  assert.throws(() => linkFile(join(root, 'live'), join(root, 'sibling')), { code: 'EEXIST' });
+test('atomicWrite: a DIRECTORY squatting <file>.tmp does not stop the write', (t) => {
+  const dir = scratch(t);
+  const file = join(dir, 'RECORD.md');
+  mkdirSync(`${file}.tmp`);            // the old fixed name, now unused
+  atomicWrite(file, '# Record\n');
+  assert.equal(readFileSync(file, 'utf8'), '# Record\n');
+  assert.deepEqual(strays(file), ['RECORD.md.tmp']);   // the squatter, untouched
 });
 
-test('statePath names state.json inside the records folder, never the planning root', (t) => {
-  const root = tmp(t);
-  assert.equal(statePath(root), join(recordsDir(root), 'state.json'));
+test('atomicWrite: two concurrent writers of one target land one payload whole', async (t) => {
+  const dir = scratch(t);
+  const file = join(dir, 'NOTES.md');
+  const child = join(dir, 'write.mjs');
+  writeFileSync(child,
+    `import { atomicWrite } from ${JSON.stringify(STORE)};\n`
+    + 'atomicWrite(process.argv[2], process.argv[3].repeat(Number(process.argv[4])));\n');
+
+  const run = (ch) => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [child, file, ch, '4000000'], { stdio: 'inherit' });
+    p.on('error', reject);
+    p.on('exit', (code) => (code === 0 ? resolve(code) : reject(new Error(`exit ${code}`))));
+  });
+  await Promise.all([run('A'), run('B')]);
+
+  const got = readFileSync(file, 'utf8');
+  // One writer's payload, whole - not a splice of both under one rename.
+  assert.ok(got === 'A'.repeat(4000000) || got === 'B'.repeat(4000000),
+    `target holds neither payload whole: ${got.length} bytes, ${new Set(got).size} distinct chars`);
+  assert.deepEqual(strays(file), []);
 });
 
-test('recordsDir and recordsPath resolve inside one folder under the planning root', (t) => {
-  const root = tmp(t);
-  assert.equal(dirname(recordsDir(root)), root);
-  assert.equal(relative(recordsDir(root), recordsPath(root, 'trace.jsonl')), 'trace.jsonl');
-  assert.equal(relative(recordsDir(root), recordsPath(root, 'deferred', '3')), join('deferred', '3'));
+test('atomicWrite: a symlink at every candidate temp path is refused, nothing written through it', (t) => {
+  const outside = join(scratch(t, 'cad-outside-'), 'secret.txt');
+  writeFileSync(outside, 'ORIGINAL\n');
+  const dir = scratch(t);
+  const file = join(dir, 'RECORD.md');
+  writeFileSync(file, '# before\n');
+  for (let n = 0; n < 150; n += 1) symlinkSync(outside, `${file}.${process.pid}.${n}.tmp`);
+
+  assert.throws(() => atomicWrite(file, 'PWNED CONTENT\n'), /symlink/);
+  assert.equal(readFileSync(outside, 'utf8'), 'ORIGINAL\n');
+  assert.equal(lstatSync(file).isSymbolicLink(), false);
+  assert.equal(readFileSync(file, 'utf8'), '# before\n');
 });
 
-test("the history reader finds records in both live and archived directories", (t) => {
-  const root = tmp(t);
-  for (const phaseDir of [join(root, 'phases', '3'), join(root, 'phases', '_archive-v1', '3')]) {
-    assert.equal(phaseRecordsDir(phaseDir), join(phaseDir, 'records'));
-  }
-  // resolving creates nothing
-  assert.equal(existsSync(join(root, 'phases')), false);
+test("atomicWrite: the audit's <file>.tmp reproduction writes nothing outside the tree", (t) => {
+  const outside = join(scratch(t, 'cad-outside-'), 'secret.txt');
+  writeFileSync(outside, 'ORIGINAL\n');
+  const dir = scratch(t);
+  const file = join(dir, 'RECORD.md');
+  symlinkSync(outside, `${file}.tmp`);
+
+  atomicWrite(file, '# Record\n');
+  assert.equal(readFileSync(outside, 'utf8'), 'ORIGINAL\n');
+  assert.equal(lstatSync(file).isSymbolicLink(), false);
+  assert.equal(readFileSync(file, 'utf8'), '# Record\n');
 });
 
-test('ensureRecordsDir creates the folder once, refuses a link, and never creates the planning root', (t) => {
-  const root = tmp(t);
-  assert.deepEqual(ensureRecordsDir(root), { ok: true });
-  assert.equal(lstatSync(recordsDir(root)).isDirectory(), true);
-  assert.deepEqual(ensureRecordsDir(root), { ok: true });
-
-  const linked = tmp(t);
-  symlinkSync(tmp(t), recordsDir(linked));
-  assert.deepEqual(ensureRecordsDir(linked), { ok: false, reason: 'symlinked-records' });
-
-  const missing = join(tmp(t), 'no-such-planning-root');
-  assert.deepEqual(ensureRecordsDir(missing), { ok: false, reason: 'ENOENT' });
-  assert.equal(existsSync(missing), false);
+test('a held lock refuses with its name, and leaves the lock where it was', (t) => {
+  const file = join(scratch(t), 'config.json');
+  writeFileSync(`${file}.lock`, ''); // a fresh mtime: a live writer holds it
+  const r = withPlanningFileLock(file, () => assert.fail('a refused writer must not run'));
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'locked');
+  assert.match(r.detail, /\.lock/, 'the reason must name the lock');
+  assert.ok(existsSync(`${file}.lock`), 'a refused writer must not release a lock it never took');
 });
 
-test('the records folder gets its .gitignore when created, once, and a hand-edited one is never overwritten', (t) => {
-  const root = tmp(t);
-  const ignore = recordsPath(root, '.gitignore');
-  ensureRecordsDir(root);
-  const written = readFileSync(ignore, 'utf8');
-  assert.match(written, /^\/trace\.jsonl$/m);
-  assert.match(written, /^\/risk-carry\/$/m);
-
-  writeFileSync(ignore, '# mine\n');
-  assert.deepEqual(ensureRecordsDir(root), { ok: true });
-  assert.equal(readFileSync(ignore, 'utf8'), '# mine\n');
-
-  // a folder that already exists is not given a file on a later call, only a creation writes one
-  const old = tmp(t);
-  mkdirSync(recordsDir(old));
-  ensureRecordsDir(old);
-  assert.equal(existsSync(recordsPath(old, '.gitignore')), false);
+test('a stale lock is broken, and the lock is released after the work', (t) => {
+  const file = join(scratch(t), 'config.json');
+  const lock = `${file}.lock`;
+  writeFileSync(lock, '');
+  // older than any staleness threshold: the writer that made it is gone
+  const longAgo = new Date(Date.now() - 3600_000);
+  utimesSync(lock, longAgo, longAgo);
+  assert.deepEqual(withPlanningFileLock(file, () => 'done'), { ok: true, value: 'done' });
+  assert.equal(existsSync(lock), false);
 });
 
 test('the module imports node: builtins and the one text-util leaf only', () => {
