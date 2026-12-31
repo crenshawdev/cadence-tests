@@ -11,7 +11,6 @@ import { agentFileText, rungBody, RUNG_FILES } from '../cadence-core/bin/lib/run
 import { mergeWarningIssues } from '../cadence-core/bin/lib/merge-warnings.mjs';
 import { CENSUSES } from '../cadence-core/bin/lib/census-registry.mjs';
 import { deferredReadIssues, DEFERRED_READS } from '../cadence-core/bin/lib/deferred-reads.mjs';
-import { referenceRouterIssues } from '../cadence-core/bin/lib/reference-routers.mjs';
 import { WAIVED } from '../cadence-core/bin/lib/include-consumers.mjs';
 import { GLOBAL_ONLY_KEYS, globalOnlyMarkerIssues } from '../cadence-core/bin/lib/global-only-keys.mjs';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
@@ -59,7 +58,7 @@ function reachFixture(t, doc, { narrowPurpose = 'Something - alpha step only',
   extraKeys = {} } = {}) {
   const root = tempRoot(t, 'cad-selfverify-reach-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'skills', 'agents']) {
+    'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
@@ -89,7 +88,7 @@ const CONSISTENT_REACH = reachTable([
 function fixture(t, proseText) {
   const root = tempRoot(t, 'cad-selfverify-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'skills', 'agents']) {
+    'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -114,7 +113,7 @@ function fixture(t, proseText) {
 function fixtureWith(t, { agents = {}, skills = {}, budgets = null }) {
   const root = tempRoot(t, 'cad-selfverify-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents']) {
+    'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -198,7 +197,7 @@ function fullFixture(t) {
   mkdirSync(join(root, '.claude-plugin'), { recursive: true });
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{}');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents']) {
+    'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -354,9 +353,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
     '`git.protected_branches` `git.on_protected`\n' +
     '`git.auto_branch` `git.base_branch` `git.create_tag`\n' +
     '`git.on_land_cleanup` `git.auto_close` `git.release_files` `git.issue_check` `git.guard_bypass`\n' +
-    '`git.forge_provider` `git.forge_repo` `git.forge_host`\n' +
     '`planning.commit_docs` `memory.backend`\n' +
-    '`testing.scope` `testing.coverage` `testing.strong_areas` `testing.required_jobs`\n' +
     '`risk.override.<surface>`\n');
   const r = run(['--root', root]);
   assert.equal(r.ok, true, JSON.stringify(r.problems));
@@ -643,7 +640,7 @@ test('a symlinked directory is not descended, so a cycle lints each file once', 
 test('docs/INTERNALS.md: a backticked repo path that does not exist is flagged; a real one and a glob are not', (t) => {
   const root = tempRoot(t, 'cad-selfverify-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'skills', 'agents']) {
+    'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -1489,7 +1486,7 @@ test('check 10: the SAME sentence in a skill is out of scope (directory scope)',
 function schemaFixture(t, transform) {
   const root = tempRoot(t, 'cad-selfverify-effort-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'skills', 'agents']) {
+    'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   const shipped = JSON.parse(
@@ -1539,7 +1536,7 @@ test('an unmutated schema in that same tree reports no effort-enum problem', (t)
 function binFixture(t, files) {
   const root = tempRoot(t, 'cad-selfverify-bin-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents']) {
+    'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -1598,8 +1595,8 @@ test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) =>
   assert.deepEqual(mergeProblems(binFixture(t, { 'seam.test.mjs': BARE_CALL })), []);
 });
 
-// CADENCE-CENSUS: self-verify-merge-layers | asserts: 10 mergeLayers callsites over 7 files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is 10 callsites over 7 files, each in an arm', () => {
+// CADENCE-CENSUS: self-verify-merge-layers | asserts: 8 mergeLayers callsites over 6 files, each in one of the two warning-surfacing arms
+test('check 12: the live tree is 8 callsites over 6 files, each in an arm', () => {
   const binDir = join(REPO, 'cadence-core', 'bin');
   const skip = join(binDir, 'lib', 'config-merge.mjs');
   /** @param {string} dir @returns {string[]} */
@@ -1632,8 +1629,8 @@ test('check 12: the live tree is 10 callsites over 7 files, each in an arm', () 
       }
     }
   }
-  assert.equal(total, 10, `callsites: ${files.join(', ')}`);
-  assert.equal(files.length, 7, files.join(', '));
+  assert.equal(total, 8, `callsites: ${files.join(', ')}`);
+  assert.equal(files.length, 6, files.join(', '));
   // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
   const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');
   assert.deepEqual(files.map((f) => f.split('\\').join('/')).filter((f) => !row?.subjects.includes(f)), [],
@@ -1735,7 +1732,7 @@ test('check 13: the live tree satisfies every register row', () => {
   const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
   assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
   for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 5);
+  assert.equal(DEFERRED_READS.length, 4);
   assert.throws(() => DEFERRED_READS.push({}));
   assert.throws(() => roles.anchors.push('elsewhere'));
 });
@@ -1766,7 +1763,6 @@ function rolesIssues(t, migration) {
   writeFileSync(join(workflow, 'config.md'), [
     '## Roles interview (`--roles`)', rolesRead, migration,
     '## Risk surfaces (`--surfaces`)', readSentence('workflows/config-surfaces.md'),
-    '## Testing policy (`--testing`)', readSentence('workflows/config-testing.md'),
     '## Review provider setup', readSentence('workflows/config-review.md'),
   ].join('\n'));
   return deferredReadIssues(root);
@@ -1897,26 +1893,6 @@ test('check 13: an unusable rows file is reported, never a silent fall back', (t
     && /CADENCE_DEFERRED_READS/.test(x.detail)), JSON.stringify(p));
 });
 
-// --- check 24: every cold branch is still reachable from its router ---------
-// The RULE - what counts as a Read, what counts as a branch, and the
-// fenced-block exclusion - is pinned in reference-routers.test.mjs against
-// synthetic rows. This side pins the LIVE tree and the wiring, the same split
-// check 13 and check 16 keep: the shipped register's rows really do
-// resolve against the shipped routers, and the issues reach `problems`.
-
-test('check 24: the live tree satisfies every registered router branch', () => {
-  // Not a fixture. A cold branch is reachable from PROSE and from nowhere else,
-  // so this assertion is the only thing standing between a deleted Read line
-  // and an unreachable rule.
-  assert.deepEqual(referenceRouterIssues(REPO), []);
-});
-
-test('check 24: self-verify names the check in `checked` and the live tree is clean', () => {
-  const j = run([]);
-  assert.match(j.checked, /reference-routers/);
-  assert.deepEqual(j.problems.filter((p) => p.kind.startsWith('reference-router-')), []);
-});
-
 // --- check 16: an `@`-include claims a consumer ------------------------------
 
 /** A root holding one command SKILL.md and the surfaces it includes. */
@@ -1965,7 +1941,7 @@ test('check 16: the CLI reports an unnamed template added to a skill that includ
       '---', 'name: cad-fixture', 'description: "fixture"', '---', '',
       '<execution_context>',
       '@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/fixture.md',
-      '@${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/design.md',
+      '@${CLAUDE_PLUGIN_ROOT}/cadence-core/references/design.md',
       '</execution_context>', '',
     ].join('\n'),
     'cadence-core/workflows/fixture.md': '# Fixture workflow\n\nSteps.\n',
@@ -1974,7 +1950,7 @@ test('check 16: the CLI reports an unnamed template added to a skill that includ
   const named = p.filter((x) => x.kind === 'include-never-named');
   assert.equal(named.length, 1, JSON.stringify(p.map((x) => x.kind)));
   assert.equal(named[0].file, rel);
-  assert.match(named[0].detail, /templates\/design\.md/);
+  assert.match(named[0].detail, /references\/design\.md/);
 });
 
 // --- check 18: the schema's nine trigger rows as DEFAULTS ------------------
@@ -2154,7 +2130,7 @@ test('check 14: a bin script with no CONTRACTS row is reported, not silently unl
   // express it.
   const root = tempRoot(t, 'cad-selfverify-uncontracted-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents']) {
+    'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -2170,7 +2146,7 @@ test('check 14: test files and lib/ modules need no contract', (t) => {
   // nothing. The walk is top-level and skips *.test.mjs for that reason.
   const root = tempRoot(t, 'cad-selfverify-contract-scope-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin/lib', 'skills', 'agents']) {
+    'cadence-core/bin/lib', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),

@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'a9d793051674f831f2347ab51ae17de32f83237178d19227b988163b68d11124';
+const REGISTER_SHA256 = 'e00c57ef11f9e50745dfe705ed8557638173590c6b32cb3a693d03bec0427943';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
@@ -51,8 +51,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(createHash('sha256').update(src.slice(start, end + 3)).digest('hex'), REGISTER_SHA256);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 5 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 5);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 4 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 4);
 });
 
 const CONTRACT = 'skills/cad-executor-contract/SKILL.md';

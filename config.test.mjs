@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, writeFileSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, join, dirname, relative } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readLayer, GLOBAL_CONFIG } from '../cadence-core/bin/lib/config-merge.mjs';
 import { checkGrammar } from '../cadence-core/bin/lib/config-value.mjs';
@@ -81,7 +81,7 @@ function assertScopeRefusal(r, label) {
   assert.equal(r.ok, false, label);
   assert.equal(r.reason, 'invalid', `${label}: ${JSON.stringify(r)}`);
   assert.equal(r.detail.length, 1, label);
-  assert.equal(r.detail[0].key, 'git.forge_repo', label);
+  assert.equal(r.detail[0].key, 'git.release_files', label);
   assert.match(r.detail[0].error, /without --global/, label);     // the next step, not just the no
   assert.match(r.detail[0].error, /authorize/, label);  // and WHY the layer cannot honour it
   assert.equal(typeof r.hint, 'string', label);
@@ -91,9 +91,9 @@ function assertScopeRefusal(r, label) {
 test('set --global refuses a repo-layer-only key and writes nothing', () => {
   // #249: a repo_only key is honoured from the repo layer alone, and the
   // refusal used to arrive only at use time - after the user had already
-  // written the value. git.forge_repo is the shipped key carrying the marker.
+  // written the value. git.release_files is the shipped key carrying the marker.
   const gpath = join(dir, 'scope-global-refuse.json');
-  const r = run(['set', '--global', 'git.forge_repo=o/r'], gpath);
+  const r = run(['set', '--global', 'git.release_files=true'], gpath);
   assertScopeRefusal(r, '--global');
   assert.equal(existsSync(gpath), false); // --global auto-creates, so this proves nothing was written
 });
@@ -105,9 +105,9 @@ test('the refusal follows the resolved target FILE, not the --global flag', () =
   const gpath = join(dir, 'scope-by-file.json');
   writeFileSync(gpath, JSON.stringify({ review: { consult: { tier: 'balanced' } } }));
   const before = readFileSync(gpath, 'utf8');
-  assertScopeRefusal(run(['set', '--file', gpath, 'git.forge_repo=o/r'], gpath), '--file <global>');
+  assertScopeRefusal(run(['set', '--file', gpath, 'git.release_files=true'], gpath), '--file <global>');
   assertScopeRefusal(
-    run(['set', '--file', join(dir, '.', 'scope-by-file.json'), 'git.forge_repo=o/r'], gpath),
+    run(['set', '--file', join(dir, '.', 'scope-by-file.json'), 'git.release_files=true'], gpath),
     '--file <global-dir>/./config.json');
   assert.equal(readFileSync(gpath, 'utf8'), before); // neither spelling touched it
 });
@@ -117,9 +117,9 @@ test('the same repo-layer-only pair aimed at a REPO config is written', () => {
   const gpath = join(dir, 'scope-repo-global.json');
   const repo = join(dir, 'scope-repo-target.json');
   writeFileSync(repo, JSON.stringify({ review: { consult: { tier: 'balanced' } } }));
-  const r = run(['set', '--file', repo, 'git.forge_repo=o/r'], gpath);
+  const r = run(['set', '--file', repo, 'git.release_files=true'], gpath);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(JSON.parse(readFileSync(repo, 'utf8')).git.forge_repo, 'o/r');
+  assert.equal(JSON.parse(readFileSync(repo, 'utf8')).git.release_files, true);
 });
 
 test('set --global writes git.auto_close: it is the user-global half of the opt-in (D-02)', () => {
@@ -138,17 +138,17 @@ test('a multi-pair global set carrying one marked key leaves the file byte-ident
   const gpath = join(dir, 'scope-atomic.json');
   writeFileSync(gpath, JSON.stringify({ review: { consult: { tier: 'balanced' } } }, null, 2) + '\n');
   const before = readFileSync(gpath, 'utf8');
-  const r = run(['set', '--global', 'git.forge_repo=o/r', 'review.consult.tier=cheap'], gpath);
+  const r = run(['set', '--global', 'git.release_files=true', 'review.consult.tier=cheap'], gpath);
   assertScopeRefusal(r, 'multi-pair');
   assert.equal(readFileSync(gpath, 'utf8'), before);
 });
 
 test('a marked key that is ALSO type-invalid reports the type, not the layer (D-11)', () => {
   const gpath = join(dir, 'scope-type-first.json');
-  const r = run(['set', '--global', 'git.forge_repo=onlyowner'], gpath);
+  const r = run(['set', '--global', 'git.release_files=onlyowner'], gpath);
   assert.equal(r.ok, false);
-  assert.equal(r.detail[0].key, 'git.forge_repo');
-  assert.match(r.detail[0].error, /owner\/name slug/);
+  assert.equal(r.detail[0].key, 'git.release_files');
+  assert.match(r.detail[0].error, /true or false/);
   assert.doesNotMatch(r.detail[0].error, /--file/); // the type is wrong in EITHER layer
 });
 
@@ -697,18 +697,18 @@ test('check --global reports the scope refusal the write face gives', () => {
   // a key=value pair`: the inspect face could not be asked about the layer at
   // all, so it could not agree or disagree with what `set` would do.
   const gpath = join(dir, 'check-global.json');
-  const refused = run(['check', '--global', 'git.forge_repo=o/r'], gpath);
+  const refused = run(['check', '--global', 'git.release_files=true'], gpath);
   assert.equal(refused.ok, false);
   assert.equal(refused.reason, 'invalid');
   // Byte-identical to the write face's entry, which is the whole point.
-  const written = run(['set', '--global', 'git.forge_repo=o/r'], gpath);
+  const written = run(['set', '--global', 'git.release_files=true'], gpath);
   assert.deepEqual(refused.detail[0], written.detail[0]);
   assert.equal(existsSync(gpath), false); // check never writes, and neither did the refused set
 
   // A src:"repo" key is accepted at that same layer...
   assert.deepEqual(run(['check', '--global', 'review.consult.tier=cheap'], gpath), { ok: true });
   // ...and with no --global the marked key is the ordinary repo-layer question.
-  assert.deepEqual(run(['check', 'git.forge_repo=o/r'], gpath), { ok: true });
+  assert.deepEqual(run(['check', 'git.release_files=true'], gpath), { ok: true });
   // ...and the flag is consumed, never read as a pair.
   assert.deepEqual(run(['check', '--global'], gpath), { ok: true });
 });
@@ -960,40 +960,20 @@ test('SCP-01: a fixture schema marking a DIFFERENT key refuses that key', () => 
 });
 
 test('SCP-01: the SHIPPED keys carrying the marker are the ones that authorize, and `src` never implies it', () => {
-  // AC4's negative control, derived in-process rather than by 33 subprocess
-  // runs: the property is about the SCHEMA, and each subprocess would only
+  // AC4's negative control, derived in-process rather than by one subprocess
+  // per key: the property is about the SCHEMA, and each subprocess would only
   // re-prove the rule the test above pins.
   //
-  // The list is EXACT and in schema order, so a fourth key acquiring the marker
+  // The list is EXACT and in schema order, so a second key acquiring the marker
   // reddens here rather than passing as "one more repo-scoped key". Each entry
   // earns it under `_meta.note`'s own test - would a user-global value
-  // AUTHORIZE a change to a repository that never opted in? `git.forge_repo` is
-  // the owner/name slug every forge call addresses, so ONE global value would
-  // aim EVERY repository's forge calls at a single target. `git.auto_close` is
+  // AUTHORIZE a change to a repository that never opted in? `git.auto_close` is
   // NOT here: under D-02 its user-global value authorizes nothing alone - it is
   // the user's half of a two-layer opt-in, so it must be settable there.
   const shipped = JSON.parse(readFileSync(join(dirname(CONFIG), '..', 'config.schema.json'), 'utf8')).keys;
-  assert.deepEqual(Object.keys(shipped).filter((k) => shipped[k].repo_only === true),
-    ['git.forge_repo', 'git.release_files', 'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches',
-      'testing.coverage.statements', 'testing.coverage.include', 'testing.coverage.exclude',
-      'testing.coverage.commands', 'testing.strong_areas', 'testing.required_jobs']);
-
-  // The slug's two siblings are deliberately NOT here, and their absence is the
-  // half of D-02 that a "mark the whole family" edit would quietly undo: naming
-  // which forge you use and which instance serves it is a PREFERENCE, and it
-  // authorizes nothing on a repository that never named ITSELF - naming itself
-  // is the slug's job, and the slug is marked.
-  for (const k of ['git.forge_provider', 'git.forge_host']) {
-    assert.equal(shipped[k].repo_only, undefined, `${k} carries no repo_only marker`);
-  }
-
-  const srcRepo = Object.keys(shipped).filter((k) => shipped[k].src === 'repo');
-  assert.equal(srcRepo.length, 19, JSON.stringify(srcRepo));
-  for (const k of ['review.triggers.plan.gate', 'git.auto_branch', 'git.auto_close']) {
-    assert.ok(srcRepo.includes(k), `${k} carries src:"repo"`);
-  }
-  assert.deepEqual(srcRepo.filter((k) => shipped[k].repo_only !== undefined), []);
+  assert.deepEqual(Object.keys(shipped).filter((k) => shipped[k].repo_only === true), ['git.release_files']);
 });
+
 
 // --- roles.<role>.effort: the per-role start rung, refused by key (RNG-02) ---
 
@@ -1081,67 +1061,41 @@ test('every roles effort enum is exactly that role\'s rung set from RUNG_FILES',
     Object.keys(RUNG_FILES).length);
 });
 
-// --- the forge grammars: a typed value refused at the WRITE face (FRG-04) ----
+// --- a key's grammar: a typed value refused at the WRITE face (FRG-04) --------
 
-test('set git.forge_host with a port writes, and get reads it back byte for byte', () => {
-  // The defect this closes: a user whose Forgejo lives on forge.example:3001
-  // could not state that at all, because `string_or_null` was the only rule and
-  // nothing carried a port anywhere downstream.
-  const file = join(dir, 'forge-host-port.json');
+const MODEL_KEY = 'review.providers.openai.tiers.flagship';
+
+test('set: a model name writes, and get reads it back byte for byte', () => {
+  const file = join(dir, 'model-written.json');
   writeFileSync(file, JSON.stringify({}));
-  const w = run(['set', '--file', file, 'git.forge_host=forge.example:3001']);
+  const w = run(['set', '--file', file, `${MODEL_KEY}=gpt-6-astra`]);
   assert.equal(w.ok, true);
-  assert.deepEqual(w.changed, [{ key: 'git.forge_host', value: 'forge.example:3001' }]);
-  const r = run(['get', 'git.forge_host', '--file', file], join(dir, 'no-such-global.json'));
-  assert.equal(r.values['git.forge_host'], 'forge.example:3001');
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).git.forge_host, 'forge.example:3001');
+  assert.deepEqual(w.changed, [{ key: MODEL_KEY, value: 'gpt-6-astra' }]);
+  const r = run(['get', MODEL_KEY, '--file', file], join(dir, 'no-such-global.json'));
+  assert.equal(r.values[MODEL_KEY], 'gpt-6-astra');
 });
 
-test('set: a git.forge_host the grammar refuses leaves the file untouched', () => {
-  const file = join(dir, 'forge-host-refused.json');
-  const before = JSON.stringify({ git: { forge_host: 'forge.example' } });
+test('set: a name the grammar refuses leaves the file untouched, and says what is wrong with it', () => {
+  const file = join(dir, 'model-refused.json');
+  const before = JSON.stringify({});
   writeFileSync(file, before);
-  for (const bad of ['forge example.com', '-forge.example.com', 'forge.example:0443',
-    'forge.example:70000', 'forge.example.com/path']) {
-    const r = run(['set', '--file', file, `git.forge_host=${bad}`]);
+  for (const bad of ['gpt 6', '-gpt', 'a//b', 'x?y', '']) {
+    const r = run(['set', '--file', file, `${MODEL_KEY}=${bad}`]);
     assert.equal(r.ok, false, bad);
     assert.equal(r.reason, 'invalid', bad);
     assert.equal(r.detail.length, 1);
-    assert.equal(r.detail[0].key, 'git.forge_host', bad);
-    // The sentence says what is WRONG with the value, not merely that it failed.
-    assert.match(r.detail[0].error, /hostname/);
+    assert.equal(r.detail[0].key, MODEL_KEY, bad);
+    assert.match(r.detail[0].error, /model id/);
     assert.equal(readFileSync(file, 'utf8'), before, `${bad} must not have written`);
   }
 });
 
-test('set: a git.forge_repo the slug grammar refuses is refused with its OWN sentence', () => {
-  const file = join(dir, 'forge-repo-grammar.json');
-  const before = JSON.stringify({});
-  writeFileSync(file, before);
-  for (const bad of ['onlyowner', '-rf/repo', 'org/../../root', 'org/re po']) {
-    const r = run(['set', '--file', file, `git.forge_repo=${bad}`]);
-    assert.equal(r.ok, false, bad);
-    assert.equal(r.reason, 'invalid', bad);
-    assert.equal(r.detail[0].key, 'git.forge_repo', bad);
-    assert.match(r.detail[0].error, /owner\/name slug/);
-    assert.equal(readFileSync(file, 'utf8'), before, `${bad} must not have written`);
-  }
-  // ...and the two shapes forges really serve still write, nested subgroup included.
-  assert.equal(run(['set', '--file', file, 'git.forge_repo=owner/name']).ok, true);
-  assert.equal(run(['set', '--file', file, 'git.forge_repo=group/sub/repo']).ok, true);
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).git.forge_repo, 'group/sub/repo');
-});
-
-test('null still writes on both forge keys - the grammar is skipped, not failed', () => {
-  // null is the schema default on both and means the question was never asked;
-  // failing it would refuse the scaffolded templates/config.json.
-  const file = join(dir, 'forge-null.json');
+test('null still writes on a key with a grammar - the grammar is skipped, not failed', () => {
+  // null is the schema default and means the question was never asked.
+  const file = join(dir, 'model-null.json');
   writeFileSync(file, JSON.stringify({}));
-  assert.equal(run(['set', '--file', file, 'git.forge_host=null']).ok, true);
-  assert.equal(run(['set', '--file', file, 'git.forge_repo=null']).ok, true);
-  const written = JSON.parse(readFileSync(file, 'utf8'));
-  assert.equal(written.git.forge_host, null);
-  assert.equal(written.git.forge_repo, null);
+  assert.equal(run(['set', '--file', file, `${MODEL_KEY}=null`]).ok, true);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).review.providers.openai.tiers.flagship, null);
 });
 
 test('a grammar marker the registry does not hold is an ERROR, never a silent pass', () => {
@@ -2068,31 +2022,22 @@ test('set --global refuses every testing.* key and writes nothing', () => {
  * Write a two-layer fixture and read keys back through `get`.
  * @param {string} label @param {any} repo @param {any} global @param {string[]} keys
  */
-function getTesting(label, repo, global, keys) {
-  const repoFile = join(dir, `testing-${label}-repo.json`);
+function getWith(label, repo, global, keys) {
+  const repoFile = join(dir, `switch-${label}-repo.json`);
   writeFileSync(repoFile, JSON.stringify(repo));
-  const globalFile = join(dir, `testing-${label}-global.json`);
+  const globalFile = join(dir, `switch-${label}-global.json`);
   if (global !== undefined) writeFileSync(globalFile, JSON.stringify(global));
   return run(['get', '--file', repoFile, ...keys], globalFile);
 }
-
-test('get: a hand-edited user-global testing section never reaches the merged read', () => {
-  const r = getTesting('global-strip', {},
-    { testing: { scope: 'thorough', coverage: { lines: 5 } } },
-    ['testing.scope', 'testing.coverage.lines']);
-  assert.equal(r.values['testing.scope'], null);
-  assert.equal(r.values['testing.coverage.lines'], 85);
-  assert.equal((r.warnings || []).filter((w) => /section "testing"/.test(w)).length, 1);
-});
 
 const FOUR_SWITCHES = ['workflow.test_attack', 'workflow.test_evidence',
   'workflow.check_inspection', 'workflow.independent_rerun'];
 const allOn = { test_attack: true, test_evidence: true, check_inspection: true, independent_rerun: true };
 const retiredWarnings = (r, key) => (r.warnings || []).filter((w) => w.includes(`"${key}"`));
 
-/** A retired-key text names the interview and both unset commands for its own key. */
+/** A retired-key text names both unset commands for its own key. */
 function assertNamesTheFix(w, key) {
-  assert.ok(w.includes('/cad-config --testing'), key);
+  assert.ok(!w.includes('--testing'), key);
   assert.ok(w.includes(`config.mjs unset ${key}`), key);
   assert.ok(w.includes(`config.mjs unset --global ${key}`), key);
 }
@@ -2102,7 +2047,7 @@ function assertRetiredWarning(w, key) {
 }
 
 test('get: each of the four legacy switches in the repo layer warns once and names both unset commands', () => {
-  const r = getTesting('retired-repo', { workflow: allOn }, undefined, ['review.consult.tier']);
+  const r = getWith('retired-repo', { workflow: allOn }, undefined, ['review.consult.tier']);
   for (const key of FOUR_SWITCHES) {
     const w = retiredWarnings(r, key);
     assert.equal(w.length, 1, `${key}: ${JSON.stringify(r.warnings)}`);
@@ -2111,36 +2056,10 @@ test('get: each of the four legacy switches in the repo layer warns once and nam
 });
 
 test('get: a legacy switch in the user-global layer warns once, and false is still a fault', () => {
-  const r = getTesting('retired-global', {}, { workflow: { test_evidence: false } }, ['review.consult.tier']);
+  const r = getWith('retired-global', {}, { workflow: { test_evidence: false } }, ['review.consult.tier']);
   const w = retiredWarnings(r, 'workflow.test_evidence');
   assert.equal(w.length, 1, JSON.stringify(r.warnings));
   assertRetiredWarning(w[0], 'workflow.test_evidence');
-  assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
-});
-
-test('get: an accepted scope with a switch held warns once for it and says nothing reads false', () => {
-  const r = getTesting('retired-accepted', { testing: { scope: 'focused' }, workflow: { check_inspection: true } },
-    undefined, ['testing.scope']);
-  assert.equal(r.values['testing.scope'], 'focused');
-  assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
-  assertRetiredWarning(r.warnings[0], 'workflow.check_inspection');
-  assert.doesNotMatch(r.warnings[0], /reads false/);
-});
-
-test('get: an accepted scope with none of the four held has no warnings key and returns none of them', () => {
-  const r = getTesting('retired-none', { testing: { scope: 'integrated' } }, undefined, ['testing.scope']);
-  assert.equal(r.ok, true);
-  assert.equal(r.warnings, undefined);
-  assert.deepEqual(Object.keys(r.values), ['testing.scope']);
-  const keys = run(['keys']);
-  assert.equal(FOUR_SWITCHES.some((k) => JSON.stringify(keys).includes(`"${k}"`)), false);
-});
-
-test('get: a scope outside the three still draws its warning, and no retired-key one', () => {
-  const r = getTesting('invalid-scope', { testing: { scope: 'exhaustive' } }, undefined, ['testing.scope']);
-  const w = (r.warnings || []).filter((x) => /"testing\.scope" is "exhaustive"/.test(x));
-  assert.equal(w.length, 1, JSON.stringify(r.warnings));
-  assert.match(w[0], /not focused, integrated or thorough, so no testing policy is accepted/);
   assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
 });
 
@@ -2303,26 +2222,6 @@ test('set routes user keys intact and rejects a mixed or explicitly misplaced ba
     { 'workflow.test_command': 'npm run x,y', 'workflow.lint_command': 'lint', 'review.key_file': '/a,b' });
 });
 
-test('set writes the rendered testing policy, preserving commas, and leaves unchanged bytes alone', () => {
-  const home = join(dir, 'accepted', '.planning');
-  mkdirSync(home, { recursive: true });
-  const file = join(home, 'config.json');
-  const gp = join(dir, 'no-policy-global.json');
-  writeFileSync(file, '{}');
-  const args = ['set', '--file', file, 'testing.scope=focused', 'testing.coverage.commands=["run a,b","check"]'];
-  const result = run(args, gp);
-  assert.equal(result.policy, join(dirname(home), '.github/cadence/coverage-policy.json'));
-  const policy = JSON.parse(readFileSync(result.policy));
-  assert.deepEqual(policy.coverage.commands, ['run a,b', 'check']);
-  assert.equal(policy.coverage.lines, 85);
-  const compact = JSON.stringify(JSON.parse(readFileSync(file)));
-  writeFileSync(file, compact);
-  assert.deepEqual(run(args, gp).changed, []);
-  assert.equal(readFileSync(file, 'utf8'), compact);
-  run(['unset', '--file', file, 'testing.coverage.commands'], gp);
-  assert.deepEqual(JSON.parse(readFileSync(result.policy)).coverage.commands, []);
-});
-
 // --- a project's section of the global file ------------------------------------------------------------------
 
 /** config.mjs run from `cwd` (a scratch project, never this repository) against the global file `globalPath`. */
@@ -2403,114 +2302,10 @@ test('validate --global passes a clean file with sections, and refuses a project
   assert.equal(r.errors[0].key, 'projects');
 });
 
-// --- a project's testing keys are saved in its policy file, and in no config file ------------------------------
-
-const POLICY_REL = join('.github', 'cadence', 'coverage-policy.json');
-const bytesOf = (file) => (existsSync(file) ? readFileSync(file) : null);
-
-test('set testing.* in a project with no config file writes the policy file alone and answers it as file and policy', () => {
-  const p = scratchProject();
-  const gpath = join(dir, 'policy-set-none.json');
-  const r = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual([r.file, r.policy], [join(p, POLICY_REL), join(p, POLICY_REL)]);
-  assert.deepEqual(r.changed, [{ key: 'testing.coverage.lines', value: 90 }]);
-  assert.equal(existsSync(join(p, '.planning')), false, 'no config file made');
-  assert.equal(existsSync(gpath), false);
-  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
-  assert.equal(written.coverage.lines, 90);
-  assert.equal(written.coverage.branches, 85, 'the schema defaults fill the rest');
-  // and the value is read back from there
-  assert.equal(runIn(p, ['get', 'testing.coverage.lines'], gpath).values['testing.coverage.lines'], 90);
-  // the same value again changes nothing
-  const again = runIn(p, ['set', 'testing.coverage.lines=90'], gpath);
-  assert.deepEqual([again.ok, again.changed, again.file], [true, [], join(p, POLICY_REL)]);
-});
-
-test('set testing.* beside an old file with no testing of its own leaves that file\'s bytes alone', () => {
-  const p = scratchProject();
-  mkdirSync(join(p, '.planning'));
-  const cfg = join(p, '.planning', 'config.json');
-  writeFileSync(cfg, '{\n"git":{"auto_branch":"auto"}\n}');
-  const before = bytesOf(cfg);
-  const r = runIn(p, ['set', 'testing.scope=focused', 'testing.coverage.exclude=["a/**"]'], join(dir, 'policy-set-old.json'));
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(bytesOf(cfg), before);
-  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
-  assert.deepEqual([written.scope, written.coverage.exclude], ['focused', ['a/**']]);
-});
-
-test('an old file that still holds testing keeps both copies in step', () => {
-  const p = scratchProject();
-  mkdirSync(join(p, '.planning'));
-  const cfg = join(p, '.planning', 'config.json');
-  writeFileSync(cfg, JSON.stringify({ testing: { scope: 'focused' } }));
-  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-both.json'));
-  assert.deepEqual([r.ok, r.file, r.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing.coverage.lines, 70);
-  assert.equal(JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8')).coverage.lines, 70);
-});
-
-test('a call that mixes testing.* with other keys checks every pair before it writes either file', () => {
-  const p = scratchProject();
-  mkdirSync(join(p, '.planning'));
-  const cfg = join(p, '.planning', 'config.json');
-  writeFileSync(cfg, JSON.stringify({ git: { auto_branch: 'auto' }, workflow: 'x' }));
-  const before = bytesOf(cfg);
-  const gpath = join(dir, 'policy-set-mixed.json');
-  // a bad value in the policy half, a path through a non-object in the config half: neither file is written
-  for (const pairs of [['git.create_tag=false', 'testing.coverage.lines=many'], ['testing.coverage.lines=70', 'workflow.max_plan_tasks=3']]) {
-    const r = runIn(p, ['set', ...pairs], gpath);
-    assert.equal(r.ok, false, pairs.join(' '));
-    assert.equal(r.reason, 'invalid');
-    assert.deepEqual(bytesOf(cfg), before);
-    assert.equal(existsSync(join(p, POLICY_REL)), false);
-  }
-  const fine = runIn(p, ['set', 'git.create_tag=false', 'testing.coverage.lines=70'], gpath);
-  assert.deepEqual([fine.ok, fine.file, fine.policy], [true, '.planning/config.json', join(p, POLICY_REL)]);
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).git.create_tag, false);
-  assert.equal(JSON.parse(readFileSync(cfg, 'utf8')).testing, undefined);
-});
-
-test('set refuses a policy file it cannot read and writes nothing', () => {
-  const p = scratchProject();
-  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
-  writeFileSync(join(p, POLICY_REL), '{ nope');
-  for (const text of ['{ nope', '[1]']) {
-    writeFileSync(join(p, POLICY_REL), text);
-    const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-damaged.json'));
-    assert.deepEqual([r.ok, r.reason], [false, 'read'], text);
-    assert.equal(readFileSync(join(p, POLICY_REL), 'utf8'), text);
-  }
-});
-
-test('a testing path through a non-object in the policy file is refused before anything is written', () => {
-  const p = scratchProject();
-  mkdirSync(join(p, '.github', 'cadence'), { recursive: true });
-  writeFileSync(join(p, POLICY_REL), JSON.stringify({ coverage: 5 }));
-  const r = runIn(p, ['set', 'testing.coverage.lines=70'], join(dir, 'policy-set-path.json'));
-  assert.deepEqual([r.ok, r.reason, r.detail[0].key], [false, 'invalid', 'testing.coverage.lines']);
-});
-
-test('unset testing.* removes from the policy file alone, the default filling the key again', () => {
-  const p = scratchProject();
-  const gpath = join(dir, 'policy-unset.json');
-  runIn(p, ['set', 'testing.coverage.lines=90', 'testing.scope=focused'], gpath);
-  const r = runIn(p, ['unset', 'testing.coverage.lines', 'testing.coverage.nothing'], gpath);
-  assert.deepEqual([r.ok, r.removed, r.file, r.policy], [true, ['testing.coverage.lines'], join(p, POLICY_REL), join(p, POLICY_REL)]);
-  assert.equal(existsSync(join(p, '.planning')), false);
-  const written = JSON.parse(readFileSync(join(p, POLICY_REL), 'utf8'));
-  assert.deepEqual([written.scope, written.coverage.lines], ['focused', 85]);
-  // nothing there to remove: nothing written, and no config file is wanted
-  const none = scratchProject();
-  assert.deepEqual(runIn(none, ['unset', 'testing.scope'], gpath), { ok: true, file: join(none, POLICY_REL), removed: [] });
-  assert.equal(existsSync(join(none, POLICY_REL)), false);
-});
-
 // --- a project's settings are saved in its section of the user's file ------------------------------------------
 
-import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, readlinkSync, renameSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { lstatSync, readlinkSync } from 'node:fs';
 
 const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
 const gitIn = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'ignore', env: { ...process.env, ...gitEnv } });

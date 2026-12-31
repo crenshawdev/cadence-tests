@@ -10,7 +10,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config.md'), 'utf8');
 const CONFIG_MJS = join(ROOT, 'cadence-core', 'bin', 'config.mjs');
 const MENU_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-menu.md'), 'utf8');
-const TESTING_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-testing.md'), 'utf8');
 const ROLES_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-roles.md'), 'utf8');
 const REVIEW_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-review.md'), 'utf8');
 const SURFACES_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-surfaces.md'), 'utf8');
@@ -41,7 +40,7 @@ const group = flat(section(MENU_MD, 'A group'));
 const sentence = flat(section(MENU_MD, 'A sentence'));
 
 test('flags and a leading assignment take precedence over the menu', () => {
-  inOrder(route, '`--review`', '`--surfaces`', '`--testing`', '`--roles`', '`--walk`', 'starts with `<key>=`', 'Opening screen');
+  inOrder(route, '`--review`', '`--surfaces`', '`--roles`', '`--walk`', 'starts with `<key>=`', 'Opening screen');
   assert.match(route, /`--walk`.*The walk/);
   assert.match(route, /starts with `<key>=`.*Direct set/);
   assert.match(route, /next `<key>=`.*end.*spaces/);
@@ -69,7 +68,7 @@ test('the menu reads layers and waits for a number or a sentence without a choic
 test('group choices use layer values and send guided changes to their own setup', () => {
   inOrder(group, 'layers --group "<name>"', '`dropped`', '`applies: false`', 'layers --key <key>', '`no_effect`', '**Saving**');
   for (const [flag, name] of [['--roles', 'Models and effort'], ['--surfaces', 'When reviews run'],
-    ['--review', 'Who reviews'], ['--testing', 'Testing']]) {
+    ['--review', 'Who reviews']]) {
     assert.ok(group.includes('`' + flag + '` for ' + name), flag);
   }
   assert.match(group, /layers --group "<name>" --advanced/);
@@ -86,7 +85,7 @@ test('a sentence filters the redirected catalog before provider setup or saving'
 });
 
 test('walk, menu and guided settings use the same guarded save', () => {
-  const guided = [TESTING_MD, ROLES_MD, REVIEW_MD, SURFACES_MD];
+  const guided = [ROLES_MD, REVIEW_MD, SURFACES_MD];
   for (const text of [walk, group, sentence, ...guided]) {
     assert.match(text, /\*\*Saving\*\*/);
     assert.doesNotMatch(text, /config\.mjs" set /);

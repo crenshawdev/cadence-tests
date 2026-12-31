@@ -37,14 +37,6 @@ test('the provider names are HOST_TABLE\'s own keys, not a second spelling', asy
   }
 });
 
-test('the provider names are exactly git.forge_provider\'s enum values', () => {
-  // The third surface carrying this vocabulary. A key whose enum admits a
-  // spelling this table lacks would persist a value the seam cannot act on.
-  const schema = JSON.parse(readFileSync(join(HERE, '..', 'config.schema.json'), 'utf8'));
-  const values = schema.keys['git.forge_provider'].values.filter((v) => v !== null);
-  assert.deepEqual(values.slice().sort(), Object.keys(PROVIDER_TABLE).sort());
-});
-
 // --- installedProviders: the caller's predicate, the table's order ----------
 
 test('installedProviders reports the resolving providers in TABLE order', () => {

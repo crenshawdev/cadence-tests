@@ -259,9 +259,6 @@ test('setup can scan surfaces and commands before moving a phase project', (t) =
     assert.equal(run([cmd, '--root', dirname(dir)], dir).ok, true);
   }
   assert.deepEqual(treeOf(dir), before);
-  writeFileSync(join(dir, 'config.json'), JSON.stringify({ testing: { scope: 'focused' } }));
-  assert.equal(run(['test-policy', 'render', '--root', dirname(dir)], dir).ok, true);
-  assert.equal(run(['test-policy', 'check', '--root', dirname(dir)], dir).reason, 'old-path');
 });
 
 test('an agile folder whose marker is gone is refused, never stamped as an empty project', (t) => {

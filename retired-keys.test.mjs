@@ -16,7 +16,9 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-const RETIRED_KEYS_SHA256 = '67afa05dffbfb4e4fc886800c92a5b4700ce4141124790196bcfce53b0cf9789';
+// Re-pinned for the version 7 retirements: the user's rulings on taking out the dropped commands are the decision
+// a change to that file has to be.
+const RETIRED_KEYS_SHA256 = '486b4f5d3612ebc88baea6dec760cc5b95dbd8a9c890e60b05804c1ba7f9c8bd';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
@@ -143,14 +145,15 @@ test('review.triggers.pre_ship.tier and .effort each name v3.2.0 too', () => {
 
 /**
  * One row's contract: retired in v3.11.1, no replacement key, and a detail that
- * names the interview and both unset commands for that exact key.
+ * names both unset commands for that exact key and no testing policy to accept.
  * @param {string} key
  */
 function assertLegacySwitchRow(key) {
   const e = retiredKeyError(key);
   assert.match(e, /^retired in v3\.11\.1: /);
   assert.doesNotMatch(e, /use "/);
-  assert.ok(e.includes('/cad-config --testing'));
+  assert.ok(!e.includes('--testing'), e);
+  assert.ok(!e.includes('testing policy'), e);
   assert.ok(e.includes(`config.mjs unset ${key} `) || e.includes(`config.mjs unset ${key}\``));
   assert.ok(e.includes(`config.mjs unset --global ${key}`));
   const w = retiredKeysIn(Object.fromEntries([[key.split('.')[0], { [key.split('.')[1]]: false }]]));
@@ -172,6 +175,29 @@ test('workflow.check_inspection is retired in v3.11.1 and its detail names both 
 
 test('workflow.independent_rerun is retired in v3.11.1 and its detail names both unset commands', () => {
   assertLegacySwitchRow('workflow.independent_rerun');
+});
+
+// --- the settings that went in version 7 --------------------------------------
+
+const WENT_IN_V7 = [
+  'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches', 'testing.coverage.statements',
+  'testing.coverage.include', 'testing.coverage.exclude', 'testing.coverage.commands', 'testing.strong_areas',
+  'testing.required_jobs', 'git.forge_provider', 'git.forge_repo', 'git.forge_host',
+];
+
+test('each setting that went in version 7 is refused on a write and warned about once, also when its value is null', () => {
+  for (const key of WENT_IN_V7) {
+    const e = retiredKeyError(key);
+    assert.match(e, /^retired in v7\.0\.0: /, key);
+    assert.ok(e.includes(`config.mjs unset ${key}\``), e);
+    assert.ok(e.includes(`config.mjs unset --global ${key}\``), e);
+    const nested = (value) => key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value);
+    for (const value of ['x', null]) {
+      const w = retiredKeysIn(nested(value));
+      assert.equal(w.length, 1, `${key}: ${JSON.stringify(w)}`);
+      assert.match(w[0], /was retired in v7\.0\.0 and is ignored/, key);
+    }
+  }
 });
 
 // --- the eight risk.override.* keys (v2.7.0, decision 7a) ---------------------

@@ -53,7 +53,7 @@ const GROUPS = Object.freeze({
   // Include every planning-* test so the planning group covers all subcommands.
   planning: ['planning', 'planning-adjudication', 'planning-detect',
     'planning-files', 'planning-lease-check', 'planning-recall', 'planning-recall-fold', 'planning-review-file', 'planning-store',
-    'planning-task-record', 'planning-test-policy', 'planning-workflow-run', 'planning-writers',
+    'planning-task-record', 'planning-workflow-run', 'planning-writers',
     'trace', 'bm25'],
   // The prose<->code drift linters. Slow because they read the whole tree.
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',

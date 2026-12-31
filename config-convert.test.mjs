@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { planConversion } from '../cadence-core/bin/lib/config-convert.mjs';
-import { fill } from '../cadence-core/bin/planning/testing-policy.mjs';
 import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
@@ -89,14 +88,26 @@ test('a project file with equal, different, default, null, retired, unknown and 
     review: { reviewers: ['claude-subagent'] },
   } }, 'the section holds only what has to be there: not the equal, the default or the dropped');
   assert.deepEqual(JSON.parse(readFileSync(p.g, 'utf8')).workflow, top.workflow, 'the top is as it was');
-  // the same answers with a policy file this time: testing lives there alone
-  assert.deepEqual(JSON.parse(readFileSync(p.policy, 'utf8')).coverage.lines, 70);
   const c = first.converted;
-  assert.deepEqual([c.from, c.to, c.section, c.backup, c.removed, c.tracked, c.policy], [p.file, p.g, p.root, `${p.file}.bak`, true, false, p.policy]);
-  assert.deepEqual(c.dropped.sort(), ['risk.override.auth (retired)', 'stakes.plan', 'workflow.bogus']);
+  assert.deepEqual([c.from, c.to, c.section, c.backup, c.removed, c.tracked], [p.file, p.g, p.root, `${p.file}.bak`, true, false]);
+  assert.deepEqual(c.dropped.sort(), ['risk.override.auth (retired)', 'stakes.plan', 'testing.coverage.lines (retired)', 'testing.scope (retired)', 'workflow.bogus']);
   assert.match(first.warnings[0], /workflow\.bogus/);
   assert.match(first.warnings[0], /\/cad-config --roles/, 'a dropped stakes names the way back');
-  assert.match(first.warnings[0], new RegExp(`${POLICY.replaceAll('\\', '\\\\')}.*commit it too`));
+});
+
+test('an old file with a testing part converts: it is left out and named, and no policy file is made or changed', (t) => {
+  const settings = { workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused' } };
+  const none = project(t, { settings });
+  const r = get(none, ['workflow.max_plan_tasks']);
+  assert.deepEqual(r.converted.dropped, ['testing.scope (retired)']);
+  assert.deepEqual(sectionsOf(none)[none.root], { workflow: { max_plan_tasks: 3 } });
+  assert.equal(existsSync(none.policy), false);
+
+  const kept = project(t, { settings });
+  mkdirSync(dirname(kept.policy), { recursive: true });
+  writeFileSync(kept.policy, '[1]');
+  assert.match(get(kept, ['workflow.max_plan_tasks']).warnings[0], MOVED);
+  assert.equal(readFileSync(kept.policy, 'utf8'), '[1]');
 });
 
 test('a second run changes no byte, and says nothing', (t) => {
@@ -180,44 +191,6 @@ test('git.auto_close and git.guard_bypass are on only when both files said yes, 
   }
 });
 
-test('testing: an old file that differs from the policy file is not converted and the message names both values; one that agrees converts and leaves the policy alone', (t) => {
-  const policy = `${JSON.stringify({ scope: 'focused', coverage: { lines: 95 } }, null, 2)}\n`;
-  const p = project(t, { settings: { workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused', coverage: { lines: 80 } } } });
-  mkdirSync(dirname(p.policy), { recursive: true });
-  writeFileSync(p.policy, policy);
-  const was = state(p);
-  const r = get(p, ['workflow.max_plan_tasks', 'testing.coverage.lines']);
-  assert.deepEqual(r.values, { 'workflow.max_plan_tasks': 3, 'testing.coverage.lines': 80 }, 'the old file is still what answers');
-  assert.deepEqual(state(p), was, 'no file changed');
-  assert.equal(r.converted, undefined);
-  assert.match(r.warnings[0], /testing\.coverage\.lines is 80 in \.planning\/config\.json and 95 in/);
-  assert.match(r.warnings[0], /\/cad-config --testing/);
-
-  // settled with /cad-config --testing, which writes both copies: the next command converts
-  writeFileSync(p.file, `${JSON.stringify({ workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused', coverage: { lines: 95 } } })}\n`);
-  const next = get(p, ['workflow.max_plan_tasks', 'testing.coverage.lines']);
-  assert.match(next.warnings[0], MOVED);
-  assert.deepEqual(next.values, { 'workflow.max_plan_tasks': 3, 'testing.coverage.lines': 95 });
-  assert.equal(readFileSync(p.policy, 'utf8'), policy, 'the policy file\'s bytes stay');
-  assert.equal(next.converted.policy, null);
-});
-
-test('testing: a policy file that can\'t be read stops the conversion, and an old file with no testing leaves the policy file alone', (t) => {
-  const bad = project(t, { settings: { testing: { scope: 'focused' } } });
-  mkdirSync(dirname(bad.policy), { recursive: true });
-  writeFileSync(bad.policy, '[1]');
-  const was = state(bad);
-  const r = get(bad, ['testing.scope']);
-  assert.match(r.warnings[0], /can't be read as a JSON object/);
-  assert.deepEqual(state(bad), was);
-
-  const quiet = project(t, { settings: { workflow: { max_plan_tasks: 4 } } });
-  mkdirSync(dirname(quiet.policy), { recursive: true });
-  writeFileSync(quiet.policy, '{"scope":"strict"}\n');
-  get(quiet, ['workflow.max_plan_tasks']);
-  assert.equal(readFileSync(quiet.policy, 'utf8'), '{"scope":"strict"}\n');
-});
-
 test('a conversion that can\'t finish leaves both files as they were, leaves no backup, and the command answers from the old file', (t) => {
   const settings = { workflow: { max_plan_tasks: 3 }, testing: { scope: 'focused' } };
   // the user's file can't be written: its parent is a file
@@ -231,16 +204,6 @@ test('a conversion that can\'t finish leaves both files as they were, leaves no 
   assert.match(r1.warnings.join(' '), /could not be moved/);
   assert.deepEqual(state(noParent), a);
   assert.equal(r1.converted, undefined);
-
-  // the policy file can't be written: .github is a file; the backup and the user's file are put back
-  const noPolicy = project(t, { settings, top: { workflow: { config_menu: true } } });
-  writeFileSync(join(noPolicy.root, '.github'), 'a file');
-  const b = state(noPolicy);
-  const r2 = get(noPolicy, ['workflow.max_plan_tasks', 'workflow.config_menu']);
-  assert.deepEqual(r2.values, { 'workflow.max_plan_tasks': 3, 'workflow.config_menu': true });
-  assert.match(r2.warnings[0], /could not be moved/);
-  assert.deepEqual(state(noPolicy), b);
-  assert.equal(existsSync(`${noPolicy.file}.bak`), false);
 });
 
 test('a backup never goes over a different file already there, and one cut off earlier with the same bytes is the backup', (t) => {
@@ -373,8 +336,7 @@ test('a project that can\'t be converted as it stands is read where it is, witho
 
 test('the plan keeps what code reads the presence of, names what did nothing, and refuses a move that would change an answer', () => {
   const schema = SCHEMA;
-  const policy = { exists: false, value: undefined, readable: true };
-  const plan = (oldObj, topObj = {}, beforeOn = {}) => planConversion({ oldObj, topObj, schema, policy, beforeOn });
+  const plan = (oldObj, topObj = {}, beforeOn = {}) => planConversion({ oldObj, topObj, schema, beforeOn });
 
   const kept = plan({ review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'], auto_close: true } }, {}, { 'git.auto_close': false });
   assert.deepEqual(kept.section, { review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'] } });
@@ -384,18 +346,6 @@ test('the plan keeps what code reads the presence of, names what did nothing, an
   assert.deepEqual(judged.section, {});
   // a null that hides a top-level value stays
   assert.deepEqual(plan({ git: { base_branch: null } }, { git: { base_branch: 'develop' } }).section, { git: { base_branch: null } });
-  // an old file whose testing isn't an object is named; one that is only defaults needs no policy file
-  assert.ok(plan({ testing: 'oops' }).dropped.includes('testing'));
-  assert.equal(plan({ testing: { scope: 'focused' } }).policyToWrite.scope, 'focused');
-  assert.equal(plan({ testing: {} }).policyToWrite, null);
-  // the old file's own testing is compared with the policy, defaults filled
-  const same = planConversion({ oldObj: { testing: { scope: 'focused' } }, topObj: {}, schema, beforeOn: {},
-    policy: { exists: true, readable: true, value: fill({ scope: 'focused' }) } });
-  assert.equal(same.ok, true);
-  assert.equal(same.policyToWrite, null);
-  const clash = planConversion({ oldObj: { testing: { scope: 'focused' } }, topObj: {}, schema, beforeOn: {},
-    policy: { exists: true, readable: true, value: { scope: 'strict' } } });
-  assert.deepEqual([clash.ok, /testing\.scope is "focused".*"strict"/.test(clash.why)], [false, true]);
 });
 
 // --- fix round 1 -----------------------------------------------------------------------------------------------------

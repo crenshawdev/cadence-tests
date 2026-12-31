@@ -20,8 +20,6 @@ const REASON_TOKENS = Object.freeze([
   'no-staged-set',
   'over-cap',
   'read', 'record-exists', 'surfaces-unanswered',
-  'the repository selector is not an owner/name a forge serves',
-  'this create was not confirmed: no repository is created without the user answering the question first',
   'undeclared-census-files', 'undeclared-files',
   'unknown-key', 'unknown-role',
   'unreadable-trace',
