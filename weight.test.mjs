@@ -436,7 +436,7 @@ test('flags: an empty --root fails rather than measuring the plugin tree', () =>
 test('flags: --root swallowing the NEXT flag fails rather than measuring it', () => {
   // `--root --command x` is the same bug wearing a value: without the
   // startsWith('--') test, `--command` becomes the root path.
-  const j = rawArgs('resident', '--root', '--command', 'cad-land');
+  const j = rawArgs('resident', '--root', '--command', 'cad-next');
   assert.equal(j.ok, false);
   assert.equal(j.reason, 'missing-flag-value');
   assert.equal(j.detail, '--root');
