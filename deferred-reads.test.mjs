@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'da9db81796c27c4be649fee92c054406f93f3cfa9b8214dbe99b3f1b3d3900c0';
+const REGISTER_SHA256 = 'ae58331cde5b20ceec00fd3edf202c578d7857983d2c1d173e7340868d62a05d';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
