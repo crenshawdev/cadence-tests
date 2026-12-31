@@ -71,26 +71,6 @@ test('the reviewer brief costs under 1% of the default review.max_prompt_tokens'
     `the brief estimates ${brief.estTokens} tokens, over 1% of the ${cap} default cap`);
 });
 
-test('the turn bound: every rung file names one maxTurns value', () => {
-  const files = readdirSync(join(REPO, 'agents')).filter((f) => f.endsWith('.md')).sort();
-  assert.ok(files.length, 'no agent files under agents/');
-
-  const byFile = new Map(files.map((f) => {
-    const front = doc('agents', f).split(/^---$/m)[1];
-    assert.ok(front, `agents/${f} has no frontmatter block`);
-    const m = front.match(/^maxTurns: (\d+)$/m);
-    assert.ok(m, `agents/${f} states no maxTurns bound in its frontmatter`);
-    return [f, m[1]];
-  }));
-
-  const [firstFile] = byFile.keys();
-  const bound = byFile.get(firstFile);
-  const drifted = [...byFile].filter(([, v]) => v !== bound).map(([f, v]) => `agents/${f}=${v}`);
-  assert.deepEqual(drifted, [],
-    `these rung files disagree with agents/${firstFile}=${bound}: ${drifted.join(', ')}`);
-
-});
-
 test('the catalog goes to a fresh file before the menu reads it back', () => {
   assert.match(reference('conventions'), /> "\$D\/<name>"/);
   const redirects = BULK_OUTPUT.filter((row) => row.transport === 'redirect');

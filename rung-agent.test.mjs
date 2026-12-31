@@ -506,7 +506,7 @@ const READ_ONLY_TOOLS = ['Read', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'];
 const NO_WRITES = ['Write', 'Edit', 'MultiEdit'];
 const GRANTS = {
   'cad-executor': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], denied: [],
-    color: 'yellow', gloss: 'plan task execution' },
+    color: 'yellow', gloss: 'plan task execution', maxTurns: '1000' },
   'cad-planner': { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL',
     'mcp__plugin_context7_context7__*', 'mcp__context7__*'], denied: [],
     color: 'green', gloss: 'plan authoring' },
@@ -555,7 +555,7 @@ for (const [role, grant] of Object.entries(GRANTS)) {
       if (grant.denied.length) assert.equal(fields.disallowedTools, grant.denied.join(', '), `${stem} denied`);
       else assert.equal(fields.disallowedTools, undefined, `${stem} denies nothing`);
       assert.equal(fields.color, grant.color, `${stem} color`);
-      assert.equal(fields.maxTurns, '200');
+      assert.equal(fields.maxTurns, grant.maxTurns ?? '200', `${stem} maxTurns`);
       assert.equal(fields.description,
         `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). \`cadence-core/bin/route.mjs\` picks it.`);
       assert.equal(fields.skills, `\n  - ${role}-contract\n  - cad-shared-rules`, `${stem} preloads its contract, then the shared rules`);
@@ -585,11 +585,11 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 
 // Pin each contract, generated agent, reviewer brief and plan template byte for byte.
 const CONTRACT_SURFACE_DIGESTS = {
-  'agents/cad-executor-low.md': 'f19971ed6ae991f75ce5db3e7f46219241d883274d7129766b73acb8a96386e6',
-  'agents/cad-executor-max.md': 'dc48bb7d43eef309bde54e7eb7f3cc810e8e01b6a52307a4f9f2c23f33ce2657',
-  'agents/cad-executor-medium.md': '8b69ea159b86bfa73c3cee820cdcbc623da3396fd6e29b2699f414a6c3cea1a4',
-  'agents/cad-executor-xhigh.md': '75ba638c0fe8abed6dbd720e317dffe7429dc56815080ca83c412b40dc5c4bc6',
-  'agents/cad-executor.md': '85918cfc97ba51b68ae87c2525fdf47a922bcf01dd1a4e66146568824436a59c',
+  'agents/cad-executor-low.md': 'c9da9406236abccdc6c49cb9f6f004b0e4f439a52e913fea7bff7cdcbcbe2341',
+  'agents/cad-executor-max.md': '0bcf3525a8397e9570c93f81b0231d95d8631d16ab86a4c043fe68cf96dea72a',
+  'agents/cad-executor-medium.md': 'ad19a56bc4f7ecbe830d545bdbe6ff5811d1ea89b8939e61e7a62b1e70be0ab0',
+  'agents/cad-executor-xhigh.md': 'ad2c532eccc052cfe0b439c08f0a8ae34438a65b7aaa9354b9d2fb8a4644fcef',
+  'agents/cad-executor.md': 'c73c72ec532b263bdd48b2222ef81249cf809455e71d2b87019525dad651d121',
   'agents/cad-plan-checker-high.md': '453804df6d5e0b38d67347948b113ad5b9f1500a5d447101dae22473eec648a1',
   'agents/cad-plan-checker-max.md': 'ca0519a5210f19597fdf075d4ce7336f73d56c20b9a2f172d613fc100a78b42f',
   'agents/cad-plan-checker-medium.md': '4ec411738ad93914bbc59a7ef73c4c7522b75023ee573deabaf90940658861df',
