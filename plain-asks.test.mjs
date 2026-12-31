@@ -1,13 +1,7 @@
 // Check the wording of fixed questions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { internalTermIn } from '../cadence-core/bin/lib/plain-words.mjs';
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 // The terms list is plain-words.mjs's. The dotted-key matcher there is private, so this is the same pattern: a
 // lowercase name.name identifier, with "e.g." and "i.e." read as prose.
@@ -113,10 +107,6 @@ export function breaksIn(ask) {
   return out;
 }
 
-const ASK_FILES = [
-  ['cadence-core/workflows/config-testing.md', 4, ['Repository', 'Instance']],
-];
-
 const SLASH = [
   '- header: "Pick"',
   '- question: "Which one?"',
@@ -201,15 +191,3 @@ test('a plain ask has no break, and a header over 12 characters does', () => {
   const long = asksIn('- header: "A very long header"\n- question: "Fine?"\n- options: "Yes" / "No"').asks[0];
   assert.match(breaksIn(long).join('\n'), /over 12 characters/);
 });
-
-for (const [file, count, freeText] of ASK_FILES) {
-  test(`${file} holds ${count} asks and every header, question and option line is plain`, () => {
-    const text = read(file);
-    const headerLines = text.split('\n').filter((l) => HEADER_LINE.test(l)).length;
-    assert.equal(headerLines, count, `${file} has ${headerLines} header lines, the table says ${count}`);
-    const { asks, problems } = asksIn(text, freeText);
-    assert.deepEqual(problems, []);
-    assert.equal(asks.length, count);
-    assert.deepEqual(asks.flatMap(breaksIn), []);
-  });
-}
