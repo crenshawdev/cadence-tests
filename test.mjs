@@ -45,7 +45,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const GROUPS = Object.freeze({
   // The resolver, the rung ladder it dispatches through, and the config layers
   // that feed it.
-  routing: ['route', 'route-relay', 'rung-agent', 'retired-keys',
+  routing: ['route', 'rung-agent', 'retired-keys',
     'config', 'config-seams', 'dispatch-phrasing'],
   // Everything that touches a real repository.
   git: ['git-guard', 'git-publish', 'git-branch', 'git-segments', 'worktree-base',

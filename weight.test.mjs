@@ -192,13 +192,13 @@ test('resident: sorted - commands by name, roles by agent, file lists by surface
 });
 
 test('AC1: --command eagerBytes is the sum of the files that same envelope lists', () => {
-  const j = resident(REPO, '--command', 'cad-land');
+  const j = resident(REPO, '--command', 'cad-next');
   assert.equal(j.commands.length, 1);
   const c = j.commands[0];
-  assert.equal(c.command, 'cad-land');
+  assert.equal(c.command, 'cad-next');
   assert.equal(c.eagerBytes, sumBytes(c.eagerFiles));
   assert.equal(c.reachableBytes, sumBytes(c.reachableFiles));
-  assert.ok(c.eagerFiles.some((f) => f.surface === 'skills/cad-land/SKILL.md'));
+  assert.ok(c.eagerFiles.some((f) => f.surface === 'skills/cad-next/SKILL.md'));
 });
 
 test('AC1: --role returns EVERY agent under that role, each summed on its own', () => {
@@ -219,7 +219,7 @@ test('AC1: --role returns EVERY agent under that role, each summed on its own', 
 
 test('resident: a filter narrows only its own array - zeroResident is unmoved', () => {
   const all = resident(REPO);
-  const one = resident(REPO, '--command', 'cad-land');
+  const one = resident(REPO, '--command', 'cad-next');
   assert.deepEqual(one.zeroResident, all.zeroResident);
   assert.equal(one.zeroResidentBytes, all.zeroResidentBytes);
 });

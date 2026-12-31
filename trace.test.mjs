@@ -6,7 +6,7 @@ import {
   existsSync, chmodSync, accessSync, constants,
   statSync, linkSync, utimesSync, rmSync,
 } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   appendEvent, correlationId, renderTrace, tracePath, rotatedTracePath,
@@ -19,7 +19,6 @@ import { scratch, stampState, writeSprint } from './planning.test.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const PLANNING = join(HERE, 'planning.mjs');
-const REPO = join(HERE, '..', '..');
 
 /** A fresh, empty planning root, stamped: the appender writes nothing into a project with no valid state. */
 function root(t) {
@@ -1464,39 +1463,6 @@ test('seam: an UNREADABLE --detail-file is refused and NAMES the read error', (t
   }
 });
 
-/** Every shipped prose surface a `trace append` invocation may live in. */
-function proseSurfaces() {
-  /** @param {string[]} parts @param {(n: string) => boolean} keep */
-  const filesIn = (parts, keep) => {
-    const dir = join(REPO, ...parts);
-    let entries;
-    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-    return entries.filter((d) => d.isFile() && keep(d.name)).map((d) => join(dir, d.name));
-  };
-  const md = (n) => n.endsWith('.md');
-  const skillDirs = (() => {
-    try {
-      return readdirSync(join(REPO, 'skills'), { withFileTypes: true })
-        .filter((d) => d.isDirectory()).map((d) => join(REPO, 'skills', d.name, 'SKILL.md'));
-    } catch { return []; }
-  })();
-  return [
-    ...filesIn(['cadence-core', 'workflows'], md),
-    ...filesIn(['cadence-core', 'references'], md),
-    ...filesIn(['agents'], md),
-    ...skillDirs,
-  ].filter((f) => { try { readFileSync(f, 'utf8'); return true; } catch { return false; } });
-}
-
-/** Each `trace <verb>` invocation's `--family` and `--event`, with shell continuations joined. @param {string} text @param {string} verb */
-function traceCalls(text, verb) {
-  const joined = text.replace(/\\\r?\n\s*/g, ' ');
-  const flag = (line, name) => { const m = new RegExp(`--${name}\\s+(\\S+)`).exec(line); return m ? m[1] : null; };
-  const call = new RegExp(`\\btrace\\s+${verb}\\b`);
-  return joined.split('\n').filter((line) => call.test(line) && line.includes('planning.mjs'))
-    .map((line) => ({ family: flag(line, 'family'), event: flag(line, 'event') }));
-}
-
 test('a rotation with no anchor keeps the newest lines, so a spent re-check is still counted', (t) => {
   const dir = root(t);
   const line = (n) => JSON.stringify({ corr: '0', phase: 0, ts: at(n), family: 'outcome', event: 'gate_pass', detail: 'x'.repeat(400) });
@@ -1511,20 +1477,6 @@ test('a rotation with no anchor keeps the newest lines, so a spent re-check is s
   assert.ok(Buffer.byteLength(now) < MAX_TRACE_BYTES * 0.6);
 });
 
-test('census: the prompts write outcomes, a lifecycle append is only the anchor, and nothing closes a worker', () => {
-  const producers = new Map(FAMILIES.map((f) => [f, []]));
-  for (const file of proseSurfaces()) {
-    const where = relative(REPO, file);
-    const text = readFileSync(file, 'utf8');
-    for (const a of traceCalls(text, 'append')) {
-      assert.ok(FAMILIES.includes(String(a.family)), `${where}: --family ${a.family} is not one of ${FAMILIES.join(', ')}`);
-      if (a.family === 'lifecycle') assert.equal(a.event, ANCHOR, `${where}: a lifecycle append writes --event ${a.event}`);
-      producers.get(String(a.family)).push(where);
-    }
-    assert.equal(traceCalls(text, 'close').length, 0, `${where}: runs \`trace close\`, which is gone`);
-  }
-  assert.ok(producers.get('outcome').length > 0, 'no prose surface writes the outcome family');
-});
 const MIN = 60000;
 /** An ISO timestamp `m` minutes after a fixed origin. */
 const at = (m) => new Date(Date.UTC(2026, 7, 12, 10, 0, 0) + m * MIN).toISOString();

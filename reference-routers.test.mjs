@@ -11,13 +11,10 @@
 // does not.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { referenceRouterIssues, ROUTERS, CODES } from '../cadence-core/bin/lib/reference-routers.mjs';
-
-const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** A temp root carrying `cadence-core/references/`, so the rule engages; gone when `t`'s test ends. */
 function fixtureRoot(t) {
@@ -47,26 +44,10 @@ const kinds = (issues) => issues.map((i) => i.kind).sort();
 
 // --- the register itself ------------------------------------------------------
 
-// CADENCE-CENSUS: reference-router-branches | asserts: the register is 9 rows over 5 routers
+// CADENCE-CENSUS: reference-router-branches | asserts: the register is 1 row over 1 router
 test('the register pins its row count and its router count', () => {
-  assert.equal(ROUTERS.length, 9);
-  assert.equal(new Set(ROUTERS.map((r) => r.router)).size, 5);
-});
-
-test('the live tree registers each triage-gate arm file and files no router problem', () => {
-  // Each reference needs its own row so a missing read is reported.
-  const TRIAGE = 'cadence-core/references/triage-gate.md';
-  const routed = ROUTERS.filter((r) => r.router === TRIAGE).map((r) => r.cold).sort();
-  assert.deepEqual(routed, ['cadence-core/references/review-record.md',
-    'cadence-core/references/triage-gate-unfixed.md']);
-  assert.deepEqual(referenceRouterIssues(REPO), []);
-});
-
-test('the live tree registers review-inline.md under review-triggers.md', () => {
-  // step 4's by-hand reviewer dispatch is one Read from the router, off the workflow path
-  assert.ok(ROUTERS.some((r) => r.router === 'cadence-core/references/review-triggers.md'
-    && r.cold === 'cadence-core/references/review-inline.md'));
-  assert.deepEqual(referenceRouterIssues(REPO), []);
+  assert.equal(ROUTERS.length, 1);
+  assert.equal(new Set(ROUTERS.map((r) => r.router)).size, 1);
 });
 
 test('the register is frozen, rows and all', () => {
@@ -283,28 +264,4 @@ test('a clean fixture reports nothing', (t) => {
   put(root, COLD, '# cold\n');
   put(root, ROUTER, `# router\n\n${readLine(COLD)}\n`);
   assert.deepEqual(referenceRouterIssues(root, ROW), []);
-});
-
-test('the first review fits its reference budget, including fallback and unfixed findings', () => {
-  const dir = 'cadence-core/references/';
-  const reads = (from, to) => {
-    assert.ok(ROUTERS.some((r) => r.router === dir + from && r.cold === dir + to), `${from} -> ${to}`);
-  };
-  const entry = 'review-triggers.md';
-  const inline = 'review-inline.md';
-  const workflow = 'review-workflow.md';
-  const gate = 'triage-gate.md';
-  const record = 'review-record.md';
-  const unfixed = 'triage-gate-unfixed.md';
-  for (const file of [inline, workflow, gate, record]) reads(entry, file);
-  reads(workflow, inline);
-  reads(gate, record);
-  reads(gate, unfixed);
-  const { budgets } = JSON.parse(readFileSync(join(REPO, 'cadence-core/bin/weight-budgets.json'), 'utf8'));
-  // A refused workflow also loads the inline instructions.
-  for (const files of [[entry, inline], [entry, workflow, inline, record, gate, unfixed, 'risk-surface.md']]) {
-    const size = files.reduce((n, file) => n + statSync(join(REPO, dir, file)).size, 0);
-    const limit = files.reduce((n, file) => n + budgets[dir + file], 0);
-    assert.ok(size <= limit && size <= 95000, `${size} bytes exceeds ${Math.min(limit, 95000)} for ${files.join(', ')}`);
-  }
 });

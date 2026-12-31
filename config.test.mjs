@@ -1215,13 +1215,6 @@ test('workflow.lint_command: validate accepts null and a string, refuses a numbe
   assert.match(r.errors[0].error, /string or null/);
 });
 
-test('workflow.lint_command: the shipped template carries the key at null', () => {
-  const tpl = JSON.parse(readFileSync(
-    join(dirname(CONFIG), '..', 'templates', 'config.json'), 'utf8'));
-  assert.equal('lint_command' in tpl.workflow, true);
-  assert.equal(tpl.workflow.lint_command, null);
-});
-
 // --- CFG-01: a repo layer cannot reparent the merged config ------------------
 //
 // The hostile input is a `.planning/config.json` that arrived with a clone. It

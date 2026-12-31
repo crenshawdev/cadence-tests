@@ -193,20 +193,6 @@ test('detect: an unasked repository with a binary present is `ask`, carrying thr
   assert.equal(envelope.host, null);
 });
 
-test('detect: the scaffolded template answers `ask` rather than defaulting a provider', (t) => {
-  // templates/config.json ships the three keys at explicit null (CONTEXT D-10),
-  // so a freshly scaffolded repository is visibly UNASKED. Read from the real
-  // template, not a copy of it.
-  const template = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'templates', 'config.json');
-  const dir = mkdtempSync(join(tmpdir(), 'cad-fg-tpl-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, '.planning'), { recursive: true });
-  writeFileSync(join(dir, '.planning', 'config.json'), readFileSync(template, 'utf8'));
-  const { envelope } = run(t, ['detect', '--dir', dir], { stubs: ['gh'], dir });
-  assert.equal(envelope.action, 'ask');
-  assert.equal(envelope.provider, null);
-});
-
 // --- a corrupt layer is diagnosed, never silently identical to an absent one -
 
 test('detect: an unparseable config layer surfaces a warning on the envelope', (t) => {

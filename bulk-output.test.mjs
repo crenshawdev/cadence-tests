@@ -46,9 +46,9 @@ test('the register and the shape list are frozen, rows and all', () => {
   for (const s of BULK_SHAPES) assert.equal(Object.isFrozen(s), true, `${s.shape} is a mutable shape`);
 });
 
-// CADENCE-CENSUS: bulk-output-register | asserts: the register is 4 rows, 1 redirect and 0 file
+// CADENCE-CENSUS: bulk-output-register | asserts: the register is 1 row, 1 redirect and 0 file
 test('the register pins its row count', () => {
-  assert.equal(BULK_OUTPUT.length, 4);
+  assert.equal(BULK_OUTPUT.length, 1);
   assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 1);
   assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'file').length, 0);
 });

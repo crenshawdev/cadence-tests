@@ -1043,20 +1043,6 @@ test('a VALID disagreeing gate still wins - the check runs in front of D-04, not
     JSON.stringify(r.reason));
 });
 
-test('the SCAFFOLDED template carries no triggers block, so nothing overrides the default', () => {
-  // The template is the fixture, not a hand-written stand-in: a pre-written
-  // gate WINS over the default, so a scaffolded repo would have carried a
-  // pinned gate it never chose - which is the whole point of dropping the block
-  // rather than retuning it.
-  const template = JSON.parse(readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'templates', 'config.json'), 'utf8'));
-  assert.equal(template.review.triggers, undefined, 'the template must write no gate at all');
-
-  const r = resolve('cad-executor', rawCfg(template, 'pd-template.json'));
-  assert.equal(r.review.diff, 'off');
-  assert.deepEqual(r.warnings ?? [], [], String(r.warnings));
-});
-
 test('a VALID agreeing gate still emits no warning', () => {
   const c = rawCfg({ review: { triggers: { plan: { gate: 'advisory' } } } },
     'gate-valid-agree.json');
@@ -1681,20 +1667,6 @@ test('a directory in place of the story record is refused before routing', (t) =
   assert.match(r.detail, /--story .*ST-1\.json is not a plain file/);
 });
 
-test('template-initialised: a repo scaffolded from the SHIPPED template reaches both arms', (t) => {
-  const template = JSON.parse(readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'templates', 'config.json'), 'utf8'));
-  const clean = floorRoot(t, template, { 'ST-1': CLEAN_PLAN }, CLEAN_FILES);
-  const rc = resolve('cad-executor', clean.file, clean.args);
-  assert.equal(rc.ok, true);
-  assert.equal(rc.review.plan, 'advisory', JSON.stringify(rc.reason));
-  const broken = floorRoot(t, template, { 'ST-1': CLEAN_PLAN }, CLEAN_FILES);
-  writeFileSync(broken.args[3], '{');
-  const rb = resolve('cad-executor', broken.file, broken.args);
-  assert.equal(rb.ok, true, JSON.stringify(rb));
-  assert.equal(rb.review.plan, 'blocking', JSON.stringify(rb.reason));
-});
-
 test('declared-nothing: a story with an empty files list does not pass as clean', (t) => {
   const fx = floorRoot(t, { ...ANSWERED }, { 'ST-1': [] }, CLEAN_FILES);
   const r = resolve('cad-executor', fx.file, fx.args);
@@ -1718,8 +1690,8 @@ test('a story without a files field raises the floor as an invalid record', (t) 
 });
 
 test('a Files line in the story plan cannot substitute for the declared files list', (t) => {
-  const template = readFileSync(join(dirname(ROUTE), '..', 'templates', 'PLAN.md'), 'utf8');
-  const story = { files: [], plan: `${template}\n### Task 1\n\n- **Files:** src/load.mjs\n` };
+  const plan = '---\nfiles:\n---\n\n# Plan\n\n### Task 1\n\n- **Files:** src/load.mjs\n';
+  const story = { files: [], plan };
   const fx = floorRoot(t, ANSWERED, { 'ST-1': story }, { 'src/load.mjs': SECRET_BODY });
   const r = resolve('cad-executor', fx.file, fx.args);
   assert.equal(r.ok, true);

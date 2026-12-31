@@ -146,16 +146,6 @@ test('land-cleanup in a bare planning folder prints no release', (t) => {
   assert.equal('release' in json(LAND, ['cleanup', '--base', 'main'], root), false);
 });
 
-const skill = readFileSync(join(HERE, '..', 'skills', 'cad-land', 'SKILL.md'), 'utf8');
-const workflow = name => readFileSync(join(HERE, '..', 'cadence-core', 'workflows', 'land-' + name + '.md'), 'utf8');
-
-test('the unattended gate checks the branch before opening a request and merging', () => {
-  assert.match(skill, /git-publish\.mjs" authorized[^]*ok:true[^]*land-unattended\.md/);
-  const chain = workflow('unattended');
-  assert.match(chain, /land-cleanup\.mjs" gate --dir <root> --base <base>[^]*action: "halt"[^.]*stop/);
-  assert.match(chain, /gate --dir[^]*git-publish\.mjs" open[^]*test-policy check .* --commit <sha>[^]*ci-status .* --commit <sha> --wait 540[^]*git-publish\.mjs" merge/);
-});
-
 test('only a matching ruling clears each story, sprint or task review on the branch', (t) => {
   for (const agile of [true, false]) {
     const { root, dir, git } = started(t, agile);
@@ -190,34 +180,4 @@ test('only a matching ruling clears each story, sprint or task review on the bra
       assert.equal(gate(), 'proceed', path);
     }
   }
-});
-
-test('land publishes the closed release tag only after rechecking the remote and asking', (t) => {
-  assert.match(skill, /release\.version[^]*git-publish\.mjs" release --dir <root> --version <version>[^]*land-release\.md/);
-  assert.match(workflow('after'), /\/cad-release[^]*land-release\.md[^]*git\.create_tag[^]*manifest/);
-  const release = workflow('release');
-  assert.doesNotMatch(release, /git tag\b/);
-  const tag = release.slice(release.indexOf('action: "tag"'));
-  assert.match(tag, /git fetch origin[^]*`release`[^]*`tag`[^]*header: "Push tag"[^]*git push origin '<refspec>'/);
-  assert.doesNotMatch(tag.slice(0, tag.indexOf('header:')), /git push/);
-
-  // A different landing target can have the tagged commit before the release base does.
-  const { root, dir, git } = started(t);
-  git('commit', '--allow-empty', '-qm', 'release');
-  git('branch', 'staging');
-  const origin = join(root, '..', 'origin.git');
-  git('clone', '--bare', '-q', root, origin);
-  git('remote', 'add', 'origin', origin);
-  git('switch', '-q', 'main');
-  git('merge', '--ff-only', 'staging');
-  close(dir, '1.0.0');
-  const publish = join(HERE, '..', 'cadence-core', 'bin', 'git-publish.mjs');
-  const plan = () => json(publish, ['release', '--dir', root, '--version', '1.0.0'], root);
-  assert.equal(plan().reason, 'missing-tag');
-  git('tag', '1.0.0');
-  assert.equal(plan().action, 'request');
-  const call = skill.match(/git-publish\.mjs" (release .+)/)[1];
-  const values = { '<root>': root, '<version>': '1.0.0', '<base>': 'staging', '<main>': 'main' };
-  const result = json(publish, call.split(' ').map(arg => values[arg] ?? arg), root);
-  assert.equal(result.action, 'request', JSON.stringify(result));
 });

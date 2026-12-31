@@ -1,14 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { scratch, writeSprint } from './planning.test.mjs';
-import { join, dirname, sep } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { weighAll } from '../cadence-core/bin/lib/surface-weight.mjs';
 import { DEFERRED_READS, deferredReadIssues } from '../cadence-core/bin/lib/deferred-reads.mjs';
 import { CATEGORIES, scanTree, interviewOptions } from '../cadence-core/bin/lib/surface-scan.mjs';
-import { CONTRACTS } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { BULK_OUTPUT } from '../cadence-core/bin/lib/bulk-output.mjs';
 import { DATA_RULE } from '../cadence-core/bin/lib/data-rule.mjs';
 
@@ -21,12 +18,6 @@ const reference = (name) => doc('cadence-core', 'references', `${name}.md`);
 const skill = (name) => doc('skills', `cad-${name}`, 'SKILL.md');
 const schema = JSON.parse(doc('cadence-core', 'config.schema.json')).keys;
 
-function step(text, name) {
-  const start = `<step name="${name}">`;
-  assert.ok(text.includes(start), start);
-  return flat(text.split(start)[1].split('</step>')[0]);
-}
-
 function ordered(text, ...tokens) {
   let last = -1;
   for (const token of tokens) {
@@ -36,24 +27,9 @@ function ordered(text, ...tokens) {
   }
 }
 
-function checkFlags(line, bin, command) {
-  const table = CONTRACTS[bin + '.mjs'];
-  assert.ok(table[command], command);
-  const row = { ...table['*'], ...table[command] };
-  const flags = line.match(/--[\w-]+/g) || [];
-  for (const flag of flags) assert.ok(row[flag], `${command} rejects ${flag}`);
-  for (const [flag, spec] of Object.entries(row)) {
-    if (spec.required) assert.ok(flags.includes(flag), `${line} needs ${flag}`);
-  }
-}
-
-const task = workflow('task');
 const executor = skill('executor-contract');
 const planner = skill('planner-contract');
 const risk = reference('risk-surface');
-const gate = reference('triage-gate');
-const triggers = reference('review-triggers');
-const record = reference('review-record');
 
 test('the schema, detector and surface interview offer the same categories', () => {
   const spec = schema['review.triggers.risk_surface.surfaces'];
@@ -64,7 +40,6 @@ test('the schema, detector and surface interview offer the same categories', () 
 });
 
 test('a plan cannot prescribe guessed names and its verification decides completion', () => {
-  assert.match(doc('cadence-core/templates/PLAN.md'), /\*\*Action:\*\*[\s\S]*?\*\*Verify:\*\*/);
   assert.match(flat(planner), /name it and mark it as new/);
   assert.match(flat(skill('plan-checker-contract')), /name for code that doesn't exist is wrong/);
   assert.match(flat(executor), /\*\*Verify says when a task is done,\*\*/);
@@ -107,7 +82,7 @@ test('the reviewer brief costs under 1% of the default review.max_prompt_tokens'
     `the brief estimates ${brief.estTokens} tokens, over 1% of the ${cap} default cap`);
 });
 
-test('the turn bound: every rung file and the spawn-agent seam name one maxTurns value', () => {
+test('the turn bound: every rung file names one maxTurns value', () => {
   const files = readdirSync(join(REPO, 'agents')).filter((f) => f.endsWith('.md')).sort();
   assert.ok(files.length, 'no agent files under agents/');
 
@@ -125,176 +100,6 @@ test('the turn bound: every rung file and the spawn-agent seam name one maxTurns
   assert.deepEqual(drifted, [],
     `these rung files disagree with agents/${firstFile}=${bound}: ${drifted.join(', ')}`);
 
-  const seam = doc('cadence-core', 'references', 'seam-spawn-agent.md')
-    .split('## Seam: spawn-agent')[1];
-  assert.ok(seam, 'seam-spawn-agent.md has no spawn-agent seam section');
-  const stated = [...seam.split(/\n## /)[0].matchAll(/maxTurns: (\d+)/g)].map((m) => m[1]);
-  assert.ok(stated.length,
-    'the spawn-agent seam states no maxTurns value, so it is back to describing a seam with no bound');
-  const wrong = [...new Set(stated.filter((v) => v !== bound))];
-  assert.deepEqual(wrong, [],
-    `references/seam-spawn-agent.md's spawn-agent bullet states maxTurns ${wrong.join('/')}, `
-    + `which no rung file carries - the 25 rung files carry ${bound}`);
-});
-
-test('land checks both config layers before choosing a publish path', () => {
-  const land = skill('land');
-  assert.doesNotMatch(land, /config\.mjs" get .*git\.auto_close/);
-  ordered(land, 'git-publish.mjs" authorized --dir <root>', '`ok:true`', 'workflows/land-unattended.md',
-    '`ok:false`', 'workflows/land-publish.md', 'workflows/land-after.md');
-});
-
-test('unattended publishing checks branch findings before opening or merging a request', () => {
-  const chain = flat(workflow('land-unattended'));
-  ordered(chain, 'land-cleanup.mjs" gate --dir <root> --base <base>', 'action: "halt"', '`overridden`',
-    'git-publish.mjs" open --dir <root> --forge <github|gitlab|forgejo> --base <base>',
-    'test-policy check', 'test-policy ci-status', 'git-publish.mjs" merge --dir <root> --forge <forge> --base <base>',
-    '--sha <sha>', '--index <index>', 'glab mr view');
-  assert.match(chain, /`ok:false`.*stops/);
-  assert.match(chain, /action: "halt".*?stop/);
-  for (const line of workflow('land-unattended').split('\n')) {
-    const match = /bin\/(land-cleanup|git-publish|planning)\.mjs" (test-policy [\w-]+|\w+)/.exec(line);
-    if (match) checkFlags(line, match[1], match[2]);
-  }
-});
-
-test('the land setting controls tagging only after the base is updated', () => {
-  const sites = ['skills', 'cadence-core/workflows'].flatMap((dir) =>
-    readdirSync(join(REPO, dir), { recursive: true })
-      .filter((file) => file.endsWith('.md') && doc(dir, file).includes('git.create_tag'))
-      .map((file) => [dir, ...file.split(sep)].join('/')));
-  assert.deepEqual(sites.sort(), ['cadence-core/workflows/land-after.md', 'skills/cad-land/SKILL.md']);
-  assert.match(schema['git.create_tag'].purpose, /\bland\b/i);
-  ordered(flat(workflow('land-after')), '--merged true --sync', 'action: "halt"', 'stop', 'action: "skip"', 'end',
-    'git.create_tag', 'git tag -a', 'question:', 'never pushed', 'reap: true', 'git-publish.mjs" reap');
-});
-
-test('every risk check uses a committed range and the right scope', () => {
-  const sites = [];
-  for (const dir of ['workflows', 'references']) {
-    for (const file of readdirSync(join(HERE, '..', dir), { recursive: true })) {
-      if (!file.endsWith('.md')) continue;
-      for (const line of doc('cadence-core', dir, file).split('\n')) {
-        if (!line.includes('planning.mjs') || !line.includes('risk-check run')) continue;
-        sites.push(file);
-        checkFlags(line, 'planning', 'risk-check run');
-        assert.match(line, /--base <[^>]+> --head <[^>]+>/);
-        assert.doesNotMatch(line, /--staged/);
-      }
-    }
-  }
-  for (const name of ['risk-surface.md', 'task.md', 'debug.md']) assert.ok(sites.includes(name), name);
-  for (const text of [task, workflow('debug')]) {
-    assert.match(text, /risk-check run --phase 0 --base/);
-    assert.match(text, /--repo <dir>/);
-  }
-  ordered(workflow('debug'), 'Check it before committing', 'Commit it', 'risk-check run');
-  assert.doesNotMatch(executor, /git diff --cached|risk-check run/);
-  assert.doesNotMatch(step(task, 'risk'), /git add|git diff --cached/);
-  assert.match(reference('review-workflow'), /write the diff to a file in the scratch folder/);
-});
-
-test('a task checks for nested commits before reporting that nothing landed', () => {
-  const risk = step(task, 'risk');
-  assert.doesNotMatch(risk.split(/nested|each repo|all repo/)[0], /go to the report/);
-});
-
-test('a missing planning folder permits an unrecorded task but a failed trace write blocks completion', () => {
-  const body = step(task, 'risk');
-  ordered(body, 'With no `.planning/`', '`written: false`', 'With a `.planning/`', '`trace.written`', 'run the check again');
-  assert.match(body, /isn't done/);
-});
-
-test('unanswered surfaces are chosen before retrying, with an in-memory option outside a project', () => {
-  assert.match(step(task, 'risk'), /references\/risk-surface\.md/);
-  ordered(flat(risk), '`surfaces-unanswered`', 'stop until', 'ask, as below', 'run it again',
-    'detect-surfaces --root .', 'config.mjs" set', '--surfaces <');
-});
-
-test('outcome receipts identify their work and both commits, with settled counts only on completion', () => {
-  const scopes = triggers.split('`trace append`, `rearm-count`')[1].split('\n').filter((line) => line.startsWith('| a '));
-  assert.match(scopes[0], /--sprint <sprint file> --story <story file>` \| the same/);
-  assert.match(scopes[1], /--sprint <sprint file>` \| the same/);
-  assert.match(scopes[2], /--phase 0 --task <slug>` \| `--phase 0`/);
-  for (const command of ['review-file', 'adjudication']) {
-    const call = record.split('\n').find((l) => l.includes('planning.mjs" ' + command + ' '));
-    assert.match(call, /<whose> --trigger <trigger> --discriminator <name> --base <base> --head <head> --payload <file>/);
-    checkFlags(call, 'planning', command);
-  }
-  const commands = [gate, record].flatMap((text) => text.split('\n').filter((l) => l.includes('trace append')));
-  assert.equal(commands.length, 2);
-  for (const line of commands) {
-    assert.match(line, /trace append <whose> --family outcome --event (rearm|<event>) --trigger <trigger> --base <base> --sha <head>/);
-    checkFlags(line, 'planning', 'trace append');
-  }
-  assert.doesNotMatch(commands[0], /--raised|--survivors|--refuted|--downgraded/);
-  assert.match(commands[1], /--raised <n> --survivors <n> --downgraded <n> --refuted <n>/);
-  const receipt = record.split('## The receipt')[1];
-  assert.deepEqual([...receipt.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]), ['override', 'gate_pass', 'adjudication']);
-  assert.match(flat(receipt), /`override`.*?--detail-file <file>.*?--authorization-id/);
-  assert.match(flat(receipt), /`written: false`.*blocked/);
-});
-
-test('an unfixed serious survivor needs an override, while a minor one may stand', () => {
-  const rules = flat(record);
-  assert.match(rules, /`survived` `blocker` or `high`.*?`fix_commit`.*?`fix_file`.*?"overridden": true/);
-  assert.match(rules, /`survived` `medium` or `low`.*?takes none/);
-  ordered(flat(gate), 'rearm-count', 'refused', 'ask', '`spent` 0', '--event rearm', '`--round 2`',
-    '`spent` was already 1', "don't review again", 'question:', '## Recording it');
-  assert.match(flat(gate), /A range:.*?before the fix.*?after it.*?A plan:.*?--round 2/);
-});
-
-function rearmReview(t) {
-  const cwd = scratch('cad-rearm-run-', t);
-  const dir = join(cwd, '.planning');
-  const sprint = join(dir, writeSprint(dir, [{}, {}]));
-  const start = execFileSync(process.execPath, [join(HERE, 'planning.mjs'), 'trace', 'append', '--sprint', sprint,
-    '--family', 'lifecycle', '--event', 'phase_start', '--sha', 'abc1234'], { encoding: 'utf8', cwd });
-  assert.equal(JSON.parse(start).written, true);
-  execFileSync('git', ['init', '-q'], { cwd });
-  execFileSync('git', ['init', '-q', 'nested'], { cwd });
-  writeFileSync(join(cwd, '.gitignore'), 'nested/\n');
-  return (command, story, head = 'def5678', repo = '') => {
-    const row = triggers.split('\n').find((l) => l.startsWith(story ? '| a story |' : '| a sprint |'));
-    const scope = row.split('`')[1].replace('<sprint file>', '"$SPRINT"').replace('<story file>', '"$STORY"');
-    const line = gate.split('\n').find((l) => l.includes('planning.mjs" ' + command));
-    const call = line.replace('<whose>', scope).replace('<trigger>', story ? 'risk_surface' : 'diff')
-      .replace('<base>', 'abc1234').replace('<head>', head).replace('[--repo <dir>]', repo ? '--repo ' + repo : '');
-    const result = spawnSync('sh', ['-c', call], { cwd, encoding: 'utf8',
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: REPO, SPRINT: sprint, STORY: join(dir, `agile/stories/ST-${story}.json`) } });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    return JSON.parse(result.stdout);
-  };
-}
-
-test('the gate counts a recheck only for its own story in the sprint', (t) => {
-  const run = rearmReview(t);
-  assert.equal(run('trace append', 1).written, true);
-  assert.deepEqual(run('rearm-count', 1), { ok: true, spent: 1 });
-  assert.deepEqual(run('rearm-count', 2), { ok: true, spent: 0 });
-  assert.deepEqual(run('rearm-count', 1, 'aaa1111'), { ok: true, spent: 0 });
-  assert.deepEqual(run('rearm-count', 1, 'def5678', 'nested'), { ok: true, spent: 0 });
-  assert.equal(run('trace append', 1, 'def5678', 'nested').written, true);
-  assert.deepEqual(run('rearm-count', 1, 'def5678', 'nested'), { ok: true, spent: 1 });
-  assert.deepEqual(run('rearm-count', 1), { ok: true, spent: 1 });
-});
-
-test('the sprint diff gate can count a recheck without a story', (t) => {
-  const run = rearmReview(t);
-  assert.equal(run('trace append').written, true);
-  assert.deepEqual(run('rearm-count'), { ok: true, spent: 1 });
-});
-
-test('a public risk issue needs a second confirmation and secrets are never offered', () => {
-  const file = flat(reference('triage-gate-unfixed'));
-  ordered(file, '`visibility_read` is false', 'public', '{repository}', '{visibility}', '`risk_surface`',
-    'question:', '{repository}', 'declined', 'issue-filing.mjs" file --payload');
-  assert.match(file, /public repository.*once more.*\{repository\}/);
-  assert.match(file, /<redacted>.*secret.*don't offer/);
-  for (const text of [file, flat(gate)]) {
-    assert.match(text, /three (?:findings|to a question).*None first/i);
-    assert.match(text, /None is picked together.*ask.*again.*second answer/);
-  }
 });
 
 test('the catalog goes to a fresh file before the menu reads it back', () => {
@@ -304,31 +109,23 @@ test('the catalog goes to a fresh file before the menu reads it back', () => {
   ordered(doc(redirects[0].surface), 'mktemp -d', 'config.mjs" catalog > "$D/catalog.json"', "node -e '");
 });
 
-function checkRecommendation(text, scans) {
-  const count = flat(text).match(/\(recommended\).*?all (\w+)/)?.[1];
-  assert.equal(count, 'eight');
-  for (const scan of scans) {
-    assert.equal(scan.recommended.length, 8);
-    assert.deepEqual(scan.recommended, CATEGORIES);
-    assert.deepEqual(interviewOptions(scan)[0].surfaces, scan.recommended);
-  }
-}
-
 test('the first option covers every risk surface with or without detected evidence', () => {
   const blind = scanTree({});
   const seeing = scanTree({ dependencies: ['stripe'] });
   assert.equal(blind.inconclusive, true);
   assert.equal(seeing.inconclusive, false);
-  checkRecommendation(risk, [blind, seeing]);
+  for (const scan of [blind, seeing]) {
+    assert.equal(scan.recommended.length, 8);
+    assert.deepEqual(scan.recommended, CATEGORIES);
+    assert.deepEqual(interviewOptions(scan)[0].surfaces, scan.recommended);
+  }
   assert.notEqual(interviewOptions(blind)[0].reason, interviewOptions(seeing)[0].reason);
-  assert.throws(() => checkRecommendation(risk.replace('all eight', 'all seven'), [blind, seeing]));
-  assert.throws(() => checkRecommendation(risk, [blind, { ...seeing, recommended: seeing.recommended.slice(1) }]));
 });
 
-test('both surface interviews respect the option limit and wait for a choice', () => {
+test('the surface interview respects the option limit and waits for a choice', () => {
   const cap = 4;
   assert.match(flat(reference('seam-ask-user')), /one possible answer.*?go on.*?Don't ask.*?already saved/);
-  for (const text of [reference('seam-ask-user'), risk, workflow('config-surfaces')].map(flat)) {
+  for (const text of [reference('seam-ask-user'), workflow('config-surfaces')].map(flat)) {
     assert.match(text, /at most four options per question/);
     assert.match(text, /\bfirst\b[^.]*`\(recommended\)`/i);
     assert.match(text, /never a pre-selection.*still blocks/);
@@ -425,22 +222,9 @@ test('a Verify command with external effects requires a decision before running 
   assert.match(task, /Don't run.*network.*pushes.*outside the repository.*`decision` checkpoint/);
 });
 
-test('an oversized task stops before branching and points to the backlog', () => {
-  const scope = step(task, 'scope');
-  ordered(scope, 'Too big', 'stop', '.planning/agile/', '/cad-backlog add <task>', 'grows');
-  assert.equal(task.split('references/git-guard.md').length, 2);
-  ordered(task, '<step name="scope">', '<step name="start">', 'fix-branch --slug', 'references/git-guard.md',
-    'git rev-parse HEAD', '<step name="work">');
-  assert.doesNotMatch(step(task, 'ship'), /\bgit push\b/);
-});
-
 test('contracts and review handoffs treat supplied text as data', () => {
   for (const name of ['planner', 'plan-checker', 'executor', 'verifier', 'reviewer']) {
     assert.ok(skill(name + '-contract').includes(DATA_RULE), name);
-  }
-  for (const file of ['references/review-triggers', 'references/triage-gate-unfixed', 'references/consult',
-    'workflows/task']) {
-    assert.ok(flat(doc('cadence-core', file + '.md')).includes(DATA_RULE), file);
   }
 });
 

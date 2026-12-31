@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'cc49edf22fcee788480fb7c181591b9a25f42caa9ac18c76fffa2240a6ec76a9';
+const REGISTER_SHA256 = 'a9d793051674f831f2347ab51ae17de32f83237178d19227b988163b68d11124';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
@@ -51,12 +51,12 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(createHash('sha256').update(src.slice(start, end + 3)).digest('hex'), REGISTER_SHA256);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 11 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 11);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 5 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 5);
 });
 
 const CONTRACT = 'skills/cad-executor-contract/SKILL.md';
-const REFERENCE = 'references/git-guard.md';
+const REFERENCE = 'references/conventions.md';
 
 function contractRoot(t, item) {
   const root = emptyRoot(t);
@@ -88,7 +88,7 @@ test('deleting that one sentence reports exactly one deferred-read-unread', (t) 
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
   assert.equal(issues[0].file, CONTRACT);
   assert.match(issues[0].detail, /each_task\(3\)/);
-  assert.match(issues[0].detail, /references\/git-guard\.md/);
+  assert.match(issues[0].detail, /references\/conventions\.md/);
 });
 
 test('the sentence in the WRONG step of the contract does not answer for step 3', (t) => {
@@ -121,7 +121,7 @@ test('file: a present parent with the file absent is one deferred-read-missing-f
   assert.deepEqual(issues.map((i) => i.kind), [CODES.missingFile]);
   assert.equal(issues[0].file, 'cadence-core/workflows/build.md');
   assert.match(issues[0].detail, /cad-executor-contract/);
-  assert.match(issues[0].detail, /references\/git-guard\.md/);
+  assert.match(issues[0].detail, /references\/conventions\.md/);
 });
 
 test('grammar: every shipped row\'s Read line still carries that row\'s anchor', () => {
@@ -318,6 +318,6 @@ function assertPromotedRow(t, skill, reference, anchor) {
   assert.match(issues[0].detail, new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 }
 
-test('cad-debug / references/recall.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-debug', 'references/recall.md', 'Finding the cause/1');
+test('cad-config / workflows/config-review.md is unread without its one sentence', (t) => {
+  assertPromotedRow(t, 'cad-config', 'workflows/config-review.md', 'Review provider setup');
 });

@@ -198,7 +198,7 @@ function fullFixture(t) {
   mkdirSync(join(root, '.claude-plugin'), { recursive: true });
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{}');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents', 'workflows']) {
+    'cadence-core/templates', 'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
@@ -302,7 +302,7 @@ test('the weight.mjs contract entry has teeth: a phantom flag on `resident` is f
   assert.ok(p.some((x) => x.kind === 'unknown-flag' && /weight\.mjs resident --nope/.test(x.detail)),
     JSON.stringify(p));
   // And the flags the subcommand really takes are accepted.
-  const clean = fixture(t, 'node cadence-core/bin/weight.mjs resident --root . --command cad-land --role cad-executor\n');
+  const clean = fixture(t, 'node cadence-core/bin/weight.mjs resident --root . --command cad-next --role cad-executor\n');
   assert.ok(!run(['--root', clean]).problems.some((x) => x.kind === 'unknown-flag'
     || x.kind === 'unknown-subcommand'));
 });
@@ -1533,42 +1533,6 @@ test('an unmutated schema in that same tree reports no effort-enum problem', (t)
     r.problems.filter((p) => /effort-key|effort-role|effort-enum/.test(p.kind)), []);
 });
 
-// --- 11. the relay rule reaches every surface the walk yields (D-04) ---------
-
-/** The plugin-root invocation form, exactly as a workflow writes it. */
-const RESOLVE_CMD =
-  'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-verifier';
-/** A paragraph that states the relay rule. */
-const RELAY_PARA = 'Relay every `warnings[]` entry the resolve returns, each\n'
-  + 'distinct warning once per run (seams.md).';
-
-test('check 11: a workflow that issues a resolve with no relay rule is named', (t) => {
-  const root = fixture(t, `# Step\n\n\`\`\`\n${RESOLVE_CMD}\n\`\`\`\n\nThen continue.\n`);
-  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unrelayed-route-resolve');
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].file, join('cadence-core', 'workflows', 'x.md'));
-  assert.match(p[0].detail, /line 4\b/);
-});
-
-test('check 11: the same text plus the relay paragraph is clean', (t) => {
-  const root = fixture(t, `# Step\n\n\`\`\`\n${RESOLVE_CMD}\n\`\`\`\n\n${RELAY_PARA}\n`);
-  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unrelayed-route-resolve');
-  assert.deepEqual(p, []);
-});
-
-test('check 11: the walk reaches skills/, not just check 10\'s two directories', (t) => {
-  // The widening this check argues for, PINNED - a call site in skills/ would
-  // relay nothing just as loudly, and leaving the scope to a manual
-  // revert-and-re-run step is how it silently narrows again.
-  const root = fixture(t, 'Nothing route-shaped here.\n');
-  mkdirSync(join(root, 'skills', 'a'), { recursive: true });
-  writeFileSync(join(root, 'skills', 'a', 'SKILL.md'),
-    `# A\n\n\`\`\`\n${RESOLVE_CMD}\n\`\`\`\n`);
-  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unrelayed-route-resolve');
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].file, join('skills', 'a', 'SKILL.md'));
-});
-
 // --- 12. mergeLayers callsites surface their warnings[] (D-09) ---------------
 
 /** A fixture repo whose cadence-core/bin holds the given {name: source} files. */
@@ -1744,42 +1708,53 @@ function deferredFixture(t, skills) {
   return root;
 }
 
-const PUBLISH = 'workflows/land-publish.md';
-const CLEAN_LAND = [
+const PUBLISH = 'workflows/publish.md';
+
+/** Register rows for two made-up skills, one with four steps to Read at and one with a single step. */
+const ROWS = [
+  ['cad-a', 'workflows/release.md', '2'],
+  ['cad-a', 'workflows/unattended.md', '5'],
+  ['cad-a', PUBLISH, '5'],
+  ['cad-a', 'workflows/after.md', '6'],
+  ['cad-b', 'references/review.md', '2'],
+].map(([skill, reference, anchor]) => ({ skill, reference, anchors: [anchor], read_paragraphs: 1 }));
+const issuesIn = (root) => deferredReadIssues(root, ROWS);
+
+const CLEAN_A = [
   '<process>',
-  '2. Release.', readSentence('workflows/land-release.md'),
-  '5. Publish.', readSentence('workflows/land-unattended.md'), readSentence(PUBLISH),
-  '6. Cleanup.', readSentence('workflows/land-after.md'),
+  '2. Release.', readSentence('workflows/release.md'),
+  '5. Publish.', readSentence('workflows/unattended.md'), readSentence(PUBLISH),
+  '6. Cleanup.', readSentence('workflows/after.md'),
   '</process>',
 ].join('\n');
-const CLEAN_PLAN_REVIEW = ['<process>', '2. Fire the plan trigger.',
-  readSentence('references/review-triggers.md'), '</process>'].join('\n');
+const CLEAN_B = ['<process>', '2. Fire the plan trigger.',
+  readSentence('references/review.md'), '</process>'].join('\n');
 
 test('check 13: the live tree satisfies every register row', () => {
   assert.deepEqual(deferredReadIssues(REPO), []);
   const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
   assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
   for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 11);
+  assert.equal(DEFERRED_READS.length, 5);
   assert.throws(() => DEFERRED_READS.push({}));
   assert.throws(() => roles.anchors.push('elsewhere'));
 });
 
 test('check 13: a clean pair passes', (t) => {
-  const root = deferredFixture(t, { 'cad-land': CLEAN_LAND, 'cad-plan-review': CLEAN_PLAN_REVIEW });
-  assert.deepEqual(deferredReadIssues(root), []);
+  const root = deferredFixture(t, { 'cad-a': CLEAN_A, 'cad-b': CLEAN_B });
+  assert.deepEqual(issuesIn(root), []);
 });
 
 test('check 13: deferred-read-unread when a Read sentence is missing', (t) => {
   const root = deferredFixture(t, {
-    'cad-land': CLEAN_LAND,
-    'cad-plan-review': CLEAN_PLAN_REVIEW.replace(
-      readSentence('references/review-triggers.md'), ''),
+    'cad-a': CLEAN_A,
+    'cad-b': CLEAN_B.replace(
+      readSentence('references/review.md'), ''),
   });
-  const issues = deferredReadIssues(root);
+  const issues = issuesIn(root);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.equal(issues[0].file, 'skills/cad-plan-review/SKILL.md');
-  assert.match(issues[0].detail, /references\/review-triggers\.md/);
+  assert.equal(issues[0].file, 'skills/cad-b/SKILL.md');
+  assert.match(issues[0].detail, /references\/review\.md/);
 });
 
 const rolesRead = readSentence('workflows/config-roles.md');
@@ -1813,11 +1788,11 @@ test('check 13: moving a read into a different block leaves the migration uncove
 });
 
 test('check 13: a read in the wrong step does not answer for the right one', (t) => {
-  const body = CLEAN_LAND.replace(readSentence(PUBLISH), '')
+  const body = CLEAN_A.replace(readSentence(PUBLISH), '')
     .replace('6. Cleanup.', `6. Cleanup.\n${readSentence(PUBLISH)}`);
-  const issues = deferredReadIssues(deferredFixture(t, { 'cad-land': body }));
+  const issues = issuesIn(deferredFixture(t, { 'cad-a': body }));
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /land-publish\.md.*step\(s\) 5 /);
+  assert.match(issues[0].detail, /publish\.md.*step\(s\) 5 /);
 });
 
 test('check 13: deleting the migration itself is reported', (t) => {
@@ -1829,27 +1804,27 @@ test('check 13: deleting the migration itself is reported', (t) => {
 test('check 13: restating a reference inline instead of Reading it is caught', (t) => {
   // A summary cannot load the instructions the step depends on.
   const root = deferredFixture(t, {
-    'cad-land': CLEAN_LAND.replace(readSentence(PUBLISH),
+    'cad-a': CLEAN_A.replace(readSentence(PUBLISH),
       'The publish rails are restated inline here.'),
-    'cad-plan-review': CLEAN_PLAN_REVIEW,
+    'cad-b': CLEAN_B,
   });
-  assert.deepEqual(deferredReadIssues(root).map((i) => i.kind), ['deferred-read-unread']);
+  assert.deepEqual(issuesIn(root).map((i) => i.kind), ['deferred-read-unread']);
 });
 
 test('check 13: deferred-read-still-eager when the include comes back', (t) => {
   const root = deferredFixture(t, {
-    'cad-land': `${includeLine(PUBLISH)}\n${CLEAN_LAND}`,
-    'cad-plan-review': CLEAN_PLAN_REVIEW,
+    'cad-a': `${includeLine(PUBLISH)}\n${CLEAN_A}`,
+    'cad-b': CLEAN_B,
   });
-  const issues = deferredReadIssues(root);
+  const issues = issuesIn(root);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-still-eager']);
-  assert.equal(issues[0].file, 'skills/cad-land/SKILL.md');
+  assert.equal(issues[0].file, 'skills/cad-a/SKILL.md');
 });
 
 test('check 13: deferred-read-missing-skill when the SKILL.md is gone', (t) => {
   // Only installed skills need a readable entry point.
-  const root = deferredFixture(t, { 'cad-land': null, 'cad-plan-review': CLEAN_PLAN_REVIEW });
-  const issues = deferredReadIssues(root);
+  const root = deferredFixture(t, { 'cad-a': null, 'cad-b': CLEAN_B });
+  const issues = issuesIn(root);
   assert.equal(issues.length, 4, JSON.stringify(issues));
   assert.ok(issues.every((i) => i.kind === 'deferred-read-missing-skill'));
 });
@@ -1864,8 +1839,10 @@ test('check 13: a root with no skills/ contributes nothing', (t) => {
 });
 
 test('check 13: self-verify files the issue and names the check in `checked`', (t) => {
-  const root = fixtureWith(t, { skills: { 'cad-land': CLEAN_LAND.replace(readSentence(PUBLISH), '') } });
-  const j = run(['--root', root]);
+  const root = fixtureWith(t, { skills: { 'cad-a': CLEAN_A.replace(readSentence(PUBLISH), '') } });
+  const rows = join(root, 'rows.json');
+  writeFileSync(rows, JSON.stringify(ROWS));
+  const j = run(['--root', root], { CADENCE_DEFERRED_READS: rows });
   assert.match(j.checked, /deferred-reads/);
   const kinds = j.problems.map((p) => p.kind);
   assert.equal(kinds.filter((k) => k === 'deferred-read-unread').length, 1);
@@ -1873,25 +1850,21 @@ test('check 13: self-verify files the issue and names the check in `checked`', (
 
 // Supply the workflow's deferred read register to the CLI.
 
-/** A root holding a real command SKILL.md, its real workflow, and a rows file. */
+/** A root holding a command SKILL.md, the workflow a row is anchored in, and the rows file. */
 function workflowAnchoredRoot(t, { withRead }) {
   const root = tempRoot(t, 'cad-selfverify-wfrow-');
-  const rel = 'cadence-core/workflows/task.md';
-  mkdirSync(join(root, 'skills', 'cad-task'), { recursive: true });
+  const rel = 'cadence-core/workflows/fixture.md';
+  mkdirSync(join(root, 'skills', 'cad-fixture'), { recursive: true });
   mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
   cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
     join(root, 'cadence-core', 'config.schema.json'));
-  cpSync(join(REPO, 'skills', 'cad-task', 'SKILL.md'),
-    join(root, 'skills', 'cad-task', 'SKILL.md'));
-  const open = '<step name="scope">';
-  const text = readFileSync(join(REPO, ...rel.split('/')), 'utf8');
-  writeFileSync(join(root, ...rel.split('/')), withRead
-    ? text.replace(open, `${open}\n${readSentence('references/recall.md')}`)
-    : text);
+  writeFileSync(join(root, 'skills', 'cad-fixture', 'SKILL.md'), '---\nname: cad-fixture\ndescription: "fixture"\n---\n');
+  writeFileSync(join(root, ...rel.split('/')),
+    `<step name="scope">\n${withRead ? readSentence('references/conventions.md') : 'Do it.'}\n</step>\n`);
   const rows = join(root, 'rows.json');
   writeFileSync(rows, JSON.stringify([{
-    skill: 'cad-task',
-    reference: 'references/recall.md',
+    skill: 'cad-fixture',
+    reference: 'references/conventions.md',
     anchors: ['scope'],
     read_paragraphs: 1,
     file: rel,
@@ -1904,7 +1877,7 @@ test('check 13: the CLI files a workflow-anchored row when its Read sentence goe
   const p = run(['--root', root], { CADENCE_DEFERRED_READS: rows }).problems;
   const unread = p.filter((x) => x.kind === 'deferred-read-unread');
   assert.equal(unread.length, 1, JSON.stringify(p));
-  assert.equal(unread[0].file, 'cadence-core/workflows/task.md');
+  assert.equal(unread[0].file, 'cadence-core/workflows/fixture.md');
   assert.match(unread[0].detail, /scope/);
 });
 
@@ -1928,14 +1901,13 @@ test('check 13: an unusable rows file is reported, never a silent fall back', (t
 // The RULE - what counts as a Read, what counts as a branch, and the
 // fenced-block exclusion - is pinned in reference-routers.test.mjs against
 // synthetic rows. This side pins the LIVE tree and the wiring, the same split
-// check 13 and check 16 keep: the shipped register's four rows really do
+// check 13 and check 16 keep: the shipped register's rows really do
 // resolve against the shipped routers, and the issues reach `problems`.
 
 test('check 24: the live tree satisfies every registered router branch', () => {
   // Not a fixture. A cold branch is reachable from PROSE and from nowhere else,
   // so this assertion is the only thing standing between a deleted Read line
-  // and an unreachable rule - for `references/triage-gate.md`, the ONE-round
-  // cap on a blocking re-arm.
+  // and an unreachable rule.
   assert.deepEqual(referenceRouterIssues(REPO), []);
 });
 
@@ -1986,17 +1958,17 @@ test('check 16: the live tree has no unnamed includes or stale waivers', () => {
   assert.equal(WAIVED.length, 0);
 });
 
-test('check 16: the CLI reports an unnamed template added to the task skill', (t) => {
-  const rel = 'skills/cad-task/SKILL.md';
-  const text = readFileSync(join(REPO, ...rel.split('/')), 'utf8');
-  const wf = '@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/task.md\n';
-  const design = '@${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/design.md\n';
-  assert.ok(!text.includes(design), 'the live task skill must not include the template');
-  assert.ok(text.includes(wf), 'the fixture inserts after the workflow include');
+test('check 16: the CLI reports an unnamed template added to a skill that includes its workflow', (t) => {
+  const rel = 'skills/cad-fixture/SKILL.md';
   const root = includeRoot(t, {
-    [rel]: text.replace(wf, wf + design),
-    'cadence-core/workflows/task.md':
-      readFileSync(join(REPO, 'cadence-core', 'workflows', 'task.md'), 'utf8'),
+    [rel]: [
+      '---', 'name: cad-fixture', 'description: "fixture"', '---', '',
+      '<execution_context>',
+      '@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/fixture.md',
+      '@${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/design.md',
+      '</execution_context>', '',
+    ].join('\n'),
+    'cadence-core/workflows/fixture.md': '# Fixture workflow\n\nSteps.\n',
   });
   const p = run(['--root', root]).problems;
   const named = p.filter((x) => x.kind === 'include-never-named');
@@ -2952,79 +2924,6 @@ test('checks 1-3: a key named only in another key\'s question still reads inert-
   const problems = run(['--root', walkTextRoot(t, { question: 'Does it matter without demo.other?' })]).problems;
   assert.ok(problems.some((x) => x.kind === 'inert-config-key' && x.detail === 'demo.other'),
     JSON.stringify(problems));
-});
-
-// --- workflow scripts at plugin root (D-21) ---
-
-const GOOD_SCRIPT = "export const meta = {\n  name: 'demo',\n  description: 'A demo.',\n};\n\nif (!args) return 'no args';\nawait agent('hi', {});\n";
-
-/** A fixture with one script in workflows/. @param {string} text */
-function scriptFixture(t, text) {
-  const root = fixture(t, '');
-  mkdirSync(join(root, 'workflows'));
-  writeFileSync(join(root, 'workflows', 'demo.js'), text);
-  return root;
-}
-// the shipped schema is copied in and nothing in a fixture reads its keys, so every key reads inert; that is not under test
-const own = (r) => r.problems.filter((p) => p.kind !== 'inert-config-key');
-const kinds = (r) => own(r).map((p) => p.kind);
-
-test('workflow scripts: a clean script files nothing, and a tree with no workflows/ files nothing', (t) => {
-  const ok = run(['--root', scriptFixture(t, GOOD_SCRIPT)]);
-  assert.deepEqual(own(ok), [], JSON.stringify(own(ok)));
-  assert.match(ok.checked, /workflow-scripts/);
-  assert.deepEqual(own(run(['--root', fixture(t, '')])), []);
-});
-
-test('workflow scripts: no args guard, a meta that calls a function, and an unknown workflow key each file their kind', (t) => {
-  const noGuard = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("if (!args) return 'no args';\n", ''))]);
-  assert.deepEqual(kinds(noGuard), ['workflow-no-args-guard']);
-  const late = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("if (!args) return 'no args';\nawait agent('hi', {});", "await agent('hi', {});\nif (!args) return 1;"))]);
-  assert.deepEqual(kinds(late), ['workflow-no-args-guard']);
-  const saved = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("if (!args) return 'no args';", 'const saved = args;'))]);
-  assert.deepEqual(kinds(saved), ['workflow-no-args-guard']);
-  // a helper's own return sits right in front of the call and stops nothing
-  for (const spawn of ['return await agent', 'return agent']) {
-    const body = "if (!args) return 'no args';\nawait agent('hi', {});";
-    const helper = `const a = args;\nconst ask = async () => { try { ${spawn}('hi', {}); } catch { return null; } };\nawait ask();`;
-    const unguarded = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace(body, helper))]);
-    assert.deepEqual(kinds(unguarded), ['workflow-no-args-guard'], spawn);
-    const guarded = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace(body, `if (!args) return 'no args';\n${helper}`))]);
-    assert.deepEqual(kinds(guarded), [], spawn);
-  }
-  const aliased = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("if (!args) return 'no args';", "let a = args;\nif (!a) { return 'no args'; }"))]);
-  assert.deepEqual(kinds(aliased), []);
-  const throws = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("if (!args) return 'no args';", "if (!args) throw new Error('no args');"))]);
-  assert.deepEqual(kinds(throws), []);
-  const calls = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("description: 'A demo.'", "description: 'A '.concat('demo.')"))]);
-  assert.deepEqual(kinds(calls), ['workflow-meta-invalid']);
-  const noName = run(['--root', scriptFixture(t, GOOD_SCRIPT.replace("  name: 'demo',\n", ''))]);
-  assert.deepEqual(kinds(noName), ['workflow-meta-invalid']);
-  const notFirst = run(['--root', scriptFixture(t, '// hi\n' + GOOD_SCRIPT)]);
-  assert.deepEqual(kinds(notFirst), ['workflow-meta-invalid']);
-  const unknownKey = run(['--root', scriptFixture(t, GOOD_SCRIPT + "// reads `workflow.no_such_switch`\n")]);
-  assert.deepEqual(kinds(unknownKey), ['unknown-config-key']);
-  const syntax = run(['--root', scriptFixture(t, GOOD_SCRIPT + 'const = ;\n')]);
-  assert.deepEqual(kinds(syntax), ['workflow-script-syntax']);
-});
-
-test('workflow scripts: a template in meta is refused unevaluated, so a getter in it cannot hang the check', (t) => {
-  const evil = "p: `${Object.defineProperty(Object.prototype, 'name', { get() { while (true) {} } })}`,";
-  for (const member of [evil, 'p: `plain`,']) {
-    const root = scriptFixture(t, GOOD_SCRIPT.replace("  description: 'A demo.',\n", `  description: 'A demo.',\n  ${member}\n`));
-    // a hang is the failure, so the child gets a deadline of its own
-    let out;
-    try { out = execFileSync('node', [VERIFY, '--root', root], { encoding: 'utf8', timeout: 20000 }); }
-    catch (e) { assert.ok(!e.killed && e.stdout, 'the check hung or died'); out = e.stdout; }
-    assert.deepEqual(kinds(JSON.parse(out)), ['workflow-meta-invalid']);
-  }
-});
-
-test('workflow scripts: a full tree missing workflows/ reports missing-input', (t) => {
-  const root = fullFixture(t);
-  rmSync(join(root, 'workflows'), { recursive: true });
-  const hit = run(['--root', root]).problems.find((p) => p.kind === 'missing-input' && p.file === 'workflows');
-  assert.ok(hit);
 });
 
 // --- check 37: node:fs writes go through the write module ---------------------

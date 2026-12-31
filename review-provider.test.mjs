@@ -1319,12 +1319,12 @@ test('fence: the four outbound shapes never reach the wire, and each is counted'
 function sourceCorpus() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const list = (...flags) => execFileSync('git', ['ls-files', ...flags, '-z', '--',
-    'cadence-core/**/*.mjs', 'workflows/*.js', 'hooks/*', 'cadence-core/references/*.md',
+    'cadence-core/**/*.mjs', 'hooks/*', 'cadence-core/references/*.md',
     'skills/**/*.md', 'agents/*.md'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
   const deleted = new Set(list('--deleted'));
   const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
   // A broken file listing would let both redaction checks pass on an empty corpus.
-  assert.ok(files.length >= 200, `only ${files.length} source files listed`);
+  assert.ok(files.length >= 150, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 
@@ -2074,9 +2074,6 @@ test('key file: detect-models keeps its own warnings beside the mode warning',
 test('provider calls surface warnings with their answers', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core');
   for (const [file, call] of [
-    ['references/review-inline.md', 'outside-review.mjs" run'],
-    ['references/review-workflow.md', 'outside-review.mjs run'],
-    ['references/consult.md', 'review-provider.mjs" consult'],
     ['workflows/config-review.md', 'review-provider.mjs" detect-models'],
   ]) {
     const text = readFileSync(join(root, file), 'utf8');
@@ -2084,10 +2081,4 @@ test('provider calls surface warnings with their answers', () => {
     assert.ok(at >= 0, file);
     assert.match(text.slice(at, at + 2000), /`warnings(?:\[\])?`/, file);
   }
-});
-
-test('decision review uses the decision tier and reports dropped voices', () => {
-  const text = readFileSync(join(dirname(SCRIPT), '..', 'workflows', 'decision-review.md'), 'utf8');
-  assert.match(text, /outside-review\.mjs" run --trigger plan --decision --phase 0 --path .* --instruction-file .* --out /);
-  assert.match(text, /`dropped`/);
 });

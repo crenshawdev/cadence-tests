@@ -444,15 +444,15 @@ test('planning-files: unterminated-frontmatter issue carries the opening fence l
   assert.deepEqual(issues, [{ line: 1, code: 'unterminated-frontmatter', text: '---' }]);
 });
 
-test('planning-files: the shipped templates/PLAN.md frontmatter reads empty and clean', () => {
-  const text = readFileSync(new URL('../cadence-core/templates/PLAN.md', import.meta.url), 'utf8');
-  assert.deepEqual(readFrontmatterList(text, 'requirements'), { items: [], issues: [] });
-  assert.deepEqual(readFrontmatterList(text, 'files'), { items: [], issues: [] });
+const BARE_FILES_KEY = '---\nfiles:               # every path the tasks create or change\n---\n\n# Plan\n';
+
+test('planning-files: a frontmatter with a bare files: key reads empty and clean', () => {
+  assert.deepEqual(readFrontmatterList(BARE_FILES_KEY, 'requirements'), { items: [], issues: [] });
+  assert.deepEqual(readFrontmatterList(BARE_FILES_KEY, 'files'), { items: [], issues: [] });
 });
 
-test('planning-files: a path added under the template\'s bare files: block key is read, not dropped', () => {
-  const text = readFileSync(new URL('../cadence-core/templates/PLAN.md', import.meta.url), 'utf8')
-    .replace(/^(files:.*)$/m, '$1\n  - src/a.rs');
+test('planning-files: a path added under a bare files: block key is read, not dropped', () => {
+  const text = BARE_FILES_KEY.replace(/^(files:.*)$/m, '$1\n  - src/a.rs');
   assert.deepEqual(readFrontmatterList(text, 'files'), { items: ['src/a.rs'], issues: [] });
 });
 

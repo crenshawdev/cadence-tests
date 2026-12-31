@@ -4,7 +4,7 @@
 import { after, test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -209,12 +209,28 @@ function cli({ root, g }, args) {
   catch (e) { stdout = e.stdout; }
   return { raw: stdout, json: JSON.parse(stdout) };
 }
-const TEMPLATE = join(ROOT, 'cadence-core', 'templates', 'config.json');
-function templateFixture(global) {
-  const f = repoFixture(undefined, global);
-  copyFileSync(TEMPLATE, join(f.root, '.planning', 'config.json'));
-  return f;
-}
+// an old project file that names most settings, most of them at their default
+const OLD_PROJECT = {
+  model: { escalate_on_failure: false },
+  workflow: { plan_check: false, max_plan_tasks: 8, test_command: null, lint_command: null },
+  parallelization: { enabled: true, max_concurrent_agents: 3, use_worktrees: true },
+  git: {
+    protected_branches: ['main', 'master'], on_protected: 'ask', auto_branch: 'ask', base_branch: null,
+    create_tag: true, on_land_cleanup: true, issue_check: true, auto_close: false, guard_bypass: true,
+    forge_provider: null, forge_repo: null, forge_host: null,
+  },
+  planning: { commit_docs: true },
+  memory: { backend: 'builtin' },
+  review: {
+    reviewers: ['claude-subagent'],
+    key_file: null,
+    providers: Object.fromEntries(['openai', 'gemini', 'deepseek', 'deepinfra']
+      .map((name) => [name, { tiers: { flagship: null, balanced: null, cheap: null } }])),
+    consult: { enabled: false, tier: 'flagship', effort: 'high', attempt_threshold: 3 },
+    decision_review: { tier: 'flagship', effort: 'high' },
+  },
+};
+const templateFixture = (global) => repoFixture(OLD_PROJECT, global);
 
 test('layers: auto_close and guard_bypass need both layers and a repo test_command reads ignored', () => {
   const f = repoFixture({ git: { auto_close: true, guard_bypass: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
@@ -227,7 +243,7 @@ test('layers: auto_close and guard_bypass need both layers and a repo test_comma
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: a fresh template repo sets 39, 38 of them the shipped default', () => {
+test('layers: an old project file sets 39, 38 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
   assert.equal(json.totals.settings, 77);
   assert.equal(json.totals.repo, 39);

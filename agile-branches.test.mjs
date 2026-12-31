@@ -375,18 +375,7 @@ test('the sprint\'s own branch is recognised from its own checkout when only the
   assert.equal(agileCli(dir, 'sprint', 'show', '--id', '1').record.branch, 'cadence/sprint-1');
 });
 
-const guardSection1 = () => {
-  const text = readFileSync(new URL('../cadence-core/references/git-guard.md', import.meta.url), 'utf8');
-  return text.slice(text.indexOf('## 1.'), text.indexOf('## 2.')).replace(/\s+/g, ' ');
-};
-
-test('the guard offers only an open release and stops on a refused switch or call', () => {
-  const guard = guardSection1();
-  assert.match(guard, /null[^.]*leave the first option out/);
-  assert.match(guard, /never `git checkout -b`[^]*agile\.mjs" release-branch[^]*on_branch` false[^]*git switch --no-overwrite-ignore '<branch>'[^]*git refuses, or the call does[^.]*stop/);
-});
-
-test('the call git-guard.md names, then its switch, puts HEAD on a release branch made at the first protected branch, not the one HEAD was on', (t) => {
+test('release-branch, then its switch, puts HEAD on a release branch made at the first protected branch, not the one HEAD was on', (t) => {
   const dir = repoProject(t, { protected_branches: ['main', 'staging'] });
   git(dir, 'switch', '-q', '-c', 'staging');
   commit(dir, 'staging is ahead');

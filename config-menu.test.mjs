@@ -182,8 +182,7 @@ test('the docs and the skill say the menu is opt-in and how to turn it on', () =
   const read = (...p) => readFileSync(join(ROOT, ...p), 'utf8');
   for (const [name, text] of [['skill', read('skills', 'cad-config', 'SKILL.md')],
     ['guide', read('docs', 'guide', 'configuration', 'index.md')],
-    ['commands', read('docs', 'guide', 'reference', 'commands.md')],
-    ['COMMANDS', read('cadence-core', 'references', 'COMMANDS.md')]]) {
+    ['commands', read('docs', 'guide', 'reference', 'commands.md')]]) {
     assert.match(flat(text), /workflow\.config_menu/, `${name} does not name the switch`);
     assert.match(flat(text), /off( by default)?/i, `${name} does not say it is off`);
   }

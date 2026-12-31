@@ -1,4 +1,4 @@
-// Check the wording of fixed questions and the option labels quoted in the guide.
+// Check the wording of fixed questions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -113,17 +113,8 @@ export function breaksIn(ask) {
   return out;
 }
 
-const PUBLISH = 'cadence-core/workflows/land-publish.md';
 const ASK_FILES = [
   ['cadence-core/workflows/config-testing.md', 4, ['Repository', 'Instance']],
-  ['cadence-core/workflows/task.md', 2],
-  ['skills/cad-land/SKILL.md', 1],
-  [PUBLISH, 4, ['Tag name']],
-  ['cadence-core/workflows/land-release.md', 3],
-  ['cadence-core/workflows/land-after.md', 1],
-  ['cadence-core/references/triage-gate.md', 4],
-  ['cadence-core/references/triage-gate-unfixed.md', 2],
-  ['cadence-core/references/git-guard.md', 1],
 ];
 
 const SLASH = [
@@ -222,37 +213,3 @@ for (const [file, count, freeText] of ASK_FILES) {
     assert.deepEqual(asks.flatMap(breaksIn), []);
   });
 }
-
-// A recommendation could steer the user toward publishing.
-const publishAsk = () => asksIn(read(PUBLISH)).asks.find((a) => a.header === 'Publish');
-
-test('no option in the publish ask carries "recommended"', () => {
-  const ask = publishAsk();
-  assert.ok(ask, 'land-publish.md has no ask headed Publish');
-  assert.equal(ask.options.length, 4);
-  assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
-});
-
-test('every name in the first column of publish.md\'s choice table is a label of the publish ask', () => {
-  const labels = publishAsk().options.map((o) => o.label);
-  const lines = read('docs/guide/working/publish.md').split('\n');
-  const at = lines.findIndex((l) => /^\|\s*Choice\s*\|/.test(l));
-  assert.ok(at >= 0, 'publish.md has no Choice table');
-  const names = [];
-  for (let i = at + 2; i < lines.length && lines[i].startsWith('|'); i++) names.push(lines[i].split('|')[1].trim());
-  assert.equal(names.length, 4);
-  assert.deepEqual(names.filter((n) => !labels.includes(n)), []);
-});
-
-test('no option in the protected-branch stop carries "recommended"', () => {
-  const ask = asksIn(read('cadence-core/references/git-guard.md')).asks[0];
-  assert.equal(ask.options.length, 3);
-  assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
-});
-
-test('no option in task.md\'s collision ask carries "recommended"', () => {
-  const ask = asksIn(read('cadence-core/workflows/task.md')).asks.find((a) => a.header === 'Collision');
-  assert.ok(ask, 'task.md has no ask headed Collision');
-  assert.equal(ask.options.length, 2);
-  assert.deepEqual(ask.options.filter((o) => /recommended/i.test(o.text)), []);
-});
