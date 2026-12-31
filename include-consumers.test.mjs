@@ -50,33 +50,30 @@ const skillFile = (name, body) =>
 /** The `@`-include line for a core-relative path. */
 const includeLine = (rel) => `@\${CLAUDE_PLUGIN_ROOT}/${rel}`;
 
-const TASK_SKILL = 'skills/cad-task/SKILL.md';
-const TASK_WF = 'cadence-core/workflows/task.md';
-const DESIGN_INCLUDE = 'cadence-core/templates/design.md';
-const WF_INCLUDE = 'cadence-core/workflows/task.md';
+const TASK_SKILL = 'skills/cad-fixture-task/SKILL.md';
+const TASK_WF = 'cadence-core/workflows/fixture-task.md';
+const DESIGN_INCLUDE = 'cadence-core/references/design.md';
 
 const ONE_ROW = Object.freeze([
-  Object.freeze({ skill: 'cad-task', surface: 'templates/design.md' }),
+  Object.freeze({ skill: 'cad-fixture-task', surface: 'references/design.md' }),
 ]);
 
 function taskRoot(t, { withInclude = true } = {}) {
   const root = emptyRoot(t);
-  copyReal(root, TASK_SKILL, (t) => (withInclude
-    ? t.replace(`${includeLine(WF_INCLUDE)}\n`,
-      `${includeLine(WF_INCLUDE)}\n${includeLine(DESIGN_INCLUDE)}\n`)
-    : t));
-  copyReal(root, TASK_WF);
+  const includes = [TASK_WF, ...(withInclude ? [DESIGN_INCLUDE] : [])].map(includeLine).join('\n');
+  put(root, TASK_SKILL, skillFile('cad-fixture-task', `<execution_context>\n${includes}\n</execution_context>`));
+  put(root, TASK_WF, '# Fixture workflow\n\nSteps.\n');
   return root;
 }
 
-test('AC5: adding an unnamed template to cad-task reports exactly one unnamed include', (t) => {
+test('AC5: adding an unnamed reference to a skill reports exactly one unnamed include', (t) => {
   const root = taskRoot(t);
   assert.ok(readFileSync(join(root, ...TASK_SKILL.split('/')), 'utf8')
     .includes(includeLine(DESIGN_INCLUDE)), 'fixture must carry the include line');
   const issues = includeConsumerIssues(root, []);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.neverNamed]);
   assert.equal(issues[0].file, TASK_SKILL);
-  assert.match(issues[0].detail, /cadence-core\/templates\/design\.md/);
+  assert.match(issues[0].detail, /cadence-core\/references\/design\.md/);
 });
 
 test('AC5: the same bytes report nothing under a one-row WAIVED', (t) => {
@@ -85,12 +82,11 @@ test('AC5: the same bytes report nothing under a one-row WAIVED', (t) => {
     [CODES.neverNamed]);
 });
 
-test('AC5: cad-help passes under both, because its objective names the include', (t) => {
-  // The legitimate shape the dead include was wrongly compared to:
-  // `references/COMMANDS.md` is named in `cad-help`'s own `<objective>`.
+test('AC5: a skill passes under both when its objective names the include', (t) => {
   const root = emptyRoot(t);
-  copyReal(root, 'skills/cad-help/SKILL.md');
-  copyReal(root, 'cadence-core/references/COMMANDS.md');
+  put(root, 'skills/cad-fixture-help/SKILL.md', skillFile('cad-fixture-help',
+    `<objective>\nShow references/LIST.md.\n</objective>\n\n<execution_context>\n${includeLine('cadence-core/references/LIST.md')}\n</execution_context>`));
+  put(root, 'cadence-core/references/LIST.md', '# List\n');
   assert.deepEqual(includeConsumerIssues(root, []), []);
   assert.deepEqual(includeConsumerIssues(root), []);
 });
@@ -141,17 +137,17 @@ test('a workflows/ include is exempt even when nothing names it anywhere', (t) =
 
 test('naming is the <branch>/<file> path form, never the basename', (t) => {
   const root = emptyRoot(t);
-  const body = (mention) => `<execution_context>\n${includeLine('cadence-core/templates/PLAN.md')}\n</execution_context>\n\n<process>\n${mention}\n</process>`;
+  const body = (mention) => `<execution_context>\n${includeLine('cadence-core/references/PLAN.md')}\n</execution_context>\n\n<process>\n${mention}\n</process>`;
   put(root, 'skills/cad-fixture/SKILL.md',
     skillFile('cad-fixture', body('Write the plan into PLAN.md as you go.')));
-  put(root, 'cadence-core/templates/PLAN.md', '# PLAN\n');
+  put(root, 'cadence-core/references/PLAN.md', '# PLAN\n');
   assert.deepEqual(includeConsumerIssues(root, []).map((i) => i.kind), [CODES.neverNamed]);
 
   // The path form satisfies it, in any of its three spellings.
   for (const named of [
-    'Fill in templates/PLAN.md.',
-    'Fill in cadence-core/templates/PLAN.md.',
-    'Fill in ${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md.',
+    'Fill in references/PLAN.md.',
+    'Fill in cadence-core/references/PLAN.md.',
+    'Fill in ${CLAUDE_PLUGIN_ROOT}/cadence-core/references/PLAN.md.',
   ]) {
     put(root, 'skills/cad-fixture/SKILL.md', skillFile('cad-fixture', body(named)));
     assert.deepEqual(includeConsumerIssues(root, []), [], named);
@@ -180,12 +176,12 @@ test('a waiver cannot outlive its `@`-include line', (t) => {
   const issues = includeConsumerIssues(root, ONE_ROW);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.staleWaiver]);
   assert.equal(issues[0].file, TASK_SKILL);
-  assert.match(issues[0].detail, /templates\/design\.md/);
+  assert.match(issues[0].detail, /references\/design\.md/);
 });
 
 test('a waiver row whose skill is absent from the root reports nothing', (t) => {
   const root = emptyRoot(t);
-  put(root, 'skills/cad-help/SKILL.md', skillFile('cad-help', '<process>\nNothing.\n</process>'));
+  put(root, 'skills/cad-fixture-help/SKILL.md', skillFile('cad-fixture-help', '<process>\nNothing.\n</process>'));
   assert.deepEqual(includeConsumerIssues(root, ONE_ROW), []);
 });
 

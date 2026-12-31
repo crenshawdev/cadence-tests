@@ -358,14 +358,10 @@ test('detect-commands: the reachable set WITHOUT the sentinel is ignored', (t) =
   assert.equal(r.typecheck, 'node_modules/.bin/tsc -p tsconfig.ci.json', JSON.stringify(r));
 });
 
-// --- a blank --root is refused by BOTH --root subcommands (COR-01) ----------
-// `detect-surfaces` is tested here rather than beside its scanner for the same
-// reason `trace ignore` is: this is the `--root` refusal, and the two rows sit
-// two lines apart in the dispatch table. Measured before the fix: `--root ""`
-// answered `ok:true` about the CWD from both commands - the silent substitution
-// #42/#45 closed for the valueless spelling and missed for the empty one - and
-// `--root "   "` answered `no-root`, a second vocabulary for one refusal. All
-// three shapes now take `debt-harvest`'s predicate, trim clause included.
+// --- a blank --root is refused (COR-01) --------------------------------------
+// Measured before the fix: `--root ""` answered `ok:true` about the CWD, the silent substitution #42/#45 closed for
+// the valueless spelling and missed for the empty one, and `--root "   "` answered `no-root`, a second vocabulary for
+// one refusal.
 
 /** Any planning.mjs argv, parsed off stdout on either exit code. */
 function runPlanning(...args) {
@@ -380,14 +376,12 @@ const BLANK_ROOTS = [
   { name: 'a whitespace-only --root', args: ['--root', '   '] },
 ];
 
-for (const cmd of ['detect-commands', 'detect-surfaces']) {
-  for (const row of BLANK_ROOTS) {
-    test(`${cmd}: ${row.name} is bad-args, not answered about cwd`, () => {
-      const r = runPlanning(cmd, ...row.args);
-      assert.equal(r.ok, false, JSON.stringify(r));
-      assert.equal(r.reason, 'bad-args', JSON.stringify(r));
-    });
-  }
+for (const row of BLANK_ROOTS) {
+  test(`detect-commands: ${row.name} is bad-args, not answered about cwd`, () => {
+    const r = runPlanning('detect-commands', ...row.args);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.reason, 'bad-args', JSON.stringify(r));
+  });
 }
 
 test('detect-commands: a real --root still answers about THAT tree', (t) => {
@@ -399,12 +393,4 @@ test('detect-commands: a real --root still answers about THAT tree', (t) => {
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.root, root);
   assert.equal(r.lint, 'npm run lint');
-});
-
-test('detect-surfaces: a real --root still answers about THAT tree', (t) => {
-  const root = projectTree(t, { 'package.json': { dependencies: { stripe: '^1' } } });
-  const r = runPlanning('detect-surfaces', '--root', root);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.root, root);
-  assert.deepEqual(r.evidenced.map((e) => e.category), ['billing']);
 });

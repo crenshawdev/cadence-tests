@@ -3,7 +3,7 @@
 // test.mjs - run the suite by GROUP, so editing one seam does not re-run the
 // others. `node --test tests/*.test.mjs` is still correct, run from Cadence's
 // root, and still what CI's full arm runs; this exists because the whole suite is ~26s and a
-// routing change has no business re-running the git-publish seams.
+// routing change has no business re-running the git seams.
 //
 // Groups are declared HERE rather than in a manifest beside this file: the one
 // other reader is `test-groups.test.mjs`, which reads the
@@ -45,22 +45,18 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const GROUPS = Object.freeze({
   // The resolver, the rung ladder it dispatches through, and the config layers
   // that feed it.
-  routing: ['route', 'route-relay', 'rung-agent', 'retired-keys',
+  routing: ['route', 'rung-agent', 'retired-keys',
     'config', 'config-seams', 'dispatch-phrasing'],
   // Everything that touches a real repository.
-  git: ['git-guard', 'git-publish', 'git-branch', 'git-segments', 'worktree-base',
-    'publish-decision', 'close-decision', 'release-decision',
-    'land-cleanup', 'redact-url', 'issue-check', 'issue-decision'],
+  git: ['git-guard', 'git-segments', 'worktree-base',
+    'redact-url'],
   // Include every planning-* test so the planning group covers all subcommands.
-  planning: ['planning', 'planning-adjudication', 'planning-detect',
-    'planning-files', 'planning-lease-check', 'planning-recall', 'planning-recall-fold', 'planning-review-file', 'planning-store',
-    'planning-task-record', 'planning-test-policy', 'planning-workflow-run', 'planning-writers',
-    'trace', 'bm25'],
+  planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],
   // The prose<->code drift linters. Slow because they read the whole tree.
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
     'include-consumers'],
   // The cross-model call seam.
-  review: ['review-provider', 'outside-review'],
+  review: ['review-provider'],
 });
 
 const stems = readdirSync(HERE)

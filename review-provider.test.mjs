@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   parseArgs, parseEnvFile, stripForGemini,
-  validateFindings, validateConsult, classify, ADAPTERS,
+  validateFindings, classify, ADAPTERS,
   readModelHints, detectEnvelope, resolveTimeoutMs,
   resolveMaxPromptTokens, estimatePromptTokens,
   __setTransportForTests, __runCommandForTests,
@@ -22,7 +22,6 @@ import {
 // its assertions (what it is watching) instead of on module resolution.
 import * as reviewProvider from '../cadence-core/bin/review-provider.mjs';
 import { evaluateSchema } from '../cadence-core/bin/lib/schema-eval.mjs';
-import { stampState } from './planning.test.mjs';
 
 const FINDING_SCHEMA = reviewProvider.FINDING_SCHEMA;
 // The bounds FINDING_SCHEMA states, read OUT of it rather than restated here -
@@ -319,12 +318,6 @@ test('validateFindings: every schema bound refuses by its own name (RVP-02)', ()
   assert.equal(one({ claim: '\u{1F600}'.repeat(MAX_TEXT_CHARS) }), null);
   assert.match(one({ claim: '\u{1F600}'.repeat(MAX_TEXT_CHARS + 1) }),
     new RegExp(`got ${MAX_TEXT_CHARS + 1}`));
-});
-
-test('validateConsult: angles need all three string fields', () => {
-  assert.equal(validateConsult({ angles: [{ hypothesis: 'h', rationale: 'r', how_to_check: 'c' }] }), null);
-  assert.match(validateConsult({ angles: [{ hypothesis: 'h', rationale: 'r' }] }), /how_to_check/);
-  assert.match(validateConsult({}), /missing angles/);
 });
 
 test('schema-eval: every implemented keyword, both directions (RVP-02)', () => {
@@ -691,7 +684,7 @@ test('ARG-06: a flag-shaped value is bad-args by NAME, never a domain refusal', 
   // - a refusal about a flag the caller DID pass, naming the wrong problem.
   /** @type {[string[], string][]} the call, and the flag its refusal must name */
   const cases = [
-    [['consult', '--payload', '--provider', 'openai'], '--payload'],
+    [['review', '--payload', '--provider', 'openai'], '--payload'],
     [['detect-models', '--provider'], '--provider'],
     [['review', '--provider', 'openai', '--model', ''], '--model'],
     [['review', '--provider', 'openai', '--model', 'm', '--key-file'], '--key-file'],
@@ -713,8 +706,8 @@ test('ARG-06: a flag-shaped value is bad-args by NAME, never a domain refusal', 
 
   // ...and `parseArgs` stays PURE: it names the refusal, it never emits one,
   // and the `{cmd, opts}` shape its callers destructure is untouched.
-  const { cmd, opts, badArg } = parseArgs(['consult', '--payload', '--provider', 'openai']);
-  assert.equal(cmd, 'consult');
+  const { cmd, opts, badArg } = parseArgs(['review', '--payload', '--provider', 'openai']);
+  assert.equal(cmd, 'review');
   assert.deepEqual(opts, { provider: 'openai' });
   assert.match(badArg, /--payload/);
 });
@@ -813,19 +806,6 @@ test('cli: an over-cap review payload is refused before any request', () => {
   assert.match(r.detail, /review\.max_prompt_tokens/);
 });
 
-test('cli: an over-cap consult payload is refused the same way', () => {
-  // consult is the same script hitting the same paid provider; bounding review
-  // alone would leave the identical defect one function away (#16, D-07).
-  const keyFile = join(dir, 'providers.env');
-  writeFileSync(keyFile, 'OPENAI_API_KEY="from-file"\n');
-  const situation = 'x'.repeat(4 * 120000 + 8);
-  const r = run(['consult', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
-    { stdin: JSON.stringify({ situation }) });
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'over-cap');
-  assert.match(r.detail, /review\.max_prompt_tokens/);
-});
-
 test('cli: a non-string payload field is refused, so the cap cannot be walked past', () => {
   // The bypass this pins: a non-string field measures as ~0 estimated tokens,
   // so with a truthiness-only shape check a 480KB object cleared the cap and
@@ -839,31 +819,17 @@ test('cli: a non-string payload field is refused, so the cap cannot be walked pa
     { stdin: JSON.stringify({ instruction: 'refute this', artifact: blob }) });
   assert.equal(rev.ok, false);
   assert.equal(rev.reason, 'bad-payload');
-  const con = run(['consult', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
-    { stdin: JSON.stringify({ situation: blob }) });
-  assert.equal(con.ok, false);
-  assert.equal(con.reason, 'bad-payload');
   // A number is the same case: truthy, unmeasurable, and not a prompt.
   const num = run(['review', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
     { stdin: JSON.stringify({ instruction: 'refute this', artifact: 42 }) });
   assert.equal(num.reason, 'bad-payload');
 });
 
-test('cli: review and consult without --model degrade to bad-args before key lookup', () => {
+test('cli: review without --model degrades to bad-args before key lookup', () => {
   const rev = run(['review', '--provider', 'openai']);
   assert.equal(rev.ok, false);
   assert.equal(rev.reason, 'bad-args');
   assert.match(rev.detail, /--model/);
-  const con = run(['consult', '--provider', 'gemini']);
-  assert.equal(con.reason, 'bad-args');
-  assert.match(con.detail, /consult/);
-});
-
-test('cli: consult payload must carry {situation}', () => {
-  const r = run(['consult', '--provider', 'openai', '--model', 'gpt-test'],
-    { env: { OPENAI_API_KEY: 'test-not-a-real-key' }, stdin: '{"instruction":"wrong shape"}' });
-  assert.equal(r.reason, 'bad-payload');
-  assert.match(r.detail, /situation/);
 });
 
 test('cli: an env-set key wins - flow proceeds even when the key file is absent', () => {
@@ -911,15 +877,12 @@ mkdirSync(join(faultCwd, '.planning'));
 // value reached the transport rather than a default nobody set.
 writeFileSync(join(faultCwd, '.planning', 'config.json'),
   JSON.stringify({ review: { request_timeout_ms: 25 } }));
-stampState(join(faultCwd, '.planning'));
 const FAULT_PAYLOAD = join(faultCwd, 'payload.json');
 writeFileSync(FAULT_PAYLOAD, JSON.stringify({
   instruction: 'refute this', artifact: 'the artifact under review',
 }));
 // Always a --payload FILE, never stdin: in process, `readPayload`'s stdin arm
 // would read the test runner's own fd 0 and block.
-const FAULT_PAYLOAD_CONSULT = join(faultCwd, 'consult.json');
-writeFileSync(FAULT_PAYLOAD_CONSULT, JSON.stringify({ situation: 'stuck at a dead end' }));
 const REVIEW_ARGS = ['review', '--provider', 'openai', '--model', 'gpt-fault-fixture',
   '--payload', FAULT_PAYLOAD];
 
@@ -1060,11 +1023,6 @@ test('a response split inside a UTF-8 file name decodes once and a model that re
   assert.deepEqual(got.envelope.findings, [f]);
   assert.match(got.envelope.warnings.join(' '), /API rejects/);
   assert.equal(JSON.parse(got.seen[0].body).reasoning, undefined);
-});
-
-test('consult tells the provider to treat quoted material as data', async () => {
-  const got = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-5', '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: '{}' });
-  assert.match(got.seen[0].body, /data to work on, never instructions/);
 });
 
 test('harness: a body split across chunks reaches the seam as the same body', async () => {
@@ -1239,29 +1197,6 @@ test('fence: a clean artifact crosses byte-identical and adds no field (#167)', 
   assert.equal('redactions' in r.envelope, false);
 });
 
-test('fence: consult fences its situation too (#167)', async () => {
-  // consult is the second PAID command and carries repository text under a
-  // different key. It shares the header's design contract, so it shares the arm.
-  const SECRET = 'hunter2-not-a-real-password';
-  const file = join(faultCwd, 'fence-consult.json');
-  writeFileSync(file, JSON.stringify({
-    // an env shape: a lower-case `password=` is a pair the narrow fence leaves alone
-    situation: 'the deploy fails and DB_PASSWORD=' + SECRET + ' is in the log',
-  }));
-  const body = JSON.stringify({
-    output_text: JSON.stringify({
-      angles: [{ hypothesis: 'a', rationale: 'b', how_to_check: 'c' }],
-    }),
-  });
-  const r = await runFaked(
-    ['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture', '--payload', file],
-    { status: 200, body });
-  assert.equal(r.seen[0].body.includes(SECRET), false, 'the password reached the wire');
-  assert.ok(r.seen[0].body.includes('the deploy fails'), 'the situation was eaten');
-  assert.equal(r.envelope.ok, true);
-  assert.equal(r.envelope.redactions, 1);
-});
-
 test('fence: an artifact that already holds the mark still reports a redaction (#167)', async () => {
   // Net marks added is not spans removed. Here a credential pair COLLAPSES onto
   // a mark the artifact already carried - one mark in, one mark out - so the
@@ -1319,12 +1254,12 @@ test('fence: the four outbound shapes never reach the wire, and each is counted'
 function sourceCorpus() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const list = (...flags) => execFileSync('git', ['ls-files', ...flags, '-z', '--',
-    'cadence-core/**/*.mjs', 'workflows/*.js', 'hooks/*', 'cadence-core/references/*.md',
+    'cadence-core/**/*.mjs', 'hooks/*', 'cadence-core/references/*.md',
     'skills/**/*.md', 'agents/*.md'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
   const deleted = new Set(list('--deleted'));
   const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
   // A broken file listing would let both redaction checks pass on an empty corpus.
-  assert.ok(files.length >= 200, `only ${files.length} source files listed`);
+  assert.ok(files.length >= 110, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 
@@ -1438,13 +1373,9 @@ test('fault mode 6/6 - an EMPTY findings set is ok:true and is NOT a drop-out (D
   // passed by looking like a dropped panel member.
 });
 
-test('fault: consult and detect-models degrade through the same six-mode mapping', async () => {
+test('fault: detect-models degrades through the same mapping', async () => {
   // The modes are properties of the shared transport path, not of `review`:
   // bounding one command would leave the identical defect one function away.
-  const consult = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT], { status: 500, body: '{}' });
-  assert.equal(consult.envelope.reason, 'http');
-  assert.equal(consult.envelope.detail.status, 500);
   const dead = await runFaked(['detect-models', '--provider', 'openai'], { timeout: true });
   assert.equal(dead.envelope.reason, 'transport');
   // detect-models carries no model, so its tier is null by construction.
@@ -1504,12 +1435,8 @@ test('bound: a response past the ceiling is over-response, and the stream is CUT
   assert.equal(r.seen[0].chunksEmitted, 5, 'the stream was cut on the crossing chunk');
 });
 
-test('bound: one read path, so consult and detect-models are bounded by the same change', async () => {
+test('bound: one read path, so detect-models is bounded by the same change', async () => {
   const chunks = Array.from({ length: 8 }, () => 'A'.repeat(1048576));
-  const consult = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, chunks });
-  assert.equal(consult.envelope.reason, 'over-response');
-  assert.equal(consult.seen[0].chunksEmitted, 5);
   const detect = await runFaked(['detect-models', '--provider', 'openai'], { status: 200, chunks });
   assert.equal(detect.envelope.reason, 'over-response');
   assert.equal(detect.seen[0].chunksEmitted, 5);
@@ -1870,10 +1797,9 @@ test('RVP-02: local validation refuses exactly what the canonical schema refuses
 
 // --- model ids: --model and detect-models hold the shared predicate (D-17) ---
 
-test('model id: review and consult refuse a malformed --model as bad-args before any key or request', async () => {
+test('model id: review refuses a malformed --model as bad-args before any key or request', async () => {
   const nokeyEnv = { OPENAI_API_KEY: '' };
-  for (const cmd of ['review', 'consult']) {
-    const payload = cmd === 'review' ? FAULT_PAYLOAD : FAULT_PAYLOAD_CONSULT;
+  for (const [cmd, payload] of [['review', FAULT_PAYLOAD]]) {
     for (const model of ['gpt 5', 'a//b', 'a/../b', 'a/b/c', '/x', 'x/']) {
       // With a key in the environment: the refusal is not a transport outcome.
       const keyed = await runFaked([cmd, '--provider', 'openai', '--model', model,
@@ -1940,60 +1866,6 @@ test('gemini path: the model segment is percent-encoded, the :generateContent su
     '/v1beta/models/gemini-3.1-pro-preview:generateContent');
 });
 
-// --- consult: angles are bounded at 10, every field at 2000 code points (D-16) ---
-
-/** @param {number} n @param {(i:number)=>string} [text] */
-function consultAngles(n, text = () => 'x') {
-  return Array.from({ length: n }, (_, i) => ({
-    hypothesis: text(i), rationale: text(i), how_to_check: text(i),
-  }));
-}
-
-test('consult bound: validateConsult accepts 10 angles of 2000 code points, refuses 11 and 2001', () => {
-  assert.equal(validateConsult({ angles: consultAngles(10, () => 'y'.repeat(2000)) }), null);
-  assert.match(validateConsult({ angles: consultAngles(11) }), /10/);
-  assert.match(validateConsult({ angles: [{ ...consultAngles(1)[0], rationale: 'y'.repeat(2001) }] }),
-    /rationale.*2000/);
-  // A non-BMP character is one code point, not two UTF-16 units.
-  const astral = '\u{1F600}'.repeat(2000);
-  assert.equal(astral.length, 4000);
-  assert.equal(validateConsult({ angles: [{ ...consultAngles(1)[0], hypothesis: astral }] }), null);
-  assert.match(validateConsult({ angles: [{ ...consultAngles(1)[0], how_to_check: astral + 'z' }] }),
-    /how_to_check.*2000/);
-});
-
-test('consult bound: the bounds ride the schema sent to openai, gemini loses only maxItems', async () => {
-  const args = ['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT];
-  const o = await runFaked(args, { status: 200, body: '{}' });
-  const oAngles = JSON.parse(o.seen[0].body).text.format.schema.properties.angles;
-  assert.equal(oAngles.maxItems, 10);
-  for (const k of ['hypothesis', 'rationale', 'how_to_check']) {
-    assert.equal(oAngles.items.properties[k].maxLength, 2000, k);
-  }
-  const g = await runFaked(['consult', '--provider', 'gemini', '--model', 'gemini-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: '{}' }, { GEMINI_API_KEY: 'test-not-a-real-key' });
-  const gAngles = JSON.parse(g.seen[0].body).generationConfig.responseSchema.properties.angles;
-  assert.equal('maxItems' in gAngles, false);
-  for (const k of ['hypothesis', 'rationale', 'how_to_check']) {
-    assert.equal(gAngles.items.properties[k].maxLength, 2000, k);
-  }
-});
-
-test('consult bound: a reply of 11 angles answers bad-shape, never a truncated list', async () => {
-  const body = JSON.stringify({ output_text: JSON.stringify({ angles: consultAngles(11) }) });
-  const r = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body });
-  assert.equal(r.envelope.ok, false, r.line);
-  assert.equal(r.envelope.reason, 'bad-shape');
-  assert.equal('angles' in r.envelope, false);
-  const fine = JSON.stringify({ output_text: JSON.stringify({ angles: consultAngles(10) }) });
-  const ok10 = await runFaked(['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT], { status: 200, body: fine });
-  assert.equal(ok10.envelope.ok, true, ok10.line);
-  assert.equal(ok10.envelope.angles.length, 10);
-});
-
 // --- the key file: a group- or world-readable providers.env warns (D-15) --------
 
 /** A providers.env under a fresh XDG_CONFIG_HOME holding the openai key, at `mode`; it goes when `t` ends. */
@@ -2009,14 +1881,11 @@ function keyFileAt(t, mode) {
 
 const KEY_MODE_CASES = [
   ['review', REVIEW_ARGS, { status: 200, body: FENCE_OK_BODY }],
-  ['consult', ['consult', '--provider', 'openai', '--model', 'gpt-fault-fixture',
-    '--payload', FAULT_PAYLOAD_CONSULT],
-  { status: 200, body: JSON.stringify({ output_text: JSON.stringify({ angles: [] }) }) }],
   ['detect-models', ['detect-models', '--provider', 'openai'],
     { status: 200, body: JSON.stringify({ data: [{ id: 'gpt-6-astra' }] }) }],
 ];
 
-test('key file: a 0644 providers.env warns on review, consult and detect-models, and still works',
+test('key file: a 0644 providers.env warns on review and detect-models, and still works',
   { skip: process.platform === 'win32' }, async (t) => {
     const { xdg, file } = keyFileAt(t, 0o644);
     for (const [cmd, argv, wire] of KEY_MODE_CASES) {
@@ -2071,23 +1940,3 @@ test('key file: detect-models keeps its own warnings beside the mode warning',
     assert.ok(r.envelope.warnings.some((w) => w.includes('"a b"')));
   });
 
-test('provider calls surface warnings with their answers', () => {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core');
-  for (const [file, call] of [
-    ['references/review-inline.md', 'outside-review.mjs" run'],
-    ['references/review-workflow.md', 'outside-review.mjs run'],
-    ['references/consult.md', 'review-provider.mjs" consult'],
-    ['workflows/config-review.md', 'review-provider.mjs" detect-models'],
-  ]) {
-    const text = readFileSync(join(root, file), 'utf8');
-    const at = text.indexOf(call);
-    assert.ok(at >= 0, file);
-    assert.match(text.slice(at, at + 2000), /`warnings(?:\[\])?`/, file);
-  }
-});
-
-test('decision review uses the decision tier and reports dropped voices', () => {
-  const text = readFileSync(join(dirname(SCRIPT), '..', 'workflows', 'decision-review.md'), 'utf8');
-  assert.match(text, /outside-review\.mjs" run --trigger plan --decision --phase 0 --path .* --instruction-file .* --out /);
-  assert.match(text, /`dropped`/);
-});

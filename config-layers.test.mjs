@@ -4,7 +4,7 @@
 import { after, test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,13 +30,11 @@ const SCHEMA = {
   'a.x': { type: 'int', default: 1, section: 'One', position: 1, question: 'x?' },
   'a.y': { type: 'string', default: 'd', section: 'One', position: 2, question: 'y?' },
   'workflow.test_command': { type: 'string', default: null, src: 'global', section: 'One', position: 3, question: 't?' },
-  'review.reviewers': { type: 'array_enum', default: ['claude-subagent'], section: 'One', position: 4, question: 'r?' },
   'git.a': { type: 'string', default: 'ga', section: 'Two', position: 5, question: 'ga?' },
   'git.b': { type: 'string', default: 'gb', section: 'Two', position: 6, question: 'gb?' },
   'testing.scope': { type: 'string', default: null, section: 'Two', position: 7, question: 's?' },
   'b.z': { type: 'bool', default: false, section: 'Two', purpose: 'hidden' },
   'workflow.use_workflows': { type: 'bool', default: false, section: 'Two', position: 8, question: 'u?' },
-  'model.m': { type: 'string', default: null, grammar: 'model_id', section: 'Two', position: 9, question: 'm?' },
 };
 
 // Writes the two layers (an object is JSON, a string goes in raw, null leaves the file absent), runs the real merge
@@ -94,13 +92,6 @@ test('a null repo value on a global-only key is the template shipping it, not an
   assert.equal(rowOf(r, 'workflow.test_command').repo.state, 'unset');
 });
 
-test('a global testing value is ignored; the repo value is the policy', () => {
-  const r = read({ global: { testing: { scope: 'thorough' } }, repo: { testing: { scope: 'focused' } } });
-  const row = rowOf(r, 'testing.scope');
-  assert.deepEqual([row.global.state, row.repo.state, row.winner, row.value], ['ignored', 'set', 'repo', 'focused']);
-  assert.equal(read({ global: { testing: { scope: 'thorough' } } }).rows.find((x) => x.key === 'testing.scope').winner, 'default');
-});
-
 test('a both-layer key has no winner, is on only by the answer, and never beats', () => {
   const alone = read({ repo: { workflow: { use_workflows: true } }, answers: { 'workflow.use_workflows': { on: false } } });
   const row = rowOf(alone, 'workflow.use_workflows');
@@ -111,16 +102,6 @@ test('a both-layer key has no winner, is on only by the answer, and never beats'
   });
   assert.equal(rowOf(both, 'workflow.use_workflows').value, true);
   assert.equal(both.totals.beating, 0);
-});
-
-test('review.reviewers drops a cross-model name the global layer does not name', () => {
-  let r = read({ repo: { review: { reviewers: ['claude-subagent', 'openai'] } } });
-  assert.deepEqual([rowOf(r, 'review.reviewers').value, rowOf(r, 'review.reviewers').dropped], [['claude-subagent'], ['openai']]);
-  r = read({ repo: { review: { reviewers: ['openai'] } } });
-  assert.deepEqual(rowOf(r, 'review.reviewers').value, ['claude-subagent']);
-  r = read({ global: { review: { reviewers: ['openai'] } }, repo: { review: { reviewers: ['claude-subagent', 'openai'] } } });
-  assert.deepEqual([rowOf(r, 'review.reviewers').value, rowOf(r, 'review.reviewers').dropped],
-    [['claude-subagent', 'openai'], undefined]);
 });
 
 test('a layer in tornLayers reads unreadable, names the file and is never counted as 0', () => {
@@ -147,46 +128,10 @@ test('retired and unknown keys stay out of every count and come back as warnings
   assert.match(r.warnings.join('\n'), /"bogus" is not a setting/);
 });
 
-test('a stored value that is not a model id reads as null and is named', () => {
-  const r = read({ repo: { model: { m: 'a b' } } });
-  assert.equal(rowOf(r, 'model.m').value, null);
-  assert.equal(rowOf(r, 'model.m').unusable, true);
-  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
-});
-
-test('a stored org/name value is a model id, a three-part one is not', () => {
-  assert.equal(rowOf(read({ repo: { model: { m: 'zai-org/GLM-5.3' } } }), 'model.m').value, 'zai-org/GLM-5.3');
-  const r = read({ repo: { model: { m: 'a/b/c' } } });
-  assert.equal(rowOf(r, 'model.m').value, null);
-  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
-});
-
 test('groups come in walk order, shown rows by position and Advanced rows last', () => {
   const r = read({});
-  assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 4, 0], [2, 'Two', 6, 1]]);
+  assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 3, 0], [2, 'Two', 5, 1]]);
   assert.deepEqual(r.rows.filter((x) => x.group === 'Two').map((x) => x.key).at(-1), 'b.z');
-});
-
-test('every row carries whether it applies, and a failed condition is named from the value in force', () => {
-  const keys = {
-    ...SCHEMA,
-    'a.gate': { type: 'enum', values: ['off', 'on'], default: 'off', section: 'One', position: 10, question: 'g?' },
-    'a.tier': { type: 'string', default: 't', section: 'One', position: 11, question: 't?',
-      applies_when: [{ key: 'a.gate', not: 'off' }, { key: 'review.reviewers', not: ['claude-subagent'] }, { key: 'a.gone', is: 1 }] },
-  };
-  const run = (repo) => {
-    const repoFile = join(tmp, 'repo.json');
-    rmSync(GLOBAL, { force: true });
-    writeFileSync(repoFile, JSON.stringify(repo));
-    return layerRows({ keys, merged: mergeLayers(repoFile), files: { repo: repoFile, global: GLOBAL }, both: {} });
-  };
-  const closed = rowOf(run({}), 'a.tier');
-  assert.deepEqual([closed.applies, closed.no_effect], [false, ['a.gate is off', 'review.reviewers is ["claude-subagent"]']]);
-  assert.equal(rowOf(run({}), 'a.x').applies, true);
-  assert.equal(Object.hasOwn(rowOf(run({}), 'a.x'), 'no_effect'), false);
-  // the repo alone cannot name a cross-model reviewer, so route drops it; the unknown a.gone condition is never read
-  const open = rowOf(run({ a: { gate: 'on' }, review: { reviewers: ['openai'] } }), 'a.tier');
-  assert.deepEqual(open.no_effect, ['review.reviewers is ["claude-subagent"]']);
 });
 
 // --- the CLI, on the shipped schema ------------------------------------------
@@ -209,16 +154,18 @@ function cli({ root, g }, args) {
   catch (e) { stdout = e.stdout; }
   return { raw: stdout, json: JSON.parse(stdout) };
 }
-const TEMPLATE = join(ROOT, 'cadence-core', 'templates', 'config.json');
-function templateFixture(global) {
-  const f = repoFixture(undefined, global);
-  copyFileSync(TEMPLATE, join(f.root, '.planning', 'config.json'));
-  return f;
-}
+// an old project file that names most settings, most of them at their default
+const OLD_PROJECT = {
+  workflow: { plan_check: false, max_plan_tasks: 8, test_command: null, lint_command: null },
+  parallelization: { enabled: true, max_concurrent_agents: 3, use_worktrees: true },
+  git: { protected_branches: ['main', 'master'], on_protected: 'ask', base_branch: null, guard_bypass: true },
+  review: { key_file: null },
+};
+const templateFixture = (global) => repoFixture(OLD_PROJECT, global);
 
-test('layers: auto_close and guard_bypass need both layers and a repo test_command reads ignored', () => {
-  const f = repoFixture({ git: { auto_close: true, guard_bypass: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
-  for (const key of ['git.auto_close', 'git.guard_bypass']) {
+test('layers: guard_bypass needs both layers and a repo test_command reads ignored', () => {
+  const f = repoFixture({ git: { guard_bypass: true }, workflow: { test_command: 'make' } }, { workflow: { test_command: 'npm t' } });
+  for (const key of ['git.guard_bypass']) {
     const { json } = cli(f, ['layers', '--key', key]);
     assert.deepEqual([json.row.value, json.row.winner], [false, null]);
     assert.equal(json.row.repo.state, 'set');
@@ -227,13 +174,13 @@ test('layers: auto_close and guard_bypass need both layers and a repo test_comma
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: a fresh template repo sets 39, 38 of them the shipped default', () => {
+test('layers: an old project file sets 9, 8 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 77);
-  assert.equal(json.totals.repo, 39);
-  assert.equal(json.totals.at_default, 38);
+  assert.equal(json.totals.settings, 31);
+  assert.equal(json.totals.repo, 9);
+  assert.equal(json.totals.at_default, 8);
   assert.equal(json.totals.global, 0);
-  assert.equal(json.groups.length, 6);
+  assert.equal(json.groups.length, 5);
 });
 
 test('layers: a corrupt global file is named as unreadable and no global count says 0', () => {
@@ -242,13 +189,13 @@ test('layers: a corrupt global file is named as unreadable and no global count s
   assert.deepEqual(json.unreadable, [{ layer: 'global', file: f.g }]);
   assert.equal(json.totals.global, 'unreadable');
   assert.ok(json.groups.every((g) => g.global === 'unreadable'));
-  assert.equal(json.totals.repo, 39);
+  assert.equal(json.totals.repo, 9);
 });
 
 test('layers: each row value equals config.mjs get, group totals sum, and the selectors cover every key once', () => {
   const f = repoFixture(
-    { git: { auto_branch: 'auto', create_tag: false }, review: { mode: 'adjudicated' }, workflow: { max_plan_tasks: 5 } },
-    { git: { auto_branch: 'off', create_tag: true, on_land_cleanup: false }, parallelization: { enabled: false } },
+    { git: { on_protected: 'refuse' }, review: { mode: 'adjudicated' }, workflow: { max_plan_tasks: 5 } },
+    { git: { on_protected: 'allow' }, parallelization: { enabled: false, use_worktrees: false } },
   );
   const bare = cli(f, ['layers']).json;
   for (const k of ['settings', 'advanced', 'repo', 'global', 'beating', 'at_default']) {
@@ -264,10 +211,7 @@ test('layers: each row value equals config.mjs get, group totals sum, and the se
     seen.push(...a.rows.map((r) => r.key), ...adv.rows.map((r) => r.key));
     shown += a.rows.length;
     const got = cli(f, ['get', ...a.rows.map((r) => r.key)]).json.values;
-    for (const r of a.rows) {
-      // review.reviewers is the one row `get` cannot match: it also drops the names global does not list
-      if (r.key !== 'review.reviewers') assert.deepEqual(r.value, got[r.key], r.key);
-    }
+    for (const r of a.rows) assert.deepEqual(r.value, got[r.key], r.key);
   }
   const all = Object.keys(cli(f, ['keys']).json.keys);
   assert.deepEqual([...seen].sort(), [...all].sort());
@@ -277,7 +221,7 @@ test('layers: each row value equals config.mjs get, group totals sum, and the se
 });
 
 test('layers: the bare, group and Advanced answers stay under the 10,000 B threshold', () => {
-  const f = templateFixture({ git: { auto_branch: 'off' } });
+  const f = templateFixture({ git: { on_protected: 'allow' } });
   const bare = cli(f, ['layers']);
   assert.ok(bare.raw.length < 10000, `bare ${bare.raw.length}`);
   for (const g of bare.json.groups) {
@@ -289,51 +233,16 @@ test('layers: the bare, group and Advanced answers stay under the 10,000 B thres
 });
 
 test('layers: a key answer carries the setting text', () => {
-  const { json } = cli(templateFixture(), ['layers', '--key', 'git.auto_close']);
-  assert.deepEqual([json.row.type, json.row.src], ['bool', 'repo']);
+  const { json } = cli(templateFixture(), ['layers', '--key', 'git.on_protected']);
+  assert.deepEqual([json.row.type, json.row.src], ['enum', 'repo']);
   assert.equal(typeof json.row.question, 'string');
   assert.equal(typeof json.row.purpose, 'string');
   assert.ok(Array.isArray(json.row.explain));
 });
 
-const OPEN_DIFF = { review: { triggers: { diff: { gate: 'blocking' } } } };
-const tierOf = (f) => cli(f, ['layers', '--key', 'review.triggers.diff.tier']).json.row;
-
-test('layers: the diff tier has no effect with the gate unset, naming the gate', () => {
-  const r = tierOf(repoFixture({}));
-  assert.equal(r.applies, false);
-  assert.deepEqual(r.no_effect, ['review.triggers.diff.gate is off', 'review.reviewers is ["claude-subagent"]']);
-});
-
-test('layers: an open gate with no reviewer named still has no effect, naming the reviewers', () => {
-  const r = tierOf(repoFixture(OPEN_DIFF));
-  assert.deepEqual([r.applies, r.no_effect], [false, ['review.reviewers is ["claude-subagent"]']]);
-});
-
-test('layers: an open gate with openai in both layers applies; in the repo alone it does not', () => {
-  const withOpenai = { review: { ...OPEN_DIFF.review, reviewers: ['openai'] } };
-  const both = tierOf(repoFixture(withOpenai, withOpenai));
-  assert.deepEqual([both.applies, both.no_effect], [true, undefined]);
-  const repoOnly = tierOf(repoFixture(withOpenai));
-  assert.deepEqual([repoOnly.applies, repoOnly.no_effect], [false, ['review.reviewers is ["claude-subagent"]']]);
-});
-
-test('layers: the gate works with its tier and effort, and the other trigger keys carry the same conditions', () => {
-  const { json } = cli(repoFixture(OPEN_DIFF), ['layers', '--key', 'review.triggers.diff.gate']);
-  assert.deepEqual(json.row.works_with, [{ key: 'review.triggers.diff.tier', value: 'cheap' },
-    { key: 'review.triggers.diff.effort', value: 'minimal' }]);
-  assert.match(json.row.interacts, /Who reviews decides whether this review's tier and effort are read/);
-  const reviewers = cli(repoFixture({}), ['layers', '--key', 'review.reviewers']).json.row;
-  assert.equal(reviewers.works_with.length, 6);
-  for (const t of ['plan', 'risk_surface']) {
-    assert.equal(cli(repoFixture({}), ['layers', '--key', `review.triggers.${t}.effort`]).json.row.applies, false);
-  }
-});
-
-test('layers: a both-layer key and the parallel keys say what they need in interacts', () => {
+test('layers: the parallel keys say what they need in interacts', () => {
   const f = repoFixture({});
-  for (const [key, re] of [['git.auto_close', /both set it/],
-    ['parallelization.enabled', /worktree\.baseRef/],
+  for (const [key, re] of [['parallelization.enabled', /worktree\.baseRef/],
     ['parallelization.use_worktrees', /worktree\.baseRef/]]) {
     assert.match(cli(f, ['layers', '--key', key]).json.row.interacts, re, key);
   }
@@ -342,7 +251,7 @@ test('layers: a both-layer key and the parallel keys say what they need in inter
 test('layers: every refusal names a next step', () => {
   const f = templateFixture();
   for (const args of [['layers', '--group', 'Nope'], ['layers', '--key', 'nope.key'], ['layers', '--advanced'],
-    ['layers', '--group'], ['layers', 'stray'], ['layers', '--group', 'Testing', '--key', 'git.auto_branch']]) {
+    ['layers', '--group'], ['layers', 'stray'], ['layers', '--group', 'Testing', '--key', 'git.on_protected']]) {
     const { json } = cli(f, args);
     assert.equal(json.ok, false, args.join(' '));
     assert.equal(typeof json.hint, 'string', args.join(' '));
@@ -351,13 +260,13 @@ test('layers: every refusal names a next step', () => {
 
 test('catalog: every schema key with exactly the matching fields, values equal to the layer read, smaller than keys', () => {
   const f = repoFixture(
-    { git: { auto_branch: 'auto', create_tag: false }, review: { mode: 'adjudicated' } },
-    { git: { auto_branch: 'off', create_tag: true }, workflow: { use_workflows: true } },
+    { git: { on_protected: 'refuse' }, review: { mode: 'adjudicated' } },
+    { git: { on_protected: 'allow' }, workflow: { use_workflows: true } },
   );
   const cat = cli(f, ['catalog']);
   const all = Object.keys(cli(f, ['keys']).json.keys);
   assert.deepEqual(cat.json.settings.map((r) => r.key).sort(), [...all].sort());
-  for (const k of ['review.providers.openai.tiers.flagship', 'workflow.max_plan_bytes']) {
+  for (const k of ['git.guard_bypass', 'workflow.max_plan_bytes']) {
     assert.ok(cat.json.settings.some((r) => r.key === k), k);
   }
   for (const r of cat.json.settings) assert.deepEqual(Object.keys(r), ['key', 'label', 'question', 'purpose', 'explain', 'value'], r.key);
@@ -368,12 +277,12 @@ test('catalog: every schema key with exactly the matching fields, values equal t
     }
   }
   for (const r of cat.json.settings) assert.deepEqual(r.value, read[r.key], r.key);
-  assert.equal(cat.json.settings.find((r) => r.key === 'git.auto_branch').value, 'auto');
+  assert.equal(cat.json.settings.find((r) => r.key === 'git.on_protected').value, 'refuse');
   assert.ok(cat.raw.length < cli(f, ['keys']).raw.length, `${cat.raw.length}`);
 });
 
 test('layers: every row carries the schema label, and an Advanced row is only key, label, value, winner and purpose', () => {
-  const f = repoFixture({ git: { auto_branch: 'auto' } }, { git: { create_tag: true } });
+  const f = repoFixture({ git: { on_protected: 'refuse' } }, { parallelization: { enabled: true } });
   const schema = cli(f, ['keys']).json.keys;
   let advanced = 0;
   for (const g of cli(f, ['layers']).json.groups) {
@@ -385,7 +294,7 @@ test('layers: every row carries the schema label, and an Advanced row is only ke
     }
   }
   assert.ok(advanced > 0);
-  for (const k of ['git.auto_branch', 'workflow.max_plan_bytes']) {
+  for (const k of ['git.on_protected', 'workflow.max_plan_bytes']) {
     assert.equal(cli(f, ['layers', '--key', k]).json.row.label, schema[k].label, k);
   }
 });
@@ -394,7 +303,7 @@ test('get and keys --walk keep their output', () => {
   const f = templateFixture();
   const walk = cli(f, ['keys', '--walk']).raw;
   assert.ok(walk.length < 25000, `${walk.length}`);
-  const got = cli(f, ['get', 'git.auto_branch']).json;
+  const got = cli(f, ['get', 'git.on_protected']).json;
   assert.deepEqual(Object.keys(got).sort(), ['ok', 'source', 'values']);
 });
 
@@ -528,59 +437,53 @@ test('a section beats the old file, which is not read: scopeWarnings names it, w
 test('a leftover file\'s no to a two-yes key keeps it off in the merge, and in scopeWarnings only: a yes there changes nothing', (t) => {
   const dir = projectAt(t);
   mkdirSync(join(dir, '.planning'));
-  const top = { git: { auto_close: true, guard_bypass: true } };
-  const both = { git: { auto_close: true, guard_bypass: true } };
+  const top = { git: { guard_bypass: true } };
+  const both = { git: { guard_bypass: true } };
   writeGlobal({ ...top, projects: { [dir]: both } });
-  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_close: false } }));
+  writeFileSync(cfgOf(dir), JSON.stringify({ git: { guard_bypass: false } }));
   const m = mergeLayers(cfgOf(dir));
-  assert.deepEqual([m.config.git.auto_close, m.config.git.guard_bypass], [false, true], 'only the key the file says no to');
+  assert.equal(m.config.git.guard_bypass, false);
   assert.deepEqual([m.warnings, m.tornLayers], [[], []], 'never a warning that stops a publish');
   assert.equal(m.scopeWarnings.length, 1);
-  assert.match(m.scopeWarnings[0], /Its no keeps git\.auto_close off in this checkout/);
-  assert.doesNotMatch(m.scopeWarnings[0], /guard_bypass \(/, 'what the no left alone is not named');
+  assert.match(m.scopeWarnings[0], /Its no keeps git\.guard_bypass off in this checkout/);
   assert.deepEqual(m.layers.repo, both, 'the section is what is stored');
   // a yes there turns nothing on
   writeGlobal({ ...top, projects: { [dir]: { git: {} } } });
-  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_close: true } }));
+  writeFileSync(cfgOf(dir), JSON.stringify({ git: { guard_bypass: true } }));
   const yes = mergeLayers(cfgOf(dir));
-  assert.equal(yes.config.git.auto_close, true, 'the merge is the top\'s own, as for any setting the section leaves out');
-  assert.match(yes.scopeWarnings[0], /git\.auto_close \(true there, false here\)/);
+  assert.equal(yes.config.git.guard_bypass, true, 'the merge is the top\'s own, as for any setting the section leaves out');
+  assert.match(yes.scopeWarnings[0], /git\.guard_bypass \(true there, false here\)/);
   assert.doesNotMatch(yes.scopeWarnings[0], /keeps/);
 });
 
-test('a leftover file that is there but can\'t be read, parsed or taken as an object keeps both two-yes keys off, and says so in scopeWarnings only', (t) => {
+test('a leftover file that is there but can\'t be read, parsed or taken as an object keeps the two-yes key off, and says so in scopeWarnings only', (t) => {
   const dir = projectAt(t);
   mkdirSync(join(dir, '.planning'));
   const file = cfgOf(dir);
-  const both = { git: { auto_close: true, guard_bypass: true } };
+  const both = { git: { guard_bypass: true } };
   writeGlobal({ ...both, projects: { [dir]: both } });
-  const cases = [['a torn file', () => writeFileSync(file, '{ "git": { "auto_close": false')],
+  const cases = [['a torn file', () => writeFileSync(file, '{ "git": { "guard_bypass": false')],
     ['an array', () => writeFileSync(file, '[false]')], ['null', () => writeFileSync(file, 'null')],
     ['an empty file', () => writeFileSync(file, '')],
     ['a folder at the path', () => { rmSync(file, { force: true }); mkdirSync(file); }]];
   for (const [what, make] of cases) {
     make();
     const m = mergeLayers(file);
-    assert.deepEqual([m.config.git.auto_close, m.config.git.guard_bypass], [false, false], what);
+    assert.equal(m.config.git.guard_bypass, false, what);
     assert.deepEqual([m.warnings, m.tornLayers], [[], []], `${what}: never a warning that stops a publish`);
     assert.equal(m.scopeWarnings.length, 1, what);
     const w = m.scopeWarnings[0];
     assert.ok(w.includes(file), w);
-    assert.match(w, /could not be checked for a no to git\.auto_close or git\.guard_bypass/);
-    assert.match(w, /git\.auto_close and git\.guard_bypass stay off in this checkout/);
+    assert.match(w, /could not be checked for a no to git\.guard_bypass/);
+    assert.match(w, /git\.guard_bypass stays off in this checkout/);
     assert.match(w, /Repair that file or delete it/);
     assert.doesNotMatch(w, /can be deleted/, 'a file whose no is not known is not one to simply delete');
     assert.deepEqual(m.layers.repo, both, 'the section is what is stored');
-    assert.deepEqual(bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys['git.auto_close'], { on: false, repo: 'unchecked', global: 'set' }, what);
-    assert.equal(bothLayers(dir, ['git.guard_bypass']).keys['git.guard_bypass'].on, false, what);
+    assert.deepEqual(bothLayers(dir, ['git.guard_bypass']).keys['git.guard_bypass'], { on: false, repo: 'unchecked', global: 'set' }, what);
   }
-  // one key at yes in both places and the other not: only that one is held off
-  writeGlobal({ git: { auto_close: true }, projects: { [dir]: both } });
-  const one = mergeLayers(file);
-  assert.deepEqual([one.config.git.auto_close, one.config.git.guard_bypass], [false, true], 'the section\'s own yes with no yes at the top is the merge, as before');
-  // with neither at yes in both places, only the warning differs from a project with no leftover
+  // with the key not at yes in both places, only the warning differs from a project with no leftover
   rmSync(file, { recursive: true });
-  for (const [top, section] of [[{}, both], [both, {}], [{}, {}], [{ git: { auto_close: false } }, both]]) {
+  for (const [top, section] of [[{}, both], [both, {}], [{}, {}], [{ git: { guard_bypass: false } }, both]]) {
     writeGlobal({ ...top, projects: { [dir]: section } });
     const clean = mergeLayers(file);
     mkdirSync(file);
@@ -590,15 +493,15 @@ test('a leftover file that is there but can\'t be read, parsed or taken as an ob
     assert.deepEqual([unread.layers, unread.warnings, unread.tornLayers], [clean.layers, clean.warnings, clean.tornLayers]);
     assert.equal(unread.scopeWarnings.length, 1);
     assert.deepEqual(clean.scopeWarnings, []);
-    const answers = bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys;
+    const answers = bothLayers(dir, ['git.guard_bypass']).keys;
     mkdirSync(file);
-    assert.deepEqual(bothLayers(dir, ['git.auto_close', 'git.guard_bypass']).keys, answers, 'bothLayers answers alike');
+    assert.deepEqual(bothLayers(dir, ['git.guard_bypass']).keys, answers, 'bothLayers answers alike');
     rmSync(file, { recursive: true });
   }
   // nothing at the path is no leftover, and nothing is said
   writeGlobal({ ...both, projects: { [dir]: both } });
   const none = mergeLayers(file);
-  assert.deepEqual([none.config.git.auto_close, none.config.git.guard_bypass, none.scopeWarnings], [true, true, []]);
+  assert.deepEqual([none.config.git.guard_bypass, none.scopeWarnings], [true, []]);
 });
 
 test('a project with no section reads its old file, and the sections stay out of every layer', (t) => {
@@ -697,96 +600,4 @@ test('no git call is made while the global file has no projects, and a git that 
   const m = mergeChild(stub.env, cfgOf(dir));
   assert.equal(m.config.workflow.max_plan_tasks, 6);
   assert.notEqual(stub.calls(), '');
-});
-
-// --- the testing policy: the policy file's alone -------------------------------------------------------------
-
-const POLICY_FILE = join('.github', 'cadence', 'coverage-policy.json');
-const writePolicy = (dir, body) => {
-  mkdirSync(join(dir, '.github', 'cadence'), { recursive: true });
-  writeFileSync(join(dir, POLICY_FILE), typeof body === 'string' ? body : JSON.stringify(body));
-};
-
-test('the policy file is config.testing and layers.repo.testing, and what the config file stores stays without it', async (t) => {
-  const { readTestingPolicy } = await import('../cadence-core/bin/lib/config-merge.mjs');
-  const dir = projectAt(t);
-  writeGlobal({});
-  writePolicy(dir, { scope: 'focused', coverage: { lines: 90 } });
-  mkdirSync(join(dir, '.planning'));
-  writeFileSync(cfgOf(dir), JSON.stringify({ git: { auto_branch: 'auto' } }));
-  const m = mergeLayers(cfgOf(dir));
-  assert.deepEqual(m.config.testing, { scope: 'focused', coverage: { lines: 90 } });
-  assert.deepEqual(m.layers.repo.testing, m.config.testing);
-  assert.deepEqual(m.stored, { git: { auto_branch: 'auto' } });
-  assert.deepEqual([m.warnings, m.scopeWarnings, m.tornLayers], [[], [], []]);
-  const r = readTestingPolicy(cfgOf(dir));
-  assert.deepEqual([r.accepted, r.invalidScope, r.tornLayers], [true, null, []]);
-  // with no config file of any kind the policy still counts, and the layer holds nothing else
-  rmSync(join(dir, '.planning'), { recursive: true });
-  const bare = mergeLayers(cfgOf(dir));
-  assert.deepEqual([bare.layers.repo, bare.stored], [{ testing: m.config.testing }, null]);
-  assert.equal(readTestingPolicy(cfgOf(dir)).accepted, true);
-});
-
-test('no policy file means no policy accepted, and a scope outside the three is named', (t) => {
-  const dir = projectAt(t);
-  writeGlobal({});
-  assert.deepEqual([mergeLayers(cfgOf(dir)).layers.repo, mergeLayers(cfgOf(dir)).config.testing], [null, undefined]);
-  writePolicy(dir, { scope: 'bogus' });
-  const m = mergeLayers(cfgOf(dir));
-  assert.equal(m.scopeWarnings.length, 1);
-  assert.ok(m.scopeWarnings[0].includes('"bogus"') && m.scopeWarnings[0].includes(POLICY_FILE), m.scopeWarnings[0]);
-});
-
-test('a testing object in a section or an old file with none of its own counts for nothing, and the top level\'s too', (t) => {
-  const dir = projectAt(t);
-  writePolicy(dir, { coverage: { lines: 70 } });
-  writeGlobal({ testing: { scope: 'thorough' }, projects: { [dir]: { testing: { scope: 'focused', coverage: { lines: 1 } }, git: { auto_branch: 'auto' } } } });
-  const m = mergeLayers(cfgOf(dir));
-  assert.deepEqual(m.config.testing, { coverage: { lines: 70 } });
-  assert.equal(m.config.git.auto_branch, 'auto');
-  const said = m.scopeWarnings.filter((w) => /"testing" in/.test(w) && w.includes('coverage-policy.json'));
-  assert.equal(said.length, 2, JSON.stringify(m.scopeWarnings));
-  // the section as stored still has what it has: a writer must not lose it
-  assert.equal(m.stored.testing.scope, 'focused');
-  assert.equal(Object.hasOwn(m.layers.repo.testing, 'scope'), false);
-});
-
-test('an old project file\'s own testing object is read as before, and the policy file beside it is not consulted', (t) => {
-  const dir = projectAt(t);
-  writePolicy(dir, { scope: 'thorough' });
-  mkdirSync(join(dir, '.planning'));
-  writeFileSync(cfgOf(dir), JSON.stringify({ testing: { scope: 'focused' } }));
-  writeGlobal({});
-  const m = mergeLayers(cfgOf(dir));
-  assert.deepEqual([m.config.testing, m.layers.repo.testing, m.stored.testing], [{ scope: 'focused' }, { scope: 'focused' }, { scope: 'focused' }]);
-  // a testing that isn't an object is no testing of its own
-  writeFileSync(cfgOf(dir), JSON.stringify({ testing: 'x' }));
-  assert.equal(mergeLayers(cfgOf(dir)).config.testing.scope, 'thorough');
-});
-
-test('a damaged policy file is a scopeWarning, never a torn layer, and readTestingPolicy reports it as torn', async (t) => {
-  const { readTestingPolicy } = await import('../cadence-core/bin/lib/config-merge.mjs');
-  const dir = projectAt(t);
-  writeGlobal({});
-  for (const text of ['{ nope', '[1]', '"x"', 'null']) {
-    writePolicy(dir, text);
-    const m = mergeLayers(cfgOf(dir));
-    assert.deepEqual([m.tornLayers, m.warnings], [[], []], text);
-    assert.equal(m.scopeWarnings.length, 1, text);
-    assert.match(m.scopeWarnings[0], /coverage-policy\.json could not be read as a JSON object/);
-    assert.equal(m.config.testing, undefined);
-    const r = readTestingPolicy(cfgOf(dir));
-    assert.deepEqual([r.tornLayers, r.accepted], [[join(dir, POLICY_FILE)], false], text);
-    assert.equal(r.warnings.length, 1);
-    assert.deepEqual([r.layerTorn, r.layerWarnings], [[], []]);
-  }
-});
-
-test('the global file read as a project file takes no policy file from anywhere', (t) => {
-  const dir = projectAt(t);
-  writePolicy(dir, { scope: 'focused' });
-  writeGlobal({});
-  const m = mergeLayers(GLOBAL, { asGlobal: true });
-  assert.deepEqual([m.config.testing, m.policy], [undefined, null]);
 });

@@ -16,7 +16,7 @@ const codes = (spec) => settingExplanationIssues({ k: spec }).map((i) => i.code)
 const e = (...values) => values.map((value) => ({ value }));
 
 const ENUM = { type: 'enum', values: ['a', 'b', null], default: 'a' };
-const LIST = { type: 'array_enum', values: ['x', 'y'], default: ['x'] };
+const LIST = { type: 'array_string', default: ['x'] };
 
 // --- refused ---------------------------------------------------------------
 
@@ -29,16 +29,6 @@ test('refused: a non-member on an enum', () => {
 
 test('refused: the string "true" on a bool', () => {
   assert.deepEqual(codes({ type: 'bool', default: false, explain: e('true') }), ['explained-value-refused']);
-});
-
-test('refused: a non-member on an array_enum', () => {
-  assert.deepEqual(codes({ ...LIST, explain: e('x', 'z') }), ['explained-value-refused']);
-});
-
-test('refused: a string failing the grammar on a string_or_null key', () => {
-  const spec = { type: 'string_or_null', grammar: 'model_id', default: null };
-  assert.deepEqual(codes({ ...spec, explain: e('has space') }), ['explained-value-refused']);
-  assert.deepEqual(codes({ ...spec, explain: e('gpt-5', null) }), []);
 });
 
 test('refused: null on a list key whose default is not null', () => {
@@ -54,15 +44,11 @@ test('refused: an enum entry equal to a default that values no longer holds', ()
 
 // --- accepted --------------------------------------------------------------
 
-test('accepted: null on a list key whose default is null', () => {
-  assert.deepEqual(codes({ ...LIST, default: null, explain: e(null, 'x') }), []);
-});
-
 test('accepted: a bare entry with no text', () => {
   assert.deepEqual(codes({ ...ENUM, explain: [{ value: 'a' }] }), []);
 });
 
-test('accepted: a member of an array_enum is tested as a one-member list', () => {
+test('accepted: an entry of a list key is judged as a list of one', () => {
   assert.deepEqual(codes({ ...LIST, explain: [{ value: 'x', text: 't' }, { value: 'y' }] }), []);
 });
 

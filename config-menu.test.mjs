@@ -10,10 +10,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config.md'), 'utf8');
 const CONFIG_MJS = join(ROOT, 'cadence-core', 'bin', 'config.mjs');
 const MENU_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-menu.md'), 'utf8');
-const TESTING_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-testing.md'), 'utf8');
 const ROLES_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-roles.md'), 'utf8');
-const REVIEW_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-review.md'), 'utf8');
-const SURFACES_MD = readFileSync(join(ROOT, 'cadence-core', 'workflows', 'config-surfaces.md'), 'utf8');
 
 const flat = (text) => text.replace(/\s+/g, ' ');
 
@@ -41,7 +38,7 @@ const group = flat(section(MENU_MD, 'A group'));
 const sentence = flat(section(MENU_MD, 'A sentence'));
 
 test('flags and a leading assignment take precedence over the menu', () => {
-  inOrder(route, '`--review`', '`--surfaces`', '`--testing`', '`--roles`', '`--walk`', 'starts with `<key>=`', 'Opening screen');
+  inOrder(route, '`--roles`', '`--walk`', 'starts with `<key>=`', 'Opening screen');
   assert.match(route, /`--walk`.*The walk/);
   assert.match(route, /starts with `<key>=`.*Direct set/);
   assert.match(route, /next `<key>=`.*end.*spaces/);
@@ -67,26 +64,21 @@ test('the menu reads layers and waits for a number or a sentence without a choic
 });
 
 test('group choices use layer values and send guided changes to their own setup', () => {
-  inOrder(group, 'layers --group "<name>"', '`dropped`', '`applies: false`', 'layers --key <key>', '`no_effect`', '**Saving**');
-  for (const [flag, name] of [['--roles', 'Models and effort'], ['--surfaces', 'When reviews run'],
-    ['--review', 'Who reviews'], ['--testing', 'Testing']]) {
-    assert.ok(group.includes('`' + flag + '` for ' + name), flag);
-  }
+  inOrder(group, 'layers --group "<name>"', 'layers --key <key>', '**Saving**');
+  assert.ok(group.includes('`--roles` for Models and effort'));
   assert.match(group, /layers --group "<name>" --advanced/);
-  assert.match(group, /Risk surfaces.*`review\.providers`.*Review provider setup/);
-  assert.match(group, /`git\.auto_close`.*`review\.reviewers`.*file being written/);
-  assert.match(group, /`done`.*Where worktrees start.*Before ending/);
+  assert.match(group, /`git\.guard_bypass`.*file being written/);
+  assert.match(group, /`done`.*Where worktrees start/);
 });
 
-test('a sentence filters the redirected catalog before provider setup or saving', () => {
+test('a sentence filters the redirected catalog before saving', () => {
   inOrder(sentence, 'mktemp -d', '"$D/run-token"', 'config.mjs" catalog > "$D/catalog.json"',
-    'node -e', 'scratch-stale', 'scratch-unreadable', 'scratch-shape', 'Review provider setup', '**Saving**', '`done`');
+    'node -e', 'scratch-stale', 'scratch-unreadable', 'scratch-shape', '**Saving**', '`done`');
   assert.match(sentence, /`scratch-`.*stop/);
-  assert.match(sentence, /outside reviewer/);
 });
 
 test('walk, menu and guided settings use the same guarded save', () => {
-  const guided = [TESTING_MD, ROLES_MD, REVIEW_MD, SURFACES_MD];
+  const guided = [ROLES_MD];
   for (const text of [walk, group, sentence, ...guided]) {
     assert.match(text, /\*\*Saving\*\*/);
     assert.doesNotMatch(text, /config\.mjs" set /);
@@ -107,9 +99,9 @@ test('explicit assignments go through saving without an extra confirmation', () 
   assert.doesNotMatch(direct, /preview|AskUserQuestion/);
 });
 
-test('auto-close asks separately about the second file even if the project already opted in', () => {
-  assert.match(group, /already turns `git\.auto_close` on.*second file.*asked/);
-  inOrder(saving, 'config.mjs" set [--global]', '`git.auto_close`', '`second_file`', 'question:', 'options:');
+test('the two-yes key asks separately about the second file even if the project already opted in', () => {
+  assert.match(group, /already turns `git\.guard_bypass` on.*second file.*asked/);
+  inOrder(saving, 'config.mjs" set [--global]', '`git.guard_bypass`', '`second_file`', 'question:', 'options:');
   assert.match(saving, /every project.*stays off/);
 });
 
@@ -158,7 +150,7 @@ test('workflow.config_menu reads false when unset and true when the repo or the 
 });
 
 test('the repo write leaves each both-file key off, and the global write the menu offers turns it on', () => {
-  for (const key of ['git.auto_close']) {
+  for (const key of ['git.guard_bypass']) {
     const root = mkdtempSync(join(tmpdir(), 'cad-second-file-'));
     try {
       mkdirSync(join(root, '.planning'));
@@ -182,8 +174,7 @@ test('the docs and the skill say the menu is opt-in and how to turn it on', () =
   const read = (...p) => readFileSync(join(ROOT, ...p), 'utf8');
   for (const [name, text] of [['skill', read('skills', 'cad-config', 'SKILL.md')],
     ['guide', read('docs', 'guide', 'configuration', 'index.md')],
-    ['commands', read('docs', 'guide', 'reference', 'commands.md')],
-    ['COMMANDS', read('cadence-core', 'references', 'COMMANDS.md')]]) {
+    ['commands', read('docs', 'guide', 'reference', 'commands.md')]]) {
     assert.match(flat(text), /workflow\.config_menu/, `${name} does not name the switch`);
     assert.match(flat(text), /off( by default)?/i, `${name} does not say it is off`);
   }

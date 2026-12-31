@@ -16,35 +16,22 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 // --- the retired rail, pinned byte for byte (CER-01 AC4, D-03) ---------------
 
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
-const RETIRED_KEYS_SHA256 = '67afa05dffbfb4e4fc886800c92a5b4700ce4141124790196bcfce53b0cf9789';
+// Re-pinned for the version 7 retirements: the user's rulings on taking out the dropped commands are the decision
+// a change to that file has to be.
+const RETIRED_KEYS_SHA256 = '9c7c1661366136ed374603b64fd1ed89f9242666c21a5ee1315a44f3a930eaff';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
-  // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key
-  // cannot live in config.schema.json and the retired registry at once, so
-  // CER-01 gives the floor back through a NEW key - `waive_routing_floor` inside
-  // `review.triggers.risk_surface` - rather than by reviving these. Un-retiring
-  // one would put the same name in both places and make the write face refuse a
-  // key the schema advertises. `stakes` is the same rule running the other way:
-  // it left the schema in v3.7.12 and joined this map in the same commit, and it
-  // may not be in both.
+  // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key cannot live in config.schema.json and
+  // the retired registry at once. `stakes` is the same rule running the other way: it left the schema in v3.7.12 and
+  // joined this map in the same commit, and it may not be in both.
   //
-  // WHAT TO DO WHEN THIS GOES RED: re-read D-03 before re-pinning. A deliberate
-  // edit to that file is a DECISION, not a refresh, and updating the constant to
-  // whatever the file now hashes to is how the decision gets reversed by
+  // WHAT TO DO WHEN THIS GOES RED: re-read D-03 before re-pinning. A deliberate edit to that file is a DECISION,
+  // not a refresh, and updating the constant to whatever the file now hashes to is how the decision gets reversed by
   // somebody who never read it.
-  //
-  // AND WHAT THE EIGHT DETAILS SAY NOW (ledger decision 7a): each names
-  // `review.triggers.risk_surface.waive_routing_floor` and its own surface as the
-  // value to add to that list, and says the commit-time `risk_surface` review
-  // still judges the actual diff. `replacement` stays null on purpose: the old
-  // keys were per-surface bools and the new one is an `array_enum`, so a
-  // `use "<key>" instead` line would read as a drop-in.
   const sha = createHash('sha256').update(readFileSync(RETIRED_KEYS_FILE)).digest('hex');
   assert.equal(sha, RETIRED_KEYS_SHA256,
-    'cadence-core/bin/lib/retired-keys.mjs changed. CER-01 D-03 locks this file: '
-    + 'the eight risk.override.* keys stay retired and the floor is waived '
-    + 'through review.triggers.risk_surface.waive_routing_floor instead. '
-    + 'Re-read D-03 before re-pinning this digest.');
+    'cadence-core/bin/lib/retired-keys.mjs changed. CER-01 D-03 locks this file: the eight risk.override.* keys stay '
+    + 'retired. Re-read D-03 before re-pinning this digest.');
 });
 
 // --- retiredKeyError: the write face ------------------------------------------
@@ -78,22 +65,25 @@ test('stakes reads as a v3.7.12 retirement naming the roles block and the interv
   assert.doesNotMatch(e, /use "/);            // no single key replaces a level
 });
 
-test('model.auto.escalate_on_failure names the promoted key', () => {
-  assert.match(retiredKeyError('model.auto.escalate_on_failure'),
-    /use "model\.escalate_on_failure"/);
+test('model.auto.escalate_on_failure reads as a removal, saying a failed try is not retried harder', () => {
+  const e = retiredKeyError('model.auto.escalate_on_failure');
+  assert.match(e, /retired in v2\.0\.0/);
+  assert.match(e, /isn't retried at a harder effort anymore/);
+  assert.doesNotMatch(e, /use "/);
 });
 
 test('model.auto.ceiling reads as a removal, naming no replacement key', () => {
   const e = retiredKeyError('model.auto.ceiling');
   assert.match(e, /retired in v2\.0\.0/);
   assert.match(e, /removed with the `auto` mode/);
+  assert.match(e, /isn't retried at a harder effort anymore/);
   assert.doesNotMatch(e, /use "/);   // nothing took its place
 });
 
 test('model.auto.max_escalations reads as a removal, naming no replacement key', () => {
   const e = retiredKeyError('model.auto.max_escalations');
   assert.match(e, /retired in v2\.0\.0/);
-  assert.match(e, /retry rung its own routing cell names/); // why there is no second step to cap
+  assert.match(e, /isn't retried at a harder effort anymore/); // why there is nothing to cap
   assert.doesNotMatch(e, /use "/);
 });
 
@@ -104,13 +94,13 @@ test('review.mode is quiet on read and refused on write', () => {
 
 test('the risk review gate is quiet on read and refused on write', () => {
   assert.deepEqual(retiredKeysIn({ review: { triggers: { risk_surface: { gate: 'off' } } } }), []);
-  assert.match(retiredKeyError('review.triggers.risk_surface.gate'), /^retired in v6\.0\.1: .*always blocks/);
+  assert.match(retiredKeyError('review.triggers.risk_surface.gate'), /^retired in v6\.0\.1: .*risky code review is gone/);
 });
 
-test('a live key is not retired: review.consult.tier and workflow.plan_check both return null', () => {
+test('a live key is not retired: review.triggers.plan.tier and workflow.plan_check both return null', () => {
   // `stakes` was this row's first sample until v3.7.12 retired it; the row still
   // needs a key the schema DOES hold, or it stops distinguishing anything.
-  assert.equal(retiredKeyError('review.consult.tier'), null);
+  assert.equal(retiredKeyError('review.triggers.plan.tier'), null);
   assert.equal(retiredKeyError('workflow.plan_check'), null);
 });
 
@@ -129,7 +119,7 @@ test('RETIRED_KEYS is frozen, so a caller cannot edit the shared map', () => {
 test('review.triggers.pre_ship.gate reads as a removal naming the milestone', () => {
   const e = retiredKeyError('review.triggers.pre_ship.gate');
   assert.match(e, /retired in v3\.2\.0/);
-  assert.match(e, /risk_surface/);          // what still gates the close
+  assert.match(e, /reviews every plan and everything built/);  // so there is nothing to set
   assert.doesNotMatch(e, /use "/);          // nothing took its place
 });
 
@@ -143,14 +133,15 @@ test('review.triggers.pre_ship.tier and .effort each name v3.2.0 too', () => {
 
 /**
  * One row's contract: retired in v3.11.1, no replacement key, and a detail that
- * names the interview and both unset commands for that exact key.
+ * names both unset commands for that exact key and no testing policy to accept.
  * @param {string} key
  */
 function assertLegacySwitchRow(key) {
   const e = retiredKeyError(key);
   assert.match(e, /^retired in v3\.11\.1: /);
   assert.doesNotMatch(e, /use "/);
-  assert.ok(e.includes('/cad-config --testing'));
+  assert.ok(!e.includes('--testing'), e);
+  assert.ok(!e.includes('testing policy'), e);
   assert.ok(e.includes(`config.mjs unset ${key} `) || e.includes(`config.mjs unset ${key}\``));
   assert.ok(e.includes(`config.mjs unset --global ${key}`));
   const w = retiredKeysIn(Object.fromEntries([[key.split('.')[0], { [key.split('.')[1]]: false }]]));
@@ -174,54 +165,90 @@ test('workflow.independent_rerun is retired in v3.11.1 and its detail names both
   assertLegacySwitchRow('workflow.independent_rerun');
 });
 
+// --- the settings that went in version 7 --------------------------------------
+
+const WENT_IN_V7 = [
+  'testing.scope', 'testing.coverage.lines', 'testing.coverage.branches', 'testing.coverage.statements',
+  'testing.coverage.include', 'testing.coverage.exclude', 'testing.coverage.commands', 'testing.strong_areas',
+  'testing.required_jobs', 'git.forge_provider', 'git.forge_repo', 'git.forge_host',
+  'model.escalate_on_failure', 'git.auto_branch', 'git.create_tag', 'git.on_land_cleanup', 'git.issue_check',
+  'git.auto_close', 'planning.commit_docs', 'memory.backend', 'review.triggers.plan.gate', 'review.triggers.diff.gate',
+  'review.triggers.diff.when', 'review.triggers.risk_surface.tier', 'review.triggers.risk_surface.effort',
+  'review.consult.enabled', 'review.consult.tier', 'review.consult.effort', 'review.consult.attempt_threshold',
+  'review.decision_review.tier', 'review.decision_review.effort',
+  'review.triggers.risk_surface.surfaces', 'review.triggers.risk_surface.waive_routing_floor', 'review.reviewers',
+  ...['openai', 'gemini', 'deepseek', 'deepinfra'].flatMap((name) => ['flagship', 'balanced', 'cheap'].map((tier) => `review.providers.${name}.tiers.${tier}`)),
+];
+
+test('each setting that went in version 7 is refused on a write and warned about once, also when its value is null', () => {
+  for (const key of WENT_IN_V7) {
+    const e = retiredKeyError(key);
+    assert.match(e, /^retired in v7\.0\.0: /, key);
+    assert.ok(e.includes(`config.mjs unset ${key}\``), e);
+    assert.ok(e.includes(`config.mjs unset --global ${key}\``), e);
+    const nested = (value) => key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value);
+    for (const value of ['x', null]) {
+      const w = retiredKeysIn(nested(value));
+      assert.equal(w.length, 1, `${key}: ${JSON.stringify(w)}`);
+      assert.match(w[0], /was retired in v7\.0\.0 and is ignored/, key);
+    }
+  }
+});
+
+test('a config that holds every setting that went in version 7 gets one warning for each', () => {
+  const all = {};
+  for (const key of WENT_IN_V7) {
+    const parts = key.split('.');
+    let node = all;
+    for (const part of parts.slice(0, -1)) node = node[part] ??= {};
+    node[parts.at(-1)] = null;
+  }
+  assert.equal(retiredKeysIn(all).length, WENT_IN_V7.length);
+});
+
 // --- the eight risk.override.* keys (v2.7.0, decision 7a) ---------------------
 
-const WAIVER_KEY = 'review.triggers.risk_surface.waive_routing_floor';
-
 /**
- * One row's contract: retired in v2.7.0, no replacement key, and a detail that names the waiver key and this
- * row's own surface as the value to add to it.
+ * One row's contract: retired in v2.7.0, no replacement key, and a detail that says there is nothing left to waive.
  * @param {string} surface
  */
 function assertRiskOverrideRow(surface) {
   const key = `risk.override.${surface}`;
   const e = retiredKeyError(key);
-  assert.match(e, /^retired in v2\.7\.0: /);
-  assert.ok(e.includes(WAIVER_KEY), e);
-  assert.ok(e.includes(`\`${surface}\``), e);
+  assert.match(e, /^retired in v2\.7\.0: .*nothing to waive/);
   assert.doesNotMatch(e, /use "/);
   assert.equal(RETIRED_KEYS[key].replacement, null);
 }
 
-test('risk.override.auth is retired in v2.7.0 and its detail names the waiver key and auth', () => {
+test('risk.override.auth is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('auth');
 });
 
-test('risk.override.migrations is retired in v2.7.0 and its detail names the waiver key and migrations', () => {
+test('risk.override.migrations is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('migrations');
 });
 
-test('risk.override.billing is retired in v2.7.0 and its detail names the waiver key and billing', () => {
+test('risk.override.billing is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('billing');
 });
 
-test('risk.override.concurrency is retired in v2.7.0 and its detail names the waiver key and concurrency', () => {
+test('risk.override.concurrency is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('concurrency');
 });
 
-test('risk.override.destructive is retired in v2.7.0 and its detail names the waiver key and destructive', () => {
+test('risk.override.destructive is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('destructive');
 });
 
-test('risk.override.secrets is retired in v2.7.0 and its detail names the waiver key and secrets', () => {
+test('risk.override.secrets is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('secrets');
 });
 
-test('risk.override.api_contract is retired in v2.7.0 and its detail names the waiver key and api_contract', () => {
+test('risk.override.api_contract is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('api_contract');
 });
 
-test('risk.override.untrusted_input is retired in v2.7.0 and its detail names the waiver key and untrusted_input', () => {
+test('risk.override.untrusted_input is retired in v2.7.0 and says there is nothing to waive', () => {
   assertRiskOverrideRow('untrusted_input');
 });
 
@@ -372,7 +399,7 @@ test('a live config warns about nothing', () => {
   // the opposite of what this row is for.
   assert.deepEqual(retiredKeysIn({
     workflow: { plan_check: true },
-    model: { escalate_on_failure: true },
+    parallelization: { enabled: true },
     roles: { 'cad-executor': { model: 'opus', effort: 'high' } },
   }), []);
 });
@@ -439,10 +466,10 @@ test('the guard costs the vocabulary nothing: a real retirement still reports si
   // key that IS retired, because every row is an own property of the frozen
   // literal. Checked on a row carrying all three fields at once - a non-default
   // `since` would have read as v2.0.0, and a dropped `detail` as `undefined`.
-  const withReplacement = retiredKeyError('model.auto.escalate_on_failure');
-  assert.match(withReplacement, /^retired in v2\.0\.0: /);          // its own since
-  assert.match(withReplacement, /use "model\.escalate_on_failure" instead/);
-  assert.match(withReplacement, /honoured on every dispatch/);       // its own detail
+  const withReplacement = retiredKeyError('model.effort.cad-planner');
+  assert.match(withReplacement, /^retired in v4\.0\.0: /);          // its own since
+  assert.match(withReplacement, /use "roles\.cad-planner\.effort" instead/);
+  assert.match(withReplacement, /routing reads nothing from this key/); // its own detail
   assert.doesNotMatch(withReplacement, /undefined/);
 
   // And a row whose `since` is NOT the v2.0.0 default, with no replacement.

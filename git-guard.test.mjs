@@ -122,7 +122,7 @@ test('git push from a linked worktree beneath the project asks', (t) => {
   const d = guard('git push origin agent-x:main', wt);
   assert.notEqual(d, null);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /cad-land/);
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes\. Approve only if you are deliberately publishing\./);
   assert.equal(guard('git push origin agent-x', wt), null);
 });
 
@@ -158,22 +158,13 @@ test('a commit from a linked worktree is judged exactly as before: silent', (t) 
   assert.equal(guard('git commit -m x', wt), null);
 });
 
-test('a push asks only when it reaches a protected branch (publishing is /cad-land\'s call)', (t) => {
+test('a push asks only when it reaches a protected branch', (t) => {
   const dir = project(t, 'feature');
   assert.equal(guard('git push origin feature', dir), null);
   const d = guard('git push origin feature:main', dir);
   assert.equal(d.hookEventName, 'PreToolUse'); // the harness routes on this
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /cad-land/);
-});
-
-test('auto_close true exempts no push that reaches a protected branch', (t) => {
-  // auto_close is no push exemption: cad-land's sanctioned publish runs through
-  // the git-publish seam as a subprocess argv push this Bash hook never sees.
-  const dir = project(t, 'main', { git: { auto_close: true } });
-  const d = guard('git push -u origin main', dir);
-  assert.notEqual(d, null);
-  assert.equal(d.permissionDecision, 'ask');
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes\. Approve only if you are deliberately publishing\./);
 });
 
 test('compound command still catches the push half', (t) => {
@@ -430,7 +421,7 @@ test('a torn layer still asks about a push and names the failed config', (t) => 
   const dir = tornProject(t, 'feature/x');
   const d = guard('git push', dir);
   assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /\/cad-land/);
+  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes/);
   assert.ok(d.permissionDecisionReason.includes(join(dir, '.planning', 'config.json')));
 });
 
@@ -515,22 +506,9 @@ test('a torn repo layer never CANCELS a deny the global layer configured', (t) =
   assert.match(d.permissionDecisionReason, /protected branch/);
 });
 
-// Review gates cannot change the protected-branch guard.
-
 const GUARD_SRC = readFileSync(GUARD, 'utf8');
 
-test('census: no gate value reaches the protected-branch guard (D-11)', () => {
-  // The five names `review.triggers.<t>.gate` accepts. Matched as STRING
-  // LITERALS, not as English: the source comments legitimately say "taken off
-  // the call" and "the old deny gate", and a gate a hook could act on is a
-  // quoted value or nothing.
-  for (const gate of ['off', 'advisory', 'deferred', 'blocking', 'adjudicated']) {
-    const re = new RegExp("['\"]" + gate + "['\"]", 'g');
-    assert.equal(GUARD_SRC.match(re), null,
-      `git-guard.mjs names the gate value "${gate}". The guard decides where a `
-      + 'commit may land independently of the review result.');
-  }
-
+test('census: the protected-branch guard reads and imports no more than its rails need (D-11)', () => {
   // What branchDecision consults from the merged config, as the dotted paths
   // the source spells. `config.json` is the layer FILENAME, not a key, so the
   // config arm excludes it by name rather than by a second allowlist.
@@ -544,10 +522,9 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
     'git-guard.mjs reads a second branch of the merged config. `git` is the '
     + 'whole of what this hook consults (D-11).');
 
-  // The bypass the two rules above cannot see: importing the resolver and
-  // handing it a config, so no gate name and no config path is ever spelled
-  // here. The import set is pinned whole - a new dependency in this file is
-  // the rail moving, whatever it is for. It counts the commit rail's
+  // The bypass the rules above cannot see: importing a resolver and handing it
+  // a config, so no config path is ever spelled here. The import set is pinned
+  // whole - a new dependency in this file is the rail moving, whatever it is for. It counts the commit rail's
   // `import('...')` loads as well as the static `from '...'` ones.
   const imports = (GUARD_SRC.match(new RegExp("(?:from |import\\()'[^']+'", 'g')) || [])
     .map((m) => m.slice(m.indexOf("'") + 1, -1));
@@ -561,23 +538,6 @@ test('census: no gate value reaches the protected-branch guard (D-11)', () => {
   ], 'git-guard.mjs gained an import. The guard is frozen at the rails it '
     + 'already holds; a routing seam imported here is exactly the plumbing '
     + 'D-11 forbids.');
-});
-
-test('a deferred gate in the config layer changes no guard decision', (t) => {
-  const bare = guard('git commit -m "x"', project(t, 'main', { git: {} }));
-  const withGate = guard('git commit -m "x"', project(t, 'main', {
-    git: {},
-    review: { triggers: { risk_surface: { gate: 'deferred' } } },
-  }));
-  assert.equal(JSON.stringify(withGate), JSON.stringify(bare),
-    'a deferred gate moved the protected-branch decision');
-  assert.equal(bare.permissionDecision, 'ask');
-
-  // And the silent arm stays silent: a gate value cannot manufacture a rail on
-  // a task branch either.
-  assert.equal(guard('git commit -m "x"', project(t, 'improve/thing', {
-    review: { triggers: { risk_surface: { gate: 'deferred' } } },
-  })), null);
 });
 
 // --- The commit rail follows `-C` to the repository the commit lands in. ----
@@ -753,13 +713,21 @@ test('a request opened or merged from Bash asks, with the bypass in both layers 
   }
 });
 
-test('a request rail stays silent on a view, a mention, the seam, and outside a project', (t) => {
+test('a request rail stays silent on a view, a mention, a script, and outside a project', (t) => {
   const dir = project(t, 'main');
   for (const command of ['gh pr view 5', 'gh pr list', 'glab mr view 5', 'echo "gh pr merge"',
-    'node cadence-core/bin/git-publish.mjs merge --dir . --forge github']) {
+    'node scripts/publish.mjs merge --dir . --forge github']) {
     assert.equal(guard(command, dir), null, command);
   }
   assert.equal(guard('gh pr merge 5', tmp(t, 'cad-guard-plain-')), null);
+});
+
+test('the request rail says whether it opens or merges, and which command line', (t) => {
+  const dir = project(t, 'feat');
+  assert.equal(guard('gh pr create --fill', dir).permissionDecisionReason,
+    'Cadence rail: this opens a pull or merge request (gh). Approve only if you mean to open it yourself now.');
+  assert.equal(guard('gh pr merge 5', dir).permissionDecisionReason,
+    'Cadence rail: this merges a pull or merge request (gh). Approve only if you mean to merge it yourself now.');
 });
 
 test('git merge onto a protected branch asks, and onto a task branch is silent', (t) => {

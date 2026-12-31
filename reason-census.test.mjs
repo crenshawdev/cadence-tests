@@ -11,22 +11,15 @@ import { escapeRe } from '../cadence-core/bin/lib/text-util.mjs';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const REASON_TOKENS = Object.freeze([
-  'auto-close-off', 'bad-args', 'bad-command',
-  'bad-json', 'bad-payload', 'bad-provider', 'bad-query', 'bad-schema',
+  'bad-args', 'bad-command',
+  'bad-json', 'bad-payload', 'bad-provider', 'bad-schema',
   'bad-shape',
-  'config-parse-failed', 'create-failed',
-  'git-failed', 'http', 'invalid', 'line-count-drift', 'missing-file', 'no-diff',
-  'no-key', 'no-output', 'no-payload',
-  'no-range', 'no-record', 'no-root',
-  'no-staged-set',
-  'over-cap', 'push-failed',
-  'read', 'reap-failed', 'record-exists', 'surfaces-unanswered',
-  'the repository selector is not an owner/name a forge serves',
-  'this create was not confirmed: no repository is created without the user answering the question first',
-  'undeclared-census-files', 'undeclared-files',
+  'http', 'invalid', 'line-count-drift', 'missing-file',
+  'no-key', 'no-output', 'no-root',
+  'over-cap',
+  'read',
   'unknown-key', 'unknown-role',
-  'unreadable-trace',
-  'unrepresentable-paths', 'unresolved', 'unresolved-range',
+  'unresolved',
   'unsupported-extension',
 ]);
 
@@ -92,9 +85,9 @@ test('the method reads LITERALS only: no sentinel and no expression is on the li
 
 test('the derivation reaches the whole bin tree, so no arm above is vacuous', () => {
   const sites = refusalSites(REPO);
-  assert.ok(sites.length >= 199, `only ${sites.length} refusal sites - the scan has gone quiet`);
+  assert.ok(sites.length >= 62, `only ${sites.length} refusal sites - the scan has gone quiet`);
   const files = new Set(sites.map((s) => s.file));
-  assert.ok(files.size > 10, `only ${files.size} files carry a refusal`);
+  assert.ok(files.size > 5, `only ${files.size} files carry a refusal`);
   const literals = sites.filter(isLiteral);
   assert.ok(literals.length > 0 && literals.length < sites.length,
     'both classes are non-empty, so the literal test is not answering the same way twice');

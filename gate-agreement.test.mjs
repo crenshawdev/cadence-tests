@@ -1,32 +1,30 @@
-// Check the gate, tier and effort defaults for each review trigger.
+// Check the tier and effort defaults for each review trigger.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gateAgreementIssues, gateTriggers } from '../cadence-core/bin/lib/gate-agreement.mjs';
+import { gateAgreementIssues, reviewTriggers } from '../cadence-core/bin/lib/gate-agreement.mjs';
 
-const GATES = ['off', 'advisory', 'blocking', 'adjudicated'];
 const TIERS = ['flagship', 'balanced', 'cheap'];
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
 /** The enum each field is judged against - the row's OWN `values`, per the lib. */
-const VALUES = { gate: GATES, tier: TIERS, effort: EFFORTS };
+const VALUES = { tier: TIERS, effort: EFFORTS };
 
-// These gate rows lack a stated default and have no corresponding tier or effort rows.
+// Rows that state no default in their purpose.
 const PRE_PATCH = {
-  'review.triggers.plan.gate': {
-    type: 'enum', values: GATES, default: 'adjudicated', src: 'repo',
-    purpose: 'How the plan review gates',
+  'review.triggers.plan.tier': {
+    type: 'enum', values: TIERS, default: 'flagship', src: 'repo',
+    purpose: 'Model tier for the plan review',
   },
-  'review.triggers.diff.gate': {
-    type: 'enum', values: GATES, default: 'advisory', src: 'repo',
-    purpose: 'How the diff review gates',
+  'review.triggers.diff.tier': {
+    type: 'enum', values: TIERS, default: 'balanced', src: 'repo',
+    purpose: 'Model tier for the diff review',
   },
 };
 
 /** The defaults the shipped rows carry, keyed the way `clean` walks them. */
 const SHIPPED_DEFAULTS = {
-  plan: { gate: 'advisory', tier: 'cheap', effort: 'low' },
-  diff: { gate: 'off', tier: 'cheap', effort: 'minimal' },
-  risk_surface: { tier: 'cheap', effort: 'low' },
+  plan: { tier: 'cheap', effort: 'low' },
+  diff: { tier: 'cheap', effort: 'minimal' },
 };
 
 /** @param {Record<string, any>} [overrides] */
@@ -51,58 +49,56 @@ const codes = (keys) => gateAgreementIssues(keys).map((i) => i.code);
 
 // --- the trigger list is DERIVED (D-09) --------------------------------------
 
-test('gateTriggers reads the trigger names off the schema, in key order', () => {
-  assert.deepEqual(gateTriggers(clean()), ['plan', 'diff', 'risk_surface']);
+test('reviewTriggers reads the trigger names off the schema, in key order', () => {
+  assert.deepEqual(reviewTriggers(clean()), ['plan', 'diff']);
 });
 
-test('gateTriggers ignores tier/effort/surfaces keys and any non-gate leaf', () => {
-  assert.deepEqual(gateTriggers({
-    'review.triggers.plan.gate': {},
+test('reviewTriggers ignores effort and surfaces keys and any non-tier leaf', () => {
+  assert.deepEqual(reviewTriggers({
     'review.triggers.plan.tier': {},
+    'review.triggers.plan.effort': {},
     'review.triggers.risk_surface.surfaces': {},
     'review.reviewers': {},
-    'review.triggers.gate': {},
-    'review.triggers.deep.nested.gate': {},
+    'review.triggers.tier': {},
+    'review.triggers.deep.nested.tier': {},
   }), ['plan']);
 });
 
-test('a fifth trigger is walked the day its key lands, with no edit here', () => {
+test('a third trigger is walked the day its key lands, with no edit here', () => {
   const keys = clean();
-  keys['review.triggers.spike.gate'] = {
-    type: 'enum', values: GATES, default: 'nonesuch', purpose: 'How the spike review gates',
+  keys['review.triggers.spike.tier'] = {
+    type: 'enum', values: TIERS, default: 'nonesuch', purpose: 'Model tier for the spike review',
   };
   const found = gateAgreementIssues(keys);
   assert.ok(found.some((i) => i.code === 'gate-default-invalid' && /spike/.test(i.detail)),
     JSON.stringify(found));
 });
 
-test('a schema with no gate rows at all yields nothing', () => {
+test('a schema with no trigger rows at all yields nothing', () => {
   assert.deepEqual(gateAgreementIssues({ 'review.reviewers': {} }), []);
 });
 
-test('all THREE fields of a trigger are walked, not the gate alone', () => {
+test('BOTH fields of a trigger are walked, not the tier alone', () => {
   const keys = clean();
-  delete keys['review.triggers.plan.tier'];
   delete keys['review.triggers.plan.effort'];
   const found = gateAgreementIssues(keys);
-  assert.deepEqual(found.map((i) => i.code), ['gate-row-malformed', 'gate-row-malformed']);
-  assert.match(found[0].detail, /review\.triggers\.plan\.tier/);
-  assert.match(found[1].detail, /review\.triggers\.plan\.effort/);
+  assert.deepEqual(found.map((i) => i.code), ['gate-row-malformed']);
+  assert.match(found[0].detail, /review\.triggers\.plan\.effort/);
 });
 
-// --- AC1: the pre-patch schema, held to the rule that did not exist yet -------
+// --- AC1: a schema that states no default, held to the rule -------------------
 
-test('AC1: every pre-patch purpose states no default, so each is reported', () => {
+test('AC1: a purpose that states no default is reported, each one', () => {
   const missing = gateAgreementIssues(PRE_PATCH).filter((i) => i.code === 'gate-prose-missing');
   for (const trigger of ['plan', 'diff']) {
-    assert.ok(missing.some((i) => i.detail.includes(`review.triggers.${trigger}.gate`)),
+    assert.ok(missing.some((i) => i.detail.includes(`review.triggers.${trigger}.tier`)),
       `${trigger}: ${JSON.stringify(missing)}`);
   }
 });
 
-test('AC1: the pre-patch defaults are all real gates, so none is invalid', () => {
-  const bad = gateAgreementIssues(PRE_PATCH).filter((i) => i.code === 'gate-default-invalid');
-  assert.deepEqual(bad, []);
+test('AC1: those defaults are all real members, so none is invalid', () => {
+  const rows = gateAgreementIssues(PRE_PATCH).filter((i) => i.code === 'gate-default-invalid');
+  assert.deepEqual(rows, []);
 });
 
 // --- the reconciled rows are clean -------------------------------------------
@@ -114,29 +110,29 @@ test('a real default with a purpose naming it yields no problem at all', () => {
 // --- the prose half ----------------------------------------------------------
 
 test('a purpose naming NO member is gate-prose-missing, naming the key', () => {
-  const keys = clean({ 'plan.gate': { purpose: 'How the plan review gates' } });
+  const keys = clean({ 'plan.tier': { purpose: 'Model tier for the plan review' } });
   const found = gateAgreementIssues(keys);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].code, 'gate-prose-missing');
-  assert.match(found[0].detail, /review\.triggers\.plan\.gate/);
+  assert.match(found[0].detail, /review\.triggers\.plan\.tier/);
 });
 
 test('a purpose naming a DIFFERENT member is gate-prose-drift, naming both values', () => {
-  const keys = clean({ 'diff.gate': {
-    purpose: 'How the diff review gates. Defaults to `blocking`',
+  const keys = clean({ 'diff.tier': {
+    purpose: 'Model tier for the diff review. Defaults to `flagship`',
   } });
   const found = gateAgreementIssues(keys);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].code, 'gate-prose-drift');
-  assert.match(found[0].detail, /"blocking"/);
-  assert.match(found[0].detail, /"off"/);
+  assert.match(found[0].detail, /"flagship"/);
+  assert.match(found[0].detail, /"cheap"/);
 });
 
 test('the prose half is MANDATORY - a correct default does not excuse silent prose', () => {
   // The opt-in version of this rule is silenced by deleting one sentence, which
   // is the hole check 14 closes for CONTRACTS rows.
-  const keys = clean({ 'risk_surface.tier': {
-    purpose: 'Model tier for the risk-surface review',
+  const keys = clean({ 'diff.effort': {
+    purpose: 'Reasoning effort for the diff review',
   } });
   assert.deepEqual(codes(keys), ['gate-prose-missing']);
 });
@@ -149,7 +145,7 @@ test('a purpose that is not a string is gate-prose-missing, and says that is why
 });
 
 test('the clause grammar is case-insensitive and takes an unwrapped value', () => {
-  const keys = clean({ 'diff.gate': { purpose: 'DEFAULTS TO off, and it fires nothing' } });
+  const keys = clean({ 'diff.tier': { purpose: 'DEFAULTS TO cheap, the least strong' } });
   assert.deepEqual(gateAgreementIssues(keys), []);
 });
 
@@ -161,17 +157,17 @@ test('the clause grammar takes "default to" and a quoted value too', () => {
 test('naming a member OUTSIDE the clause is free prose, not a claim', () => {
   // A purpose is allowed to list the other members and say what they do; only a
   // `defaults to <value>` clause states what the row answers.
-  const keys = clean({ 'plan.gate': {
-    purpose: 'How the plan review gates. Defaults to `advisory`; set `blocking` to stop '
-      + 'execution, `off` to skip it, `adjudicated` to demand a panel',
+  const keys = clean({ 'plan.tier': {
+    purpose: 'Model tier for the plan review. Defaults to `cheap`; set `balanced` for more, '
+      + '`flagship` for the strongest',
   } });
   assert.deepEqual(gateAgreementIssues(keys), []);
 });
 
 test('a member that only PREFIXES a word in the purpose does not count as a clause', () => {
-  // `off` inside `offset`: the value has to end where the clause does, or the
+  // `cheap` inside `cheapest`: the value has to end where the clause does, or the
   // rule reports agreement it never read.
-  const keys = clean({ 'diff.gate': { purpose: 'How the diff review defaults to offsets' } });
+  const keys = clean({ 'diff.tier': { purpose: 'How the diff review defaults to cheapest' } });
   assert.deepEqual(codes(keys), ['gate-prose-missing']);
 });
 
@@ -180,9 +176,9 @@ test('a member that only PREFIXES a word in the purpose does not count as a clau
 test('a NULL default is gate-default-invalid - the sentinel is gone', () => {
   // It used to be exempt, meaning "the stakes level decides". With no level, a
   // null default is a value the resolver cannot answer.
-  const found = gateAgreementIssues(clean({ 'plan.gate': { default: null } }));
+  const found = gateAgreementIssues(clean({ 'plan.tier': { default: null } }));
   assert.ok(found.some((i) => i.code === 'gate-default-invalid'), JSON.stringify(found));
-  assert.match(found[0].detail, /review\.triggers\.plan\.gate/);
+  assert.match(found[0].detail, /review\.triggers\.plan\.tier/);
   assert.match(found[0].detail, /null/);
 });
 
@@ -190,10 +186,10 @@ test('a default OUTSIDE its own values is gate-default-invalid, naming the value
   // The typo class no other check in the tree can see: nothing else validates a
   // schema `default` against its own key's `values` enum, and config.mjs get
   // answers whatever is written there.
-  const found = gateAgreementIssues(clean({ 'diff.gate': { default: 'adivsory' } }));
+  const found = gateAgreementIssues(clean({ 'diff.tier': { default: 'chaep' } }));
   assert.ok(found.some((i) => i.code === 'gate-default-invalid'), JSON.stringify(found));
-  assert.match(found[0].detail, /review\.triggers\.diff\.gate/);
-  assert.match(found[0].detail, /"adivsory"/);
+  assert.match(found[0].detail, /review\.triggers\.diff\.tier/);
+  assert.match(found[0].detail, /"chaep"/);
 });
 
 test('a boolean default is gate-default-invalid too, not a silent pass', () => {
@@ -204,7 +200,7 @@ test('a boolean default is gate-default-invalid too, not a silent pass', () => {
 
 test('an absent default reads as absent, never as null', () => {
   const keys = clean();
-  delete keys['review.triggers.plan.gate'].default;
+  delete keys['review.triggers.plan.tier'].default;
   const found = gateAgreementIssues(keys);
   assert.ok(found.some((i) => i.code === 'gate-default-invalid'), JSON.stringify(found));
   assert.match(found[0].detail, /\(absent\)/);
@@ -222,8 +218,8 @@ test('a default valid for ANOTHER field is still invalid here - each row has its
 
 test('a row with two faults reports both, rather than short-circuiting', () => {
   // A wrong default AND prose that names nothing: two edits, so two problems.
-  const keys = clean({ 'diff.gate': {
-    default: 'adivsory', purpose: 'How the diff review gates',
+  const keys = clean({ 'diff.tier': {
+    default: 'chaep', purpose: 'Model tier for the diff review',
   } });
   assert.deepEqual(codes(keys).sort(), ['gate-default-invalid', 'gate-prose-missing']);
 });
@@ -231,7 +227,7 @@ test('a row with two faults reports both, rather than short-circuiting', () => {
 test('an invalid default whose prose names a real member reports invalid AND drift', () => {
   // The prose half never stands down because the default half spoke: the
   // purpose really does disagree with the row, and fixing one leaves the other.
-  const keys = clean({ 'plan.gate': { default: null } });
+  const keys = clean({ 'plan.tier': { default: null } });
   assert.deepEqual(codes(keys).sort(), ['gate-default-invalid', 'gate-prose-drift']);
 });
 
@@ -239,11 +235,11 @@ test('an invalid default whose prose names a real member reports invalid AND dri
 
 test('a schema row that is not an object is gate-row-malformed, never a throw', () => {
   const keys = clean();
-  keys['review.triggers.diff.gate'] = 'advisory';
+  keys['review.triggers.diff.tier'] = 'cheap';
   const found = gateAgreementIssues(keys);
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].code, 'gate-row-malformed');
-  assert.match(found[0].detail, /review\.triggers\.diff\.gate/);
+  assert.match(found[0].detail, /review\.triggers\.diff\.tier/);
 });
 
 test('a non-object schema map yields nothing, never a throw', () => {
@@ -254,6 +250,6 @@ test('a non-object schema map yields nothing, never a throw', () => {
 
 test('a row with no values enum reports rather than passing green', () => {
   const keys = clean();
-  delete keys['review.triggers.plan.gate'].values;
+  delete keys['review.triggers.plan.tier'].values;
   assert.ok(codes(keys).includes('gate-default-invalid'), JSON.stringify(codes(keys)));
 });

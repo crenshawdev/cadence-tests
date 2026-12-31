@@ -39,25 +39,9 @@ function everyModule(dir, base) {
  * The helpers, each as the body idiom of its own contract, the
  * ONE file that may hold it, and what a failure means. `note` is appended to
  * the assertion message so a contributor who tripped it is told where to import
- * from - and, for readText, why a second reader elsewhere is not an oversight.
+ * from.
  */
 const HELPERS = [
-  {
-    name: 'the defaulting disposition (fallback)',
-    home: 'lib/arg-contract.mjs',
-    // What used to be a second flag READER is a declared disposition (ARG-06):
-    // the arm answering "this spelling carries nothing usable, so read it as
-    // absent and let the caller's own `|| default` apply". The five bin copies
-    // of the positional ternary this replaced are gone with it. Anchored at the
-    // line start, since the same object is a legitimate early return elsewhere.
-    re: new RegExp("\\n  return \\{ ok: true, value: undefined, detail: '' \\};", 'g'),
-    note: 'Do not write a positional flag reader. Declare the flag with the '
-      + 'fallback disposition in this module\'s CONTRACTS table and read it '
-      + 'through evaluateFlag or requireFlag - the seam bins bridge with a '
-      + 'one-line adapter binding, which is not a definition and is not '
-      + 'counted here. A hand-written reader also returns the NEXT FLAG as a '
-      + 'value, which is the D-13 defect the disposition closed.',
-  },
   {
     name: 'the throwing flag-value reader (flagValue)',
     home: 'lib/seam-input.mjs',
@@ -74,18 +58,6 @@ const HELPERS = [
       + 'the refusal surfaces as detail "[object Object]" (D-09).',
   },
   {
-    name: "the ''-on-failure file reader (readText)",
-    home: 'lib/seam-input.mjs',
-    // The try/catch pair, not the readFileSync call alone: the '' is the
-    // contract, and the null-returning readers elsewhere are different ones.
-    re: new RegExp("return readFileSync\\(file, 'utf8'\\);[\\s\\S]{0,20}?catch \\{ return ''; \\}", 'g'),
-    note: 'Import { readText } from ./lib/seam-input.mjs. Two OTHER file '
-      + 'readers in this tree are deliberately not it and are not exemptions: '
-      + 'lib/include-consumers.mjs returns null behind an isFile() guard and '
-      + "planning/core.mjs's read() returns null, because both callers act on the "
-      + "difference between absent and empty that '' collapses (D-04).",
-  },
-  {
     name: 'the current-branch reader (readCurrentBranch)',
     home: 'lib/git-head.mjs',
     // The spawn itself - the quoted argument pair as it appears in an
@@ -96,22 +68,6 @@ const HELPERS = [
       + 'to "" rather than throwing because git-guard.mjs is a PreToolUse hook '
       + 'that swallows every throw (D-05); a reader that threw would make the '
       + 'guard stop guarding in silence.',
-  },
-  {
-    name: 'the lease-grammar containment predicate (covers)',
-    home: 'lib/lease-grammar.mjs',
-    // The directory-lease arm's body, which is the whole containment
-    // expression's distinguishing half - the other arm is a bare equality any
-    // file may write. Matching the BODY and not the name is what makes a
-    // paste-back under a new name fail here: `plan-overlap` and `lease-check`
-    // each carried their own copy of this rule until they disagreed about a
-    // declaration, which is the defect a second copy re-opens.
-    re: new RegExp('return path\\.startsWith\\(declaration\\);', 'g'),
-    note: 'Import { covers, intersects } from ./lib/lease-grammar.mjs. A '
-      + 'second copy of this rule is what let plan-overlap admit a plan pair '
-      + 'lease-check then refused to separate: the pre-flight gate compared '
-      + 'declarations by exact equality while enforcement read a trailing '
-      + 'slash as a directory prefix. Ask the module, do not re-derive it.',
   },
   {
     name: 'the executable-resolution predicate (onPath / executableIn)',
@@ -135,18 +91,6 @@ const HELPERS = [
       + 'PATHEXT arm, which is the only reason npm/npx/tsc resolve on win32.',
   },
   {
-    name: 'the land-seam base check (refuseBase)',
-    home: 'lib/base-ref.mjs',
-    // The refusal checks the exit status of a quiet probe.
-    re: new RegExp("'--verify',\\s*'--quiet',\\s*`[$][{]base[}][\\^][{]commit[}]`", 'g'),
-    note: 'Import { refuseBase } from ./lib/base-ref.mjs. issue-check and '
-      + 'land-cleanup both spend a RESOLVED base in a git argv, and a base '
-      + 'that begins with - is an option to git rather than a ref. A second '
-      + 'copy is how one seam keeps refusing it after the other stops. Not '
-      + "planning/core.mjs's riskRef / resolveRef, which check a caller's refs "
-      + 'for risk-check.',
-  },
-  {
     name: 'the failure-text redact-and-cap (redactAndCap)',
     home: 'lib/redact-url.mjs',
     // The cap arithmetic's distinguishing line: the room left for the head once
@@ -159,47 +103,6 @@ const HELPERS = [
       + 'envelope through it: redactUrl, then redactCredentials, then one '
       + '1024-byte cap with the marker inside it. A second copy is how one '
       + 'envelope keeps leaking a credential shape the other stopped.',
-  },
-  {
-    name: 'the worker-key grammar (requirePlanKey)',
-    home: 'lib/plan-key.mjs',
-    // The outer-whitespace clause, which is the arm that distinguishes this
-    // grammar from every other string guard in the tree: it REFUSES rather
-    // than normalizing, because trimming would mint a second spelling of one
-    // key and the record and the receipt would stop joining.
-    re: new RegExp('if \\(raw !== raw\\.trim\\(\\)\\) return \\{ ok: false \\};', 'g'),
-    note: 'Import { requirePlanKey } from ./lib/plan-key.mjs. Two copies of '
-      + 'this rule are the RSK-03 defect itself one spelling over: risk-check '
-      + 'run guarded --plan with requireInt while risk-check status derived '
-      + 'what it demanded from the lifecycle brackets, so a fix pass bracketed '
-      + '`1-fix` left a blocking gate no argv could satisfy.',
-  },
-  {
-    name: 'the genuinely-unfixed test (unfixedFromEntries)',
-    home: 'lib/filing-decision.mjs',
-    // The conjunction that decides a HALT, matched from the ruling-and-severity
-    // pair through to the override marker. What distinguishes this test from
-    // every other severity check in the tree is that it reaches `overridden` at
-    // all: lib/adjudication-record.mjs's composition-time presence rule reads
-    // the same constant and is deliberately NOT this one - it asks whether a
-    // ruling may be STORED, over a ruling and a finding, where this asks what an
-    // already-stored entry means to a fire that is closing, over an entry. The
-    // fix_commit half is left out of the pattern on purpose: a non-blank-string
-    // check is an idiom any file may legitimately write, and anchoring on it
-    // would redden on a near-miss instead of on a copy.
-    re: new RegExp("ruling === 'survived' && HALTING_SEVERITIES\\.includes\\("
-      + '[\\s\\S]{0,200}?overridden !== true', 'g'),
-    note: 'Import { unfixedFromEntries } from ./lib/filing-decision.mjs and '
-      + 'read `filing`, `haltingSurvivors` or `halting` off its one answer. A '
-      + 'second copy of this test IS the LND-02 defect rather than a symptom '
-      + 'of it: the close gate decided what stops an autonomous close by '
-      + 'unioning raw REVIEW findings while issue filing decided the same '
-      + 'question off the adjudicated entries, so a finding that had been '
-      + 'fixed, refuted, downgraded or overridden halted the close anyway. '
-      + 'The two HALTING_SEVERITIES constants are allowed to be two - '
-      + 'lib/adjudication-record.mjs declares its own because importing this '
-      + 'module back would be a cycle, and adjudication-record.test.mjs '
-      + 'asserts the pair agrees - but the TEST that reads them is one.',
   },
   {
     name: 'the RegExp escaper (escapeRe)',
@@ -259,7 +162,7 @@ test('the census walks the whole bin tree, lib/, and the tests repository', () =
   // A walk that silently reached nothing would make every arm below vacuous.
   assert.ok(MODULES.length > 60, `only ${MODULES.length} .mjs files found`);
   for (const expected of ['lib/seam-input.mjs', 'lib/arg-contract.mjs', 'lib/git-head.mjs',
-    'git-guard.mjs', 'lib/lease-grammar.mjs', 'lib/story-files.mjs',
+    'git-guard.mjs', 'lib/origin.mjs', 'planning/core.mjs',
     'tests/helper-census.test.mjs']) {
     assert.ok(MODULES.includes(expected), `${expected} missing from the walk`);
   }
@@ -278,10 +181,3 @@ for (const helper of HELPERS) {
       + `A second copy is what silently drifts. ${helper.note}`);
   });
 }
-
-test('the branch gate refuses unsafe bases before resolving a commit hash', () => {
-  const gate = SOURCE.get('land-cleanup.mjs').split('function branchFindings(')[1].split('\n}')[0];
-  const lookup = gate.indexOf("runGit(dir, 'rev-parse'");
-  assert.ok(lookup >= 0);
-  assert.match(gate.slice(0, lookup), /const (\w+) = refuseBase\(dir, base\);\s*if \(\1\) return failed\(\1\)/);
-});

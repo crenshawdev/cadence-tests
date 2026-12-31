@@ -1,4 +1,4 @@
-// Tests that every shipped config key sits in one of the six /cad-config groups. Run: node --test tests/config-groups.test.mjs
+// Tests that every shipped config key sits in one of the five /cad-config groups. Run: node --test tests/config-groups.test.mjs
 // Only node: builtins, no subprocess - it reads the shipped schema.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 const SCHEMA = JSON.parse(readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'config.schema.json'), 'utf8')).keys;
 
-const GROUPS = ['Models and effort', 'When reviews run', 'Who reviews', 'Testing', 'Git and landing', 'How work runs'];
+const GROUPS = ['Models and effort', 'Who reviews', 'Testing', 'Git and releases', 'How work runs'];
 const shown = (k) => typeof SCHEMA[k].question === 'string';
 
-test('every key sits in exactly one of the six groups', () => {
+test('every key sits in exactly one of the five groups', () => {
   const stray = Object.keys(SCHEMA).filter((k) => !GROUPS.includes(SCHEMA[k].section));
   assert.deepEqual(stray, []);
 });
@@ -51,14 +51,13 @@ test('no two keys in one group share a label, ignoring case and spacing', () => 
   }
 });
 
-// Each question names just one of the three reviews.
-const REVIEWS = { plan: 'plan review', diff: 'commit review', risk_surface: 'risky code review' };
+// Each question names just one of the two reviews.
+const REVIEWS = { plan: 'plan review', diff: 'commit review' };
 
-test('the 8 review gate, tier and effort questions are 8 different texts, each naming only its own review', () => {
+test('the 4 review tier and effort questions are 4 different texts, each naming only its own review', () => {
   const all = [];
   for (const [t, name] of Object.entries(REVIEWS)) {
-    // the risk review always blocks, so it has no gate to ask about
-    for (const field of t === 'risk_surface' ? ['tier', 'effort'] : ['gate', 'tier', 'effort']) {
+    for (const field of ['tier', 'effort']) {
       const q = SCHEMA[`review.triggers.${t}.${field}`].question.toLowerCase();
       all.push(q);
       assert.ok(q.includes(name), `${t}.${field} does not name the ${name}`);
@@ -67,10 +66,10 @@ test('the 8 review gate, tier and effort questions are 8 different texts, each n
       }
     }
   }
-  assert.equal(new Set(all).size, 8);
+  assert.equal(new Set(all).size, 4);
 });
 
-test('the roles interview covers each role and saves the routing waiver separately', () => {
+test('the roles interview covers each role', () => {
   const md = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'workflows', 'config-roles.md'), 'utf8');
   const interview = md.split('## Stakes migration')[0].replace(/\s+/g, ' ');
   const roles = [...interview.matchAll(/- `(cad-[\w-]+)`:/g)].map((m) => m[1]);
@@ -79,7 +78,4 @@ test('the roles interview covers each role and saves the routing waiver separate
   for (const role of roles) {
     for (const effort of SCHEMA[`roles.${role}.effort`].values) assert.ok(interview.includes('`' + effort + '`'), role);
   }
-  const waiver = 'review.triggers.risk_surface.waive_routing_floor';
-  assert.ok(SCHEMA[waiver] && interview.includes(waiver));
-  assert.match(interview, /waive_routing_floor`.*project.*call of its own.*only when/);
 });
