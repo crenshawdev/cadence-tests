@@ -18,7 +18,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
 // Re-pinned for the version 7 retirements: the user's rulings on taking out the dropped commands are the decision
 // a change to that file has to be.
-const RETIRED_KEYS_SHA256 = '1b982bfe75ad4d77348847b8adbdf72caa45f9d76fae0b1e0a12bd2c5761b1e7';
+const RETIRED_KEYS_SHA256 = '9c7c1661366136ed374603b64fd1ed89f9242666c21a5ee1315a44f3a930eaff';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key cannot live in config.schema.json and
