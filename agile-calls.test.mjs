@@ -68,7 +68,7 @@ test('planning calls run on an agile project, the run is recorded, and the marke
     holds(r);
     assert.equal(readFileSync(statePath(dir), 'utf8'), marker, args.join(' '));
   }
-  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-planner', '--attempt', '1').ok, true);
+  assert.equal(call(root, 'route.mjs', 'resolve', '--role', 'cad-planner').ok, true);
 
   const seen = call(root, 'planning.mjs', 'trace', 'render', '--events').events.map((e) => `${e.family}/${e.event}`);
   for (const event of ['lifecycle/phase_start', 'outcome/risk_check']) {

@@ -399,9 +399,9 @@ test('every flag in every row declares a complete grammar', () => {
     }
   }
   // The walk reached the whole table, so no arm above is vacuous.
-  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 262 flag entries across 23 top-level rows
-  assert.equal(entries, 262, `the table declares ${entries} flag entries`);
-  assert.equal(Object.keys(CONTRACTS).length, 23, 'one row per top-level bin script');
+  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 239 flag entries across 22 top-level rows
+  assert.equal(entries, 239, `the table declares ${entries} flag entries`);
+  assert.equal(Object.keys(CONTRACTS).length, 22, 'one row per top-level bin script');
 });
 
 test('the shipped flags keep their refusal and fallback rules', () => {
@@ -413,10 +413,6 @@ test('the shipped flags keep their refusal and fallback rules', () => {
       'AC1: --dir "" answered ok:true about a tree the caller never named'],
     ['self-verify.mjs', '*', '--root', { value: 'refuse', bare: 'refuse' },
       'the same rail on the linter that reports about a tree'],
-    ['route.mjs', 'resolve', '--sprint', { value: 'refuse', bare: 'refuse' },
-      'a sprint identifies the risk scope'],
-    ['route.mjs', 'resolve', '--story', { value: 'refuse', bare: 'refuse' },
-      'a missing story could widen the scope to the whole sprint'],
     ['issue-check.mjs', 'check', '--timeout-ms', { value: 'fallback', bare: 'fallback' },
       "D-04: this seam's whole contract is that it never fails a land"],
     ['land-cleanup.mjs', 'cleanup', '--merged', { value: 'fallback', bare: 'fallback' },

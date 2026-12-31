@@ -1,4 +1,4 @@
-// Zero-dep tests for the run record and the router on an agile project: the sprint and story judge, and the story floor.
+// Zero-dep tests for the run record on an agile project: the sprint and story judge.
 // Run: node --test tests/agile-runs.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,8 +30,6 @@ function started(t) {
   return { root, dir };
 }
 
-// Assemble the token so the detector only finds it in the fixture.
-const SECRET_BODY = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
 const SPRINT = '.planning/agile/s1.md';
 const STORY = '.planning/agile/s1/t-1.md';
 
@@ -79,79 +77,6 @@ test('the router records nothing on an agile project given no sprint', (t) => {
   const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-reviewer');
   assert.equal(out.ok, true);
   assert.equal(existsSync(traceFile(dir)), false);
-});
-
-test('a sprint or story the judge refuses is refused as usage, and nothing is recorded', (t) => {
-  const { root, dir } = started(t);
-  withStory(dir);
-  writeFileSync(join(dir, 'outside.md'), '# Not in the agile folder\n');
-  symlinkSync(join(agileDir(dir), 's1', 't-1.md'), join(agileDir(dir), 's1', 'link.md'));
-  withStory(dir, ['docs/README.md'], 'has space.md');
-  withStory(dir, ['docs/README.md'], 'has,comma.md');
-  const refused = (re, ...flags) => {
-    const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', ...flags);
-    assert.equal(out.ok, false, flags.join(' '));
-    assert.equal(out.reason, 'usage');
-    assert.match(out.detail, re);
-  };
-  refused(/is not inside/, '--sprint', SPRINT, '--story', join(dir, 'outside.md'));
-  refused(/is a link/, '--sprint', SPRINT, '--story', '.planning/agile/s1/link.md');
-  refused(/whitespace or a comma/, '--sprint', SPRINT, '--story', '.planning/agile/s1/has space.md');
-  refused(/whitespace or a comma/, '--sprint', SPRINT, '--story', '.planning/agile/s1/has,comma.md');
-  refused(/is not a file/, '--sprint', SPRINT, '--story', '.planning/agile/s1/absent.md');
-  refused(/needs --sprint/, '--story', STORY);
-  assert.equal(existsSync(traceFile(dir)), false);
-});
-
-test('a sprint or story in an unmarked agile folder is refused, and nothing is recorded', (t) => {
-  const root = scratch('cad-agile-runs-old-', t);
-  const dir = answerSetup(join(root, '.planning'));
-  mkdirSync(join(dir, 'agile'));
-  writeFileSync(join(dir, 'agile', 's1.md'), '# Sprint\n');
-  const out = call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', SPRINT);
-  assert.equal(out.ok, false);
-  assert.equal(out.reason, 'usage');
-  assert.match(out.detail, /is not on the agile path/);
-  assert.equal(existsSync(traceFile(dir)), false);
-});
-
-/** One agile.mjs call that must succeed; a last argument that isn't a string is its payload, written to a file beside the planning folder. */
-function made(dir, ...args) {
-  if (typeof args.at(-1) !== 'string') {
-    const file = join(dirname(dir), 'record-payload.json');
-    writeFileSync(file, JSON.stringify(args.pop()));
-    args.push('--payload', file);
-  }
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: join(dirname(dir), 'no-global.json') };
-  const r = JSON.parse(spawnSync('node', [join(BIN, 'agile.mjs'), ...args, '--dir', dir], { encoding: 'utf8', env }).stdout);
-  assert.equal(r.ok, true, JSON.stringify(r));
-}
-
-test("a story whose record declares files that touch a risk surface raises the floor, and a clean story doesn't", (t) => {
-  const { root, dir } = started(t);
-  for (const files of [['src/load.mjs'], ['docs/README.md']]) made(dir, 'story', 'add', { delivers: 'd', acceptance: ['a'], files, builds_on: [], size: 'S' });
-  for (const id of ['ST-1', 'ST-2']) made(dir, 'story', 'move', '--id', id, '--to', 'ready');
-  made(dir, 'sprint', 'add', { stories: ['ST-1', 'ST-2'] });
-  mkdirSync(join(root, 'src'));
-  mkdirSync(join(root, 'docs'));
-  writeFileSync(join(root, 'src', 'load.mjs'), SECRET_BODY);
-  writeFileSync(join(root, 'docs', 'README.md'), '# Readme\n');
-  const sprint = '.planning/agile/sprints/1/sprint.json';
-  const floor = (story) => call(root, 'route.mjs', 'resolve', '--role', 'cad-executor', '--sprint', sprint, '--story', story);
-  const risky = floor('.planning/agile/stories/ST-1.json');
-  assert.equal(risky.review.plan, 'blocking');
-  assert.ok(risky.reason.some((x) => /story agile\/stories\/ST-1\.json: src\/load\.mjs touches secrets/.test(x)), JSON.stringify(risky.reason));
-  assert.equal(floor('.planning/agile/stories/ST-2.json').review.plan, 'advisory');
-
-  // a record that doesn't read, and a markdown story file, are no lease: the floor is raised and a warning names the file
-  writeFileSync(join(agileDir(dir), 'stories', 'ST-2.json'), '{ not json');
-  const broken = floor('.planning/agile/stories/ST-2.json');
-  assert.equal(broken.review.plan, 'blocking');
-  assert.ok(broken.warnings.some((x) => x.includes('ST-2.json')), JSON.stringify(broken.warnings));
-  withStory(dir, ['docs/README.md'], 't-2.md');
-  const markdown = floor('.planning/agile/s1/t-2.md');
-  assert.equal(markdown.review.plan, 'blocking');
-  assert.ok(markdown.warnings.some((x) => x.includes('t-2.md')), JSON.stringify(markdown.warnings));
 });
 
 const provider = (root, ...flags) => call(root, 'review-provider.mjs', 'review', '--provider', 'openai', '--model', 'gpt-5', '--key-file', join(root, 'absent.env'), ...flags);

@@ -95,14 +95,14 @@ test('a preview leaves every file, trace.jsonl included, byte-identical', () => 
 
 test('the diff gate to adjudicated names the repo file, the route change and the tier and effort starting', () => {
   const f = fixture({ repo: { ...AUTH, ...THREE }, global: { review: { reviewers: ['openai'] } } });
-  const r = preview(f, 'review.triggers.diff.gate=adjudicated');
+  const r = preview(f, 'review.triggers.diff.gate=adjudicated', 'review.triggers.diff.tier=flagship');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.files.length, 1);
   const repo = fileOf(r, 'repo');
   assert.equal(repo.file, f.repoFile);
   assert.deepEqual([repo.pairs[0].key, repo.pairs[0].before, repo.pairs[0].after], ['review.triggers.diff.gate', 'off', 'adjudicated']);
   const reviewer = r.resolves.find((x) => x.role === 'cad-reviewer');
-  assert.ok(reviewer.changes.some((c) => c.field === 'review.diff' && c.before === 'off' && c.after === 'adjudicated'), JSON.stringify(reviewer));
+  assert.deepEqual(reviewer.changes, [{ field: 'reviewer_tiers.diff', before: 'cheap', after: 'flagship' }]);
   const started = r.starts.map((s) => s.key).sort();
   assert.deepEqual(started, ['review.triggers.diff.effort', 'review.triggers.diff.tier']);
   assert.deepEqual(r.stops, []);
@@ -140,7 +140,7 @@ test('a mixed batch reports a file each: test_command to the global file, create
   assert.deepEqual(fileOf(r, 'repo').pairs.map((p) => [p.key, p.after]), [['git.create_tag', false]]);
 });
 
-test('a timeout change leaves the reviewer decision unchanged without a story', () => {
+test('a timeout change leaves the reviewer decision unchanged', () => {
   const f = fixture({ repo: { ...AUTH } });
   const r = preview(f, 'review.request_timeout_ms=600000');
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -149,7 +149,7 @@ test('a timeout change leaves the reviewer decision unchanged without a story', 
   const env = { ...process.env, CADENCE_GLOBAL_CONFIG: f.g };
   const route = JSON.parse(execFileSync(process.execPath, [join(ROOT, 'cadence-core', 'bin', 'route.mjs'), 'resolve',
     '--role', 'cad-reviewer', '--file', f.repoFile], { encoding: 'utf8', env, cwd: f.root }));
-  assert.equal(route.review.plan, 'advisory');
+  assert.equal(route.reviewer_tiers.plan, 'cheap');
 });
 
 test('a retired key and a bad value are refused as set refuses them', () => {

@@ -60,7 +60,7 @@ const GROUPS = Object.freeze({
   prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
     'include-consumers'],
   // The cross-model call seam.
-  review: ['review-provider', 'outside-review'],
+  review: ['review-provider'],
 });
 
 const stems = readdirSync(HERE)

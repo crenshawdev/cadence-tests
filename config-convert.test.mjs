@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { planConversion } from '../cadence-core/bin/lib/config-convert.mjs';
-import { startAgile, writeSprint } from './planning.test.mjs';
+import { startAgile } from './planning.test.mjs';
 import { fill } from '../cadence-core/bin/planning/testing-policy.mjs';
 import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
@@ -130,24 +130,17 @@ test('the global-only keys did nothing in a project file, so they are named and 
   assert.match(r.warnings[0], /did nothing in a project file/);
 });
 
-test('route: a story that touches a risk surface routes the same plan review before and after converting', (t) => {
-  const body = `export const FIXTURE_${'API'}_${'KEY'} = read();\n`;
-  for (const [gate, want] of [['advisory', 'advisory'], [undefined, 'blocking']]) {
-    const triggers = { risk_surface: { surfaces: ['secrets'] }, ...(gate ? { plan: { gate } } : {}) };
-    const p = project(t, { settings: { review: { triggers } } });
-    mkdirSync(join(p.root, 'src'));
-    writeFileSync(join(p.root, 'src', 'load.mjs'), body);
-    writeSprint(p.planning, [{ files: ['src/load.mjs'] }]);
-    const args = ['resolve', '--role', 'cad-reviewer', '--sprint', join(p.planning, 'agile/sprints/1/sprint.json'), '--story', join(p.planning, 'agile/stories/ST-1.json')];
-    // a relative path for the user's file keeps the first run from converting
-    const before = call(p, 'route.mjs', args, { CADENCE_GLOBAL_CONFIG: 'absent.json' });
-    assert.equal(existsSync(p.file), true);
-    assert.equal(before.review.plan, want, `before, gate ${gate}`);
-    const after = call(p, 'route.mjs', args);
-    assert.equal(existsSync(p.file), false, 'route converts the project it works on');
-    assert.match(after.warnings[0], MOVED);
-    assert.equal(after.review.plan, want, `after, gate ${gate}`);
-  }
+test('route: a converted project resolves the same rung as before converting', (t) => {
+  const p = project(t, { settings: { roles: { 'cad-reviewer': { effort: 'xhigh' } } } });
+  const args = ['resolve', '--role', 'cad-reviewer'];
+  // a relative path for the user's file keeps the first run from converting
+  const before = call(p, 'route.mjs', args, { CADENCE_GLOBAL_CONFIG: 'absent.json' });
+  assert.equal(existsSync(p.file), true);
+  assert.equal(before.effort, 'xhigh');
+  const after = call(p, 'route.mjs', args);
+  assert.equal(existsSync(p.file), false, 'route converts the project it works on');
+  assert.match(after.warnings[0], MOVED);
+  assert.equal(after.effort, 'xhigh');
 });
 
 test('git.release_files true in both files: release-files.mjs still sets the version after converting', (t) => {

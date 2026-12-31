@@ -47,7 +47,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markAgile } from '../cadence-core/bin/lib/project-state.mjs';
-import { isEntryFile, writeSprint } from './planning.test.mjs';
+import { isEntryFile } from './planning.test.mjs';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
 const CONFIG = join(BIN, 'config.mjs');
@@ -286,12 +286,6 @@ function guard(command, fx) {
 function refExists(bare, ref) {
   try { git(['-C', bare, 'rev-parse', '--verify', ref]); return true; }
   catch { return false; }
-}
-
-function storyFiles(fx, files) {
-  const planning = join(fx.root, '.planning');
-  const sprint = join(planning, writeSprint(planning, [{ files }]));
-  return ['--sprint', sprint, '--story', join(planning, 'agile/stories/ST-1.json')];
 }
 
 // --- route.mjs: the per-role values a layer set -----------------------------
@@ -580,29 +574,18 @@ test('route: a retired risk.override is named by both faces, and routes nothing'
   // config carrying one must WARN, not break, and must not move a single knob.
   const spec = { workflow: { plan_check: true }, risk: { override: { auth: true } } };
   const fx = layers({ global: {}, repo: spec }, t);
-  const r = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', fx.repoFile, ...storyFiles(fx, ['README.md', 'src/auth/session.rs'])], fx);
+  const r = seam('route.mjs', ['resolve', '--role', 'cad-executor', '--file', fx.repoFile], fx);
   assert.equal(r.ok, true);
-  assert.equal(r.review.plan, 'blocking');
-  const clear = layers({ global: {}, repo: { workflow: { plan_check: true } } }, t);
-  const q = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', clear.repoFile, ...storyFiles(clear, ['README.md'])], clear);
-  assert.equal(q.review.plan, 'advisory', 'the clean fixture is the comparison, so it must be clean');
-  assert.equal(r.model, q.model);
-  assert.equal(r.effort, q.effort);
-  assert.ok(r.reason.some((x) => /^risk floor: .*touches auth/.test(x)), JSON.stringify(r.reason));
   const named = (r.warnings || []).filter((w) => w.includes('risk.override.auth'));
   assert.ok(named.length >= 1, JSON.stringify(r.warnings));
   assert.match(named[0], /retired in v2\.7\.0/);
 
-  // THE CONTROL, which is what makes this a test of the retired key rather than
-  // of the floor: the identical fixture with the key REMOVED routes byte-for-byte
+  // THE CONTROL: the identical fixture with the key REMOVED routes byte-for-byte
   // the same bundle, warnings aside. A waiver that lowered anything would show
   // here as a difference.
   const { risk, ...clean } = spec;
   const noKey = layers({ global: {}, repo: clean }, t);
-  const c = seam('route.mjs',
-    ['resolve', '--role', 'cad-executor', '--file', noKey.repoFile, ...storyFiles(noKey, ['README.md', 'src/auth/session.rs'])], noKey);
+  const c = seam('route.mjs', ['resolve', '--role', 'cad-executor', '--file', noKey.repoFile], noKey);
   const { warnings: _w1, ...withKey } = r;
   const { warnings: _w2, ...without } = c;
   assert.deepEqual(withKey, without);
@@ -648,17 +631,15 @@ test('planning recall: the memory.backend it gates on is what get reports', (t) 
 });
 
 /**
- * Drive `review-provider.mjs consult` over `fx` with a payload sized to exceed
+ * Drive `review-provider.mjs review` over `fx` with a payload sized to exceed
  * `cap` estimated tokens, and return the parsed refusal. D-08: this seam reads a
  * CWD-relative `.planning/config.json` and caches per process, so it runs as a
  * subprocess with `cwd` at the fixture root - it gains no `--dir`/`--file` flag.
  *
  * The stub key in a throwaway fixture file is load-bearing twice over, exactly
- * as review-provider.test.mjs writes it. `cmdConsult` resolves the provider
- * FIRST and asserts the cap SECOND (review-provider.mjs:591,596), so without a
- * resolvable key the arm refuses `no-key` and never reaches the cap at all -
- * verified by running it with the three key env vars unset, no `--key-file`,
- * and XDG_CONFIG_HOME at an empty dir. And `--key-file` is what pins WHICH key
+ * as review-provider.test.mjs writes it. The key is resolved FIRST and the cap
+ * asserted SECOND, so without a resolvable key the arm refuses `no-key` and
+ * never reaches the cap at all. And `--key-file` is what pins WHICH key
  * answers: without it `providersEnvPath` walks to
  * `${XDG_CONFIG_HOME:-~/.config}/cadence/providers.env`, so on a developer
  * machine that has one, the arm reads a real key and reports over-cap while a
@@ -666,13 +647,13 @@ test('planning recall: the memory.backend it gates on is what get reports', (t) 
  * @param {{root: string, repoFile: string, globalFile: string}} fx
  * @param {number} cap
  */
-function consultOverCap(fx, cap) {
+function reviewOverCap(fx, cap) {
   const keyFile = join(fx.root, 'providers.env');
   writeFileSync(keyFile, 'OPENAI_API_KEY="from-file"\n');
-  const situation = 'x'.repeat(4 * cap + 8);   // chars/4 proxy: est > cap
+  const artifact = 'x'.repeat(4 * cap + 8);   // chars/4 proxy: est > cap
   return seam('review-provider.mjs',
-    ['consult', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
-    { ...fx, cwd: fx.root, stdin: JSON.stringify({ situation }) });
+    ['review', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
+    { ...fx, cwd: fx.root, stdin: JSON.stringify({ instruction: 'refute this', artifact }) });
 }
 
 /** The cap named in an `over-cap` refusal's detail, or null. */
@@ -695,7 +676,7 @@ test('review-provider: a GLOBAL-layer prompt cap is the one it refuses on', (t) 
   }, t);
   const cap = getValue('review.max_prompt_tokens', fx);
   assert.equal(cap, 48, 'the global layer alone carries it - not the 120000 default');
-  const r = consultOverCap(fx, cap);
+  const r = reviewOverCap(fx, cap);
   assert.equal(r.ok, false);
   // No network: the over-cap reason is itself the proof nothing was sent.
   assert.equal(r.reason, 'over-cap', JSON.stringify(r));
@@ -738,7 +719,7 @@ test('review-provider: the prompt cap it refuses on is what get reports (cwd-rel
   }, t);
   const cap = getValue('review.max_prompt_tokens', fx);
   assert.equal(cap, 64, 'the repo layer wins the merge over the global one');
-  const r = consultOverCap(fx, cap);
+  const r = reviewOverCap(fx, cap);
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'over-cap', JSON.stringify(r));
   assert.equal(capInDetail(r.detail), cap, r.detail);
