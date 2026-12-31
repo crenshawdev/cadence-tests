@@ -35,5 +35,5 @@ export function scratch(prefix, t) {
 test('a call it does not have is answered with the ones it has', () => {
   const r = spawnSync(process.execPath, [PLANNING, 'trace', 'render'], { encoding: 'utf8' });
   assert.equal(r.status, 1);
-  assert.deepEqual(JSON.parse(r.stdout), { ok: false, reason: 'usage', detail: 'subcommand: detect-commands | detect-surfaces (got: trace)' });
+  assert.deepEqual(JSON.parse(r.stdout), { ok: false, reason: 'usage', detail: 'subcommand: detect-commands (got: trace)' });
 });

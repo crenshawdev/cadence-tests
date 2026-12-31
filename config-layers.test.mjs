@@ -30,13 +30,11 @@ const SCHEMA = {
   'a.x': { type: 'int', default: 1, section: 'One', position: 1, question: 'x?' },
   'a.y': { type: 'string', default: 'd', section: 'One', position: 2, question: 'y?' },
   'workflow.test_command': { type: 'string', default: null, src: 'global', section: 'One', position: 3, question: 't?' },
-  'review.reviewers': { type: 'array_enum', default: ['claude-subagent'], section: 'One', position: 4, question: 'r?' },
   'git.a': { type: 'string', default: 'ga', section: 'Two', position: 5, question: 'ga?' },
   'git.b': { type: 'string', default: 'gb', section: 'Two', position: 6, question: 'gb?' },
   'testing.scope': { type: 'string', default: null, section: 'Two', position: 7, question: 's?' },
   'b.z': { type: 'bool', default: false, section: 'Two', purpose: 'hidden' },
   'workflow.use_workflows': { type: 'bool', default: false, section: 'Two', position: 8, question: 'u?' },
-  'model.m': { type: 'string', default: null, grammar: 'model_id', section: 'Two', position: 9, question: 'm?' },
 };
 
 // Writes the two layers (an object is JSON, a string goes in raw, null leaves the file absent), runs the real merge
@@ -106,16 +104,6 @@ test('a both-layer key has no winner, is on only by the answer, and never beats'
   assert.equal(both.totals.beating, 0);
 });
 
-test('review.reviewers drops a cross-model name the global layer does not name', () => {
-  let r = read({ repo: { review: { reviewers: ['claude-subagent', 'openai'] } } });
-  assert.deepEqual([rowOf(r, 'review.reviewers').value, rowOf(r, 'review.reviewers').dropped], [['claude-subagent'], ['openai']]);
-  r = read({ repo: { review: { reviewers: ['openai'] } } });
-  assert.deepEqual(rowOf(r, 'review.reviewers').value, ['claude-subagent']);
-  r = read({ global: { review: { reviewers: ['openai'] } }, repo: { review: { reviewers: ['claude-subagent', 'openai'] } } });
-  assert.deepEqual([rowOf(r, 'review.reviewers').value, rowOf(r, 'review.reviewers').dropped],
-    [['claude-subagent', 'openai'], undefined]);
-});
-
 test('a layer in tornLayers reads unreadable, names the file and is never counted as 0', () => {
   const r = read({ global: '{ not json', repo: { a: { x: 5 } } });
   assert.deepEqual(r.unreadable, [{ layer: 'global', file: GLOBAL }]);
@@ -140,46 +128,10 @@ test('retired and unknown keys stay out of every count and come back as warnings
   assert.match(r.warnings.join('\n'), /"bogus" is not a setting/);
 });
 
-test('a stored value that is not a model id reads as null and is named', () => {
-  const r = read({ repo: { model: { m: 'a b' } } });
-  assert.equal(rowOf(r, 'model.m').value, null);
-  assert.equal(rowOf(r, 'model.m').unusable, true);
-  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
-});
-
-test('a stored org/name value is a model id, a three-part one is not', () => {
-  assert.equal(rowOf(read({ repo: { model: { m: 'zai-org/GLM-5.3' } } }), 'model.m').value, 'zai-org/GLM-5.3');
-  const r = read({ repo: { model: { m: 'a/b/c' } } });
-  assert.equal(rowOf(r, 'model.m').value, null);
-  assert.match(r.warnings.join('\n'), /model\.m: the stored value is not a model id/);
-});
-
 test('groups come in walk order, shown rows by position and Advanced rows last', () => {
   const r = read({});
-  assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 4, 0], [2, 'Two', 6, 1]]);
+  assert.deepEqual(r.groups.map((g) => [g.n, g.name, g.settings, g.advanced]), [[1, 'One', 3, 0], [2, 'Two', 5, 1]]);
   assert.deepEqual(r.rows.filter((x) => x.group === 'Two').map((x) => x.key).at(-1), 'b.z');
-});
-
-test('every row carries whether it applies, and a failed condition is named from the value in force', () => {
-  const keys = {
-    ...SCHEMA,
-    'a.gate': { type: 'enum', values: ['off', 'on'], default: 'off', section: 'One', position: 10, question: 'g?' },
-    'a.tier': { type: 'string', default: 't', section: 'One', position: 11, question: 't?',
-      applies_when: [{ key: 'a.gate', not: 'off' }, { key: 'review.reviewers', not: ['claude-subagent'] }, { key: 'a.gone', is: 1 }] },
-  };
-  const run = (repo) => {
-    const repoFile = join(tmp, 'repo.json');
-    rmSync(GLOBAL, { force: true });
-    writeFileSync(repoFile, JSON.stringify(repo));
-    return layerRows({ keys, merged: mergeLayers(repoFile), files: { repo: repoFile, global: GLOBAL }, both: {} });
-  };
-  const closed = rowOf(run({}), 'a.tier');
-  assert.deepEqual([closed.applies, closed.no_effect], [false, ['a.gate is off', 'review.reviewers is ["claude-subagent"]']]);
-  assert.equal(rowOf(run({}), 'a.x').applies, true);
-  assert.equal(Object.hasOwn(rowOf(run({}), 'a.x'), 'no_effect'), false);
-  // the repo alone cannot name a cross-model reviewer, so route drops it; the unknown a.gone condition is never read
-  const open = rowOf(run({ a: { gate: 'on' }, review: { reviewers: ['openai'] } }), 'a.tier');
-  assert.deepEqual(open.no_effect, ['review.reviewers is ["claude-subagent"]']);
 });
 
 // --- the CLI, on the shipped schema ------------------------------------------
@@ -207,12 +159,7 @@ const OLD_PROJECT = {
   workflow: { plan_check: false, max_plan_tasks: 8, test_command: null, lint_command: null },
   parallelization: { enabled: true, max_concurrent_agents: 3, use_worktrees: true },
   git: { protected_branches: ['main', 'master'], on_protected: 'ask', base_branch: null, guard_bypass: true },
-  review: {
-    reviewers: ['claude-subagent'],
-    key_file: null,
-    providers: Object.fromEntries(['openai', 'gemini', 'deepseek', 'deepinfra']
-      .map((name) => [name, { tiers: { flagship: null, balanced: null, cheap: null } }])),
-  },
+  review: { key_file: null },
 };
 const templateFixture = (global) => repoFixture(OLD_PROJECT, global);
 
@@ -227,13 +174,13 @@ test('layers: guard_bypass needs both layers and a repo test_command reads ignor
   assert.deepEqual([t.repo.state, t.value, t.winner], ['ignored', 'npm t', 'global']);
 });
 
-test('layers: an old project file sets 22, 21 of them the shipped default', () => {
+test('layers: an old project file sets 9, 8 of them the shipped default', () => {
   const { json } = cli(templateFixture(), ['layers']);
-  assert.equal(json.totals.settings, 46);
-  assert.equal(json.totals.repo, 22);
-  assert.equal(json.totals.at_default, 21);
+  assert.equal(json.totals.settings, 31);
+  assert.equal(json.totals.repo, 9);
+  assert.equal(json.totals.at_default, 8);
   assert.equal(json.totals.global, 0);
-  assert.equal(json.groups.length, 6);
+  assert.equal(json.groups.length, 5);
 });
 
 test('layers: a corrupt global file is named as unreadable and no global count says 0', () => {
@@ -242,7 +189,7 @@ test('layers: a corrupt global file is named as unreadable and no global count s
   assert.deepEqual(json.unreadable, [{ layer: 'global', file: f.g }]);
   assert.equal(json.totals.global, 'unreadable');
   assert.ok(json.groups.every((g) => g.global === 'unreadable'));
-  assert.equal(json.totals.repo, 22);
+  assert.equal(json.totals.repo, 9);
 });
 
 test('layers: each row value equals config.mjs get, group totals sum, and the selectors cover every key once', () => {
@@ -296,29 +243,6 @@ test('layers: a key answer carries the setting text', () => {
   assert.ok(Array.isArray(json.row.explain));
 });
 
-const tierOf = (f) => cli(f, ['layers', '--key', 'review.triggers.diff.tier']).json.row;
-
-test('layers: the diff tier has no effect with no outside reviewer named, naming the reviewers', () => {
-  const r = tierOf(repoFixture({}));
-  assert.deepEqual([r.applies, r.no_effect], [false, ['review.reviewers is ["claude-subagent"]']]);
-});
-
-test('layers: with openai in both layers the tier applies; in the repo alone it does not', () => {
-  const withOpenai = { review: { reviewers: ['openai'] } };
-  const both = tierOf(repoFixture(withOpenai, withOpenai));
-  assert.deepEqual([both.applies, both.no_effect], [true, undefined]);
-  const repoOnly = tierOf(repoFixture(withOpenai));
-  assert.deepEqual([repoOnly.applies, repoOnly.no_effect], [false, ['review.reviewers is ["claude-subagent"]']]);
-});
-
-test('layers: the reviewers work with every tier and effort, which carry the same condition', () => {
-  const reviewers = cli(repoFixture({}), ['layers', '--key', 'review.reviewers']).json.row;
-  assert.equal(reviewers.works_with.length, 4);
-  for (const t of ['plan', 'diff']) {
-    assert.equal(cli(repoFixture({}), ['layers', '--key', `review.triggers.${t}.effort`]).json.row.applies, false);
-  }
-});
-
 test('layers: the parallel keys say what they need in interacts', () => {
   const f = repoFixture({});
   for (const [key, re] of [['parallelization.enabled', /worktree\.baseRef/],
@@ -345,7 +269,7 @@ test('catalog: every schema key with exactly the matching fields, values equal t
   const cat = cli(f, ['catalog']);
   const all = Object.keys(cli(f, ['keys']).json.keys);
   assert.deepEqual(cat.json.settings.map((r) => r.key).sort(), [...all].sort());
-  for (const k of ['review.providers.openai.tiers.flagship', 'workflow.max_plan_bytes']) {
+  for (const k of ['git.guard_bypass', 'workflow.max_plan_bytes']) {
     assert.ok(cat.json.settings.some((r) => r.key === k), k);
   }
   for (const r of cat.json.settings) assert.deepEqual(Object.keys(r), ['key', 'label', 'question', 'purpose', 'explain', 'value'], r.key);

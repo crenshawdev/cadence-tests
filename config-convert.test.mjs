@@ -65,7 +65,7 @@ test('a project file with equal, different, default, null, retired, unknown and 
     workflow: { max_plan_tasks: 5, config_menu: true, bogus: 1 },
     parallelization: { max_concurrent_agents: 3 },
     git: { base_branch: null, on_protected: 'ask', release_branch_name: 'release/v7.0' },
-    review: { reviewers: ['claude-subagent'], triggers: { plan: { tier: 'cheap' } } },
+    review: { triggers: { plan: { tier: 'cheap' } } },
     risk: { override: { auth: 'x' } },
     stakes: { plan: 'high' },
     testing: { scope: 'focused', coverage: { lines: 70 } },
@@ -85,7 +85,6 @@ test('a project file with equal, different, default, null, retired, unknown and 
   assert.deepEqual(sectionsOf(p), { [p.root]: {
     workflow: { max_plan_tasks: 5 },
     git: { base_branch: null },
-    review: { reviewers: ['claude-subagent'] },
   } }, 'the section holds only what has to be there: not the equal, the default or the dropped');
   assert.deepEqual(JSON.parse(readFileSync(p.g, 'utf8')).workflow, top.workflow, 'the top is as it was');
   const c = first.converted;
@@ -119,15 +118,13 @@ test('a second run changes no byte, and says nothing', (t) => {
   assert.deepEqual(state(p), done);
 });
 
-test('git.protected_branches written as the default stays in the section, and so do the other settings code reads the presence of', (t) => {
+test('git.protected_branches written as the default stays in the section, because code reads whether it was written', (t) => {
   const p = project(t, { settings: {
     git: { protected_branches: ['main', 'master'] },
-    review: { reviewers: ['claude-subagent'] },
   } });
   get(p, ['git.protected_branches']);
   assert.deepEqual(sectionsOf(p)[p.root], {
     git: { protected_branches: ['main', 'master'] },
-    review: { reviewers: ['claude-subagent'] },
   });
 });
 
@@ -338,11 +335,11 @@ test('the plan keeps what code reads the presence of, names what did nothing, an
   const schema = SCHEMA;
   const plan = (oldObj, topObj = {}, beforeOn = {}) => planConversion({ oldObj, topObj, schema, beforeOn });
 
-  const kept = plan({ review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'], guard_bypass: true } }, {}, { 'git.guard_bypass': false });
-  assert.deepEqual(kept.section, { review: { reviewers: ['claude-subagent'] }, git: { protected_branches: ['main', 'master'] } });
+  const kept = plan({ git: { protected_branches: ['main', 'master'], guard_bypass: true } }, {}, { 'git.guard_bypass': false });
+  assert.deepEqual(kept.section, { git: { protected_branches: ['main', 'master'] } });
   assert.match(kept.leftOut[0], /git\.guard_bypass \(its yes did nothing/);
   // a presence key the top already has is judged by value like any other
-  const judged = plan({ review: { reviewers: ['claude-subagent'] } }, { review: { reviewers: ['claude-subagent'] } });
+  const judged = plan({ git: { protected_branches: ['main'] } }, { git: { protected_branches: ['main'] } });
   assert.deepEqual(judged.section, {});
   // a null that hides a top-level value stays
   assert.deepEqual(plan({ git: { base_branch: null } }, { git: { base_branch: 'develop' } }).section, { git: { base_branch: null } });

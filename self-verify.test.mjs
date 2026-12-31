@@ -336,8 +336,7 @@ test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
   // trigger keys as inert - <t> expands to all triggers.
   const root = fixture(t,
     '`review.triggers.<t>.tier` `review.triggers.<t>.effort`\n' +
-    '`review.triggers.<t>.surfaces` `review.triggers.<t>.waive_routing_floor`\n' +
-    '`review.providers.<name>.tiers` `review.reviewers` `review.key_file`\n' +
+    '`review.key_file`\n' +
     '`review.request_timeout_ms` `review.max_prompt_tokens`\n' +
     // `roles` alone is one segment and 1b refuses a bare family name as a reader,
     // so these two go through the <role> placeholder expand() carries.
@@ -1727,7 +1726,7 @@ test('check 13: the live tree satisfies every register row', () => {
   const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
   assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
   for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 4);
+  assert.equal(DEFERRED_READS.length, 2);
   assert.throws(() => DEFERRED_READS.push({}));
   assert.throws(() => roles.anchors.push('elsewhere'));
 });
@@ -1757,8 +1756,6 @@ function rolesIssues(t, migration) {
   mkdirSync(workflow, { recursive: true });
   writeFileSync(join(workflow, 'config.md'), [
     '## Roles interview (`--roles`)', rolesRead, migration,
-    '## Risk surfaces (`--surfaces`)', readSentence('workflows/config-surfaces.md'),
-    '## Review provider setup', readSentence('workflows/config-review.md'),
   ].join('\n'));
   return deferredReadIssues(root);
 }
@@ -2669,55 +2666,18 @@ test('check 28: the live tree files no explanation problem and `checked` names t
   assert.match(r.checked, /\bsetting-explanations\b/);
 });
 
-// --- check 29: each key's applies_when against the keys it names ------------
-// The rule is pinned in setting-conditions.test.mjs. This side pins the wiring: a fixture on each failing rule
-// reaches `problems` filed against config.schema.json with the key named, a dead key in `interacts` files
-// `unknown-config-key`, and the live tree is clean.
+// --- a schema's `interacts` text is linted like any other prose ----------------
 
-const WHEN_KINDS = ['applies-when-unknown-key', 'applies-when-value-refused', 'applies-when-malformed'];
-
-/** A root whose schema holds a gate and a tier carrying `fields`. @param {Record<string, any>} fields */
-function whenRoot(t, fields) {
-  const root = tempRoot(t, 'cad-selfverify-when-');
+test('a dead key in interacts files unknown-config-key against the schema', (t) => {
+  const root = tempRoot(t, 'cad-selfverify-interacts-');
   mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
-    keys: {
-      'demo.gate': { type: 'enum', values: ['off', 'on'], default: 'off', purpose: 'Gate' },
-      'demo.tier': { type: 'string', default: 'x', purpose: 'Tier', ...fields },
-    },
-  }, null, 2));
-  return root;
-}
-const whenProblems = (t, fields) => run(['--root', whenRoot(t, fields)]).problems;
-
-test('check 29: a condition naming a missing key is filed against the schema, naming both keys', (t) => {
-  const p = whenProblems(t, { applies_when: [{ key: 'demo.gone', not: 'off' }] }).filter((x) => WHEN_KINDS.includes(x.kind));
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].kind, 'applies-when-unknown-key');
-  assert.equal(p[0].file, 'cadence-core/config.schema.json');
-  assert.match(p[0].detail, /demo\.tier/);
-  assert.match(p[0].detail, /demo\.gone/);
-});
-
-test('check 29: a compared value the named key refuses is filed, and a good condition files nothing', (t) => {
-  const bad = whenProblems(t, { applies_when: [{ key: 'demo.gate', not: 'of' }] }).filter((x) => WHEN_KINDS.includes(x.kind));
-  assert.equal(bad.length, 1, JSON.stringify(bad));
-  assert.equal(bad[0].kind, 'applies-when-value-refused');
-  assert.match(bad[0].detail, /demo\.gate/);
-  assert.deepEqual(whenProblems(t, { applies_when: [{ key: 'demo.gate', not: 'off' }] }).filter((x) => WHEN_KINDS.includes(x.kind)), []);
-});
-
-test('check 29: a dead key in interacts files unknown-config-key against the schema', (t) => {
-  const p = whenProblems(t, { interacts: 'Works with demo.nope when it is on.' }).filter((x) => x.kind === 'unknown-config-key');
+  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({ keys: {
+    'demo.tier': { type: 'string', default: 'x', purpose: 'Tier', interacts: 'Works with demo.nope when it is on.' },
+  } }, null, 2));
+  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unknown-config-key');
   assert.equal(p.length, 1, JSON.stringify(p));
   assert.equal(p[0].file, 'cadence-core/config.schema.json');
   assert.match(p[0].detail, /demo\.tier: demo\.nope/);
-});
-
-test('check 29: the live tree files no condition problem and `checked` names the check', () => {
-  const r = run([]);
-  assert.ok(!r.problems.some((x) => WHEN_KINDS.includes(x.kind)), JSON.stringify(r.problems));
-  assert.match(r.checked, /\bsetting-conditions\b/);
 });
 
 // --- check 30: the plain-words rules over what a person reads in the schema -----

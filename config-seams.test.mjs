@@ -591,7 +591,6 @@ const DOTTED_ROWS = [
   ['review.key_file', '/evil/keys.env'],
   ['git.on_protected', 'allow'],
   ['git.guard_bypass', true],
-  ['review.reviewers', ['openai']],
 ];
 
 /** @param {object|null} repo @param {object|null} global @param {import('node:test').TestContext} t */
@@ -613,7 +612,7 @@ function cli(args, fx) {
 }
 
 for (const layer of ['repo', 'global']) {
-  test(`a dotted key in the ${layer} layer is no setting: get, layers and validate agree, for all six keys`, (t) => {
+  test(`a dotted key in the ${layer} layer is no setting: get, layers and validate agree, for all five keys`, (t) => {
     const control = plainLayers(null, null, t);
     for (const [key, value] of DOTTED_ROWS) {
       const label = `${layer} ${key}`;

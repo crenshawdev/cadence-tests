@@ -18,7 +18,7 @@ import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from '../cadence-core/bi
 const RETIRED_KEYS_FILE = fileURLToPath(new URL('../cadence-core/bin/lib/retired-keys.mjs', import.meta.url));
 // Re-pinned for the version 7 retirements: the user's rulings on taking out the dropped commands are the decision
 // a change to that file has to be.
-const RETIRED_KEYS_SHA256 = '8af7aecbcf144ddd33b0c6f33f267e7195ab6772ea894a63b27e16c457fb3917';
+const RETIRED_KEYS_SHA256 = '1b982bfe75ad4d77348847b8adbdf72caa45f9d76fae0b1e0a12bd2c5761b1e7';
 
 test('lib/retired-keys.mjs is byte-identical - the eight risk.override.* keys stay retired', () => {
   // WHAT THIS PROTECTS. D-03 keeps the retired family retired because a key cannot live in config.schema.json and
@@ -176,6 +176,8 @@ const WENT_IN_V7 = [
   'review.triggers.diff.when', 'review.triggers.risk_surface.tier', 'review.triggers.risk_surface.effort',
   'review.consult.enabled', 'review.consult.tier', 'review.consult.effort', 'review.consult.attempt_threshold',
   'review.decision_review.tier', 'review.decision_review.effort',
+  'review.triggers.risk_surface.surfaces', 'review.triggers.risk_surface.waive_routing_floor', 'review.reviewers',
+  ...['openai', 'gemini', 'deepseek', 'deepinfra'].flatMap((name) => ['flagship', 'balanced', 'cheap'].map((tier) => `review.providers.${name}.tiers.${tier}`)),
 ];
 
 test('each setting that went in version 7 is refused on a write and warned about once, also when its value is null', () => {

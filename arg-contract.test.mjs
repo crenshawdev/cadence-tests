@@ -185,8 +185,8 @@ test('every flag in every row declares a complete grammar', () => {
     }
   }
   // The walk reached the whole table, so no arm above is vacuous.
-  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 35 flag entries across 13 top-level rows
-  assert.equal(entries, 35, `the table declares ${entries} flag entries`);
+  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 33 flag entries across 13 top-level rows
+  assert.equal(entries, 33, `the table declares ${entries} flag entries`);
   assert.equal(Object.keys(CONTRACTS).length, 13, 'one row per top-level bin script');
 });
 

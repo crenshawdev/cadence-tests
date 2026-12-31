@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'e00c57ef11f9e50745dfe705ed8557638173590c6b32cb3a693d03bec0427943';
+const REGISTER_SHA256 = 'da9db81796c27c4be649fee92c054406f93f3cfa9b8214dbe99b3f1b3d3900c0';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
@@ -51,8 +51,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(createHash('sha256').update(src.slice(start, end + 3)).digest('hex'), REGISTER_SHA256);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 4 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 4);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 2 rows, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 2);
 });
 
 const CONTRACT = 'skills/cad-executor-contract/SKILL.md';
@@ -318,6 +318,3 @@ function assertPromotedRow(t, skill, reference, anchor) {
   assert.match(issues[0].detail, new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 }
 
-test('cad-config / workflows/config-review.md is unread without its one sentence', (t) => {
-  assertPromotedRow(t, 'cad-config', 'workflows/config-review.md', 'Review provider setup');
-});

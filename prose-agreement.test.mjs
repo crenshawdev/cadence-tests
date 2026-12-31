@@ -5,7 +5,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { weighAll } from '../cadence-core/bin/lib/surface-weight.mjs';
 import { DEFERRED_READS, deferredReadIssues } from '../cadence-core/bin/lib/deferred-reads.mjs';
-import { CATEGORIES, scanTree, interviewOptions } from '../cadence-core/bin/lib/surface-scan.mjs';
 import { BULK_OUTPUT } from '../cadence-core/bin/lib/bulk-output.mjs';
 import { DATA_RULE } from '../cadence-core/bin/lib/data-rule.mjs';
 
@@ -29,15 +28,6 @@ function ordered(text, ...tokens) {
 
 const executor = skill('executor-contract');
 const planner = skill('planner-contract');
-const risk = reference('risk-surface');
-
-test('the schema, detector and surface interview offer the same categories', () => {
-  const spec = schema['review.triggers.risk_surface.surfaces'];
-  const names = [...risk.matchAll(/^- `([a-z_]+)` - /gm)].map((m) => m[1]);
-  assert.deepEqual([...CATEGORIES], spec.values);
-  assert.deepEqual(names, spec.values);
-  assert.equal(spec.default, null);
-});
 
 test('a plan cannot prescribe guessed names and its verification decides completion', () => {
   assert.match(flat(planner), /name it and mark it as new/);
@@ -108,46 +98,12 @@ test('the catalog goes to a fresh file before the menu reads it back', () => {
   ordered(doc(redirects[0].surface), 'mktemp -d', 'config.mjs" catalog > "$D/catalog.json"', "node -e '");
 });
 
-test('the first option covers every risk surface with or without detected evidence', () => {
-  const blind = scanTree({});
-  const seeing = scanTree({ dependencies: ['stripe'] });
-  assert.equal(blind.inconclusive, true);
-  assert.equal(seeing.inconclusive, false);
-  for (const scan of [blind, seeing]) {
-    assert.equal(scan.recommended.length, 8);
-    assert.deepEqual(scan.recommended, CATEGORIES);
-    assert.deepEqual(interviewOptions(scan)[0].surfaces, scan.recommended);
-  }
-  assert.notEqual(interviewOptions(blind)[0].reason, interviewOptions(seeing)[0].reason);
-});
-
-test('the surface interview respects the option limit and waits for a choice', () => {
-  const cap = 4;
-  assert.match(flat(reference('seam-ask-user')), /one possible answer.*?go on.*?Don't ask.*?already saved/);
-  for (const text of [reference('seam-ask-user'), workflow('config-surfaces')].map(flat)) {
-    assert.match(text, /at most four options per question/);
-    assert.match(text, /\bfirst\b[^.]*`\(recommended\)`/i);
-    assert.match(text, /never a pre-selection.*still blocks/);
-  }
-  assert.match(flat(workflow('config-surfaces')), /every evidenced category.*`signal`/);
-  const ALL_SIGNALS = {
-    dependencies: ['express', 'stripe', 'prisma', 'passport'],
-    dirs: ['auth', 'migrations', 'api', 'workers'],
-    extensions: ['.sql'],
-    files: ['openapi.yaml'],
-  };
-  const CASES = [
-    ['an inconclusive scan, nobody answered', scanTree({}), []],
-    ['an evidenced scan, nobody answered', scanTree(ALL_SIGNALS), []],
-    ['an inconclusive scan, already answered', scanTree({}), ['secrets', 'destructive']],
-    ['an evidenced scan, already answered', scanTree(ALL_SIGNALS), ['secrets', 'destructive']],
-    ['an evidenced scan, everything already answered', scanTree(ALL_SIGNALS), [...CATEGORIES]],
-  ];
-  for (const [label, scan, answered] of CASES) {
-    const options = interviewOptions(scan, answered);
-    assert.ok(options.length >= 1 && options.length <= cap,
-      `${label}: the builder returned ${options.length} options against the seam's cap of ${cap}`);
-  }
+test('a question waits for its answer: four options at most, a recommended one first, nothing pre-selected', () => {
+  const text = flat(reference('seam-ask-user'));
+  assert.match(text, /one possible answer.*?go on.*?Don't ask.*?already saved/);
+  assert.match(text, /at most four options per question/);
+  assert.match(text, /\bfirst\b[^.]*`\(recommended\)`/i);
+  assert.match(text, /never a pre-selection.*still blocks/);
 });
 
 test('the ask-user binding pushes once before both arms, one line under 200 characters, skipped without the tool', () => {

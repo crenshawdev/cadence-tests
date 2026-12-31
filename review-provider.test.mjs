@@ -1940,14 +1940,3 @@ test('key file: detect-models keeps its own warnings beside the mode warning',
     assert.ok(r.envelope.warnings.some((w) => w.includes('"a b"')));
   });
 
-test('provider calls surface warnings with their answers', () => {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core');
-  for (const [file, call] of [
-    ['workflows/config-review.md', 'review-provider.mjs" detect-models'],
-  ]) {
-    const text = readFileSync(join(root, file), 'utf8');
-    const at = text.indexOf(call);
-    assert.ok(at >= 0, file);
-    assert.match(text.slice(at, at + 2000), /`warnings(?:\[\])?`/, file);
-  }
-});
