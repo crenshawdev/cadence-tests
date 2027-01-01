@@ -3,6 +3,7 @@ import type { EngineInterface, On, RenderInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { register } from '../hooks/panel'
+import { press as pressSettings } from '../hooks/settings'
 
 const PANE = {
   plugin: 'cadence', component: 'Pane', requestId: 'ask', surface: 'terminal',
@@ -344,7 +345,7 @@ const TESTS = {
 }
 
 // The settings with their panel open, and a program that saves each change into them unless `refuse` says why not.
-async function openedSettings($: Engine, on: On, { typed = '', refuse = '' } = {}) {
+async function openedSettings($: Engine, on: On, { typed = '', refuse = '', placement = 'full' as 'full' | 'inline' } = {}) {
   const seen = terminal(on)
   let lines: (typeof PLANNER | typeof BYPASS | typeof TESTS)[] = [PLANNER, TESTS, PROTECTED, BYPASS]
   const sent: object[] = []
@@ -361,8 +362,8 @@ async function openedSettings($: Engine, on: On, { typed = '', refuse = '' } = {
     lines = lines.map(one => (one.setting !== setting ? one : isForAll ? { ...one, for_all: now } : { ...one, here: now }) as typeof one)
     return { done: true, saved: 'Saved ' + (answers ? setting : line), settings: settings() }
   })
-  const said = await $.command.run({ command: 'cadence:cad-config', args: typed, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 150 } } as never) as { text: string }
-  const ui = await $.ui.mount({ ...PANE, requestId: 'settings', props: { ...PANE.props, title: 'Settings', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 30 } } })
+  const said = await $.command.run({ command: 'cadence:cad-config', args: typed, origin: { kind: 'composer' }, presentation: { isFullscreen: placement === 'full', columns: 150 } } as never) as { text: string }
+  const ui = await $.ui.mount({ ...PANE, requestId: 'settings', props: { ...PANE.props, title: 'Settings', placement, bodyColumns: 150, scroll: { offset: 0, bodyRows: 30 } } })
   const press = async (...keys: string[]) => {
     for (const key of keys) await ui.key({ key })
   }
@@ -372,7 +373,7 @@ async function openedSettings($: Engine, on: On, { typed = '', refuse = '' } = {
 
 test('/cad-config opens its panel on the tab and the setting of the word, and the arrows look through it', async ($, on) => {
   const { seen, said, ui, press, drawn } = await openedSettings($, on, { typed: 'git.guard_bypass' })
-  expect(said).toBe('The settings are open in a full window.')
+  expect(said).toBe('The settings are open in a panel.')
   expect(seen.panes).toEqual([{ id: 'settings', isPlaced: true }])
   expect(await drawn(/^Whether pushes go through unchecked\nfalse: they are checked$/)).toHaveLength(1)
   expect(await drawn(/^● Commit or merge on a protected branch +git\.on_protected +refuse  all projects/)).toHaveLength(1)
@@ -454,6 +455,79 @@ test('up or down leaves the field and saves nothing', async ($, on) => {
   expect(await ui.find({ key: 'value' })).toBeUndefined()
   expect(sent).toEqual([])
   await ui.unmount()
+})
+
+test('outside the full window the line with the keys is a button that does what Enter does', async ($, on) => {
+  const { sent, ui, drawn } = await openedSettings($, on, { placement: 'inline' })
+  await ui.press({ key: 'keys' })
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await ui.press({ key: 'keys' })
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(0)
+  expect(sent).toEqual([{ typed: 'roles.cad-planner.model=session' }])
+  // a typed change shows in the open panel, which stays where it is
+  await $.command.run({ command: 'cadence:cad-config', args: 'roles.cad-planner.model=opus', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 150 } } as never)
+  expect(await drawn(/^● Planner's model .* opus +this project/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('outside the full window the keys are the panel\'s, and Escape and what you type in the field are not', async () => {
+  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: { requestId?: string; command?: string }, hook: Hook) => {
+    if (matcher.requestId === 'settings' || matcher.command === 'cadence:cad-config') hooks[event] = hook
+  }) as never, {})
+  const state = new Map<string, unknown>()
+  const reply = { ok: true, needs: 'questions', settings: { opening: { tab: 'Plan', setting: null }, has_project: true, lines: [PLANNER, TESTS] } }
+  const $ = {
+    state: {
+      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
+      set: async (at: { key: string }, value: unknown) => {
+        state.set(at.key, value)
+        return { isSet: true, version: 0 }
+      },
+    },
+    plugin: { root: '/cadence' },
+    env: { set: async () => ({}) },
+    session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
+    agent: { list: async () => [] },
+    process: { run: async () => ({ stdout: JSON.stringify(reply), stderr: '' }) },
+    ui: { panes: async () => [], focus: async () => ({}), open: async () => ({ isPlaced: true }) },
+  }
+  const next = async () => ({ isPassed: true })
+  await hooks['command.run']!($, { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } }, next)
+  const press = (key: string) => hooks['ui.key']!($, { key }, next)
+  expect(await press('escape')).toEqual({ isPassed: true })
+  expect(await press('return')).toEqual({ isPassed: true })
+  expect(await press('x')).toEqual({})
+  expect(await press('right')).toEqual({})
+  // the button under the keyboard does this one
+  await pressSettings($ as never, { key: 'return' })
+  expect(state.get('settings')).toMatchObject({ tab: 'Build', setting: 'workflow.test_command', open: { text: '' } })
+
+  expect(await press('s')).toEqual({ isPassed: true })
+  expect(await press('left')).toEqual({ isPassed: true })
+  expect(await press('down')).toEqual({})
+  // s only flips the switch once the field is closed
+  await pressSettings($ as never, { key: 's' })
+  expect(state.get('settings')).toMatchObject({ tab: 'Build', isForAll: true, open: null })
+})
+
+test('without a place for the panel, and from the phone, the settings go to Claude for the question box', async ($, on) => {
+  const seen = terminal(on, false)
+  on('tool.list', (() => ({ value: [{ name: 'AskUserQuestion' }] })) as never)
+  program(on, () => ({ needs: 'questions', title: 'Change a setting', settings: { opening: { tab: 'Plan', setting: null }, has_project: true, lines: [PLANNER] } }))
+  let toClaude = 0
+  on('command.run', (() => {
+    toClaude += 1
+    return {}
+  }) as never)
+  const type = (kind: string) => $.command.run({ command: 'cadence:cad-config', args: '', origin: { kind }, presentation: { isFullscreen: true, columns: 150 } } as never)
+  await type('composer')
+  // only the settings' own panel was tried
+  expect([toClaude, seen.opened, seen.panes]).toEqual([1, 1, []])
+  await type('bridge')
+  expect([toClaude, seen.opened]).toEqual([2, 1])
 })
 
 test('closing a panel asks first when something would be lost, from Escape in the panel or the chat and from the ✕', async () => {
