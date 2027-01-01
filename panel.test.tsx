@@ -35,6 +35,7 @@ function terminal(on: On, isPlaced = true) {
   on('session.id', (() => ({ value: 'own' })) as never)
   on('agent.list', (() => ({ value: seen.agents })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
+  on('env.set', { name: 'CADENCE_AFTER_CLEAR' }, (() => ({ value: {} })) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', ((_: unknown, e: { name: string }) => {
     seen.tools.push(e.name)
@@ -694,6 +695,7 @@ test('closing the panel on the question about a patch says it is not in yet', as
     },
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
     agent: { list: async () => [] },
+    env: { set: async () => ({}) },
     clock: { now: async () => 0 },
     process: { run: async () => ({ stdout: JSON.stringify({ ok: true, ...replies.shift() }), stderr: '' }) },
     ui: {
@@ -846,7 +848,10 @@ function session(on: On) {
     skip: undefined as string | undefined,
     // what the program says to a typed line
     line: { needs: 'claude', saved: '' },
+    // CADENCE_AFTER_CLEAR, each time the program runs
+    marks: [] as (string | undefined)[],
   }
+  const env: Record<string, string | undefined> = {}
   const $ = {
     plugin: { root: '/cadence' },
     session: {
@@ -860,10 +865,11 @@ function session(on: On) {
       },
     },
     agent: { list: async () => [] },
-    env: { set: async () => ({}) },
+    env: { set: async (name: string, value?: string) => { env[name] = value } },
     clock: { after: (_: number, run: () => void) => timers.push(run) },
     process: {
       run: async (_: string[], { stdin }: { stdin: string }) => {
+        at.marks.push(env.CADENCE_AFTER_CLEAR)
         at.happened.push('line ' + JSON.parse(stdin).typed)
         return { stdout: JSON.stringify({ ok: true, ...at.line }), stderr: '' }
       },
@@ -881,7 +887,10 @@ function session(on: On) {
     at.line = { needs: 'claude', saved: '' }
   }
   const call = (answer: object) =>
-    hooks['tool.call']!($, bash('panel'), async () => ({ result: { stdout: JSON.stringify({ ok: true, ...answer }) + '\n' } }))
+    hooks['tool.call']!($, bash('panel'), async () => {
+      at.marks.push(env.CADENCE_AFTER_CLEAR)
+      return { result: { stdout: JSON.stringify({ ok: true, ...answer }) + '\n' } }
+    })
   const say = (from: object) => hooks['prompt.submit']!($, { text: 'go on', origin: from }, next)
   // the end of Claude's turn, and what's left to do after it
   const end = async (reason = 'answer') => {
@@ -913,6 +922,16 @@ test('a safe point clears once the turn is over, shows the lines again and goes 
   expect(await at.clears('Item 8 is finished and merged into v7.\n\nMet: It works - It does.', { clears: true })).toEqual(
     ['clear', CLEARED, 'Item 8 is finished and merged into v7.', '', 'Met: It works - It does.'],
   )
+})
+
+test('what Cadence starts after its own clear is marked, and what you run yourself is not', async (_, on) => {
+  const at = session(on)
+  await at.typed('8')
+  await at.clears()
+  await at.call({})
+  await at.typed('8')
+  // what you type, Claude's call at the safe point, the line after the clear, Claude's first call after it, what you type again
+  expect(at.marks).toEqual([undefined, undefined, '1', '1', undefined])
 })
 
 test("an epic's run clears at the call that has the answer to Start, and the stories' lines come back", async (_, on) => {
