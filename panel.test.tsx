@@ -503,7 +503,7 @@ test('the release panel counts every second and looks every five, also once clos
   await question.press({ key: 'next' })
   expect(requests.at(-1)).toEqual({ typed: '', answers: { Version: 'v8.0.0' }, ...own })
   expect(open.at(-1)).toBe('ask release')
-  expect(logged.join('\n')).toBe(local.replace('\n\n', '\n'))
+  expect(logged.join('\n')).toBe(local)
   expect(seen.panes).toEqual([])
   await question.unmount()
 })
@@ -910,8 +910,8 @@ test('a safe point clears once the turn is over, shows the lines again and goes 
 
   // after a merge there's nothing left to start
   await at.typed('8')
-  expect(await at.clears('Item 8 is finished and merged into v7.\nMet: It works - It does.', { clears: true })).toEqual(
-    ['clear', CLEARED, 'Item 8 is finished and merged into v7.', 'Met: It works - It does.'],
+  expect(await at.clears('Item 8 is finished and merged into v7.\n\nMet: It works - It does.', { clears: true })).toEqual(
+    ['clear', CLEARED, 'Item 8 is finished and merged into v7.', '', 'Met: It works - It does.'],
   )
 })
 
