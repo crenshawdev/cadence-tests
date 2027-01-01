@@ -338,22 +338,28 @@ const BYPASS = {
   here: { value: 'false', from: 'Cadence' }, for_all: null,
 }
 
+const TESTS = {
+  ...PLANNER, setting: 'workflow.test_command', tab: 'Build', plain: { name: 'Test command', about: 'Runs the whole test suite' }, takes: 'any command on one line',
+  instead: "the project's own test script", choices: [], here: { value: null, from: 'Cadence' }, for_all: { value: null, from: 'Cadence' },
+}
+
 // The settings with their panel open, and a program that saves each change into them unless `refuse` says why not.
 async function openedSettings($: Engine, on: On, { typed = '', refuse = '' } = {}) {
   const seen = terminal(on)
-  let lines: (typeof PLANNER | typeof BYPASS)[] = [PLANNER, PROTECTED, BYPASS]
+  let lines: (typeof PLANNER | typeof BYPASS | typeof TESTS)[] = [PLANNER, TESTS, PROTECTED, BYPASS]
   const sent: object[] = []
   const opening = typed ? { tab: 'Git', setting: typed } : { tab: 'Plan', setting: null }
-  program(on, ({ session, agentsWorking, ...request }: { typed?: string; session?: string; agentsWorking?: boolean }) => {
+  program(on, ({ session, agentsWorking, ...request }: { typed?: string; answers?: Record<string, string>; session?: string; agentsWorking?: boolean }) => {
     const settings = () => ({ opening, has_project: true, lines })
-    if (!request.typed || request.typed === typed) return { needs: 'questions', title: 'Change a setting', settings: settings() }
+    const { typed: line = '', answers } = request
+    if (!answers && (line === '' || line === typed)) return { needs: 'questions', title: 'Change a setting', settings: settings() }
     sent.push(request)
     if (refuse) return { ok: false, detail: refuse }
-    const isForAll = request.typed.startsWith('--global ')
-    const [setting, value] = request.typed.replace('--global ', '').split('=')
+    const isForAll = answers ? answers.Where === 'all projects' : line.startsWith('--global ')
+    const [setting, value] = answers ? [answers.Setting, answers['New value']] : line.replace('--global ', '').split('=')
     const now = { value: value!, from: isForAll ? 'all projects' : 'this project' }
-    lines = lines.map(line => (line.setting !== setting ? line : isForAll ? { ...line, for_all: now } : { ...line, here: now }) as typeof line)
-    return { done: true, saved: 'Saved ' + request.typed, settings: settings() }
+    lines = lines.map(one => (one.setting !== setting ? one : isForAll ? { ...one, for_all: now } : { ...one, here: now }) as typeof one)
+    return { done: true, saved: 'Saved ' + (answers ? setting : line), settings: settings() }
   })
   const said = await $.command.run({ command: 'cadence:cad-config', args: typed, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 150 } } as never) as { text: string }
   const ui = await $.ui.mount({ ...PANE, requestId: 'settings', props: { ...PANE.props, title: 'Settings', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 30 } } })
@@ -373,10 +379,10 @@ test('/cad-config opens its panel on the tab and the setting of the word, and th
   expect(await drawn(/^  Skip the check before a push or commit  git\.guard_bypass +false +Cadence/)).toHaveLength(1)
   await press('up')
   expect(await drawn(/^What happens when Claude commits on one\nrefuse: blocks it$/)).toHaveLength(1)
-  await press('left')
+  await press('left', 'left')
   expect(await drawn(/^  Planner's model  roles\.cad-planner\.model  session  Cadence/)).toHaveLength(1)
   expect(await drawn(/git\.on_protected/)).toHaveLength(0)
-  await press('right', 'down')
+  await press('right', 'right', 'down')
   expect(await drawn(/^Whether pushes go through unchecked/)).toHaveLength(1)
   await ui.unmount()
 })
@@ -395,7 +401,7 @@ test('a choice is saved as the line you would type, for this project or for all,
   expect(sent).toEqual([
     { typed: 'roles.cad-planner.model=opus' }, { typed: '--global roles.cad-planner.model=opus' }, { typed: 'roles.cad-planner.model=' },
   ])
-  await press('right', 'd')
+  await press('right', 'right', 'd')
   expect(await drawn(/^✗ This value is the one for all projects\. Press s first, then d\.$/)).toHaveLength(1)
   await press('s', 'down', 'return', 'd')
   expect(await drawn(/^    true/)).toHaveLength(0)
@@ -409,6 +415,44 @@ test('a refused choice says why and leaves the choices open', async ($, on) => {
   await press('return', 'down', 'return')
   expect(await drawn(/^✗ the disk is full$/)).toHaveLength(1)
   expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('what you type in the field is saved whole, and nothing in it does what d does', async ($, on) => {
+  const { sent, ui, press, drawn } = await openedSettings($, on)
+  await press('right', 'return')
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: '', placeholder: 'any command on one line' })
+  await ui.input({ key: 'value', text: 'cargo test --global' })
+  expect(await ui.find({ key: 'value' })).toBeUndefined()
+  expect(await drawn(/^● Test command  workflow\.test_command  cargo test --global  this project/)).toHaveLength(1)
+  await press('return')
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: 'cargo test --global' })
+  await ui.input({ key: 'value', text: '' })
+  expect(sent).toEqual([
+    { typed: '', answers: { Setting: 'workflow.test_command', 'New value': 'cargo test --global', Where: 'this project' } },
+    { typed: 'workflow.test_command=' },
+  ])
+  await ui.unmount()
+})
+
+test('a refused value stays in the field with the reason', async ($, on) => {
+  const { ui, press, drawn } = await openedSettings($, on, { refuse: 'the disk is full' })
+  await press('right', 'return')
+  await ui.input({ key: 'value', text: 'make test' })
+  expect(await drawn(/^✗ the disk is full$/)).toHaveLength(1)
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: 'make test' })
+  await ui.unmount()
+})
+
+test('up or down leaves the field and saves nothing', async ($, on) => {
+  const { sent, ui, press } = await openedSettings($, on)
+  await press('right', 'return')
+  const move = (kind: string, element: string) => $.ui.focus({ plugin: 'cadence', component: 'Pane', requestId: 'settings', element, origin: { kind, name: 'cadence' } } as never)
+  await move('plugin', 'keys')
+  expect(await ui.find({ key: 'value' })).toBeDefined()
+  await move('person', 'keys')
+  expect(await ui.find({ key: 'value' })).toBeUndefined()
+  expect(sent).toEqual([])
   await ui.unmount()
 })
 
