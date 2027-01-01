@@ -37,6 +37,11 @@ test('the planner names lockfiles', () => {
   assert.match(flat(planner), /lockfile.*dependency/);
 });
 
+test('the planner knows a fresh builder may take over at any task', () => {
+  const line = 'A fresh builder may take over at any task. Keep each one small enough to build without reading much of the project, and put in its text what the builder needs to know from earlier tasks.';
+  assert.ok(flat(planner).includes(line));
+});
+
 test('each deferred reference is measured and reachable at its registered anchors', () => {
   const measured = new Set(weighAll(REPO).map((s) => s.surface));
   assert.ok(DEFERRED_READS.length);
