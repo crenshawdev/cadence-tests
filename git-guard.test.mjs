@@ -33,7 +33,7 @@ function git(args, opts = {}) {
 }
 
 /** What Cadence's program says about a folder where nothing is set and that's in no project it knows. */
-const DEFAULTS = { ok: true, project: null, protected_branches: ['main', 'master'], on_protected: 'ask', guard_bypass: false };
+const DEFAULTS = { ok: true, project: null, protected_branches: ['main', 'master'], guard_bypass: false };
 
 /** A stand-in for the program, in `dir`, that runs these lines. */
 function standIn(dir, lines) {
@@ -132,7 +132,7 @@ test('on bypass it never asks', (t) => {
 });
 
 test('a commit or a merge never asks, on a protected branch or after any other command', (t) => {
-  const dir = project(t, 'main', { on_protected: 'refuse' });
+  const dir = project(t, 'main');
   for (const command of ['git commit -m x', 'git merge feat', 'git switch main && git merge feat',
     'cd $d && git init -q . && git add . && git commit -qm a; git config user.name t; git commit -qm b',
     'git commit -m "fix the push rail"']) {
@@ -247,7 +247,7 @@ test('custom protected_branches list is honored', (t) => {
 // silent up front, so there is one rule where there were two and no
 // enumeration to maintain.
 test('a mention or a read-only search is silent, so no deny gate is needed', (t) => {
-  const p = project(t, 'main', { on_protected: 'refuse' });
+  const p = project(t, 'main');
   for (const command of [
     'rg -n "git push" .',
     'rg -t sh "git commit"',
@@ -269,7 +269,7 @@ test('a mention or a read-only search is silent, so no deny gate is needed', (t)
 // producing findings, and a hook OOM that failed OPEN. references/git-publish.md rail 3
 // and the docs/history/CHANGELOG-v1-v2.md entry that removed the parser carry the same list.
 test('shapes the anchored reader declines to see (stated cost, not an oversight)', (t) => {
-  const p = project(t, 'feature', { on_protected: 'refuse' });
+  const p = project(t, 'feature');
   for (const command of [
     'bash -c "git push origin main"',           // shell wrapper
     'sh -c \'git push origin main\'',

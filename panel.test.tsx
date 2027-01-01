@@ -346,12 +346,11 @@ const PLANNER = {
   here: { value: 'session', from: 'Cadence' }, for_all: { value: 'session', from: 'Cadence' },
 }
 const PROTECTED = {
-  ...PLANNER, setting: 'git.on_protected', tab: 'Git', plain: { name: 'Commit or merge on a protected branch', about: 'What happens when Claude commits on one' },
-  choices: [{ value: 'ask', about: 'asks you each time' }, { value: 'refuse', about: 'blocks it' }],
-  here: { value: 'refuse', from: 'all projects' }, for_all: { value: 'refuse', from: 'all projects' },
+  ...PLANNER, setting: 'git.protected_branches', tab: 'Git', plain: { name: 'Protected branches', about: 'The branches Cadence guards' },
+  takes: 'branch names', choices: [], here: { value: 'trunk', from: 'all projects' }, for_all: { value: 'trunk', from: 'all projects' },
 }
 const BYPASS = {
-  ...PLANNER, setting: 'git.guard_bypass', tab: 'Git', plain: { name: 'Skip the check before a push or commit', about: 'Whether pushes go through unchecked' },
+  ...PLANNER, setting: 'git.guard_bypass', tab: 'Git', plain: { name: 'Skip the check before a push', about: 'Whether pushes go through unchecked' },
   choices: [{ value: 'true', about: 'they go through' }, { value: 'false', about: 'they are checked' }],
   here: { value: 'false', from: 'Cadence' }, for_all: null,
 }
@@ -393,13 +392,13 @@ test('/cad-config opens its panel on the tab and the setting of the word, and th
   expect(said).toBe('The settings are open in a panel.')
   expect(seen.panes).toEqual([{ id: 'settings', isPlaced: true }])
   expect(await drawn(/^Whether pushes go through unchecked\nfalse: they are checked$/)).toHaveLength(1)
-  expect(await drawn(/^● Commit or merge on a protected branch +git\.on_protected +refuse  all projects/)).toHaveLength(1)
-  expect(await drawn(/^  Skip the check before a push or commit  git\.guard_bypass +false +Cadence/)).toHaveLength(1)
+  expect(await drawn(/^● Protected branches +git\.protected_branches +trunk +all projects/)).toHaveLength(1)
+  expect(await drawn(/^  Skip the check before a push +git\.guard_bypass +false +Cadence/)).toHaveLength(1)
   await press('up')
-  expect(await drawn(/^What happens when Claude commits on one\nrefuse: blocks it$/)).toHaveLength(1)
+  expect(await drawn(/^The branches Cadence guards/)).toHaveLength(1)
   await press('left', 'left')
   expect(await drawn(/^  Planner's model  roles\.cad-planner\.model  session  Cadence/)).toHaveLength(1)
-  expect(await drawn(/git\.on_protected/)).toHaveLength(0)
+  expect(await drawn(/git\.protected_branches/)).toHaveLength(0)
   await press('right', 'right', 'down')
   expect(await drawn(/^Whether pushes go through unchecked/)).toHaveLength(1)
   await ui.unmount()
