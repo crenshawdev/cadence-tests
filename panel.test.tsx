@@ -161,11 +161,16 @@ test('a panel that can\'t open is closed, and the question box takes over', asyn
 test('a message from the phone moves the questions to the question box until the terminal is used again', async ($, on) => {
   const seen = terminal(on)
   on('prompt.submit', (_, e) => ({ text: e.text, origin: e.origin }))
-  const say = (kind: 'bridge' | 'composer') => $.prompt.submit({ text: 'hello', wait: false, origin: { kind } })
+  let openOnArrival: string[] = []
+  on('session.receive', (_, e) => {
+    openOnArrival = seen.panes.map(pane => pane.id)
+    return { text: e.text }
+  })
   const asked = ask($, SIZE, FORMAT)
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'choice-0' })
-  await say('bridge')
+  await $.session.receive({ text: 'hello', origin: { kind: 'bridge' } })
+  expect(openOnArrival).toEqual(['ask'])
   const result = await asked
   expect(result).toContain(SIZE.ask + '\n  Answer: Fifty')
   expect(result).toContain(FORMAT.ask + '\n  Not answered.')
@@ -173,7 +178,7 @@ test('a message from the phone moves the questions to the question box until the
   await ui.unmount()
   expect(await ask($, FORMAT)).toContain('AskUserQuestion')
   expect(seen.opened).toBe(1)
-  await say('composer')
+  await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
   const again = ask($, FORMAT)
   const back = await $.ui.mount(PANE)
   expect(seen.opened).toBe(2)
