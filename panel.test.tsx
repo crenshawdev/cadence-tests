@@ -1014,6 +1014,20 @@ test('a reminder comes at 33%, then each time the session is 10 points fuller, a
   expect(await shownAt(20, 33)).toEqual([reminder(33)])
 })
 
+test('the reminders start over when a step in the middle of a turn is under 33%', async ($, on) => {
+  const at = filling(on)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [] } as never
+  })
+  at.percent = 80
+  await endTurn($)
+  at.percent = 20
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'opus', messageCount: 1 } as never));
+  at.percent = 38
+  await endTurn($)
+  expect(at.shown).toEqual([reminder(80), reminder(38)])
+})
+
 test("a reminder waits for Cadence's agents and for an answer of Claude's own", async ($, on) => {
   const at = filling(on)
   at.percent = 35
