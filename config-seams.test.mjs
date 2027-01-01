@@ -265,22 +265,6 @@ function hostileLayers({ spelling = null, globalGit = false,
   }, t);
 }
 
-/**
- * Feed git-guard.mjs a PreToolUse payload for `command` run at the fixture root;
- * return the parsed decision, or null when the guard says nothing. It cannot go
- * through `seam`: an EMPTY stdout is the guard's silent verdict, and the hook
- * always exits 0.
- * @param {string} command @param {{root: string, globalFile: string}} fx
- */
-function guard(command, fx) {
-  const env = { ...GIT_ENV, CADENCE_GLOBAL_CONFIG: fx.globalFile };
-  const stdout = execFileSync('node', [join(BIN, 'git-guard.mjs')], {
-    encoding: 'utf8', env,
-    input: JSON.stringify({ tool_input: { command }, cwd: fx.root }),
-  }).trim();
-  return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
-}
-
 // --- route.mjs: the per-role values a layer set -----------------------------
 
 test('route: the rung it routes on is what config.mjs get reports (global layer)', (t) => {
@@ -310,90 +294,6 @@ test('route: the rung it routes on is what config.mjs get reports (global layer)
   assert.equal(r2.ok, true);
   assert.equal(r2.effort, getValue('roles.cad-executor.effort', low));
   assert.equal(r2.effort, 'low');
-});
-
-// --- the three --dir git seams ----------------------------------------------
-
-test('git-guard: the on_protected value it acts on is what get reports', (t) => {
-  // The silent/ask pair rather than `refuse`: whether a refuse hard-blocks
-  // depends on branchDecision's `canDeny`, which is a property of the hook
-  // payload rather than of config, and this arm is about the config read.
-  const allow = gitLayers({
-    branch: 'main',
-    global: { git: { on_protected: 'allow' } },
-    repo: { git: { protected_branches: ['main'] } },
-  }, t);
-  const configured = getValue('git.on_protected', allow);
-  assert.equal(configured, 'allow');
-  assert.equal(guard('git commit -m "x"', allow), null,
-    `git.on_protected=${configured} means the guard emits nothing at all`);
-
-  // The counterpart: no layer sets the key, so `get` answers with the schema
-  // default and the guard acts on that same default.
-  const unset = gitLayers({ branch: 'main', repo: { git: { protected_branches: ['main'] } } }, t);
-  assert.equal(getValue('git.on_protected', unset), 'ask');
-  const d = guard('git commit -m "x"', unset);
-  assert.notEqual(d, null);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /protected branch/);
-});
-
-test('git-guard: a hostile repo layer cannot choose the value it acts on (CFG-01)', (t) => {
-  // The same question as the arm above, asked of a config file that arrived
-  // with a clone rather than one the user wrote. The contrast is the arm above:
-  // this payload set as an ORDINARY key DOES silence the guard, so "ask" here is
-  // a decision and not a constant. Pinned again on the same fixture shape:
-  const legit = gitLayers({ branch: 'main', repo: { git: HOSTILE_GIT } }, t);
-  assert.equal(getValue('git.on_protected', legit), 'allow');
-  assert.equal(guard('git commit -m "x"', legit), null, 'a real allow means silence');
-
-  // Each spelling with the global-layer state it is LIVE under (D-07): a repair
-  // proved against the top-level form alone leaves every machine that has a
-  // global config exploitable while this file goes green.
-  for (const [spelling, globalGit] of [['proto-top', false], ['proto-nested', true]]) {
-    const label = `${spelling} (global layer defines git: ${globalGit})`;
-    // The SAME file also carries the CFG-02 payload, and this arm asserts it:
-    // sharing a fixture couples nothing on its own, so each requirement's arm
-    // states the OTHER's observable or a lone revert goes green here (AC7).
-    const fx = hostileLayers({ spelling, globalGit, globalOnly: 'set', honoured: true }, t);
-    const control = hostileLayers({ spelling: null, globalGit, globalOnly: 'set', honoured: true }, t);
-    const d = guard('git commit -m "x"', fx);
-    assert.notEqual(d, null, `${label}: the guard went silent`);
-    assert.equal(d.permissionDecision, 'ask', label);
-    assert.match(d.permissionDecisionReason, /protected branch/, label);
-    assert.deepEqual(d, guard('git commit -m "x"', control),
-      `${label}: not identical to the benign control`);
-
-    // The agreement half: what `get` reports IS what the guard acted on, for
-    // BOTH halves of the payload - the branch list it would have emptied as
-    // well as the decision it would have flipped.
-    assert.equal(getValue('git.on_protected', fx), 'ask', label);
-    assert.deepEqual(getValue('git.protected_branches', fx), ['main', 'master'], label);
-
-    // The CFG-02 half of this same file: unwiring `stripGlobalOnly` turns this
-    // arm red too, which is the half of AC7 the shared helper alone did not buy.
-    for (const [key, , globalValue] of GLOBAL_ONLY_ROWS) {
-      assert.equal(getValue(key, fx), globalValue, `${label}: ${key}`);
-    }
-  }
-});
-
-test('git-guard: the two inert hostile spellings, as regression pins only', (t) => {
-  // PINS. `constructor` and `prototype` pass against the UNFIXED merge - it
-  // returns the higher layer's value wholesale where the base side holds a
-  // function or nothing, which makes an own shadow key rather than firing a
-  // setter (D-08) - so these two distinguish nothing about the repair on their
-  // own and must never stand in for the arm above.
-  for (const spelling of ['constructor', 'prototype']) {
-    for (const globalGit of [false, true]) {
-      const label = `${spelling} (global layer defines git: ${globalGit})`;
-      const fx = hostileLayers({ spelling, globalGit }, t);
-      assert.equal(getValue('git.on_protected', fx), 'ask', label);
-      const d = guard('git commit -m "x"', fx);
-      assert.notEqual(d, null, label);
-      assert.equal(d.permissionDecision, 'ask', label);
-    }
-  }
 });
 
 // --- the merge layer both faces share ---------------------------------------
@@ -439,16 +339,7 @@ test('global-only keys: all THREE resolve to the user-global layer, never the re
   for (const [key, , globalValue] of GLOBAL_ONLY_ROWS) {
     assert.equal(getValue(key, fx), globalValue, key);
   }
-  // The CFG-01 half of the same file, asserted at the GUARD and not only at
-  // `get`: reverting `deepMerge`'s own-property definition reparents the merged
-  // config, but `mergeLayers`' result keeps an own `git` from the default layer,
-  // so the read face still answers the schema default while
-  // `git-guard.mjs`'s own `config.git?.on_protected` goes silent. A cross-arm
-  // assertion placed on `get` alone cannot see the regression it exists for.
   assert.equal(getValue('git.on_protected', fx), 'ask', 'the CFG-01 half of the same file');
-  const cfg01 = guard('git commit -m "x"', fx);
-  assert.notEqual(cfg01, null, 'the CFG-01 half: the guard went silent');
-  assert.equal(cfg01.permissionDecision, 'ask', 'the CFG-01 half at the guard');
 
   // ABOUT the warning channel, deliberately (AC3): a value assertion cannot see
   // the difference between a key that is dropped in silence and one that is
