@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { EngineInterface, On, RenderInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { register } from '../hooks/panel'
@@ -14,10 +14,15 @@ const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JS
 
 // Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
 function terminal(on: On, isPlaced = true) {
-  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], session: 'own', isPlaced }
+  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], session: 'own', isPlaced, stop: () => {} }
   let close = (_: unknown) => {}
   const closed = () => new Promise(resolve => { close = resolve })
   const without = (id: string) => seen.panes.filter(pane => pane.id !== id)
+  // what Claude Code does when you stop Claude
+  seen.stop = () => {
+    seen.panes = without('ask')
+    close({ isPlaced: true, origin: { kind: 'unload' } })
+  }
   on('ui.open', (async (_: unknown, e: { id: string; wait?: true }) => {
     if (e.wait) return { value: await closed() }
     seen.opened += 1
@@ -407,6 +412,111 @@ test('all of the buttons and the answered mark take a second line in a terminal 
   await ui.press({ key: 'talk' })
   await asked
   await ui.unmount()
+})
+
+// Stands in for the rows Claude Code draws itself, and hears the id it gave the last call the panel remembered.
+function ownRows(on: On) {
+  const seen = { lastCall: '' }
+  on('state.set', { plugin: 'cadence', key: 'exchanges' }, (_, e, next) => {
+    seen.lastCall = Object.keys(e.value).at(-1) ?? ''
+    return next(e)
+  })
+  on('ui.render', { plugin: '*' } as never, (($: EngineInterface, e: RenderInput) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{'Claude Code draws ' + e.component}</Text>
+  }) as never)
+  return seen
+}
+
+// What the chat shows for a call: each line of the call, and what's under them.
+const inChat = async ($: Engine, call: string, { isRunning = false, isErrored = false, isExpanded = false } = {}) => {
+  const row = { plugin: 'cadence', surface: 'terminal', requestId: call } as const
+  const props = { tool_use_id: call, tool: 'mcp__cadence__ask', isErrored, isExpanded }
+  const use = await $.ui.mount({ ...row, component: 'ToolUse', props: { ...props, input: {}, isRunning, isInterrupted: false } })
+  const result = await $.ui.mount({ ...row, component: 'ToolResult', props: { ...props, output: '' } })
+  const texts = async (drawn: typeof use | typeof result) => (await drawn.findAll({ type: 'Text' })).map(text => text.text)
+  const lines = (await use.findAll({ type: 'Box' })).filter(box => box.props.flexDirection === 'row' && box.text.startsWith('Asked'))
+  const shown = { lines: lines.map(line => line.text), use: await texts(use), result: await texts(result) }
+  await use.unmount()
+  await result.unmount()
+  return shown
+}
+
+test('a question is one line in the chat, with the answer once it is given', async ($, on) => {
+  terminal(on)
+  const rows = ownRows(on)
+  const asked = ask($, SIZE)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'choice-0' })
+  const call = rows.lastCall
+  expect((await inChat($, call, { isRunning: true })).lines).toEqual(['Asked in the panel: How many orders per page?'])
+  await ui.press({ key: 'next' })
+  await asked
+  const shown = await inChat($, call)
+  expect(shown.lines).toEqual(['Asked in the panel: How many orders per page? Fifty'])
+  expect(shown.result).toEqual([])
+  await ui.unmount()
+})
+
+test('several questions are a line each, also when the panel closed before the last one', async ($, on) => {
+  terminal(on)
+  const rows = ownRows(on)
+  const risks = { name: 'Risks', ask: 'Which risky areas\ndoes it touch?', choices: ['Secrets', 'Payments', 'Logins'], several: true }
+  const asked = ask($, risks, { name: 'Note', ask: 'Anything else?' }, FORMAT)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'choice-0' })
+  await ui.press({ key: 'choice-1' })
+  await ui.press({ key: 'next' })
+  await ui.input({ key: 'text-1', text: '' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'talk' })
+  await asked
+  expect((await inChat($, rows.lastCall)).lines).toEqual([
+    'Asked in the panel: Which risky areas does it touch? Secrets; Payments',
+    'Asked in the panel: Anything else? Left empty',
+    'Asked in the panel: Which file format? Not answered',
+  ])
+  await ui.unmount()
+})
+
+test('stopping Claude leaves every question not answered', async ($, on) => {
+  const seen = terminal(on)
+  const rows = ownRows(on)
+  const asked = ask($, SIZE, FORMAT)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'choice-0' })
+  seen.stop()
+  await asked
+  expect((await inChat($, rows.lastCall)).lines).toEqual([
+    'Asked in the panel: How many orders per page? Not answered',
+    'Asked in the panel: Which file format? Not answered',
+  ])
+  await ui.unmount()
+})
+
+test('ctrl+o shows what Claude Code draws, and so does the result of a call that ended in an error', async ($, on) => {
+  terminal(on)
+  const rows = ownRows(on)
+  const asked = ask($, SIZE)
+  await yes($)
+  await asked
+  const call = rows.lastCall
+  expect(await inChat($, call, { isExpanded: true })).toEqual({ lines: [], use: ['Claude Code draws ToolUse'], result: ['Claude Code draws ToolResult'] })
+  expect((await inChat($, call, { isErrored: true })).result).toEqual(['Claude Code draws ToolResult'])
+})
+
+test('the oldest call gives up its line when there is too much to remember, and no answer gets lost', async ($, on) => {
+  terminal(on)
+  const rows = ownRows(on)
+  const calls: string[] = []
+  for (const letter of ['a', 'b', 'c']) {
+    const asked = ask($, { ...SIZE, ask: letter.repeat(45_000) })
+    await yes($)
+    expect(await asked).toContain('Answer: Fifty')
+    calls.push(rows.lastCall)
+  }
+  expect((await inChat($, calls[2]!)).lines).toEqual(['Asked in the panel: ' + 'c'.repeat(45_000) + ' Fifty'])
+  expect((await inChat($, calls[0]!)).use).toEqual(['Claude Code draws ToolUse'])
 })
 
 const RELEASE_PANE = { ...PANE, requestId: 'release', props: { ...PANE.props, title: 'Release v7.0.0', isFocused: false } } as const
