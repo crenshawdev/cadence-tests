@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface, On, RenderInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import { NEXT_CALL } from '../hooks/clear'
 import { register } from '../hooks/panel'
 import { press as pressSettings } from '../hooks/settings'
 
@@ -1177,7 +1178,7 @@ function agentsOf($: Engine, on: On, seen: ReturnType<typeof terminal>) {
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage } as never
   })
-  on('env.set', { name: 'CADENCE_BUILDER_FILL' }, (() => ({ value: {} })) as never)
+  on('env.set', (() => ({ value: {} })) as never)
   const row = (id: string, type: string, startTime: number, status = 'running') => ({ id, type, startTime, status, contextWindowSize: 100 })
   const starts = (agentId: string, role: string) =>
     $.turn.start({ text: '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n' + JSON.stringify({ role, typed: '36' }) + '\nCADENCE', turnId: 't-' + agentId, agentId } as never)
@@ -1254,11 +1255,34 @@ test('a release that cannot draw its panel shares the line with the agents, and 
   expect(line()).toBe('Builder')
 })
 
+test("the builder's part of the line says what the program last said it's doing", async ($, on) => {
+  const seen = terminal(on)
+  const clock = mock.clock(on)
+  const { row, starts, answers, line } = agentsOf($, on, seen)
+  on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent: 10 } } })) as never)
+  let ran: object = {}
+  on('tool.call', (() => ran) as never)
+  const after = async (call: string, stdout: string, isError?: true) => {
+    ran = { result: { stdout, stderr: '', interrupted: false }, isError }
+    await $.tool.call(bash(call))
+    await clock.advance(1000)
+    return line()
+  }
+  const doing = (words: string | null) => JSON.stringify({ ok: true, saved: '', doing: words }) + '\n'
+  seen.agents = [row('b', 'cadence:cad-executor-medium', 1)]
+  await starts('b', 'cad-executor')
+  await answers('b', 22)
+  expect(await after('panel', doing('task 3 of 9'))).toBe('Builder  task 3 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after('agent', '[cadence/36 1a2b3c4] feat(36): the rows\n' + doing('task 4 of 9'))).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after('agent', doing('task 5 of 9'), true)).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after('agent', doing(null))).toBe('Builder  ctx ███░░░░░░░ 22%')
+})
+
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
   const hooks = ownHooks((event, matcher) =>
-    (typeof matcher === 'function' || matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') && event)
+    (typeof matcher === 'function' || matcher.command === NEXT_CALL || matcher.command === 'cadence:cad-next') && event)
   const clock = mock.clock(on)
   const timers: (() => void)[] = []
   const at = {
