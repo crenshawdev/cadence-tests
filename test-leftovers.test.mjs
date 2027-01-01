@@ -32,8 +32,6 @@ function runPlanted(t, body) {
   const env = { ...process.env, TMPDIR: handed };
   // Inherited NODE_TEST_CONTEXT makes the nested `node --test` print nothing and exit 0 on a failure.
   delete env.NODE_TEST_CONTEXT;
-  // Unpinned, so the copy makes its own cad-test-global- dir and has to clean it up.
-  delete env.CADENCE_GLOBAL_CONFIG;
   const r = spawnSync(process.execPath, [join(suite, 'test.mjs')], { env, encoding: 'utf8' });
   return { status: r.status, out: `${r.stdout}${r.stderr}`, left: readdirSync(handed) };
 }

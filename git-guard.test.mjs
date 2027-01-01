@@ -8,18 +8,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { treeOf } from './planning.test.mjs';
 
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'git-guard.mjs');
-
-// Hermetic global config (never read the dev's real one).
-const NO_GLOBAL_ROOT = mkdtempSync(join(tmpdir(), 'cad-guard-'));
-const NO_GLOBAL = join(NO_GLOBAL_ROOT, 'no-global.json');
-after(() => rmSync(NO_GLOBAL_ROOT, { recursive: true, force: true }));
 
 /** A mkdtemp root that goes when test `t` ends. */
 function tmp(t, prefix) {
@@ -37,15 +32,29 @@ function git(args, opts = {}) {
   execFileSync('git', args, { stdio: 'ignore', env: GIT_ENV, ...opts });
 }
 
-/** A stand-in for Cadence's program, in `dir`: it prints this answer and ends with this code. */
-function standIn(dir, answer, code = 0) {
+/** What Cadence's program says about a folder where nothing is set and that's in no project it knows. */
+const DEFAULTS = { ok: true, project: null, protected_branches: ['main', 'master'], on_protected: 'ask', guard_bypass: false };
+
+/** A stand-in for the program, in `dir`, that runs these lines. */
+function standIn(dir, lines) {
   const file = join(dir, 'program');
-  writeFileSync(file, `#!/bin/sh\necho '${JSON.stringify(answer)}'\nexit ${code}\n`, { mode: 0o755 });
+  writeFileSync(file, `#!/bin/sh\n${lines}\n`, { mode: 0o755 });
   return file;
 }
 
-// The program knows no project unless a test says so: none depends on a built one, or reads the dev's own database.
-const SEAM = { CADENCE_TEST_SEAM: '1', CADENCE_PROGRAM: standIn(NO_GLOBAL_ROOT, { ok: true, project: null }) };
+/** One that prints this answer and ends with this code. */
+const answers = (dir, answer, code = 0) => standIn(dir, `echo '${JSON.stringify(answer)}'\nexit ${code}`);
+
+// None of the tests depends on a built program, or reads the dev's own database. This one says what project() left
+// in the nearest .planning above the folder, and the defaults where there's nothing.
+const PROGRAM_ROOT = mkdtempSync(join(tmpdir(), 'cad-guard-'));
+after(() => rmSync(PROGRAM_ROOT, { recursive: true, force: true }));
+const SEAM = { CADENCE_TEST_SEAM: '1', CADENCE_PROGRAM: standIn(PROGRAM_ROOT, `dir=$2
+while [ "$dir" != / ]; do
+  [ -f "$dir/.planning/answer" ] && exec cat "$dir/.planning/answer"
+  dir=$(dirname "$dir")
+done
+echo '${JSON.stringify(DEFAULTS)}'`) };
 
 /** Feed the hook a raw stdin payload; return trimmed stdout. */
 function guardRaw(input, env = {}) {
@@ -53,7 +62,7 @@ function guardRaw(input, env = {}) {
     encoding: 'utf8',
     input,
     // the push rail reads git config, so the dev's own ~/.gitconfig stays out of it
-    env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
       ...SEAM, ...env },
   }).trim();
 }
@@ -79,25 +88,25 @@ function repository(dir, branch) {
   return dir;
 }
 
-/** A Cadence project fixture: git repo on `branch` with a .planning dir. */
-function project(t, branch, config) {
+/** A Cadence project fixture: git repo on `branch` with a .planning dir, and the settings that count there when some are set. */
+function project(t, branch, settings) {
   const dir = repository(tmp(t, 'cad-guard-repo-'), branch);
   mkdirSync(join(dir, '.planning'), { recursive: true });
-  if (config) writeFileSync(join(dir, '.planning', 'config.json'), JSON.stringify(config));
+  if (settings) writeFileSync(join(dir, '.planning', 'answer'), JSON.stringify({ ...DEFAULTS, ...settings }));
   return dir;
 }
 
 // --- Scope. -----------------------------------------------------------------
 
 test('the guard leaves an unstamped planning folder byte-identical and exits 0', (t) => {
-  const root = project(t, 'main', { git: { on_protected: 'ask' } });
+  const root = project(t, 'main', { on_protected: 'ask' });
   const dir = join(root, '.planning');
   const before = treeOf(dir);
   for (const command of ['git commit -m x', 'git push origin main', 'ls']) {
     const r = spawnSync('node', [GUARD], {
       encoding: 'utf8',
       input: JSON.stringify({ tool_input: { command }, cwd: root }),
-      env: { ...process.env, CADENCE_GLOBAL_CONFIG: NO_GLOBAL },
+      env: { ...process.env, ...SEAM },
     });
     assert.equal(r.status, 0, command);
   }
@@ -176,7 +185,7 @@ test('a worktree created OUTSIDE the project stays unguarded (D-03)', (t) => {
 test('a commit from a linked worktree is judged exactly as before: silent', (t) => {
   // The commit rail keeps its own lookup, so it does not start judging worktree
   // commits even on a branch the project lists as protected.
-  const dir = project(t, 'main', { git: { protected_branches: ['agent-x'] } });
+  const dir = project(t, 'main', { protected_branches: ['agent-x'] });
   const wt = join(dir, '.claude', 'worktrees', 'agent-x');
   git(['-C', dir, 'worktree', 'add', '-q', '-b', 'agent-x', wt]);
   assert.equal(guard('git commit -m x', wt), null);
@@ -222,77 +231,32 @@ test('commit on a protected branch asks by default, silent on a task branch', (t
 });
 
 test('a merge into an agile release branch is neither asked about nor refused, and a merge into main still is (D-09)', (t) => {
-  const release = project(t, 'release/v5.0', { git: { release_branch_name: 'release/v5.0' } });
+  const release = project(t, 'release/v5.0');
   assert.equal(guard('git merge cadence/sprint-1', release), null);
   assert.equal(guard('git merge main', release), null);
-  assert.equal(guard('git merge cadence/fix-login', project(t, 'main', { git: { release_branch_name: 'release/v5.0' } })).permissionDecision, 'ask');
+  assert.equal(guard('git merge cadence/fix-login', project(t, 'main')).permissionDecision, 'ask');
 });
 
 test('git.on_protected=refuse denies; =allow stays silent', (t) => {
   const refuse = guard('git commit -m "x"',
-    project(t, 'main', { git: { on_protected: 'refuse' } }));
+    project(t, 'main', { on_protected: 'refuse' }));
   assert.equal(refuse.permissionDecision, 'deny');
   assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { git: { on_protected: 'allow' } })), null);
-});
-
-test('on_protected "deny" is an alias of refuse, not a silent soft-ask (#38)', (t) => {
-  const d = guard('git commit -m "x"',
-    project(t, 'main', { git: { on_protected: 'deny' } }));
-  assert.equal(d.permissionDecision, 'deny');
-});
-
-test('a string protected_branches guards THAT branch, not the default list (#38)', (t) => {
-  // "release" (string, not array) is an easy hand-edit; honor it instead of
-  // silently reverting to ['main','master'].
-  const d = guard('git commit -m "x"',
-    project(t, 'release', { git: { protected_branches: 'release' } }));
-  assert.equal(d.permissionDecision, 'ask');
-  assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: 'release' } })), null);
-});
-
-test('an EMPTY protected_branches list still means nothing is protected (D-09)', (t) => {
-  // `[]` is the user saying "protect nothing"; it must never fall through to
-  // the default ['main','master'], which would re-protect main behind their
-  // back. A commit on main under it is unguarded.
-  assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: [] } })), null);
-  assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: [], on_protected: 'refuse' } })), null);
-});
-
-test('a protected_branches naming NO branch guards the default list (GRD-01)', (t) => {
-  // The hole this closes: `""` used to resolve to [""], a list that reads as
-  // configured and matches no branch, so a commit on main came back null -
-  // setting the key REMOVED the protection it names. A value naming no branch
-  // is a typo (D-02), so the default list applies and main is guarded again.
-  const ask = guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: '' } }));
-  assert.equal(ask.permissionDecision, 'ask');
-  assert.match(ask.permissionDecisionReason, /"main" is a protected branch/);
-  const deny = guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: '', on_protected: 'refuse' } }));
-  assert.equal(deny.permissionDecision, 'deny');
-  // The array spelling of the same hole: one grammar reached two ways (D-01).
-  const arr = guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: [''] } }));
-  assert.equal(arr.permissionDecision, 'ask');
-  assert.match(arr.permissionDecisionReason, /"main" is a protected branch/);
+    project(t, 'main', { on_protected: 'allow' })), null);
 });
 
 test('custom protected_branches list is honored', (t) => {
   const d = guard('git commit -m "x"',
-    project(t, 'release', { git: { protected_branches: ['release'] } }));
+    project(t, 'release', { protected_branches: ['release'] }));
   assert.equal(d.permissionDecision, 'ask');
   assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { git: { protected_branches: ['release'] } })), null);
+    project(t, 'main', { protected_branches: ['release'] })), null);
 });
 
 test('a commit message naming the push rail is a commit, not a push', (t) => {
   // Only the verb is read, so `push` as message content cannot reach rail 3.
   const d = guard('git commit -m "fix the push rail"',
-    project(t, 'main', { git: { on_protected: 'refuse' } }));
+    project(t, 'main', { on_protected: 'refuse' }));
   assert.equal(d.permissionDecision, 'deny');
   assert.match(d.permissionDecisionReason, /protected branch/);
 });
@@ -305,7 +269,7 @@ test('a commit message naming the push rail is a commit, not a push', (t) => {
 // silent up front, so there is one rule where there were two and no
 // enumeration to maintain.
 test('a mention or a read-only search is silent, so no deny gate is needed', (t) => {
-  const p = project(t, 'main', { git: { on_protected: 'refuse' } });
+  const p = project(t, 'main', { on_protected: 'refuse' });
   for (const command of [
     'rg -n "git push" .',
     'rg -t sh "git commit"',
@@ -327,7 +291,7 @@ test('a mention or a read-only search is silent, so no deny gate is needed', (t)
 // producing findings, and a hook OOM that failed OPEN. references/git-publish.md rail 3
 // and the docs/history/CHANGELOG-v1-v2.md entry that removed the parser carry the same list.
 test('shapes the anchored reader declines to see (stated cost, not an oversight)', (t) => {
-  const p = project(t, 'feature', { git: { on_protected: 'refuse' } });
+  const p = project(t, 'feature', { on_protected: 'refuse' });
   for (const command of [
     'bash -c "git push origin main"',           // shell wrapper
     'sh -c \'git push origin main\'',
@@ -385,183 +349,6 @@ test('the payload size that OOMed the deleted reader still decides', (t) => {
   assert.equal(d.permissionDecision, 'ask');
 });
 
-// --- the torn-layer diagnostic (QW-02, D-17) --------------------------------
-// A config layer that failed to parse is the layer whose protected_branches and
-// on_protected this rail was about to decide with. Before this, a torn file was
-// read as "no config" and the guard decided from defaults in silence.
-
-/** A project whose repo config layer is RAW text - here, unparseable. */
-function tornProject(t, branch, raw = '{') {
-  const dir = project(t, branch);
-  writeFileSync(join(dir, '.planning', 'config.json'), raw);
-  return dir;
-}
-
-test('a torn config asks on a NON-protected branch, naming the parse failure', (t) => {
-  // The case worth catching: keying this to a protected-branch hit would miss
-  // exactly the user whose own custom list is what was lost.
-  const dir = tornProject(t, 'feature/x');
-  const d = guard('git commit -m x', dir);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /failed to parse/);
-  assert.match(d.permissionDecisionReason, /config\.json/);
-  // ...and it names the REPO layer specifically, now that a torn GLOBAL layer
-  // asks with the same decision word.
-  assert.ok(d.permissionDecisionReason
-    .includes(`config layer ${join(dir, '.planning', 'config.json')} failed to parse`),
-  `reason must name the repo layer: ${d.permissionDecisionReason}`);
-});
-
-test('a torn config asks ONCE on a protected branch, not twice', (t) => {
-  const dir = tornProject(t, 'main');
-  const stdout = guardRaw(JSON.stringify({ tool_input: { command: 'git commit -m x' }, cwd: dir }));
-  assert.equal(stdout.split('\n').filter(Boolean).length, 1);
-  const d = JSON.parse(stdout).hookSpecificOutput;
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /failed to parse/);
-});
-
-test('on_protected: allow with a torn layer still asks - the value was not read', (t) => {
-  // `allow` here can only come from the DEFAULTS, since the layer carrying it
-  // is the one that did not parse. Silence would be asserting a setting nobody
-  // could read.
-  const dir = tornProject(t, 'main', '{ "git": { "on_protected": "allow" ');
-  const d = guard('git commit -m x', dir);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /failed to parse/);
-});
-
-test('a torn layer never DENIES - fail-open stands', (t) => {
-  const dir = tornProject(t, 'main', '{ "git": { "on_protected": "refuse" ');
-  assert.equal(guard('git commit -m x', dir).permissionDecision, 'ask');
-});
-
-test('a well-formed config on a non-protected branch is still silent', (t) => {
-  assert.equal(guard('git commit -m x', project(t, 'feature/x', { git: {} })), null);
-  assert.equal(guard('git commit -m x', project(t, 'feature/x')), null);
-});
-
-test('a torn layer still asks about a push and names the failed config', (t) => {
-  const dir = tornProject(t, 'feature/x');
-  const d = guard('git push', dir);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /Of Cadence, only \/cad-release pushes/);
-  assert.ok(d.permissionDecisionReason.includes(join(dir, '.planning', 'config.json')));
-});
-
-/** Feed the hook a commit payload with a chosen user-global config layer. */
-function guardWithGlobal(command, cwd, gpath) {
-  return guard(command, cwd, { CADENCE_GLOBAL_CONFIG: gpath });
-}
-
-test('a torn USER-GLOBAL layer asks too, naming that layer - it carries the same keys', (t) => {
-  // The live defect: the arm matched the REPO layer's path only, so a torn
-  // ~/.claude/cadence/config.json - the layer that most often carries
-  // protected_branches and on_protected - decided from DEFAULTS in silence.
-  // The path here shares nothing with the repo layer, which is the only shape
-  // that separates the two implementations: a conflating
-  // `includes(repoLayer)` matches nothing and stays silent.
-  const dir = project(t, 'feature/x', { git: { protected_branches: ['main'] } });
-  const repoLayer = join(dir, '.planning', 'config.json');
-  const gpath = join(tmp(t, 'cad-guard-elsewhere-'), 'global.json');
-  assert.ok(!gpath.includes(repoLayer) && !repoLayer.includes(gpath)); // premise, stated
-  writeFileSync(gpath, '{ "git": { "protected_branches": ');
-  const d = guardWithGlobal('git commit -m x', dir, gpath);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /failed to parse/);
-  assert.ok(d.permissionDecisionReason.includes(gpath),
-    `reason must name the torn GLOBAL layer: ${d.permissionDecisionReason}`);
-});
-
-test('a torn global layer asks on `release` too - the list that would have named it is gone', (t) => {
-  // No repo layer at all, so `release` is non-protected under the DEFAULTS -
-  // and the file that could have protected it is the unreadable one. Silence
-  // here is the commit landing unguarded.
-  const dir = project(t, 'release');
-  const gpath = join(tmp(t, 'cad-guard-elsewhere2-'), 'global.json');
-  writeFileSync(gpath, '{');
-  const d = guardWithGlobal('git commit -m x', dir, gpath);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.ok(d.permissionDecisionReason.includes(gpath),
-    `reason must name the torn GLOBAL layer: ${d.permissionDecisionReason}`);
-});
-
-test('a torn GLOBAL layer whose path merely PREFIXES the repo layer asks as itself', (t) => {
-  // The ANTI-CONFLATION case, kept from when this arm was repo-only. mergeLayers
-  // warnings are flat strings with no layer field, so a bare
-  // `includes(repoLayer)` reads THIS global-layer warning as a torn REPO layer.
-  // Both layers now ask, so the decision no longer separates them - the REASON
-  // does: it must name `config.json.global`, the file that actually tore, and
-  // must not diagnose the repo layer, which is absent and parsed nothing.
-  const dir = project(t, 'feature/x');
-  const repoLayer = join(dir, '.planning', 'config.json');
-  const gpath = `${repoLayer}.global`;
-  assert.ok(gpath.startsWith(repoLayer)); // the premise, stated not assumed
-  writeFileSync(gpath, '{');
-  const d = guardWithGlobal('git commit -m x', dir, gpath);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.ok(d.permissionDecisionReason.includes(`config layer ${gpath} failed to parse`),
-    `reason must diagnose the .global file: ${d.permissionDecisionReason}`);
-  assert.ok(!d.permissionDecisionReason.includes(`config layer ${repoLayer} failed to parse`),
-    `reason must not claim the repo layer tore: ${d.permissionDecisionReason}`);
-});
-
-test('a torn repo layer never CANCELS a deny the global layer configured', (t) => {
-  // The ordering hazard: the torn arm returns `ask`, so putting it in front of
-  // the protected-branch decision would turn a configured hard block into a
-  // soft ask exactly when the repo layer is the unreadable one. The decision
-  // stays `deny` and gains the parse reason.
-  const gpath = join(tmp(t, 'cad-guard-g-'), 'global.json');
-  writeFileSync(gpath, JSON.stringify({ git: { on_protected: 'refuse' } }));
-  const dir = tornProject(t, 'main');
-  const stdout = execFileSync('node', [GUARD], {
-    encoding: 'utf8',
-    input: JSON.stringify({ tool_input: { command: 'git commit -m x' }, cwd: dir }),
-    env: { ...process.env, CADENCE_GLOBAL_CONFIG: gpath },
-  }).trim();
-  const d = JSON.parse(stdout).hookSpecificOutput;
-  assert.equal(d.permissionDecision, 'deny');
-  assert.match(d.permissionDecisionReason, /failed to parse/);
-  assert.match(d.permissionDecisionReason, /protected branch/);
-});
-
-const GUARD_SRC = readFileSync(GUARD, 'utf8');
-
-test('census: the protected-branch guard reads and imports no more than its rails need (D-11)', () => {
-  // What branchDecision consults from the merged config, as the dotted paths
-  // the source spells. `config.json` is the layer FILENAME, not a key, so the
-  // config arm excludes it by name rather than by a second allowlist.
-  const gitKeys = GUARD_SRC.match(new RegExp("\\bgit\\.[a-z_]+", 'g')) || [];
-  assert.deepEqual([...new Set(gitKeys)].sort(), ['git.guard_bypass', 'git.on_protected', 'git.protected_branches'],
-    'git-guard.mjs reads a git.* config key beyond guard_bypass, on_protected and '
-    + 'protected_branches. protected_branches is read through '
-    + 'lib/protected-branches.mjs, which reads that one key and nothing else.');
-  const configKeys = GUARD_SRC.match(new RegExp("\\bconfig\\.(?!json\\b)[a-z_]+", 'g')) || [];
-  assert.deepEqual([...new Set(configKeys)].sort(), ['config.git'],
-    'git-guard.mjs reads a second branch of the merged config. `git` is the '
-    + 'whole of what this hook consults (D-11).');
-
-  // The bypass the rules above cannot see: importing a resolver and handing it
-  // a config, so no config path is ever spelled here. The import set is pinned
-  // whole - a new dependency in this file is the rail moving, whatever it is for. It counts the commit rail's
-  // `import('...')` loads as well as the static `from '...'` ones.
-  const imports = (GUARD_SRC.match(new RegExp("(?:from |import\\()'[^']+'", 'g')) || [])
-    .map((m) => m.slice(m.indexOf("'") + 1, -1));
-  assert.deepEqual([...new Set(imports)].sort(), [
-    './lib/config-merge.mjs',
-    './lib/git-head.mjs',
-    './lib/git-segments.mjs',
-    './lib/protected-branches.mjs',
-    './lib/test-seam.mjs',
-    'node:child_process',
-    'node:fs',
-    'node:path',
-    'node:url',
-  ], 'git-guard.mjs gained an import. The guard is frozen at the rails it '
-    + 'already holds; a routing seam imported here is exactly the plumbing '
-    + 'D-11 forbids.');
-});
-
 // --- The commit rail follows `-C` to the repository the commit lands in. ----
 
 /** A plain git repo, not a Cadence project, on `branch`. */
@@ -617,104 +404,22 @@ test('-C into a Cadence project is policed even from outside any project', (t) =
 });
 
 test('several commits in one command: a deny beats an ask', (t) => {
-  const refuse = project(t, 'main', { git: { on_protected: 'refuse' } });
+  const refuse = project(t, 'main', { on_protected: 'refuse' });
   const d = guard(`git commit -m a && git -C ${refuse} commit -m b`, project(t, 'main'));
   assert.equal(d.permissionDecision, 'deny');
 });
 
-// --- The bypass: git.guard_bypass in both config layers turns the push and commit rails off. ---
+// --- The bypass: git.guard_bypass turns the push and commit rails off. ---
 
-/** A user-global config file holding `text`, gone when test `t` ends. */
-function globalFile(t, text) {
-  const file = join(tmp(t, 'cad-guard-global-'), 'config.json');
-  writeFileSync(file, text);
-  return file;
-}
-
-const BYPASS = JSON.stringify({ git: { guard_bypass: true } });
-
-test('bypass in both layers: no decision on a push or on a refused protected-branch commit', (t) => {
-  const dir = project(t, 'main', { git: { guard_bypass: true, on_protected: 'refuse' } });
-  const g = globalFile(t, BYPASS);
-  assert.equal(guardWithGlobal('git push origin main', dir, g), null);
-  assert.equal(guardWithGlobal('git commit -m x', dir, g), null);
-});
-
-test('bypass in one layer only: both rails decide as before', (t) => {
-  const repoOnly = project(t, 'main', { git: { guard_bypass: true } });
-  const empty = globalFile(t, '{}');
-  assert.equal(guardWithGlobal('git push origin main', repoOnly, empty).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', repoOnly, empty).permissionDecision, 'ask');
-  const globalOnly = project(t, 'main', { git: {} });
-  const g = globalFile(t, BYPASS);
-  assert.equal(guardWithGlobal('git push origin main', globalOnly, g).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', globalOnly, g).permissionDecision, 'ask');
-});
-
-test('bypass with a torn global layer: the hook decides as before', (t) => {
-  const dir = project(t, 'main', { git: { guard_bypass: true } });
-  const torn = globalFile(t, '{ nope');
-  assert.equal(guardWithGlobal('git push origin main', dir, torn).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', dir, torn).permissionDecision, 'ask');
-});
-
-test('bypass with the project\'s yes in its section of the global file and the top level\'s yes: no decision', (t) => {
-  const dir = project(t, 'main', undefined);
-  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true, on_protected: 'refuse' } } } }));
-  assert.equal(guardWithGlobal('git push origin main', dir, g), null);
-  assert.equal(guardWithGlobal('git commit -m x', dir, g), null);
-});
-
-test('bypass in the section alone or at the top alone: both rails decide as before', (t) => {
-  const dir = project(t, 'main', undefined);
-  const section = { [realpathSync(dir)]: { git: { guard_bypass: true } } };
-  const sectionOnly = globalFile(t, JSON.stringify({ projects: section }));
-  assert.equal(guardWithGlobal('git push origin main', dir, sectionOnly).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', dir, sectionOnly).permissionDecision, 'ask');
-  const topOnly = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: {} } } }));
-  assert.equal(guardWithGlobal('git commit -m x', dir, topOnly).permissionDecision, 'ask');
-});
-
-test('bypass in the section and at the top, with a leftover old file that says no: both rails decide as before; one that says yes changes nothing', (t) => {
-  const dir = project(t, 'main', { git: { guard_bypass: false } });
-  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true } } } }));
-  assert.equal(guardWithGlobal('git push origin main', dir, g).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'ask');
-  const yes = project(t, 'main', { git: { guard_bypass: true } });
-  const h = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(yes)]: { git: { guard_bypass: true } } } }));
-  assert.equal(guardWithGlobal('git push origin main', yes, h), null);
-});
-
-test('bypass in the section and at the top, with a leftover old file that is there but can\'t be read or parsed: both rails decide as if there were no bypass', (t) => {
-  const dir = project(t, 'main', undefined);
-  const leftover = join(dir, '.planning', 'config.json');
-  const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: { [realpathSync(dir)]: { git: { guard_bypass: true } } } }));
-  assert.equal(guardWithGlobal('git push origin main', dir, g), null, 'nothing at the path: the bypass is on');
-  for (const make of [() => writeFileSync(leftover, '{ "git": { "guard_bypass": false'), () => writeFileSync(leftover, '[false]'),
-    () => { rmSync(leftover); mkdirSync(leftover); }]) {
-    make();
-    assert.equal(guardWithGlobal('git push origin main', dir, g).permissionDecision, 'ask');
-    assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'ask');
+test('with the bypass on, a push and a commit say nothing, and a merge and a request still ask', (t) => {
+  const dir = project(t, 'main', { guard_bypass: true });
+  for (const command of ['git push origin main', 'git commit -m x']) assert.equal(guard(command, dir), null, command);
+  for (const command of ['git merge feat', 'gh pr create', 'gh pr merge 5']) {
+    assert.equal(guard(command, dir)?.permissionDecision, 'ask', command);
   }
-});
-
-test('the section\'s protected branches decide the commit rail', (t) => {
-  const dir = project(t, 'trunk', undefined);
-  const g = globalFile(t, JSON.stringify({ projects: { [realpathSync(dir)]: { git: { protected_branches: ['trunk'], on_protected: 'refuse' } } } }));
-  assert.equal(guardWithGlobal('git commit -m x', dir, g).permissionDecision, 'deny');
-});
-
-test('a torn global file with a project section: the rails ask, and a section that is not an object asks too', (t) => {
-  const dir = project(t, 'main', undefined);
-  const torn = globalFile(t, '{"git":{"guard_bypass":true},"projects":{');
-  assert.equal(guardWithGlobal('git commit -m x', dir, torn).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git push origin main', dir, torn).permissionDecision, 'ask');
-  for (const body of [{ [realpathSync(dir)]: 'x' }, 'x', null]) {
-    const g = globalFile(t, JSON.stringify({ git: { guard_bypass: true }, projects: body }));
-    const d = guardWithGlobal('git commit -m x', dir, g);
-    assert.equal(d.permissionDecision, 'ask', JSON.stringify(body));
-    assert.match(d.permissionDecisionReason, /not an object/);
-  }
+  const refused = project(t, 'main', { guard_bypass: true, on_protected: 'refuse' });
+  assert.equal(guard('git commit -m x', refused), null);
+  assert.equal(guard('git merge feat', refused).permissionDecision, 'deny');
 });
 
 // --- The request and merge rails: what the bypass leaves on (E-03-2). ---------
@@ -722,16 +427,12 @@ test('a torn global file with a project section: the rails ask, and a section th
 const OPENS_AND_MERGES = ['gh pr create --fill', 'gh pr merge 5', 'glab mr create', 'glab mr merge 5',
   'tea pr create', 'tea pulls merge 3'];
 
-test('a request opened or merged from Bash asks, with the bypass in both layers and without it', (t) => {
-  const dir = project(t, 'feat', { git: { guard_bypass: true } });
-  const bypassed = globalFile(t, BYPASS);
-  const off = globalFile(t, '{}');
+test('a request opened or merged from Bash asks', (t) => {
+  const dir = project(t, 'feat');
   for (const command of OPENS_AND_MERGES) {
-    for (const g of [bypassed, off]) {
-      const d = guardWithGlobal(command, dir, g);
-      assert.equal(d && d.permissionDecision, 'ask', `${command} (${g === bypassed ? 'bypass' : 'no bypass'})`);
-      assert.match(d.permissionDecisionReason, /pull or merge request/);
-    }
+    const d = guard(command, dir);
+    assert.equal(d?.permissionDecision, 'ask', command);
+    assert.match(d.permissionDecisionReason, /pull or merge request/);
   }
 });
 
@@ -760,28 +461,23 @@ test('git merge onto a protected branch asks, and onto a task branch is silent',
   assert.equal(guard('git merge feat', project(t, 'feat2')), null);
 });
 
-test('git merge follows on_protected, and the bypass does not reach it while it still silences a commit', (t) => {
-  const refused = project(t, 'main', { git: { on_protected: 'refuse' } });
+test('git merge follows on_protected', (t) => {
+  const refused = project(t, 'main', { on_protected: 'refuse' });
   assert.equal(guard('git merge feat', refused).permissionDecision, 'deny');
-  assert.equal(guard('git merge feat', project(t, 'main', { git: { on_protected: 'allow' } })), null);
-  const dir = project(t, 'main', { git: { guard_bypass: true } });
-  const g = globalFile(t, BYPASS);
-  assert.equal(guardWithGlobal('git merge feat', dir, g).permissionDecision, 'ask');
-  assert.equal(guardWithGlobal('git commit -m x', dir, g), null);
+  assert.equal(guard('git merge feat', project(t, 'main', { on_protected: 'allow' })), null);
 });
 
 test('across the rails a deny beats an ask: a request ask does not hide a refused commit', (t) => {
-  const dir = project(t, 'main', { git: { on_protected: 'refuse' } });
+  const dir = project(t, 'main', { on_protected: 'refuse' });
   assert.equal(guard('gh pr create --fill && git commit -m x', dir).permissionDecision, 'deny');
   assert.equal(guard('git push origin feat && git merge feat', dir).permissionDecision, 'deny');
 });
 
 test('git merge --abort and --quit land nothing, so a refused protected branch still lets them run; --continue is judged', (t) => {
-  const dir = project(t, 'main', { git: { guard_bypass: true, on_protected: 'refuse' } });
-  const g = globalFile(t, BYPASS);
-  assert.equal(guardWithGlobal('git merge --abort', dir, g), null);
-  assert.equal(guardWithGlobal('git merge --quit', dir, g), null);
-  assert.equal(guardWithGlobal('git merge --continue', dir, g).permissionDecision, 'deny');
+  const dir = project(t, 'main', { guard_bypass: true, on_protected: 'refuse' });
+  assert.equal(guard('git merge --abort', dir), null);
+  assert.equal(guard('git merge --quit', dir), null);
+  assert.equal(guard('git merge --continue', dir).permissionDecision, 'deny');
 });
 
 // --- The push rail asks only where a protected branch can be reached (E-03-3). ---
@@ -907,11 +603,10 @@ test('a commit or merge after a plain cd, a stage or a read, or any other comman
 });
 
 test('the bypass and on_protected allow turn the moved-branch ask off where they turn the rail off', (t) => {
-  const dir = project(t, 'feat', { git: { guard_bypass: true } });
-  const g = globalFile(t, BYPASS);
-  assert.equal(guardWithGlobal('git switch main && git commit -m x', dir, g), null);
-  assert.equal(guardWithGlobal('git switch main && git merge feat', dir, g)?.permissionDecision, 'ask');
-  const allow = project(t, 'feat', { git: { on_protected: 'allow' } });
+  const dir = project(t, 'feat', { guard_bypass: true });
+  assert.equal(guard('git switch main && git commit -m x', dir), null);
+  assert.equal(guard('git switch main && git merge feat', dir)?.permissionDecision, 'ask');
+  const allow = project(t, 'feat', { on_protected: 'allow' });
   assert.equal(guard('git switch main && git merge feat', allow), null);
   assert.equal(guard('git switch main && git commit -m x', tmp(t, 'cad-guard-plain-')), null);
 });
@@ -924,18 +619,12 @@ test('a commit on a protected branch still asks after the push rail narrowed', (
 // --- A project only version 7 knows: no .planning, and the program says so. --
 
 /** The env where the program says the folder is in the project at `folder`, in its own repository or one inside it. */
-function knows(t, folder, isOwn) {
-  const answer = { ok: true, project: { folder: realpathSync(folder), is_own_repository: isOwn } };
-  return { CADENCE_PROGRAM: standIn(tmp(t, 'cad-guard-program-'), answer) };
+function knows(t, folder, isOwn, settings = {}) {
+  const answer = { ...DEFAULTS, project: { folder: realpathSync(folder), is_own_repository: isOwn }, ...settings };
+  return { CADENCE_PROGRAM: answers(tmp(t, 'cad-guard-program-'), answer) };
 }
 
-/** The env where the project at `dir` has these git settings in its section of the global file. */
-function section(t, dir, settings) {
-  const text = JSON.stringify({ projects: { [realpathSync(dir)]: { git: settings } } });
-  return { CADENCE_GLOBAL_CONFIG: globalFile(t, text) };
-}
-
-const NOT_BUILT = { CADENCE_PROGRAM: join(NO_GLOBAL_ROOT, 'not-built') };
+const NOT_BUILT = { CADENCE_PROGRAM: join(PROGRAM_ROOT, 'not-built') };
 
 test('in a project without .planning, a push that can reach a protected branch asks', (t) => {
   const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
@@ -946,22 +635,21 @@ test('in a project without .planning, a push that can reach a protected branch a
   // a linked worktree inside some other project goes by its own project's list
   const wt = join(project(t, 'main'), 'wt');
   git(['-C', dir, 'worktree', 'add', '-q', '-b', 'side', wt]);
-  const own = { ...knows(t, wt, true), ...section(t, dir, { protected_branches: ['trunk'] }) };
+  const own = knows(t, wt, true, { protected_branches: ['trunk'] });
   assert.match(guard('git push origin trunk', wt, own)?.permissionDecisionReason ?? '', /protected branch "trunk"/);
 
-  // saved in a folder under a .planning one with no .git of its own: its list counts, and .planning's when nobody can say
+  // saved in a folder under a .planning one with no .git of its own: its list counts
   const component = join(project(t, 'main'), 'component');
   mkdirSync(component);
-  const nested = { ...knows(t, component, true), ...section(t, component, { protected_branches: ['stable'] }) };
-  for (const [command, env, branch] of [['git push origin stable:stable', nested, 'stable'],
-    ['git push origin main', NOT_BUILT, 'main']]) {
-    const reason = guard(command, component, env)?.permissionDecisionReason ?? '';
-    assert.ok(reason.includes(`protected branch "${branch}"`), `${command}: ${reason}`);
-  }
+  const nested = knows(t, component, true, { protected_branches: ['stable'] });
+  assert.match(guard('git push origin stable:stable', component, nested)?.permissionDecisionReason ?? '', /protected branch "stable"/);
 
   const refusal = { ok: false, reason: 'database', detail: 'the database is locked', hint: 'try again' };
-  const refuses = { CADENCE_PROGRAM: standIn(tmp(t, 'cad-guard-program-'), refusal, 1) };
-  for (const [env, why] of [[NOT_BUILT, /not-built isn't there, so run cargo build --release/], [refuses, /the database is locked/]]) {
+  const refuses = { CADENCE_PROGRAM: answers(tmp(t, 'cad-guard-program-'), refusal, 1) };
+  const { on_protected: _, ...older } = DEFAULTS;
+  const lacks = { CADENCE_PROGRAM: answers(tmp(t, 'cad-guard-program-'), older) };
+  for (const [env, why] of /** @type {[object, RegExp][]} */ ([[NOT_BUILT, /not-built isn't there, so run cargo build --release/],
+    [refuses, /the database is locked/], [lacks, /the program gave no answer/]])) {
     const d = guard('git push origin feat', dir, env);
     assert.equal(d?.permissionDecision, 'ask');
     assert.match(d.permissionDecisionReason, /couldn't check whether this push can reach a protected branch/);
@@ -971,10 +659,9 @@ test('in a project without .planning, a push that can reach a protected branch a
 
 test('in a project without .planning, a commit or merge on a protected branch follows git.on_protected', (t) => {
   const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
-  const known = knows(t, dir, true);
   for (const command of ['git commit -m x', 'git merge feat']) {
     for (const [setting, decision] of [['ask', 'ask'], ['refuse', 'deny'], ['allow', undefined]]) {
-      const env = { ...known, ...section(t, dir, { on_protected: setting }) };
+      const env = knows(t, dir, true, { on_protected: setting });
       assert.equal(guard(command, dir, env)?.permissionDecision, decision, `${command} on ${setting}`);
     }
     const unchecked = printed(command, dir, NOT_BUILT);
@@ -1004,9 +691,33 @@ test('in a repository inside a project the guard covers pushes and nothing else'
   const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
   mkdirSync(join(dir, 'tests'));
   const inner = repository(join(dir, 'tests'), 'trunk');
-  const env = { ...knows(t, dir, false), ...section(t, dir, { protected_branches: ['trunk'] }) };
+  const env = knows(t, dir, false, { protected_branches: ['trunk'] });
   assert.equal(guard('git push origin trunk', inner, env)?.permissionDecision, 'ask');
   for (const command of ['git push origin main', 'git commit -m x', 'git merge feat', 'gh pr create']) {
     assert.equal(printed(command, inner, env), null, command);
   }
+});
+
+test('a .planning folder inside a project goes by the settings of the project around it', (t) => {
+  const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
+  mkdirSync(join(dir, 'tests', '.planning'), { recursive: true });
+  const inner = repository(join(dir, 'tests'), 'trunk');
+  const env = knows(t, dir, false, { protected_branches: ['trunk'], on_protected: 'refuse' });
+  assert.match(guard('git push origin trunk', inner, env)?.permissionDecisionReason ?? '', /protected branch "trunk"/);
+  for (const command of ['git commit -m x', 'git merge feat']) {
+    assert.equal(guard(command, inner, env)?.permissionDecision, 'deny', command);
+  }
+});
+
+test('in a .planning folder, a push, a commit and a merge all ask when the program cannot answer', (t) => {
+  const dir = project(t, 'feat');
+  for (const verb of ['commit', 'merge']) {
+    const { permissionDecision, permissionDecisionReason } = guard(`git ${verb} -m x`, dir, NOT_BUILT);
+    assert.equal(permissionDecision, 'ask');
+    assert.match(permissionDecisionReason, new RegExp(`^Cadence rail: this ${verb} wasn't checked for a protected branch: `
+      + `.*isn't there.*\\. Approve only if you mean to ${verb} here\\.$`));
+  }
+  const push = guard('git push origin feat', dir, NOT_BUILT);
+  assert.equal(push.permissionDecision, 'ask');
+  assert.match(push.permissionDecisionReason, /couldn't check whether this push can reach a protected branch: .*isn't there/);
 });

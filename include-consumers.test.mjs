@@ -109,18 +109,18 @@ test('AC6: an include named ONLY by its own `@`-include line still reports', (t)
 
 test('a self-citing INCLUDED file does not answer for the command that includes it', (t) => {
   // The root-relative exclusion, proved to actually MATCH rather than silently
-  // never matching. `references/config-reach.md:3` names its own path in its own
+  // never matching. This reference names its own path in its own
   // body; if the exclusion compared against a realpath or a dedupe key, this
   // fixture would pass and the check would be vacuous for every self-naming
   // reference (D-10, and `commandEagerSets`' JSDoc naming `surface` as the
   // root-relative field).
   const root = emptyRoot(t);
   put(root, 'skills/cad-fixture/SKILL.md',
-    skillFile('cad-fixture', `<execution_context>\n${includeLine('cadence-core/references/config-reach.md')}\n</execution_context>\n\n<process>\nDo the thing.\n</process>`));
-  copyReal(root, 'cadence-core/references/config-reach.md');
+    skillFile('cad-fixture', `<execution_context>\n${includeLine('cadence-core/references/self.md')}\n</execution_context>\n\n<process>\nDo the thing.\n</process>`));
+  put(root, 'cadence-core/references/self.md', '# Self\n\nThis is `references/self.md`.\n');
   const issues = includeConsumerIssues(root, []);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.neverNamed]);
-  assert.match(issues[0].detail, /references\/config-reach\.md/);
+  assert.match(issues[0].detail, /references\/self\.md/);
 });
 
 test('a workflows/ include is exempt even when nothing names it anywhere', (t) => {

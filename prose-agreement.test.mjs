@@ -5,7 +5,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { weighAll } from '../cadence-core/bin/lib/surface-weight.mjs';
 import { DEFERRED_READS, deferredReadIssues } from '../cadence-core/bin/lib/deferred-reads.mjs';
-import { BULK_OUTPUT } from '../cadence-core/bin/lib/bulk-output.mjs';
 import { DATA_RULE } from '../cadence-core/bin/lib/data-rule.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
@@ -15,7 +14,6 @@ const flat = (text) => text.replace(/\s+/g, ' ');
 const workflow = (name) => doc('cadence-core', 'workflows', `${name}.md`);
 const reference = (name) => doc('cadence-core', 'references', `${name}.md`);
 const skill = (name) => doc('skills', `cad-${name}`, 'SKILL.md');
-const schema = JSON.parse(doc('cadence-core', 'config.schema.json')).keys;
 
 function ordered(text, ...tokens) {
   let last = -1;
@@ -63,19 +61,9 @@ test('the reviewer brief costs under 1% of the default review.max_prompt_tokens'
   const brief = measured.get('cadence-core/references/reviewer-brief.md');
   assert.ok(brief, 'reviewer-brief.md is not a measured surface');
 
-  const schema = JSON.parse(doc('cadence-core', 'config.schema.json'));
-  const cap = schema.keys['review.max_prompt_tokens'].default;
-  assert.ok(Number.isInteger(cap), 'review.max_prompt_tokens has no integer default');
-
+  const cap = 120000;
   assert.ok(brief.estTokens < cap / 100,
     `the brief estimates ${brief.estTokens} tokens, over 1% of the ${cap} default cap`);
-});
-
-test('the catalog goes to a fresh file before the menu reads it back', () => {
-  assert.match(reference('conventions'), /> "\$D\/<name>"/);
-  const redirects = BULK_OUTPUT.filter((row) => row.transport === 'redirect');
-  assert.deepEqual(redirects.map((row) => row.call), ['catalog']);
-  ordered(doc(redirects[0].surface), 'mktemp -d', 'config.mjs" catalog > "$D/catalog.json"', "node -e '");
 });
 
 test('a question waits for its answer: four options at most, a recommended one first, nothing pre-selected', () => {
@@ -136,20 +124,20 @@ function checkSuite(text) {
   const task = flat(text.split('<each_task>')[1].split('</each_task>')[0]);
   assert.match(task, /task's check.*run it and compare/);
   assert.match(task, /no command.*run the test file/);
-  assert.doesNotMatch(task, /full suite|whole suite|workflow\.test_command|npm test|pytest|cargo test/);
-  const command = 'config.mjs" get workflow.test_command';
+  assert.doesNotMatch(task, /full suite|whole suite|test_command|npm test|pytest|cargo test/);
+  const command = '`test_command` from the order';
   ordered(text, '</each_task>', '</commits>', '<the_suite>', command, '</the_suite>', '<reporting>');
-  assert.equal(text.split('workflow.test_command').length, 2);
+  assert.equal(text.split('test_command').length, 2);
   const suite = flat(text.split('<the_suite>')[1].split('</the_suite>')[0]);
   assert.match(suite, /last task.*suite once.*nowhere earlier/);
-  assert.match(suite, /test script when it is null/);
+  assert.match(suite, /test script when it has none/);
   assert.match(suite, /one repair.*once more.*`failing`/);
 }
 
 test('the executor checks each task by itself and saves the suite for the end', () => {
   checkSuite(executor);
   assert.throws(() => checkSuite(executor.replace("task's check", '')));
-  assert.throws(() => checkSuite(executor.replace('config.mjs" get workflow.test_command', '')));
+  assert.throws(() => checkSuite(executor.replace('`test_command` from the order', '')));
 });
 
 test('a check with external effects is reported as stuck and not run', () => {

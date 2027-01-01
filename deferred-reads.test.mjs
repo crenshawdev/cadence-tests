@@ -39,7 +39,7 @@ function copyReal(root, rel, edit = (t) => t) {
   return edited;
 }
 
-const REGISTER_SHA256 = 'ae58331cde5b20ceec00fd3edf202c578d7857983d2c1d173e7340868d62a05d';
+const REGISTER_SHA256 = 'd4eddb02e857c21bad6269432e059886979325d510e4d61b009c160955b3ac08';
 
 test('register: the surviving cut rows are byte-identical, and the register is exactly the rows the cuts made', () => {
   const src = readFileSync(join(HERE, 'lib', 'deferred-reads.mjs'), 'utf8');
@@ -51,8 +51,8 @@ test('register: the surviving cut rows are byte-identical, and the register is e
   const end = src.indexOf(']);', register);
   assert.ok(end > register, 'the register export must close with `]);`');
   assert.equal(createHash('sha256').update(src.slice(start, end + 3)).digest('hex'), REGISTER_SHA256);
-  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 2 rows, byte-identical to the export's own source
-  assert.equal(DEFERRED_READS.length, 2);
+  // CADENCE-CENSUS: deferred-reads-register | asserts: the register is exactly 1 row, byte-identical to the export's own source
+  assert.equal(DEFERRED_READS.length, 1);
 });
 
 const CONTRACT = 'skills/cad-executor-contract/SKILL.md';
@@ -139,62 +139,53 @@ test('grammar: every shipped row\'s Read line still carries that row\'s anchor',
   }
 });
 
-const CONFIG_WF = 'cadence-core/workflows/config.md';
-const WALK_STEP_3 = '\n3. ';
-const WALK_STEP_2 = '\n2. ';
-const DIRECT_SET = '## Direct set\n';
+const WALK_WF = 'cadence-core/workflows/walk.md';
 const WALK_ANCHOR = 'The walk/2';
 
-function configRoot(t, where) {
+/** The contract skill, and a workflow with its steps under headings and the Read sentence in one of them. */
+function walkRoot(t, where) {
   const root = emptyRoot(t);
-  copyReal(root, 'skills/cad-config/SKILL.md');
-  copyReal(root, CONFIG_WF, (t) => {
-    const s = readSentence(REFERENCE);
-    if (where === 'step2') return t.replace(WALK_STEP_3, `\n${s}${WALK_STEP_3}`);
-    if (where === 'step1') return t.replace(WALK_STEP_2, `\n${s}${WALK_STEP_2}`);
-    if (where === 'direct') return t.replace(DIRECT_SET, `${DIRECT_SET}\n${s}\n`);
-    return t;
-  });
+  copyReal(root, CONTRACT);
+  const read = (place) => (place === where ? [readSentence(REFERENCE)] : []);
+  mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
+  writeFileSync(join(root, ...WALK_WF.split('/')), [
+    '## The walk', '1. Look.', ...read('step1'), '2. Ask.', ...read('step2'), '3. Save.',
+    '## Direct set', ...read('direct'),
+  ].join('\n'));
   return root;
 }
 
-/** A register row anchored in `workflows/config.md`. */
-const configRow = (anchors) => ({
-  skill: 'cad-config',
-  reference: REFERENCE,
-  anchors,
-  read_paragraphs: anchors.length,
-  file: CONFIG_WF,
-});
+/** A register row anchored in that workflow. */
+const walkRow = (anchors) => ({ ...contractRow(anchors), file: WALK_WF });
 
 test('a heading-scoped walk step is clean while its Read sentence stands', (t) => {
-  const root = configRoot(t, 'step2');
-  const text = readFileSync(join(root, ...CONFIG_WF.split('/')), 'utf8');
+  const root = walkRoot(t, 'step2');
+  const text = readFileSync(join(root, ...WALK_WF.split('/')), 'utf8');
   assert.ok(text.includes(readSentence(REFERENCE)), 'fixture must carry the inserted sentence');
-  assert.deepEqual(deferredReadIssues(root, [configRow([WALK_ANCHOR])]), []);
+  assert.deepEqual(deferredReadIssues(root, [walkRow([WALK_ANCHOR])]), []);
 });
 
 test('deleting it reports exactly one deferred-read-unread naming the walk step', (t) => {
-  const issues = deferredReadIssues(configRoot(t, 'none'), [configRow([WALK_ANCHOR])]);
+  const issues = deferredReadIssues(walkRoot(t, 'none'), [walkRow([WALK_ANCHOR])]);
   assert.deepEqual(issues.map((i) => i.kind), [CODES.unread]);
-  assert.equal(issues[0].file, CONFIG_WF);
+  assert.equal(issues[0].file, WALK_WF);
   assert.match(issues[0].detail, /The walk\/2/);
 });
 
 test('the same sentence in walk step 1 does not answer for walk step 2', (t) => {
-  const root = configRoot(t, 'step1');
-  assert.deepEqual(deferredReadIssues(root, [configRow([WALK_ANCHOR])]).map((i) => i.kind),
+  const root = walkRoot(t, 'step1');
+  assert.deepEqual(deferredReadIssues(root, [walkRow([WALK_ANCHOR])]).map((i) => i.kind),
     [CODES.unread]);
   // ... and it really did land in step 1, so the falsifier is about the region.
   assert.deepEqual(
-    deferredReadIssues(root, [configRow(['The walk/1'])]), []);
+    deferredReadIssues(root, [walkRow(['The walk/1'])]), []);
 });
 
 test('the same sentence under another `##` heading does not answer either', (t) => {
-  const root = configRoot(t, 'direct');
-  assert.deepEqual(deferredReadIssues(root, [configRow([WALK_ANCHOR])]).map((i) => i.kind),
+  const root = walkRoot(t, 'direct');
+  assert.deepEqual(deferredReadIssues(root, [walkRow([WALK_ANCHOR])]).map((i) => i.kind),
     [CODES.unread]);
-  assert.deepEqual(deferredReadIssues(root, [configRow(['Direct set'])]), []);
+  assert.deepEqual(deferredReadIssues(root, [walkRow(['Direct set'])]), []);
 });
 
 test('grammar: a heading path truncates, and a new heading ends the old numbering', () => {

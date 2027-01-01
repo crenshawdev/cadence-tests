@@ -9,8 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   parseArgs, parseEnvFile, stripForGemini,
   validateFindings, classify, ADAPTERS,
-  readModelHints, detectEnvelope, resolveTimeoutMs,
-  resolveMaxPromptTokens, estimatePromptTokens,
+  readModelHints, detectEnvelope, estimatePromptTokens,
   __setTransportForTests, __runCommandForTests,
 } from '../cadence-core/bin/review-provider.mjs';
 // FINDING_SCHEMA reaches these tests through a NAMESPACE import rather than the
@@ -38,8 +37,12 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core
 const dir = mkdtempSync(join(tmpdir(), 'cad-provider-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+// The limits the program hands every call, so small that the timeout mode can prove the one it was given
+// reached the transport. Nothing here waits for it.
+const LIMITS = ['--timeout-ms', '25', '--max-prompt-tokens', '120000'];
+
 /**
- * Run the CLI without provider keys in the environment; parse the JSON line.
+ * Run the CLI with those limits and without provider keys in the environment; parse the JSON line.
  *
  * `cwd` is the temp dir, never the repo. review-provider.mjs resolves its trace
  * root as the cwd-relative `.planning` (correct in production, where cwd IS the
@@ -55,7 +58,7 @@ function run(args, { env = {}, stdin } = {}) {
   delete cleanEnv.DEEPINFRA_API_KEY;
   Object.assign(cleanEnv, env);
   try {
-    return JSON.parse(execFileSync('node', [SCRIPT, ...args],
+    return JSON.parse(execFileSync('node', [SCRIPT, ...args, ...LIMITS],
       { encoding: 'utf8', cwd: dir, env: cleanEnv, ...(stdin !== undefined ? { input: stdin } : {}) }));
   } catch (e) {
     return JSON.parse(e.stdout);
@@ -76,83 +79,12 @@ test('parseEnvFile: comments, quotes, export prefix, blank lines', () => {
   assert.equal('NOEQ' in parsed, false);
 });
 
-const DEFAULT_TIMEOUT = 540000;
-const MAX_TIMEOUT = 600000;
-
-test('resolveTimeoutMs: a usable configured value wins', () => {
-  assert.equal(resolveTimeoutMs(3000), 3000);
-  assert.equal(resolveTimeoutMs(1), 1);                 // schema min
-  assert.equal(resolveTimeoutMs(MAX_TIMEOUT), MAX_TIMEOUT);
-});
-
-test('resolveTimeoutMs: anything unusable falls back to the default, never throws', () => {
-  assert.equal(resolveTimeoutMs(undefined), DEFAULT_TIMEOUT);   // key absent
-  assert.equal(resolveTimeoutMs(null), DEFAULT_TIMEOUT);        // layer skipped
-  assert.equal(resolveTimeoutMs(0), DEFAULT_TIMEOUT);           // would abort instantly
-  assert.equal(resolveTimeoutMs(-1), DEFAULT_TIMEOUT);
-  assert.equal(resolveTimeoutMs(1.5), DEFAULT_TIMEOUT);         // non-integer
-  assert.equal(resolveTimeoutMs(NaN), DEFAULT_TIMEOUT);
-  assert.equal(resolveTimeoutMs(Infinity), DEFAULT_TIMEOUT);
-  assert.equal(resolveTimeoutMs('3000'), DEFAULT_TIMEOUT);      // string, not coerced
-  assert.equal(resolveTimeoutMs({}), DEFAULT_TIMEOUT);
-  assert.equal(resolveTimeoutMs([3000]), DEFAULT_TIMEOUT);
-});
-
-test('resolveTimeoutMs: an oversized value is clamped, never left to overflow', () => {
-  // node stores a socket timeout in a 32-bit signed int, so anything past
-  // 2147483647 is truncated there and the timer effectively never fires - a
-  // black-hole connection would hang ~24.8 days instead of rejecting, which is
-  // the exact guarantee this timeout exists to provide. The schema enforces
-  // only `min`, so these all validate clean and the bound must live in code.
-  assert.equal(resolveTimeoutMs(999999999999), MAX_TIMEOUT);
-  assert.equal(resolveTimeoutMs(2147483648), MAX_TIMEOUT);      // past node's int32
-  assert.equal(resolveTimeoutMs(600000000), MAX_TIMEOUT);       // one extra zero group
-  assert.equal(resolveTimeoutMs(MAX_TIMEOUT + 1), MAX_TIMEOUT);
-  assert.ok(resolveTimeoutMs(999999999999) <= 2147483647, 'must stay inside node int32');
-});
-
-test('resolveTimeoutMs: the default fits between a real review and the host ceiling', () => {
-  // Lower bound: a flagship model on a ~13KB diff measured 292s, and the old
-  // hardcoded 120000 silently dropped reviewers from the BLOCKING gates.
-  // Upper bound: the execution host caps a command at 600000 and a host kill
-  // prints nothing at all, so the seam must abort first and own the output.
-  assert.ok(DEFAULT_TIMEOUT > 292000, 'must clear a measured high-effort review');
-  assert.ok(DEFAULT_TIMEOUT < MAX_TIMEOUT, 'seam must abort before the host kills it');
-  assert.equal(resolveTimeoutMs(undefined), DEFAULT_TIMEOUT);
-});
-
-const DEFAULT_MAX_PROMPT_TOKENS = 120000;
-
-test('resolveMaxPromptTokens: a usable configured value wins', () => {
-  assert.equal(resolveMaxPromptTokens(3000), 3000);
-  assert.equal(resolveMaxPromptTokens(1), 1);                   // schema min
-});
-
-test('resolveMaxPromptTokens: anything unusable falls back to the default, never throws', () => {
-  for (const bad of [undefined, null, 0, -1, 1.5, NaN, Infinity, '3000', {}, [3000]]) {
-    assert.equal(resolveMaxPromptTokens(/** @type {any} */ (bad)), DEFAULT_MAX_PROMPT_TOKENS);
-  }
-});
-
-test('resolveMaxPromptTokens: a huge value is NOT clamped', () => {
-  // Unlike the timeout there is no host ceiling to overflow: raising the cap
-  // costs money, not correctness, and the user made that call in writing.
-  assert.equal(resolveMaxPromptTokens(999999999), 999999999);
-});
-
 test('estimatePromptTokens: ceil of chars/4 over the string parts only', () => {
   assert.equal(estimatePromptTokens('abcd'), 1);
   assert.equal(estimatePromptTokens('abcde'), 2);               // ceil, not floor
   assert.equal(estimatePromptTokens('ab', 'cd'), 1);            // parts are joined
   assert.equal(estimatePromptTokens('abcd', /** @type {any} */ (null)), 1); // non-string ignored
   assert.equal(estimatePromptTokens(), 0);                      // no part at all
-});
-
-test('estimatePromptTokens: the cap boundary - at the cap is not over it', () => {
-  const at = 'x'.repeat(4 * DEFAULT_MAX_PROMPT_TOKENS);
-  assert.equal(estimatePromptTokens(at), DEFAULT_MAX_PROMPT_TOKENS);
-  assert.ok(!(estimatePromptTokens(at) > DEFAULT_MAX_PROMPT_TOKENS), 'exactly at the cap passes');
-  assert.ok(estimatePromptTokens(`${at}x`) > DEFAULT_MAX_PROMPT_TOKENS, 'one char past is over');
 });
 
 test('parseEnvFile quirks: = in values, asymmetric quotes, inline comments kept', () => {
@@ -872,11 +804,6 @@ test('cli: key-file paths expand ~ and default to XDG_CONFIG_HOME', () => {
 
 const faultCwd = mkdtempSync(join(tmpdir(), 'cad-provider-fault-'));
 after(() => rmSync(faultCwd, { recursive: true, force: true }));
-mkdirSync(join(faultCwd, '.planning'));
-// A small configured timeout, so the timeout mode can prove the CONFIGURED
-// value reached the transport rather than a default nobody set.
-writeFileSync(join(faultCwd, '.planning', 'config.json'),
-  JSON.stringify({ review: { request_timeout_ms: 25 } }));
 const FAULT_PAYLOAD = join(faultCwd, 'payload.json');
 writeFileSync(FAULT_PAYLOAD, JSON.stringify({
   instruction: 'refute this', artifact: 'the artifact under review',
@@ -963,9 +890,9 @@ function fakeTransport(wire, seen) {
  * Drive one command in process against a faked wire and return exactly what the
  * caller sees: the one JSON line, its parse, the exit code, and the requests the
  * transport was handed.
- * @param {string[]} argv @param {any} wire @param {Record<string,string>} [env]
+ * @param {string[]} argv @param {any} wire @param {Record<string,string>} [env] @param {string[]} [limits]
  */
-async function runFaked(argv, wire, env = {}) {
+async function runFaked(argv, wire, env = {}, limits = LIMITS) {
   /** @type {{url: string, options: any, chunksEmitted: number, body: string}[]} */
   const seen = [];
   const restore = __setTransportForTests(fakeTransport(wire, seen));
@@ -992,7 +919,7 @@ async function runFaked(argv, wire, env = {}) {
     return true;
   };
   try {
-    await __runCommandForTests(argv);
+    await __runCommandForTests([...argv, ...limits]);
   } finally {
     process.stdout.write = realWrite;
     process.chdir(prevCwd);
@@ -1219,17 +1146,15 @@ test('fence: the cap measures the FENCED text, not the raw payload (#167)', asyn
   // process. Redaction changes the length, and a cap applied to the raw text
   // would be bounding something the provider never sees.
   //
-  // The fixture config pins a small cap, so an artifact whose RAW form is over
-  // it and whose FENCED form is under it separates the two orderings by outcome
-  // rather than by inspection.
+  // The cap is small here, so an artifact whose RAW form is over it and whose
+  // FENCED form is under it separates the two orderings by outcome rather than
+  // by inspection.
   const raw = 'OPENAI_API_KEY=' + 'A'.repeat(400);
   const fenced = raw.replace(/=A+/, '=<redacted>');
   assert.ok(raw.length > fenced.length + 300, 'the fixture does not separate the two lengths');
   const r = await runFaked(
     fencePayloadArgs('fence-cap.json', { instruction: 'x', artifact: raw }),
-    { status: 200, body: FENCE_OK_BODY });
-  // Whatever the configured cap is, the two orderings cannot both be true: the
-  // wire body is the fenced text, and it is the fenced text the cap admitted.
+    { status: 200, body: FENCE_OK_BODY }, {}, ['--timeout-ms', '25', '--max-prompt-tokens', '20']);
   assert.equal(r.envelope.ok, true, `the fenced payload was refused: ${r.line}`);
   assert.equal(r.seen[0].body.includes('A'.repeat(400)), false);
 });
@@ -1259,7 +1184,7 @@ function sourceCorpus() {
   const deleted = new Set(list('--deleted'));
   const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
   // A broken file listing would let both redaction checks pass on an empty corpus.
-  assert.ok(files.length >= 110, `only ${files.length} source files listed`);
+  assert.ok(files.length >= 80, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 
@@ -1282,19 +1207,44 @@ test('fence: under a config path the corpus loses exactly what the wide rules ta
     if (wide !== head + text) changed += 1;
     assert.ok(redactOutbound(head + text) === wide, `${f} under a config path differs from the wide rules`);
   }
-  // the wide rules rewrote 64 of these files when the narrow rule was written; none rewritten would prove nothing
-  assert.ok(changed >= 20, `the wide rules changed only ${changed} files`);
+  // none rewritten would prove nothing
+  assert.ok(changed >= 10, `the wide rules changed only ${changed} files`);
 });
 
 test('fault mode 1/6 - request timeout: the caller sees transport, and the trace names it', async () => {
   const r = await runFaked(REVIEW_ARGS, { timeout: true });
   assert.equal(r.envelope.ok, false);
   assert.equal(r.envelope.reason, 'transport');
-  // The configured 25ms from the fixture config reached the transport AND the
+  // The 25ms from --timeout-ms reached the transport AND the
   // message, so this is the seam's own timeout wiring, not a canned string.
   assert.equal(r.seen[0].options.timeout, 25);
   assert.match(r.envelope.detail, /timed out after 25ms/);
   assert.equal(r.code, 1);
+});
+
+test('both limits come from the flags, and without them nothing is sent', async () => {
+  const fits = { status: 200, body: FENCE_OK_BODY };
+  const small = await runFaked(REVIEW_ARGS, fits, {}, ['--timeout-ms', '25', '--max-prompt-tokens', '1']);
+  assert.equal(small.envelope.reason, 'over-cap');
+  assert.match(small.envelope.detail, /review\.max_prompt_tokens \(1\)/);
+  assert.match(small.envelope.hint, /\/cad-config/);
+  assert.deepEqual(small.seen, []);
+
+  const slow = await runFaked(REVIEW_ARGS, { timeout: true }, {}, ['--timeout-ms', '70', '--max-prompt-tokens', '999']);
+  assert.match(slow.envelope.detail, /timed out after 70ms/);
+  assert.match(slow.envelope.hint, /review\.request_timeout_ms.*\/cad-config/);
+
+  for (const [argv, limits, flag] of /** @type {[string[], string[], RegExp][]} */ ([
+    [REVIEW_ARGS, ['--max-prompt-tokens', '999'], /--timeout-ms/],
+    [REVIEW_ARGS, ['--timeout-ms', '25'], /--max-prompt-tokens/],
+    [['detect-models', '--provider', 'openai'], [], /--timeout-ms/],
+    [REVIEW_ARGS, ['--timeout-ms', '0', '--max-prompt-tokens', '999'], /--timeout-ms/],
+  ])) {
+    const refused = await runFaked(argv, fits, {}, limits);
+    assert.equal(refused.envelope.reason, 'bad-args');
+    assert.match(refused.envelope.detail, flag);
+    assert.deepEqual(refused.seen, []);
+  }
 });
 
 test('fault mode 2/6 - HTTP 4xx: the caller sees http with the status, and the trace names it', async () => {

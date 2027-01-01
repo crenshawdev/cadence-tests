@@ -9,9 +9,8 @@
 // `regexHere` and `dirents`, which match their function declaration, so a
 // renamed copy of either is not caught.
 //
-// The rules are LEXICAL, which means a rule can match its own source - the
-// discipline lib/merge-warnings.mjs states, where the fix belongs at the
-// mention or in the pattern and never in a second exclusion list. Every pattern
+// The rules are LEXICAL, which means a rule can match its own source. The fix
+// belongs at the mention or in the pattern and never in a second exclusion list. Every pattern
 // below is therefore built from an escaped string: the text a rule matches does
 // not appear verbatim anywhere in this file, so this file is censused by the
 // same walk as every other and needs no exemption.
@@ -125,15 +124,8 @@ const HELPERS = [
     // clauses, by backreference. The truthiness variant (`X && typeof X ===
     // 'object' && ...`) is a different idiom and this row leaves it alone on purpose.
     re: new RegExp("([A-Za-z_$][\\w$]*) !== null && typeof \\1 === 'object' && !Array\\.isArray\\(\\1\\)", 'g'),
-    note: 'Import { isPlainObject } from ./lib/text-util.mjs (lib/config-merge.mjs '
-      + 're-exports it). It is a type predicate, which the checkJs typecheck '
+    note: 'Import { isPlainObject } from ./lib/text-util.mjs. It is a type predicate, which the checkJs typecheck '
       + 'needs to narrow an unknown.',
-  },
-  {
-    name: 'the synchronous sleep (sleep)',
-    home: 'lib/text-util.mjs',
-    re: new RegExp('Atomics\\.wait\\(new Int32Array', 'g'),
-    note: 'Import { sleep } from ./lib/text-util.mjs.',
   },
   {
     name: "skim's regex-or-division heuristic (regexHere)",
@@ -162,7 +154,7 @@ test('the census walks the whole bin tree, lib/, and the tests repository', () =
   // A walk that silently reached nothing would make every arm below vacuous.
   assert.ok(MODULES.length > 60, `only ${MODULES.length} .mjs files found`);
   for (const expected of ['lib/seam-input.mjs', 'lib/arg-contract.mjs', 'lib/git-head.mjs',
-    'git-guard.mjs', 'lib/origin.mjs', 'planning/core.mjs',
+    'git-guard.mjs', 'planning/core.mjs',
     'tests/helper-census.test.mjs']) {
     assert.ok(MODULES.includes(expected), `${expected} missing from the walk`);
   }

@@ -188,8 +188,8 @@ test('a reason that is an EXPRESSION is reported, with the expression named in t
 });
 
 test('a site emitting ok:false with NO reason key is reported and its detail says so', (t) => {
-  // `config.mjs` emits one such envelope, carrying only `file`, `checked` and
-  // `errors`; the detail names the absence rather than inventing a token.
+  // An envelope can carry only `file`, `checked` and `errors`; the detail names
+  // the absence rather than inventing a token.
   const root = binRoot(t, {
     'seam.mjs': `${HEAD}return out({ ok: false, file, checked: 0,\n`
       + "  errors: [{ key: '(root)', error: 'top-level config must be a JSON object' }] });\n",

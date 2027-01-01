@@ -1,4 +1,4 @@
-// Zero-dep test for release-files.mjs: with git.release_files on in the project's own settings, a release's version goes into the manifests and the changelog gets today's date, all of them or none, and only in files git tracks.
+// Zero-dep test for release-files.mjs: a release's version goes into the manifests and the changelog gets today's date, all of them or none, and only in files git tracks.
 // Run: node --test tests/release-files.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'release-files.mjs');
 const PLUGIN = '.claude-plugin/plugin.json';
@@ -21,18 +20,19 @@ const FILLED = EMPTY.replace('### Added\n', '### Added\n\n- A new thing.\n');
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-test('with git.release_files on, the version is in both manifests and the changelog has today\'s date, all of it or nothing, and only in files git tracks', (t) => {
+test('the version is in both manifests and the changelog has today\'s date, all of it or nothing, and only in files git tracks', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cad-release-files-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, 'project');
-  const user = join(root, 'user.json');
-  const env = { ...localGitEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', CADENCE_GLOBAL_CONFIG: user };
+  // git's own variables would aim it at another repository
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n');
+  const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !local.includes(name)));
+  const env = { ...own, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
   const put = (path, text) => { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); };
   const read = (path) => readFileSync(join(project, path), 'utf8');
   const all = () => [read(PLUGIN), read(PACKAGE), read(LOG)];
   const git = (...args) => execFileSync('git', ['-C', project, ...args], { env });
   const run = () => JSON.parse(spawnSync(process.execPath, [SCRIPT, '--version', '7.0.0'], { cwd: project, env, encoding: 'utf8' }).stdout);
-  const on = { git: { release_files: true } };
 
   put(PLUGIN, PLUGIN_TEXT);
   put(LOG, EMPTY);
@@ -41,11 +41,6 @@ test('with git.release_files on, the version is in both manifests and the change
   // git doesn't track this one, so it's none of the release's business
   put(PACKAGE, PACKAGE_TEXT);
 
-  // the user's file alone never turns it on
-  writeFileSync(user, JSON.stringify(on));
-  assert.deepEqual(run(), { ok: true, files: [], changed: [] });
-
-  put('.planning/config.json', JSON.stringify(on));
   let before = all();
   assert.deepEqual(run(), { ok: false, reason: 'changelog-empty', detail: 'CHANGELOG.md has no entries for 7.0.0', hint: 'Add them under Unreleased and commit them' });
   assert.deepEqual(all(), before);
@@ -66,8 +61,4 @@ test('with git.release_files on, the version is in both manifests and the change
 
   // the same again changes nothing
   assert.deepEqual(run(), { ok: true, files: [PLUGIN, LOG], changed: [] });
-
-  // settings nobody can read are no no
-  put('.planning/config.json', '{ not json');
-  assert.equal(run().reason, 'config');
 });

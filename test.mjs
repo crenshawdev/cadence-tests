@@ -43,12 +43,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * @type {Readonly<Record<string, string[]>>}
  */
 const GROUPS = Object.freeze({
-  // The resolver, the rung ladder it dispatches through, and the config layers
-  // that feed it.
-  routing: ['route', 'rung-agent', 'retired-keys',
-    'config', 'config-seams', 'dispatch-phrasing'],
+  // The rung ladder and how agents are started.
+  routing: ['rung-agent', 'dispatch-phrasing'],
   // Everything that touches a real repository.
-  git: ['git-guard', 'git-segments', 'worktree-base',
+  git: ['git-guard', 'git-segments',
     'redact-url'],
   // Include every planning-* test so the planning group covers all subcommands.
   planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],
@@ -91,20 +89,10 @@ if (unknown.length) {
 const files = wanted.flatMap((g) => all[g]).map((s) => join(HERE, `${s}.test.mjs`));
 if (!files.length) { console.error('no test files matched'); process.exit(2); }
 
-// The suite never reads the developer's own user-global config: unless the
-// caller pinned CADENCE_GLOBAL_CONFIG, it points at a path in a fresh temp dir
-// that does not exist, which is what CI sees, so a developer's own settings
-// can't change what a test resolves. That dir sits beside the private TMPDIR,
-// never in it, so it is never reported as a leftover.
-const globalRoot = process.env.CADENCE_GLOBAL_CONFIG ? null : mkdtempSync(join(tmpdir(), 'cad-test-global-'));
 // The child's TMPDIR is ours alone, so anything still in it after the run is a
 // fixture some test forgot to remove. A direct `node --test` run, like CI's coverage job, gets no leftover check.
 const scratch = mkdtempSync(join(tmpdir(), 'cad-test-run-'));
-const env = {
-  ...process.env,
-  TMPDIR: scratch,
-  ...(globalRoot ? { CADENCE_GLOBAL_CONFIG: join(globalRoot, 'config.json') } : {}),
-};
+const env = { ...process.env, TMPDIR: scratch };
 
 let status = 1;
 try {
@@ -115,8 +103,6 @@ try {
   for (const name of left) console.error(`temp folder left behind: ${name.replace(/(?<=-)[A-Za-z0-9]{6}$/, '')}`);
   if (left.length && status === 0) status = 1;
 } finally {
-  // The roots go, not the config.json joined under one.
   rmSync(scratch, { recursive: true, force: true });
-  if (globalRoot) rmSync(globalRoot, { recursive: true, force: true });
 }
 process.exit(status);

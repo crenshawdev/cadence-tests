@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { evaluateFlag, evaluateRow, subcommandKey, CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 
-const TYPES = Object.freeze(['string', 'boolean']);
+const TYPES = Object.freeze(['string', 'count', 'boolean']);
 
 const MODULE_URL = new URL('../cadence-core/bin/lib/arg-contract.mjs', import.meta.url).href;
 
@@ -28,13 +28,13 @@ const ROWS = [
   ['bare: an empty value', ['--dir', ''], '--dir', spec({}), refused('--dir'),
     'quoted "$VAR" on an unset variable passes an EMPTY token, and it is the same refusal'],
   ['bare: a flag-shaped value', ['--role', '--file', 'x'], '--role', spec({}), refused('--role'),
-    'route.mjs resolve --role --file x swallowed --file and answered unknown-role about it (D-13)'],
+    'a reader that took the next word swallowed --file and blamed the role (D-13)'],
 
   // --- absent is NOT bare ---------------------------------------------------
   ['absent + optional', ['resolve'], '--dir', spec({}), { ok: true, value: undefined, detail: '' },
     "a genuinely absent flag lets the caller's own default answer - flagValue's line, consulted not re-spelled"],
   ['absent + required', ['resolve'], '--role', spec({ required: true }), refused('--role'),
-    'route.mjs resolve requires the caller to name a role'],
+    'a required flag has to be named by the caller'],
 
   // --- a REPEATED flag: every occurrence is judged, not just the first ------
   ['repeated: a later bare occurrence refuses', ['--role', 'valid', '--role'], '--role', spec({}), refused('--role'),
@@ -52,6 +52,10 @@ const ROWS = [
     'the ordinary path value'],
   ['string refuses whitespace-only', ['--root', '   '], '--root', spec({}), refused('--root'),
     'planning.mjs\'s --root guards carry a trim clause: --root "   " fell through to a no-root ENOENT'],
+  ['count accepts a whole number from 1 up, as a number', ['--timeout-ms', '25'], '--timeout-ms', spec({ type: 'count' }),
+    { ok: true, value: 25, detail: '' }, 'a limit is compared, so it comes back as what it is'],
+  ['count refuses 0', ['--timeout-ms', '0'], '--timeout-ms', spec({ type: 'count' }), refused('--timeout-ms'),
+    'a limit of nothing would refuse every review'],
   ['boolean: present is true', ['check', '--dry-run'], '--dry-run', spec({ type: 'boolean' }),
     { ok: true, value: true, detail: '' }, 'the bare form IS the value'],
   ['boolean: absent is false', ['check'], '--dry-run', spec({ type: 'boolean' }),
@@ -183,9 +187,9 @@ test('every flag in every row declares a complete grammar', () => {
     }
   }
   // The walk reached the whole table, so no arm above is vacuous.
-  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 33 flag entries across 13 top-level rows
-  assert.equal(entries, 33, `the table declares ${entries} flag entries`);
-  assert.equal(Object.keys(CONTRACTS).length, 13, 'one row per top-level bin script');
+  // CADENCE-CENSUS: arg-contract-flag-entries | asserts: the CONTRACTS table declares 19 flag entries across 10 top-level rows
+  assert.equal(entries, 19, `the table declares ${entries} flag entries`);
+  assert.equal(Object.keys(CONTRACTS).length, 10, 'one row per top-level bin script');
 });
 
 test('every declared spec is one the evaluator can actually apply', () => {

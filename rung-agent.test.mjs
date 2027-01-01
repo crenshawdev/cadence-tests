@@ -1,5 +1,5 @@
 // Grammar tests for lib/rung-agent.mjs - the rung->agent-file mapping rule
-// route.mjs and self-verify.mjs share. Run:
+// agent-files.mjs and self-verify.mjs share. Run:
 // node --test tests/rung-agent.test.mjs
 //
 // ONE test() per grammar row, deliberately: a table asserted inside a single
@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   agentFileText, rungBody, rungBodyIssue, rungEffortIssue, rungPrefixIssues, RUNG_FILES, rungFile,
-  effortEnumIssues, ROLES_PREFIX, ROLES_EFFORT_SUFFIX,
   RUNG_ORDER,
 } from '../cadence-core/bin/lib/rung-agent.mjs';
 import { isPlainObject } from '../cadence-core/bin/lib/text-util.mjs';
@@ -21,16 +20,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SHIPPED = JSON.parse(
-  readFileSync(join(REPO, 'cadence-core', 'config.schema.json'), 'utf8')).keys;
-const SHIPPED_ORDER = RUNG_ORDER;
-
-/** The shipped schema with one `roles.<role>.effort` enum replaced. */
-function withEnum(role, values) {
-  const key = `${ROLES_PREFIX}${role}${ROLES_EFFORT_SUFFIX}`;
-  return { ...SHIPPED, [key]: { ...SHIPPED[key], values } };
-}
-
 // --- RUNG_FILES / rungFile / rungFiles ---------------------------------------
 
 test('rungFile returns the UNSUFFIXED file where that is the rung it carries', () => {
@@ -58,7 +47,7 @@ test('an unknown role is null, and a non-string rung does not throw', () => {
 
 test('rungFile never inherits a prototype property as a rung', () => {
   // `constructor`/`toString` are on every object; a plain `map[rung]` read
-  // would return a function and route.mjs would dispatch its source text.
+  // would return a function, and its source text would pass for a file's name.
   assert.equal(rungFile('cad-planner', 'constructor'), null);
   assert.equal(rungFile('cad-planner', 'toString'), null);
 });
@@ -102,7 +91,7 @@ const RUNGS = Object.fromEntries(Object.entries(RUNG_FILES).map(([role, row]) =>
 
 /**
  * Whether the map and the ladder still say the same thing: every role's rung keys are exactly RUNG_ORDER, in order.
- * Nothing else compares them. A role missing `xhigh` resolves `rungFile` to null and route.mjs fails open, and
+ * Nothing else compares them. A role missing `xhigh` resolves `rungFile` to null and has no file for the program to start, and
  * reordered keys hand `rungFiles` and `rungPrefixIssues` a tie-break order that isn't the ladder's; both are silent.
  * Takes the map so a caller can hold a drifted one against the ladder.
  * @param {any} [files] the rung map to check, stem values unread
@@ -139,8 +128,8 @@ test('the SHIPPED map and RUNG_ORDER agree - no issue at all', () => {
 });
 
 test('rung-order-drift: a role whose map DROPS a rung', () => {
-  // `rungFile` would answer null for the dropped rung and route.mjs fails open,
-  // so nothing downstream ever says the rung is missing.
+  // `rungFile` would answer null for the dropped rung, and nothing downstream
+  // ever says the rung is missing.
   const { xhigh: _gone, ...rest } = RUNGS['cad-executor'];
   const issues = rungOrderIssues({ ...RUNGS, 'cad-executor': rest });
   assert.equal(issues.length, 1, JSON.stringify(issues));
@@ -345,159 +334,6 @@ test('rungEffortIssue ignores a stem the map does not name', () => {
   assert.equal(rungEffortIssue('not-an-agent', undefined), null);
 });
 
-// --- effortEnumIssues: the shipped enums against the map ----------------------
-
-test('the SHIPPED schema and the rung ladder agree - no issue at all', () => {
-  // The load-bearing row: every row below mutates a copy of this, so if this
-  // one ever passed vacuously the mutations would prove nothing.
-  assert.deepEqual(effortEnumIssues(SHIPPED, SHIPPED_ORDER), []);
-});
-
-test('effort-enum-drift: a rung dropped from a role\'s enum, naming the key', () => {
-  // `max` is a real rung of cad-planner (lib/rung-agent.mjs files
-  // agents/cad-planner-max.md under it); an enum that stops offering it makes
-  // the write face refuse a rung the role has.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['high', 'xhigh', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /"max"/);                        // ...and what is missing
-});
-
-test('effort-enum-drift: a non-enum TYPE with a correct values list, named by key', () => {
-  // checkValue enforces `values` only when type IS "enum": a key whose type
-  // drifted to "string" keeps a correct-looking list while the write face
-  // accepts any rung - the refusal silently gone, values-only checks green.
-  const mutated = JSON.parse(JSON.stringify(SHIPPED));
-  mutated['roles.cad-planner.effort'] = {
-    ...mutated['roles.cad-planner.effort'], type: 'string',
-  };
-  const issues = effortEnumIssues(mutated, SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /must be "enum"/);
-});
-
-test('effort-enum-drift: a rung the role does NOT have, added to its enum', () => {
-  // The direction that matters most: the schema is what config.mjs refuses off,
-  // so an enum offering `low` for cad-planner ACCEPTS a value with no agent file.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['low', 'high', 'xhigh', 'max', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);
-});
-
-test('effort-enum-drift: the rungs are right but the ORDER is not', () => {
-  // The order is what a reader of the refusal message sees, and it is meant to
-  // be the ladder's own.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['xhigh', 'high', 'max', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0].code, 'effort-enum-drift');
-});
-
-test('effort-enum-drift: null missing from the end is drift, not a detail', () => {
-  // Without null there is no way to say "un-pin this and take the default" once
-  // the key has been written, and `config.mjs set <key>=null` starts being
-  // refused.
-  const issues = effortEnumIssues(withEnum('cad-executor', ['high', 'xhigh']), SHIPPED_ORDER);
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-executor\.effort/);
-});
-
-test('effort-enum-drift: a rung the rung ladder does not carry', () => {
-  // The vocabulary arm. Both halves have to hold: the map may file a rung the
-  // ladder never names, and then nothing can ever produce it.
-  const issues = effortEnumIssues(SHIPPED, ['low', 'medium', 'high']);
-  // A truncated ladder strands a rung for EVERY role that files one, so the
-  // executor's entry is picked out rather than asserted as the only one.
-  const executor = issues.filter((i) => /cad-executor/.test(i.detail));
-  assert.deepEqual(executor, [{
-    code: 'effort-enum-drift',
-    detail: 'roles.cad-executor.effort offers ["xhigh","max"], which the rung ladder '
-      + '(low, medium, high) does not carry',
-  }]);
-  assert.ok(issues.every((i) => i.code === 'effort-enum-drift'), JSON.stringify(issues));
-});
-
-test('an absent rung ladder skips ONLY the vocabulary arm', () => {
-  // The check must still run when the caller hands no ladder at all - the case
-  // where a drifted enum is likeliest and least noticed.
-  assert.deepEqual(effortEnumIssues(SHIPPED, []), []);
-  assert.deepEqual(effortEnumIssues(SHIPPED, undefined), []);
-  const drifted = effortEnumIssues(withEnum('cad-planner', ['high', 'xhigh', null]), null);
-  assert.equal(drifted.length, 1);
-  assert.equal(drifted[0].code, 'effort-enum-drift');
-});
-
-test('missing-effort-key: a role in the map with no schema key at all', () => {
-  const { 'roles.cad-verifier.effort': _gone, ...rest } = SHIPPED;
-  const issues = effortEnumIssues(rest, SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'missing-effort-key');
-  assert.match(issues[0].detail, /roles\.cad-verifier\.effort/);
-});
-
-test('unknown-effort-role: a schema key naming a role the map does not hold', () => {
-  const issues = effortEnumIssues(
-    { ...SHIPPED, 'roles.cad-nonesuch.effort': { type: 'enum', values: ['high', null] } },
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'unknown-effort-role');
-  assert.match(issues[0].detail, /roles\.cad-nonesuch\.effort/);
-  assert.match(issues[0].detail, /cad-planner/);   // names what the map does hold
-});
-
-test('a non-object schema yields every role as missing, never a throw', () => {
-  // Pure lib, total on its inputs: self-verify hands it whatever the tree holds.
-  for (const bad of [null, undefined, 'nope', 42, []]) {
-    const issues = effortEnumIssues(bad, SHIPPED_ORDER);
-    assert.equal(issues.length, Object.keys(RUNG_FILES).length, JSON.stringify(bad));
-    assert.ok(issues.every((i) => i.code === 'missing-effort-key'));
-  }
-});
-
-// --- the DEFAULT half ----------------------------
-
-/** The shipped schema with one `roles.<role>.effort` DEFAULT replaced. */
-function withRolesDefault(role, def) {
-  const key = `${ROLES_PREFIX}${role}${ROLES_EFFORT_SUFFIX}`;
-  return { ...SHIPPED, [key]: { ...SHIPPED[key], default: def } };
-}
-
-test('effort-default-invalid: a roles rung default of null, naming the key', () => {
-  // The default IS the answer since the cells grid went: null there hands
-  // `agentFor` no rung at all, and the dispatch falls open to the unsuffixed
-  // file while the resolve still reports a rung nothing ran at.
-  const issues = effortEnumIssues(withRolesDefault('cad-planner', null), SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-default-invalid');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /null/);
-});
-
-test('effort-default-invalid: a default naming a rung this role has no file for', () => {
-  const issues = effortEnumIssues(withRolesDefault('cad-executor', 'ultra'), SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-default-invalid');
-  assert.match(issues[0].detail, /"ultra"/);
-  assert.match(issues[0].detail, /low, medium, high, xhigh, max/); // ...and what it has
-});
-
-test('roles.<role>.model is not held to the effort rules - it has no enum', () => {
-  // D-10 types it string_or_null with nothing to drift against, so the reverse
-  // walk must not classify it as a start-rung key and file drift about it.
-  assert.deepEqual(effortEnumIssues(
-    { ...SHIPPED, 'roles.cad-nobody.model': { type: 'string_or_null', default: null } },
-    SHIPPED_ORDER), []);
-});
-
-// --- the reverse lookups: an agent type back to its role and rung -------------
-
 // --- agentFileText: the one render of a table-named agent file ---------------
 // The expected grant is typed here, not read back off RUNG_FILES, so a table
 // edit that widens or narrows a role fails this row instead of agreeing with itself.
@@ -557,7 +393,7 @@ for (const [role, grant] of Object.entries(GRANTS)) {
       assert.equal(fields.color, grant.color, `${stem} color`);
       assert.equal(fields.maxTurns, grant.maxTurns ?? '200', `${stem} maxTurns`);
       assert.equal(fields.description,
-        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). \`cadence-core/bin/route.mjs\` picks it.`);
+        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). Cadence's program picks it.`);
       assert.equal(fields.skills, `\n  - ${role}-contract\n  - cad-shared-rules`, `${stem} preloads its contract, then the shared rules`);
       assert.equal(body, `\n${rungBody(`${role}-contract`)}`, `${stem} body`);
     }
@@ -585,33 +421,33 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 
 // Pin each contract, generated agent, reviewer brief and plan template byte for byte.
 const CONTRACT_SURFACE_DIGESTS = {
-  'agents/cad-executor-low.md': 'c9da9406236abccdc6c49cb9f6f004b0e4f439a52e913fea7bff7cdcbcbe2341',
-  'agents/cad-executor-max.md': '0bcf3525a8397e9570c93f81b0231d95d8631d16ab86a4c043fe68cf96dea72a',
-  'agents/cad-executor-medium.md': 'ad19a56bc4f7ecbe830d545bdbe6ff5811d1ea89b8939e61e7a62b1e70be0ab0',
-  'agents/cad-executor-xhigh.md': 'ad2c532eccc052cfe0b439c08f0a8ae34438a65b7aaa9354b9d2fb8a4644fcef',
-  'agents/cad-executor.md': 'c73c72ec532b263bdd48b2222ef81249cf809455e71d2b87019525dad651d121',
-  'agents/cad-plan-checker-high.md': '453804df6d5e0b38d67347948b113ad5b9f1500a5d447101dae22473eec648a1',
-  'agents/cad-plan-checker-max.md': 'ca0519a5210f19597fdf075d4ce7336f73d56c20b9a2f172d613fc100a78b42f',
-  'agents/cad-plan-checker-medium.md': '4ec411738ad93914bbc59a7ef73c4c7522b75023ee573deabaf90940658861df',
-  'agents/cad-plan-checker-xhigh.md': '00b322eef94b9da729eef744d048040c3abbd35661d648a8040f529f77d21afd',
-  'agents/cad-plan-checker.md': '166d99f526755222c01076b7314f77d95d7f20cbb69ed5da86a9eac63fd27874',
-  'agents/cad-planner-low.md': 'c54ae6f1589b09cab8f877deb20ccdc5816b69000bc5f37e24318359fb60b4a4',
-  'agents/cad-planner-max.md': '34ae465b72c9c6f0a58567511a25778d9ab99b3d30af0a8cb9a4c755c4447e80',
-  'agents/cad-planner-medium.md': 'a4ee764a6e5ba607b1a578af96e10f289fc6b444cd9b19ce3bc9cc8d43050e01',
-  'agents/cad-planner-xhigh.md': 'c18d83e6f39f7d1af684eb3685af3fb8d6f1785322dbf5a9e3f6147c8418c2cb',
-  'agents/cad-planner.md': 'ed7500b3aa017d65a5def3b840bd90a6d33e5a670777e34ebb60b5b21a1f401b',
-  'agents/cad-reviewer-low.md': '1f1c7aadbac4da6a14848ad85cbf9c435e7ea884ea088585ab586fd10fb987b1',
-  'agents/cad-reviewer-max.md': '9f07a181ccecc297818a6e3137b571694ce2685187cd8970f86532e5322c4c08',
-  'agents/cad-reviewer-medium.md': '6d501b2acb1ca3b677b1ea2415c43377842f25c6e8c008dbc2239863a5601a64',
-  'agents/cad-reviewer-xhigh.md': '14ec36c6a5035cb3b4386f4be4b51807797e62d03a244b57380c27b6b3bb40f4',
-  'agents/cad-reviewer.md': 'a1bbba8bbca03804746c7fd4d27c8fe7b43e0930ac53e86bd80cce45ce731a29',
-  'agents/cad-verifier-low.md': 'bb1006735dfdc731cb787c6e368bbb4cbf79f1b3483cc96b772b77569b1a43d4',
-  'agents/cad-verifier-max.md': '93fbf857e2189cae638604a408f5f135f4bb70e29b9c8123e55089a425a9918f',
-  'agents/cad-verifier-medium.md': 'b73b81117731f0674570bbad77c8c6eebebde99da4287cee2f9807a96ea03b1e',
-  'agents/cad-verifier-xhigh.md': 'c2f8a61d26d15584fbcb622e44364bf23792becda4af5f4c1ae71391c99721f9',
-  'agents/cad-verifier.md': '031dac8fccff46d1fea489869765deb7107fd8e3dd71715e4f7178e4eb7dd215',
+  'agents/cad-executor-low.md': '056d9a5d27ad82daabf88e9b2a06956611ea42fb60881d3170e7d4f5f75301ad',
+  'agents/cad-executor-max.md': '6e3ec4614cc04583a74eefb10c4f93a1f5458dc1f44ac1446764c5e8f32d2683',
+  'agents/cad-executor-medium.md': '26971482f411354cc5184a4ea51c9519f8517720ec26642b61803783ed644bad',
+  'agents/cad-executor-xhigh.md': '6c6eda52eda74bb1c9f42711ad287467000b79be9f61fa5845736ff8295e3fdc',
+  'agents/cad-executor.md': '36980a62ec96cf988abcada5e561e00f52e9a7e5ec220834021050478c75092b',
+  'agents/cad-plan-checker-high.md': '69ba951183be3a5a2c3200cd17c0fac72e275205157fc3d69197c7e1da30506b',
+  'agents/cad-plan-checker-max.md': 'bcf8300fff9e9ce20355b8affb169afe0af244b8ea685ae89538e64c1bfa9a17',
+  'agents/cad-plan-checker-medium.md': '6cfb743c2309228319479be2129404008915022ce0a11f3891d04f573d177bae',
+  'agents/cad-plan-checker-xhigh.md': '8a1b11d9c85cb0dfd167c9cec42f216a933fa00bc6c39c8fda2395f08480b595',
+  'agents/cad-plan-checker.md': '9b9f759fa54cbf82b48c6a357b596eb48965d086930a7c0e53736fb56dec517e',
+  'agents/cad-planner-low.md': 'b634584074f7f2c014f868b5916b013f8b6adea3b4900885f5bc50512c5f71ea',
+  'agents/cad-planner-max.md': '9735985014cf2200014e52cdccf558598d42c119ff8fa1f1190a5259717ac7cf',
+  'agents/cad-planner-medium.md': '0062612bd3b2361f2ffd775550514cfbb11f13c27a6ca52af26e889df261fb6a',
+  'agents/cad-planner-xhigh.md': 'db5b6d8998e149eadf89ff81978caec75281e1fbd610f3f7d0a03d166b23690a',
+  'agents/cad-planner.md': '2e6078492c015566643e919f558e6cfab67ce52bc25af9397b4a57cbf1278601',
+  'agents/cad-reviewer-low.md': '55afce325e52d849829be47ac5e1abd51658cb6ad7a6470695d9acc9d3ee2d3e',
+  'agents/cad-reviewer-max.md': 'fb28fb3ec47114eb3405c11e78d554174e18519ce375186d9a3082c83371c083',
+  'agents/cad-reviewer-medium.md': 'c2a3b22bf8744f239ed1cadb97bc662db91ae8a1b39772dbaddaac9298800998',
+  'agents/cad-reviewer-xhigh.md': '6bb312593eb7de1cd216c2de8702e58003ec1fe7fc146abde3ec7615de95532e',
+  'agents/cad-reviewer.md': '6c91538735266e46418419aa2abc20dde1ca49b896fd42abedd2e5d255b37cfd',
+  'agents/cad-verifier-low.md': '928461178d026b50534f483ab35c554e9448390d8fa687e7408f51a304103993',
+  'agents/cad-verifier-max.md': '00f2c638e5b4e92aa91dfed70387b7bf19e88639dbb8ba3ba8476730a7933d84',
+  'agents/cad-verifier-medium.md': '0a2be29ea6456332597edd3483eb16b2f8db6b3b8941ca46f1a6a431a14498ea',
+  'agents/cad-verifier-xhigh.md': '6894a50d6c32247c5b02cf04af87e4aa45ddbf8cb14add8cb2af2cec6e445de6',
+  'agents/cad-verifier.md': '6bcdbc7d5236b5003fe39baad45ffdca7fd78e42efd5ab540510ebc535a7383e',
   'cadence-core/references/reviewer-brief.md': '3c9d846a0079d7b507b21f1e5ace4181adc9f51b69d400592938fc1508673b90',
-  'skills/cad-executor-contract/SKILL.md': '7dd43ffa0f4ff6e50b54d2e90b197096b8cd5b8b1176b3780421718415431e23',
+  'skills/cad-executor-contract/SKILL.md': '52e09d44853acb6375a8cd20dc57627f5e4bb831bbc9e1cc82ef502612d65b4f',
   'skills/cad-plan-checker-contract/SKILL.md': 'ba5854806fb5c5584107760439965623520d140d52df7373364a160a907cafdf',
   'skills/cad-planner-contract/SKILL.md': '0a5a8427d9115a801986da086d0325266b564284b635205dcfe02311fca9b122',
   'skills/cad-reviewer-contract/SKILL.md': '19cfb0f393eeedeb7676b05d52e50089986e70f682b7da9bf90f27e86fc02e8d',
