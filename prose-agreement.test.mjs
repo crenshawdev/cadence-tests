@@ -128,20 +128,20 @@ function checkSuite(text) {
   const task = flat(text.split('<each_task>')[1].split('</each_task>')[0]);
   assert.match(task, /task's check.*run it and compare/);
   assert.match(task, /no command.*run the test file/);
-  assert.doesNotMatch(task, /full suite|whole suite|workflow\.test_command|npm test|pytest|cargo test/);
-  const command = 'config.mjs" get workflow.test_command';
+  assert.doesNotMatch(task, /full suite|whole suite|test_command|npm test|pytest|cargo test/);
+  const command = '`test_command` from the order';
   ordered(text, '</each_task>', '</commits>', '<the_suite>', command, '</the_suite>', '<reporting>');
-  assert.equal(text.split('workflow.test_command').length, 2);
+  assert.equal(text.split('test_command').length, 2);
   const suite = flat(text.split('<the_suite>')[1].split('</the_suite>')[0]);
   assert.match(suite, /last task.*suite once.*nowhere earlier/);
-  assert.match(suite, /test script when it is null/);
+  assert.match(suite, /test script when it has none/);
   assert.match(suite, /one repair.*once more.*`failing`/);
 }
 
 test('the executor checks each task by itself and saves the suite for the end', () => {
   checkSuite(executor);
   assert.throws(() => checkSuite(executor.replace("task's check", '')));
-  assert.throws(() => checkSuite(executor.replace('config.mjs" get workflow.test_command', '')));
+  assert.throws(() => checkSuite(executor.replace('`test_command` from the order', '')));
 });
 
 test('a check with external effects is reported as stuck and not run', () => {
