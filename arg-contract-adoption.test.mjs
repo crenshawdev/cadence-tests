@@ -111,5 +111,5 @@ test('every flag that takes a value is refused by the shipped CLI without one an
   // asserted, so an entry silently skipped reddens here instead of passing vacuously
   assert.equal(exercised, valued.length * 2, 'every value flag was exercised on both axes');
   assert.ok(valued.length < rows.length, 'the table holds booleans too, and they were left out on purpose');
-  assert.ok(exercised > 40, `only ${exercised} refusals exercised - the walk has gone quiet`);
+  assert.ok(exercised > 30, `only ${exercised} refusals exercised - the walk has gone quiet`);
 });

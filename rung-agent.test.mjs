@@ -1,5 +1,5 @@
 // Grammar tests for lib/rung-agent.mjs - the rung->agent-file mapping rule
-// route.mjs and self-verify.mjs share. Run:
+// agent-files.mjs and self-verify.mjs share. Run:
 // node --test tests/rung-agent.test.mjs
 //
 // ONE test() per grammar row, deliberately: a table asserted inside a single
@@ -47,7 +47,7 @@ test('an unknown role is null, and a non-string rung does not throw', () => {
 
 test('rungFile never inherits a prototype property as a rung', () => {
   // `constructor`/`toString` are on every object; a plain `map[rung]` read
-  // would return a function and route.mjs would dispatch its source text.
+  // would return a function, and its source text would pass for a file's name.
   assert.equal(rungFile('cad-planner', 'constructor'), null);
   assert.equal(rungFile('cad-planner', 'toString'), null);
 });
@@ -91,7 +91,7 @@ const RUNGS = Object.fromEntries(Object.entries(RUNG_FILES).map(([role, row]) =>
 
 /**
  * Whether the map and the ladder still say the same thing: every role's rung keys are exactly RUNG_ORDER, in order.
- * Nothing else compares them. A role missing `xhigh` resolves `rungFile` to null and route.mjs fails open, and
+ * Nothing else compares them. A role missing `xhigh` resolves `rungFile` to null and has no file for the program to start, and
  * reordered keys hand `rungFiles` and `rungPrefixIssues` a tie-break order that isn't the ladder's; both are silent.
  * Takes the map so a caller can hold a drifted one against the ladder.
  * @param {any} [files] the rung map to check, stem values unread
@@ -128,8 +128,8 @@ test('the SHIPPED map and RUNG_ORDER agree - no issue at all', () => {
 });
 
 test('rung-order-drift: a role whose map DROPS a rung', () => {
-  // `rungFile` would answer null for the dropped rung and route.mjs fails open,
-  // so nothing downstream ever says the rung is missing.
+  // `rungFile` would answer null for the dropped rung, and nothing downstream
+  // ever says the rung is missing.
   const { xhigh: _gone, ...rest } = RUNGS['cad-executor'];
   const issues = rungOrderIssues({ ...RUNGS, 'cad-executor': rest });
   assert.equal(issues.length, 1, JSON.stringify(issues));
@@ -393,7 +393,7 @@ for (const [role, grant] of Object.entries(GRANTS)) {
       assert.equal(fields.color, grant.color, `${stem} color`);
       assert.equal(fields.maxTurns, grant.maxTurns ?? '200', `${stem} maxTurns`);
       assert.equal(fields.description,
-        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). \`cadence-core/bin/route.mjs\` picks it.`);
+        `The \`${rung}\` rung of \`${role}\` (${grant.gloss}). Cadence's program picks it.`);
       assert.equal(fields.skills, `\n  - ${role}-contract\n  - cad-shared-rules`, `${stem} preloads its contract, then the shared rules`);
       assert.equal(body, `\n${rungBody(`${role}-contract`)}`, `${stem} body`);
     }
@@ -421,31 +421,31 @@ test('agentFileText: a stem the table does not name renders nothing', () => {
 
 // Pin each contract, generated agent, reviewer brief and plan template byte for byte.
 const CONTRACT_SURFACE_DIGESTS = {
-  'agents/cad-executor-low.md': 'c9da9406236abccdc6c49cb9f6f004b0e4f439a52e913fea7bff7cdcbcbe2341',
-  'agents/cad-executor-max.md': '0bcf3525a8397e9570c93f81b0231d95d8631d16ab86a4c043fe68cf96dea72a',
-  'agents/cad-executor-medium.md': 'ad19a56bc4f7ecbe830d545bdbe6ff5811d1ea89b8939e61e7a62b1e70be0ab0',
-  'agents/cad-executor-xhigh.md': 'ad2c532eccc052cfe0b439c08f0a8ae34438a65b7aaa9354b9d2fb8a4644fcef',
-  'agents/cad-executor.md': 'c73c72ec532b263bdd48b2222ef81249cf809455e71d2b87019525dad651d121',
-  'agents/cad-plan-checker-high.md': '453804df6d5e0b38d67347948b113ad5b9f1500a5d447101dae22473eec648a1',
-  'agents/cad-plan-checker-max.md': 'ca0519a5210f19597fdf075d4ce7336f73d56c20b9a2f172d613fc100a78b42f',
-  'agents/cad-plan-checker-medium.md': '4ec411738ad93914bbc59a7ef73c4c7522b75023ee573deabaf90940658861df',
-  'agents/cad-plan-checker-xhigh.md': '00b322eef94b9da729eef744d048040c3abbd35661d648a8040f529f77d21afd',
-  'agents/cad-plan-checker.md': '166d99f526755222c01076b7314f77d95d7f20cbb69ed5da86a9eac63fd27874',
-  'agents/cad-planner-low.md': 'c54ae6f1589b09cab8f877deb20ccdc5816b69000bc5f37e24318359fb60b4a4',
-  'agents/cad-planner-max.md': '34ae465b72c9c6f0a58567511a25778d9ab99b3d30af0a8cb9a4c755c4447e80',
-  'agents/cad-planner-medium.md': 'a4ee764a6e5ba607b1a578af96e10f289fc6b444cd9b19ce3bc9cc8d43050e01',
-  'agents/cad-planner-xhigh.md': 'c18d83e6f39f7d1af684eb3685af3fb8d6f1785322dbf5a9e3f6147c8418c2cb',
-  'agents/cad-planner.md': 'ed7500b3aa017d65a5def3b840bd90a6d33e5a670777e34ebb60b5b21a1f401b',
-  'agents/cad-reviewer-low.md': '1f1c7aadbac4da6a14848ad85cbf9c435e7ea884ea088585ab586fd10fb987b1',
-  'agents/cad-reviewer-max.md': '9f07a181ccecc297818a6e3137b571694ce2685187cd8970f86532e5322c4c08',
-  'agents/cad-reviewer-medium.md': '6d501b2acb1ca3b677b1ea2415c43377842f25c6e8c008dbc2239863a5601a64',
-  'agents/cad-reviewer-xhigh.md': '14ec36c6a5035cb3b4386f4be4b51807797e62d03a244b57380c27b6b3bb40f4',
-  'agents/cad-reviewer.md': 'a1bbba8bbca03804746c7fd4d27c8fe7b43e0930ac53e86bd80cce45ce731a29',
-  'agents/cad-verifier-low.md': 'bb1006735dfdc731cb787c6e368bbb4cbf79f1b3483cc96b772b77569b1a43d4',
-  'agents/cad-verifier-max.md': '93fbf857e2189cae638604a408f5f135f4bb70e29b9c8123e55089a425a9918f',
-  'agents/cad-verifier-medium.md': 'b73b81117731f0674570bbad77c8c6eebebde99da4287cee2f9807a96ea03b1e',
-  'agents/cad-verifier-xhigh.md': 'c2f8a61d26d15584fbcb622e44364bf23792becda4af5f4c1ae71391c99721f9',
-  'agents/cad-verifier.md': '031dac8fccff46d1fea489869765deb7107fd8e3dd71715e4f7178e4eb7dd215',
+  'agents/cad-executor-low.md': '056d9a5d27ad82daabf88e9b2a06956611ea42fb60881d3170e7d4f5f75301ad',
+  'agents/cad-executor-max.md': '6e3ec4614cc04583a74eefb10c4f93a1f5458dc1f44ac1446764c5e8f32d2683',
+  'agents/cad-executor-medium.md': '26971482f411354cc5184a4ea51c9519f8517720ec26642b61803783ed644bad',
+  'agents/cad-executor-xhigh.md': '6c6eda52eda74bb1c9f42711ad287467000b79be9f61fa5845736ff8295e3fdc',
+  'agents/cad-executor.md': '36980a62ec96cf988abcada5e561e00f52e9a7e5ec220834021050478c75092b',
+  'agents/cad-plan-checker-high.md': '69ba951183be3a5a2c3200cd17c0fac72e275205157fc3d69197c7e1da30506b',
+  'agents/cad-plan-checker-max.md': 'bcf8300fff9e9ce20355b8affb169afe0af244b8ea685ae89538e64c1bfa9a17',
+  'agents/cad-plan-checker-medium.md': '6cfb743c2309228319479be2129404008915022ce0a11f3891d04f573d177bae',
+  'agents/cad-plan-checker-xhigh.md': '8a1b11d9c85cb0dfd167c9cec42f216a933fa00bc6c39c8fda2395f08480b595',
+  'agents/cad-plan-checker.md': '9b9f759fa54cbf82b48c6a357b596eb48965d086930a7c0e53736fb56dec517e',
+  'agents/cad-planner-low.md': 'b634584074f7f2c014f868b5916b013f8b6adea3b4900885f5bc50512c5f71ea',
+  'agents/cad-planner-max.md': '9735985014cf2200014e52cdccf558598d42c119ff8fa1f1190a5259717ac7cf',
+  'agents/cad-planner-medium.md': '0062612bd3b2361f2ffd775550514cfbb11f13c27a6ca52af26e889df261fb6a',
+  'agents/cad-planner-xhigh.md': 'db5b6d8998e149eadf89ff81978caec75281e1fbd610f3f7d0a03d166b23690a',
+  'agents/cad-planner.md': '2e6078492c015566643e919f558e6cfab67ce52bc25af9397b4a57cbf1278601',
+  'agents/cad-reviewer-low.md': '55afce325e52d849829be47ac5e1abd51658cb6ad7a6470695d9acc9d3ee2d3e',
+  'agents/cad-reviewer-max.md': 'fb28fb3ec47114eb3405c11e78d554174e18519ce375186d9a3082c83371c083',
+  'agents/cad-reviewer-medium.md': 'c2a3b22bf8744f239ed1cadb97bc662db91ae8a1b39772dbaddaac9298800998',
+  'agents/cad-reviewer-xhigh.md': '6bb312593eb7de1cd216c2de8702e58003ec1fe7fc146abde3ec7615de95532e',
+  'agents/cad-reviewer.md': '6c91538735266e46418419aa2abc20dde1ca49b896fd42abedd2e5d255b37cfd',
+  'agents/cad-verifier-low.md': '928461178d026b50534f483ab35c554e9448390d8fa687e7408f51a304103993',
+  'agents/cad-verifier-max.md': '00f2c638e5b4e92aa91dfed70387b7bf19e88639dbb8ba3ba8476730a7933d84',
+  'agents/cad-verifier-medium.md': '0a2be29ea6456332597edd3483eb16b2f8db6b3b8941ca46f1a6a431a14498ea',
+  'agents/cad-verifier-xhigh.md': '6894a50d6c32247c5b02cf04af87e4aa45ddbf8cb14add8cb2af2cec6e445de6',
+  'agents/cad-verifier.md': '6bcdbc7d5236b5003fe39baad45ffdca7fd78e42efd5ab540510ebc535a7383e',
   'cadence-core/references/reviewer-brief.md': '3c9d846a0079d7b507b21f1e5ace4181adc9f51b69d400592938fc1508673b90',
   'skills/cad-executor-contract/SKILL.md': '52e09d44853acb6375a8cd20dc57627f5e4bb831bbc9e1cc82ef502612d65b4f',
   'skills/cad-plan-checker-contract/SKILL.md': 'ba5854806fb5c5584107760439965623520d140d52df7373364a160a907cafdf',

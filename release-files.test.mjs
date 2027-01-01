@@ -7,7 +7,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { localGitEnv } from '../cadence-core/bin/lib/publish-authorization.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'release-files.mjs');
 const PLUGIN = '.claude-plugin/plugin.json';
@@ -25,7 +24,10 @@ test('the version is in both manifests and the changelog has today\'s date, all 
   const root = mkdtempSync(join(tmpdir(), 'cad-release-files-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, 'project');
-  const env = { ...localGitEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  // git's own variables would aim it at another repository
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n');
+  const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !local.includes(name)));
+  const env = { ...own, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
   const put = (path, text) => { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text); };
   const read = (path) => readFileSync(join(project, path), 'utf8');
   const all = () => [read(PLUGIN), read(PACKAGE), read(LOG)];

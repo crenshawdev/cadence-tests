@@ -3,14 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, rmSync, symlinkSync, lstatSync, utimesSync,
+  mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, rmSync, symlinkSync, lstatSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import {
-  atomicWrite, makeDir, unlinkFile, removeTree, writeFile, withPlanningFileLock,
+  atomicWrite, makeDir, removeTree, writeFile,
 } from '../cadence-core/bin/lib/planning-store.mjs';
 
 const STORE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'lib', 'planning-store.mjs');
@@ -31,14 +31,6 @@ test('makeDir creates parents and accepts an existing directory', (t) => {
   makeDir(d);
   makeDir(d);
   assert.ok(existsSync(d));
-});
-
-test('unlinkFile removes one file, and throws ENOENT when it is gone', (t) => {
-  const f = join(scratch(t), 'gone');
-  writeFileSync(f, '');
-  unlinkFile(f);
-  assert.ok(!existsSync(f));
-  assert.throws(() => unlinkFile(f), { code: 'ENOENT' });
 });
 
 test('removeTree removes a directory with contents', (t) => {
@@ -114,34 +106,11 @@ test("atomicWrite: the audit's <file>.tmp reproduction writes nothing outside th
   assert.equal(readFileSync(file, 'utf8'), '# Record\n');
 });
 
-test('a held lock refuses with its name, and leaves the lock where it was', (t) => {
-  const file = join(scratch(t), 'config.json');
-  writeFileSync(`${file}.lock`, ''); // a fresh mtime: a live writer holds it
-  const r = withPlanningFileLock(file, () => assert.fail('a refused writer must not run'));
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'locked');
-  assert.match(r.detail, /\.lock/, 'the reason must name the lock');
-  assert.ok(existsSync(`${file}.lock`), 'a refused writer must not release a lock it never took');
-});
-
-test('a stale lock is broken, and the lock is released after the work', (t) => {
-  const file = join(scratch(t), 'config.json');
-  const lock = `${file}.lock`;
-  writeFileSync(lock, '');
-  // older than any staleness threshold: the writer that made it is gone
-  const longAgo = new Date(Date.now() - 3600_000);
-  utimesSync(lock, longAgo, longAgo);
-  assert.deepEqual(withPlanningFileLock(file, () => 'done'), { ok: true, value: 'done' });
-  assert.equal(existsSync(lock), false);
-});
-
-test('the module imports node: builtins and the one text-util leaf only', () => {
+test('the module imports node: builtins only', () => {
   const src = readFileSync(STORE, 'utf8');
   const specs = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+['"]([^'"]+)['"]/gms)].map((m) => m[1]);
   const bare = [...src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
   const all = [...specs, ...bare];
   assert.ok(all.length > 0, 'the walk found no import, so it checks nothing');
-  // './text-util.mjs' carries the one shared sleep (the helper census allows no second copy) and itself imports nothing
-  assert.deepEqual(all.filter((s) => !s.startsWith('node:') && s !== './text-util.mjs'), []);
-  assert.doesNotMatch(readFileSync(join(dirname(STORE), 'text-util.mjs'), 'utf8'), /^\s*import\b/m);
+  assert.deepEqual(all.filter((s) => !s.startsWith('node:')), []);
 });

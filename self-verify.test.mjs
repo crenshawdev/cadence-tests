@@ -830,7 +830,7 @@ const agentsOnly = (t, agents) => run(['--root', fixtureWith(t, { agents })]).pr
 test('check 8: a rung file the map names that is not on disk is missing-rung-agent', (t) => {
   // The map is now the whole expectation: every rung is reachable by config
   // (`roles.<role>.effort` names any of the five), so a file RUNG_FILES states
-  // and disk does not carry is an agent name route.mjs can return and no
+  // and disk does not carry is an agent name the program can return and no
   // dispatch can resolve.
   const root = fullFixture(t);
   rmSync(join(root, 'agents', 'cad-planner-low.md'));
@@ -1437,11 +1437,11 @@ test('the contract table is ONE table, and this file is not its home (D-06)', ()
   // from the module side.
   const scripts = readdirSync(join(REPO, 'cadence-core', 'bin'))
     .filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs'));
-  assert.ok(scripts.length > 10, `only ${scripts.length} bin scripts found`);
+  assert.ok(scripts.length > 8, `only ${scripts.length} bin scripts found`);
   for (const f of scripts) assert.ok(CONTRACTS[f], `${f} has no row in lib/arg-contract.mjs`);
   // The prose lint reads flag NAMES through the accessor rather than spreading
   // a row, which is what keeps check 2 working once a row carries a grammar.
-  assert.deepEqual(flagNames(CONTRACTS['config.mjs'].layers), ['--group', '--advanced', '--key']);
+  assert.deepEqual(flagNames(CONTRACTS['skim.mjs']['']), ['--stats', '--no-numbers']);
 });
 
 test('check 14: a bin script with no CONTRACTS row is reported, not silently unlinted', (t) => {
