@@ -15,7 +15,7 @@ const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JS
 
 // Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
 function terminal(on: On, isPlaced = true) {
-  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], session: 'own', isPlaced, stop: () => {} }
+  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { id?: string; type: string; status: string; contextWindowSize?: number }[], session: 'own', isPlaced, stop: () => {} }
   let close = (_: unknown) => {}
   const closed = () => new Promise(resolve => { close = resolve })
   const without = (id: string) => seen.panes.filter(pane => pane.id !== id)
@@ -1140,6 +1140,36 @@ test("Claude's calls of the program get how full the session is, and nothing whi
   seen.panes = []
   await call()
   expect(fills).toEqual([undefined, undefined, undefined, undefined, undefined])
+})
+
+test("a builder's answers pass on how full it is by what it read, and nobody else's do", async ($, on) => {
+  const seen = terminal(on)
+  const fills: (string | undefined)[] = []
+  let usage: object | null = null
+  on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent: 34 } } })) as never)
+  on('env.set', { name: 'CADENCE_BUILDER_FILL' }, ((_: unknown, e: { value?: string }) => {
+    fills.push(e.value)
+    return { value: {} }
+  }) as never)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage } as never
+  })
+  const read = (input_tokens: number) => ({ input_tokens, cache_creation_input_tokens: 40_000, cache_read_input_tokens: 200_000, output_tokens: 500_000 })
+  const answer = async (type: string, used: object | null, contextWindowSize?: number, by: object = { agentId: 'a1' }) => {
+    fills.length = 0
+    usage = used
+    seen.agents = [{ id: 'a1', type, status: 'running', contextWindowSize }]
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'opus', messageCount: 1, ...by } as never));
+    return [...fills]
+  }
+  const builder = 'cadence:cad-executor-medium'
+  expect(await answer(builder, read(9_999), 1_000_000)).toEqual(['24'])
+  expect(await answer(builder, read(10_000), 1_000_000)).toEqual(['25'])
+  expect(await answer(builder, read(10_000))).toEqual([undefined])
+  expect(await answer(builder, null, 1_000_000)).toEqual([undefined])
+  expect(await answer('cadence:cad-planner', read(10_000), 1_000_000)).toEqual([])
+  // the session's own
+  expect(await answer(builder, read(10_000), 1_000_000, {})).toEqual([])
 })
 
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
