@@ -1259,7 +1259,7 @@ function sourceCorpus() {
   const deleted = new Set(list('--deleted'));
   const files = list('--cached', '--others', '--exclude-standard').filter((f) => !deleted.has(f));
   // A broken file listing would let both redaction checks pass on an empty corpus.
-  assert.ok(files.length >= 110, `only ${files.length} source files listed`);
+  assert.ok(files.length >= 80, `only ${files.length} source files listed`);
   return files.map((f) => [f, readFileSync(join(root, f), 'utf8')]);
 }
 

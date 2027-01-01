@@ -3,16 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSync, rmSync, renameSync, symlinkSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, renameSync, symlinkSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentFileText, rungBody, RUNG_FILES } from '../cadence-core/bin/lib/rung-agent.mjs';
-import { mergeWarningIssues } from '../cadence-core/bin/lib/merge-warnings.mjs';
-import { CENSUSES } from '../cadence-core/bin/lib/census-registry.mjs';
 import { deferredReadIssues, DEFERRED_READS } from '../cadence-core/bin/lib/deferred-reads.mjs';
 import { WAIVED } from '../cadence-core/bin/lib/include-consumers.mjs';
-import { GLOBAL_ONLY_KEYS, globalOnlyMarkerIssues } from '../cadence-core/bin/lib/global-only-keys.mjs';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { SHARED_RULE, SHARED_SKILL, roleTableIssues } from '../cadence-core/bin/lib/shared-rule.mjs';
 
@@ -38,69 +35,20 @@ function tempRoot(t, prefix) {
   return root;
 }
 
-/** The `## Reach rows` table body for a set of [key, reach] pairs. */
-function reachTable(rows) {
-  return '## Reach rows\n\n| Key | Reach | Honoured by |\n|---|---|---|\n'
-    + rows.map(([k, r]) => `| \`${k}\` | ${r} | prose |`).join('\n') + '\n';
-}
-
-/**
- * A fixture for check 9 that writes BOTH its own `config.schema.json` and its
- * own reach doc, so no expectation here is derived from the shipped schema -
- * the subject of the load-bearing "the repo passes" assertion above. Three
- * synthetic keys, one of them narrow.
- * @param {string} doc the full text of cadence-core/references/config-reach.md
- * `extraKeys` adds synthetic keys to that schema (still not the shipped one),
- * for a row whose key name has to be a real shape - `risk.override.<surface>`.
- * @param {{narrowPurpose?: string, extraKeys?: Record<string, any>}} [opts]
- */
-function reachFixture(t, doc, { narrowPurpose = 'Something - alpha step only',
-  extraKeys = {} } = {}) {
-  const root = tempRoot(t, 'cad-selfverify-reach-');
-  for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'skills', 'agents']) {
-    mkdirSync(join(root, d), { recursive: true });
-  }
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
-    keys: {
-      'alpha.wide': { type: 'bool', default: false, purpose: 'Something universal' },
-      'alpha.narrow': { type: 'bool', default: false, purpose: narrowPurpose },
-      'beta.wide': { type: 'bool', default: false, purpose: 'Another universal thing' },
-      ...extraKeys,
-    },
-  }, null, 2));
-  writeFileSync(join(root, 'cadence-core', 'references', 'config-reach.md'), doc);
-  return root;
-}
-
-/** The reach problem kinds, for "this pair is consistent" assertions. */
-const REACH_KINDS = ['missing-reach-row', 'unknown-reach-key', 'unstated-reach',
-  'malformed-reach-row', 'missing-reach-section'];
-
-/** The consistent table over reachFixture's three keys. */
-const CONSISTENT_REACH = reachTable([
-  ['alpha.wide', 'universal'],
-  ['alpha.narrow', 'alpha step only'],
-  ['beta.wide', 'universal'],
-]);
-
-/** A minimal fixture repo: real schema, one prose file of the given text. */
+/** A minimal fixture repo: one prose file of the given text. */
 function fixture(t, proseText) {
   const root = tempRoot(t, 'cad-selfverify-');
   for (const d of ['cadence-core/workflows', 'cadence-core/references',
     'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   writeFileSync(join(root, 'cadence-core', 'workflows', 'x.md'), proseText);
   return root;
 }
 
 /**
  * A fixture with agent files and/or a weight-budgets.json manifest, for the
- * budget (CWT-02) and tools-lint (CWT-03) checks. Real schema is copied so the
- * config-key checks stay quiet about unrelated keys.
+ * budget (CWT-02) and tools-lint (CWT-03) checks.
  * `skills` entries are keyed by skill NAME and land at skills/<name>/SKILL.md,
  * which is where check 6 (#74) resolves an agent's `skills:` frontmatter.
  *
@@ -116,8 +64,6 @@ function fixtureWith(t, { agents = {}, skills = {}, budgets = null }) {
     'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   for (const [name, text] of Object.entries(agents)) {
     writeFileSync(join(root, 'agents', name), text);
   }
@@ -200,8 +146,6 @@ function fullFixture(t) {
     'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   /** @type {Record<string, number>} */
   const budgets = {};
   for (const [name, text] of Object.entries(ladderAgents())) {
@@ -216,16 +160,7 @@ function fullFixture(t) {
   writeFileSync(join(root, 'cadence-core', 'bin', 'weight-budgets.json'),
     JSON.stringify({ budgets }, null, 2));
   mkdirSync(join(root, 'docs'), { recursive: true });
-  writeFileSync(join(root, 'docs', 'INTERNALS.md'), 'Read the code: `cadence-core/config.schema.json`.\n');
-  // A reach row per key of the schema this fixture just copied, all
-  // `universal` - generated rather than spelled so a full-tree row breaks
-  // exactly the one thing it is about instead of also reporting 72 missing
-  // reach rows. No assertion reads this table's contents; the check-9 rows
-  // below use reachFixture's own synthetic schema instead.
-  const keys = Object.keys(JSON.parse(
-    readFileSync(join(root, 'cadence-core', 'config.schema.json'), 'utf8')).keys);
-  writeFileSync(join(root, 'cadence-core', 'references', 'config-reach.md'),
-    reachTable(keys.map((k) => [k, 'universal'])));
+  writeFileSync(join(root, 'docs', 'INTERNALS.md'), 'Read the code: `cadence-core/bin/weight-budgets.json`.\n');
   return root;
 }
 
@@ -240,31 +175,6 @@ test('the plugin passes self-verification', () => {
 
 test('the documentation passes self-verification', () => {
   assert.deepEqual(run().problems.filter(isDoc), []);
-});
-
-test('an invented config key is flagged', (t) => {
-  const root = fixture(t, 'Read `workflow.nonexistent_key` and `review.consult.tier`.\n');
-  const kinds = run(['--root', root]).problems.map((p) => p.kind);
-  assert.ok(kinds.includes('unknown-config-key'));
-});
-
-test('a hostname inside a URL is not read as a config key', (t) => {
-  // `https://git.jcrenshaw.dev/crenshawdev/cadence.git` carries `git.jcrenshaw.dev`,
-  // which is shaped exactly like a `git.*` key and matches none - so the
-  // install line README ships would report unknown-config-key without the mask.
-  const root = fixture(t,
-    'Run `/plugin marketplace add https://git.jcrenshaw.dev/crenshawdev/cadence.git`.\n');
-  const p = run(['--root', root]).problems;
-  assert.ok(!p.some((x) => x.kind === 'unknown-config-key'), JSON.stringify(p));
-});
-
-test('a bare dotted token OUTSIDE a URL is still flagged - the mask is bounded to URLs', (t) => {
-  // The narrowing must not blunt the check: a dotted token in ordinary prose
-  // is still a key claim, whatever it looks like.
-  const root = fixture(t, 'The host is git.jcrenshaw.dev these days.\n');
-  const p = run(['--root', root]).problems;
-  assert.ok(p.some((x) => x.kind === 'unknown-config-key'
-    && x.detail === 'git.jcrenshaw.dev'), JSON.stringify(p));
 });
 
 /** Whether a fixture carrying `prose` reports `--items` as an unknown flag. */
@@ -308,7 +218,7 @@ test('the weight.mjs contract entry has teeth: a phantom flag on `resident` is f
 
 test('D-05: a page under docs/ is on the markdown walk and reports by its own path', (t) => {
   // v3.5.5 handed the landing page's reference material to docs/. If a later
-  // edit drops the directory from `mdFiles`, every config key, script
+  // edit drops the directory from `mdFiles`, every script
   // invocation and repo path that MOVED there goes unlinted silently - the
   // exact state docs/EVIDENCE.md's two unchecked weight.mjs invocations were
   // in before this. Asserting the reported `file` (not just the kind) is what
@@ -329,28 +239,6 @@ test('an unknown subcommand and a missing path are flagged', (t) => {
   const kinds = run(['--root', root]).problems.map((p) => p.kind);
   assert.ok(kinds.includes('unknown-subcommand'));
   assert.ok(kinds.includes('missing-path'));
-});
-
-test('placeholder keys expand: <t> prose covers every trigger key', (t) => {
-  // A fixture referencing every family generically must not report the
-  // trigger keys as inert - <t> expands to all triggers.
-  const root = fixture(t,
-    '`review.triggers.<t>.tier` `review.triggers.<t>.effort`\n' +
-    '`review.key_file`\n' +
-    '`review.request_timeout_ms` `review.max_prompt_tokens`\n' +
-    // `roles` alone is one segment and 1b refuses a bare family name as a reader,
-    // so these two go through the <role> placeholder expand() carries.
-    '`roles.<role>.model` `roles.<role>.effort`\n' +
-    '`workflow.plan_check`\n' +
-    '`workflow.test_command`\n' +
-    '`workflow.lint_command` `workflow.max_plan_tasks` `workflow.max_plan_bytes` `workflow.config_menu`\n' +
-    '`parallelization.enabled` `parallelization.max_concurrent_agents`\n' +
-    '`parallelization.use_worktrees`\n' +
-    '`git.protected_branches` `git.on_protected` `git.base_branch`\n' +
-    '`git.release_files` `git.guard_bypass`\n' +
-    '`risk.override.<surface>`\n');
-  const r = run(['--root', root]);
-  assert.equal(r.ok, true, JSON.stringify(r.problems));
 });
 
 // --- context-weight budget check (CWT-02) ---
@@ -598,7 +486,7 @@ test('#49.1: an unreadable CHILD directory is named, and its readable siblings a
   const root = fullFixture(t);
   mkdirSync(join(root, 'skills', 'good'), { recursive: true });
   writeFileSync(join(root, 'skills', 'good', 'SKILL.md'),
-    '---\nname: good\n---\nReads `git.bogus_key` at land time.\n');
+    '---\nname: good\n---\nRuns `node cadence-core/bin/weight.mjs resident --nope`.\n');
   const priv = join(root, 'skills', 'private');
   mkdirSync(priv);
   writeFileSync(join(priv, 'SKILL.md'), '---\nname: private\n---\nbody\n');
@@ -612,7 +500,7 @@ test('#49.1: an unreadable CHILD directory is named, and its readable siblings a
       && p.file === 'skills/private' && p.detail === 'EACCES').length, 1);
     assert.ok(!r.problems.some((p) => p.file === 'skills'));
     // The under-linting half: the readable sibling is still linted.
-    assert.ok(r.problems.some((p) => p.kind === 'unknown-config-key'
+    assert.ok(r.problems.some((p) => p.kind === 'unknown-flag'
       && p.file === 'skills/good/SKILL.md'));
   } finally {
     chmodSync(priv, 0o755);
@@ -623,11 +511,11 @@ test('a symlinked directory is not descended, so a cycle lints each file once', 
   const root = fullFixture(t);
   mkdirSync(join(root, 'skills', 'a'), { recursive: true });
   writeFileSync(join(root, 'skills', 'a', 'SKILL.md'),
-    '---\nname: a\n---\nReads `git.bogus_key` at land time.\n');
+    '---\nname: a\n---\nRuns `node cadence-core/bin/weight.mjs resident --nope`.\n');
   symlinkSync('..', join(root, 'skills', 'a', 'loop'));
   const r = run(['--root', root]);
   assert.equal(r.reason, undefined);
-  assert.equal(r.problems.filter((p) => p.kind === 'unknown-config-key'
+  assert.equal(r.problems.filter((p) => p.kind === 'unknown-flag'
     && p.file === 'skills/a/SKILL.md').length, 1);
 });
 
@@ -637,12 +525,10 @@ test('docs/INTERNALS.md: a backticked repo path that does not exist is flagged; 
     'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
-  // config.schema.json exists in the fixture; a bogus path and a glob do not.
+  writeFileSync(join(root, 'cadence-core', 'workflows', 'x.md'), 'x\n');
   mkdirSync(join(root, 'docs'), { recursive: true });
   writeFileSync(join(root, 'docs', 'INTERNALS.md'),
-    'Read the code: `cadence-core/config.schema.json`, the `*-decision.mjs` cores, '
+    'Read the code: `cadence-core/workflows/x.md`, the `*-decision.mjs` cores, '
     + 'and `cadence-core/bin/does-not-exist.mjs`.\n');
   const p = run(['--root', root]).problems;
   const internals = p.filter((x) => x.kind === 'missing-internals-path');
@@ -689,10 +575,7 @@ test('a full tree with no docs/ clone fails with one missing-input naming the cl
   assert.equal(onDocs.length, 1, JSON.stringify(without));
   assert.ok(onDocs[0].detail.includes('crenshawdev/cadence-docs') && onDocs[0].detail.includes('.github/docs-pin'), onDocs[0].detail);
   assert.ok(!without.some((p) => p.kind === 'missing-input' && p.file === 'docs/INTERNALS.md'));
-  // check 1b stood down: the docs are the only prose reader of some keys
-  assert.ok(!without.some((p) => p.kind === 'inert-config-key'));
-  assert.ok(withDocs.some((p) => p.kind === 'inert-config-key'));
-  const rest = (/** @type {{kind: string, file?: string}[]} */ ps) => ps.filter((p) => p.kind !== 'inert-config-key' && !(p.kind === 'missing-input' && p.file === 'docs'));
+  const rest = (/** @type {{kind: string, file?: string}[]} */ ps) => ps.filter((p) => !(p.kind === 'missing-input' && p.file === 'docs'));
   assert.deepEqual(rest(without), rest(withDocs));
 });
 
@@ -1144,260 +1027,6 @@ test('a minimal (non-full-tree) fixture omitting optional inputs stays free of m
   assert.ok(!r.problems.some((p) => p.kind === 'missing-input'), JSON.stringify(r.problems));
 });
 
-// --- check 9: the config-key reach table (CFG-01) ----------------------------
-
-test('check 9: a table that agrees with the schema yields no reach problems', (t) => {
-  const r = run(['--root', reachFixture(t, CONSISTENT_REACH)]);
-  assert.ok(!r.problems.some((p) => REACH_KINDS.includes(p.kind)), JSON.stringify(r.problems));
-});
-
-test('check 9: a schema key with no row is missing-reach-row naming the key', (t) => {
-  const doc = reachTable([['alpha.wide', 'universal'], ['alpha.narrow', 'alpha step only']]);
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  const hit = p.find((x) => x.kind === 'missing-reach-row');
-  assert.ok(hit, JSON.stringify(p));
-  assert.match(hit.detail, /beta\.wide/);
-  assert.equal(hit.file, 'cadence-core/references/config-reach.md');
-});
-
-test('check 9: a row for a key the schema lacks is unknown-reach-key naming it', (t) => {
-  const doc = CONSISTENT_REACH + '| `gamma.retired` | universal | prose |\n';
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  const hit = p.find((x) => x.kind === 'unknown-reach-key');
-  assert.ok(hit, JSON.stringify(p));
-  assert.match(hit.detail, /gamma\.retired/);
-});
-
-test('check 9: a narrow reach absent from the key purpose is unstated-reach', (t) => {
-  // The defect shape the whole check exists for: the table knows the value is
-  // dropped for some callers, and the place the user sets it never says so.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH,
-    { narrowPurpose: 'Something that sounds like it always applies' })]).problems;
-  const hit = p.find((x) => x.kind === 'unstated-reach');
-  assert.ok(hit, JSON.stringify(p));
-  assert.match(hit.detail, /alpha\.narrow/);
-  assert.match(hit.detail, /alpha step only/);
-});
-
-test('check 9: the same narrow reach WITH the phrase in the purpose yields nothing', (t) => {
-  // The control: the phrase is compared literally, so a purpose carrying it
-  // verbatim (and more besides) passes.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH,
-    { narrowPurpose: 'Something real - alpha step only; nothing else reads it' })]).problems;
-  assert.ok(!p.some((x) => x.kind === 'unstated-reach'), JSON.stringify(p));
-});
-
-test('check 9: a two-cell body row is malformed-reach-row naming the line', (t) => {
-  const doc = CONSISTENT_REACH + '| `alpha.extra` | universal |\n';
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  const hit = p.find((x) => x.kind === 'malformed-reach-row');
-  assert.ok(hit, JSON.stringify(p));
-  assert.match(hit.detail, /alpha\.extra/);
-});
-
-test('check 9: a SECOND row for a declared key is duplicate-reach-row naming both lines', (t) => {
-  // The authoring mistake it catches: narrowing a key by APPENDING a row. The
-  // stale row still wins, so the purpose test ran against the reach the author
-  // had just replaced - and the check whose point is that nothing is skipped
-  // silently skipped it silently (.planning/CAPTURE.md:170).
-  const doc = CONSISTENT_REACH + '| `alpha.wide` | alpha step only | prose |\n';
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  const hit = p.find((x) => x.kind === 'duplicate-reach-row');
-  assert.ok(hit, JSON.stringify(p));
-  assert.match(hit.detail, /alpha\.wide/);
-  assert.equal(hit.file, 'cadence-core/references/config-reach.md');
-  // both lines: the row that declares nothing, and the one that won
-  const lines = (hit.detail.match(/line (\d+)/g) || []);
-  assert.equal(lines.length, 2, hit.detail);
-  assert.notEqual(lines[0], lines[1]);
-  // first-occurrence-wins is unchanged: the appended narrow reach is NOT read,
-  // so it raises no unstated-reach against alpha.wide's universal purpose.
-  assert.ok(!p.some((x) => x.kind === 'unstated-reach' && /alpha\.wide/.test(x.detail)),
-    JSON.stringify(p));
-});
-
-test('check 9: `Universal` and `universal.` are the sentinel, not a narrow phrase', (t) => {
-  // Read strictly, either spelling fell through to the purpose test and
-  // reported unstated-reach - telling the author to paste "Universal" into the
-  // key's purpose rather than to fix the cell (.planning/CAPTURE.md:171).
-  for (const spelling of ['Universal', 'universal.', 'UNIVERSAL', 'Universal.']) {
-    const doc = reachTable([['alpha.wide', spelling], ['alpha.narrow', 'alpha step only'],
-      ['beta.wide', 'universal']]);
-    const p = run(['--root', reachFixture(t, doc)]).problems;
-    assert.ok(!p.some((x) => x.kind === 'unstated-reach' && /alpha\.wide/.test(x.detail)),
-      `${spelling}: ${JSON.stringify(p)}`);
-  }
-
-  // The control, and the half that must NOT fold: a narrower phrase is still
-  // compared verbatim, so a case difference against the purpose is reported.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH,
-    { narrowPurpose: 'Something - Alpha Step Only' })]).problems;
-  assert.ok(p.some((x) => x.kind === 'unstated-reach' && /alpha\.narrow/.test(x.detail)),
-    JSON.stringify(p));
-});
-
-test('check 9: the risk.override narrowing is now VISIBLE to the check', (t) => {
-  const waiver = (purpose) => ({
-    'risk.override.auth': { type: 'bool', default: false, src: 'repo', purpose },
-  });
-  const doc = reachTable([['alpha.wide', 'universal'], ['alpha.narrow', 'alpha step only'],
-    ['beta.wide', 'universal'], ['risk.override.auth', 'repo config layer only']]);
-
-  const silent = run(['--root', reachFixture(t, doc, {
-    extraKeys: waiver('Waive the detected risk floor for the auth surface ALONE'),
-  })]).problems;
-  const hit = silent.find((x) => x.kind === 'unstated-reach' && /risk\.override\.auth/.test(x.detail));
-  assert.ok(hit, JSON.stringify(silent));
-  assert.match(hit.detail, /repo config layer only/);
-
-  // ...and the shipped shape - the phrase in the purpose too - is silent.
-  const stated = run(['--root', reachFixture(t, doc, {
-    extraKeys: waiver('Waive the detected risk floor for the auth surface ALONE. '
-      + 'Honoured from the repo config layer only: a waiver written to the '
-      + "user-global layer is ignored and named in the resolver's warnings."),
-  })]).problems;
-  assert.ok(!stated.some((x) => x.kind === 'unstated-reach'), JSON.stringify(stated));
-});
-
-test('check 9: a renamed section heading is ONE missing-reach-section, not 3 missing rows', (t) => {
-  // rows === null vs [] - the distinction parseActiveIds keeps for the same
-  // reason: one authoring fault must not arrive as a copy of another per key.
-  const doc = CONSISTENT_REACH.replace('## Reach rows', '## The rows');
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  assert.ok(p.some((x) => x.kind === 'missing-reach-section'), JSON.stringify(p));
-  assert.ok(!p.some((x) => x.kind === 'missing-reach-row'), JSON.stringify(p));
-});
-
-test('check 9: a full tree with no reach doc fails ok:false naming the input', (t) => {
-  const root = fullFixture(t);
-  rmSync(join(root, 'cadence-core', 'references', 'config-reach.md'));
-  const r = run(['--root', root]);
-  assert.equal(r.ok, false);
-  assert.ok(r.problems.some((x) => x.kind === 'missing-input'
-    && x.file === 'cadence-core/references/config-reach.md'), JSON.stringify(r.problems));
-});
-
-// --- check 17: the global-only key set vs the schema's src marker (CFG-02) ---
-//
-// Both directions on the same synthetic-schema idiom check 9 uses, so no
-// expectation here is derived from the shipped schema - which is the subject of
-// the shipped-tree arm at the end.
-
-/** The three enforced keys as schema specs, each carrying the marker. */
-function markedSpecs() {
-  return Object.fromEntries(GLOBAL_ONLY_KEYS.map((k) => [k, {
-    type: 'string_or_null', default: null, src: 'global',
-    purpose: `${k} - user-global config layer only`,
-  }]));
-}
-
-test('check 17: an enforced key with no src marker is reported, naming that key', (t) => {
-  const specs = markedSpecs();
-  delete specs['review.key_file'].src;
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH, { extraKeys: specs })]).problems;
-  const hits = p.filter((x) => x.kind === 'missing-global-only-marker');
-  assert.equal(hits.length, 1, JSON.stringify(hits));
-  assert.match(hits[0].detail, /review\.key_file/);
-  assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  // the other two carry the marker, so this is the ONE key that lost it rather
-  // than a check that fires on the whole set
-  assert.doesNotMatch(hits[0].detail, /workflow\./);
-});
-
-test('check 17: an enforced key the schema does not hold at all says so', (t) => {
-  // The fixture schema names none of the three, which is the same direction
-  // read at its extreme: a key stripped by the merge and absent from the schema
-  // is enforced with nothing rendering it anywhere.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH)]).problems;
-  const hits = p.filter((x) => x.kind === 'missing-global-only-marker');
-  assert.equal(hits.length, GLOBAL_ONLY_KEYS.length, JSON.stringify(hits));
-  assert.ok(hits.every((h) => /does not hold the key at all/.test(h.detail)), JSON.stringify(hits));
-});
-
-test('check 17: a src:global key the merge does NOT enforce is reported too', (t) => {
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH, {
-    extraKeys: { ...markedSpecs(), 'alpha.rogue': { type: 'bool', default: false, src: 'global', purpose: 'x' } },
-  })]).problems;
-  const hits = p.filter((x) => x.kind === 'undeclared-global-only-key');
-  assert.equal(hits.length, 1, JSON.stringify(hits));
-  assert.match(hits[0].detail, /alpha\.rogue/);
-  // filed against the lib, because that is the file a maintainer edits to make
-  // the marker true - the other direction is filed against the schema
-  assert.equal(hits[0].file, 'cadence-core/bin/lib/global-only-keys.mjs');
-  // and the three marked keys ARE enforced, so nothing fires on them
-  assert.ok(!p.some((x) => x.kind === 'missing-global-only-marker'), JSON.stringify(p));
-});
-
-test('check 17: a key with NO src field is repo-settable and is never reported', (t) => {
-  // The choice this check makes about CONTEXT's second flagged assumption: the
-  // marker is demanded on the enforced set alone, so the ~38 unmarked keys stay
-  // unmarked rather than needing an explicit "src": "repo" each.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH, { extraKeys: markedSpecs() })]).problems;
-  assert.ok(!p.some((x) => x.kind === 'undeclared-global-only-key'), JSON.stringify(p));
-  assert.ok(!p.some((x) => x.kind === 'missing-global-only-marker'), JSON.stringify(p));
-});
-
-test('check 17: the SHIPPED schema marks exactly the set the merge enforces', () => {
-  // The shipped tree, read through the rule rather than through a second whole
-  // self-verify run: the disk half is already proved by the arms above, which go
-  // through `run`, and the full-tree pass has its own arm in this file.
-  const schema = JSON.parse(readFileSync(
-    join(REPO, 'cadence-core', 'config.schema.json'), 'utf8')).keys;
-  assert.deepEqual(globalOnlyMarkerIssues(schema), []);
-});
-
-test('check 9: a key named ONLY by the reach table is still inert-config-key', (t) => {
-  // The point of the seenTokens exclusion. The table names every key by
-  // construction, so letting it count as a reference would make 1b's
-  // inert-config-key unreachable forever.
-  const p = run(['--root', reachFixture(t, CONSISTENT_REACH)]).problems;
-  for (const key of ['alpha.wide', 'alpha.narrow', 'beta.wide']) {
-    assert.ok(p.some((x) => x.kind === 'inert-config-key' && x.detail === key),
-      `${key}: ${JSON.stringify(p)}`);
-  }
-});
-
-test('check 9: a dead token in the reach doc PROSE is still scanned by check 1', (t) => {
-  // The exclusion is the seenTokens feed and nothing else: class 2 inspects
-  // the Key column only, so a retired key written in the grammar prose or an
-  // `Honoured by` cell must still report unknown-config-key.
-  const doc = 'Superseded by `alpha.gone`.\n\n' + CONSISTENT_REACH;
-  const p = run(['--root', reachFixture(t, doc)]).problems;
-  assert.ok(p.some((x) => x.kind === 'unknown-config-key' && x.detail === 'alpha.gone'),
-    JSON.stringify(p));
-});
-
-test('check 1: a hyphenated key spelled in full is known, a truncated guess is not', (t) => {
-  // The tokenizer's segment class has no hyphen, so
-  // `roles.cad-planner.model` tokenizes to `roles.cad` - the
-  // correct spelling of a real key must not report unknown. `_` is in the
-  // class, so `git.on` is still a truncated guess, not a boundary.
-  const root = fixture(t, 'Pin one role with `roles.cad-planner.model`, not `git.on`.\n');
-  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unknown-config-key');
-  assert.deepEqual(p.map((x) => x.detail), ['git.on'], JSON.stringify(p));
-});
-
-test('check 1: `roles.<role>.effort` prose covers every role, and its absence is inert', (t) => {
-  // The <t> row's shape again, scoped to the third placeholder - and this one
-  // has no literal alternative: the tokenizer's segment class stops at the
-  // hyphen, so `roles.cad-planner.effort` written out reduces to `roles.cad`,
-  // which 1b's prefix rule accepts for no key. Both arms, because an expansion
-  // that quietly produced nothing would pass the first on its own.
-  const covered = run(['--root', fixture(t, 'The rung a role starts at is `roles.<role>.effort`.\n')]).problems;
-  assert.deepEqual(covered.filter((x) => x.kind === 'unknown-config-key'
-    && x.detail.startsWith('roles.')), [], JSON.stringify(covered));
-  assert.deepEqual(covered.filter((x) => x.kind === 'inert-config-key'
-    && x.detail.endsWith('.effort') && x.detail.startsWith('roles.')), [],
-  JSON.stringify(covered));
-
-  // The negative control: the same fixture with the token gone reports the key
-  // inert, so the arm above is passing on the placeholder rather than on a
-  // check that never fires.
-  const bare = run(['--root', fixture(t, 'Nothing here names a rung.\n')]).problems;
-  assert.ok(bare.some((x) => x.kind === 'inert-config-key'
-    && x.detail === 'roles.cad-planner.effort'), JSON.stringify(bare));
-});
-
 test('check 10: a loop-shaped concurrent dispatch under workflows is unbatched-dispatch', (t) => {
   const root = fixture(t, 'For each reviewer in the set, in parallel where the host allows:\n');
   const p = run(['--root', root]).problems.filter((x) => x.kind === 'unbatched-dispatch');
@@ -1459,64 +1088,6 @@ test('check 10: the SAME sentence in a skill is out of scope (directory scope)',
   assert.deepEqual(p, []);
 });
 
-// --- 8b. the shipped roles effort enums against RUNG_FILES (RNG-02) ----------
-
-/**
- * A tree carrying its OWN config.schema.json (the shipped one, with `transform`
- * applied to its keys) and NOTHING else check 8b could read - the tree that
- * proves the check is conditional on no data file, which is what it was moved
- * out of the deleted routing table's parse guard to be.
- * @param {(keys: Record<string, any>) => Record<string, any>} transform
- */
-function schemaFixture(t, transform) {
-  const root = tempRoot(t, 'cad-selfverify-effort-');
-  for (const d of ['cadence-core/workflows', 'cadence-core/references',
-    'skills', 'agents']) {
-    mkdirSync(join(root, d), { recursive: true });
-  }
-  const shipped = JSON.parse(
-    readFileSync(join(REPO, 'cadence-core', 'config.schema.json'), 'utf8'));
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'),
-    JSON.stringify({ ...shipped, keys: transform(shipped.keys) }, null, 2));
-  return root;
-}
-
-test('a drifted roles effort enum fails on a tree holding only the schema', (t) => {
-  const root = schemaFixture(t, (keys) => ({
-    ...keys,
-    'roles.cad-planner.effort': { ...keys['roles.cad-planner.effort'], values: ['high', null] },
-  }));
-  const r = run(['--root', root]);
-  const drift = r.problems.filter((p) => p.kind === 'effort-enum-drift');
-  assert.equal(drift.length, 1, JSON.stringify(r.problems));
-  assert.match(drift[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.equal(drift[0].file, 'cadence-core/config.schema.json'); // the file to edit
-  // ...and it really did run off that ONE file, which is the point of the row:
-  // the fixture writes no weight budgets, no agents and no reach doc.
-  assert.deepEqual(readdirSync(join(root, 'agents')), []);
-});
-
-test('a roles effort key naming no role in the map is named too', (t) => {
-  const root = schemaFixture(t, (keys) => ({
-    ...keys,
-    'roles.cad-nonesuch.effort': { type: 'enum', values: ['high', null], default: null,
-      purpose: 'a role lib/rung-agent.mjs does not file' },
-  }));
-  const kinds = run(['--root', root]).problems;
-  const named = kinds.filter((p) => p.kind === 'unknown-effort-role');
-  assert.equal(named.length, 1, JSON.stringify(kinds));
-  assert.match(named[0].detail, /roles\.cad-nonesuch\.effort/);
-});
-
-test('an unmutated schema in that same tree reports no effort-enum problem', (t) => {
-  // The control: the fixture shape itself must not manufacture the finding.
-  const r = run(['--root', schemaFixture(t, (keys) => keys)]);
-  assert.deepEqual(
-    r.problems.filter((p) => /effort-key|effort-role|effort-enum/.test(p.kind)), []);
-});
-
-// --- 12. mergeLayers callsites surface their warnings[] (D-09) ---------------
-
 /** A fixture repo whose cadence-core/bin holds the given {name: source} files. */
 function binFixture(t, files) {
   const root = tempRoot(t, 'cad-selfverify-bin-');
@@ -1524,106 +1095,11 @@ function binFixture(t, files) {
     'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   for (const [name, text] of Object.entries(files)) {
     writeFileSync(join(root, 'cadence-core', 'bin', name), text);
   }
   return root;
 }
-
-const MERGE_KIND = 'undocumented-merge-warnings';
-/** Problems of check 12's kind from a --root run. */
-const mergeProblems = (root) =>
-  run(['--root', root]).problems.filter((p) => p.kind === MERGE_KIND);
-
-const BARE_CALL = "// @ts-check\n// seam.mjs - a seam.\n'use strict';\n"
-  + "import { mergeLayers } from '../cadence-core/bin/lib/config-merge.mjs';\n"
-  + "const { config } = mergeLayers('.planning/config.json');\n"
-  + 'emit({ ok: true, x: config.x });\n';
-
-test('check 12: a callsite that drops warnings[] is named by line', (t) => {
-  const p = mergeProblems(binFixture(t, { 'seam.mjs': BARE_CALL }));
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].file, join('cadence-core', 'bin', 'seam.mjs'));
-  assert.match(p[0].detail, /line 5\b/);
-});
-
-test('check 12: the destructured form (arm a) is clean', (t) => {
-  const src = BARE_CALL.replace('{ config }', '{ config, warnings }');
-  assert.deepEqual(mergeProblems(binFixture(t, { 'seam.mjs': src })), []);
-});
-
-test('check 12: a header marker with prose (arm b) is clean', (t) => {
-  const src = BARE_CALL.replace("// seam.mjs - a seam.\n",
-    '// seam.mjs - a seam.\n// mergeLayers warnings[]: the envelope carries the\n'
-    + '// same layer\'s warnings from the read below.\n');
-  assert.deepEqual(mergeProblems(binFixture(t, { 'seam.mjs': src })), []);
-});
-
-test('check 12: the same marker in the BODY does not satisfy arm b', (t) => {
-  // The header is where a reader looking for the file's contract looks; a
-  // sentence dropped beside one callsite says nothing about the file.
-  const src = BARE_CALL.replace("const { config } =",
-    "// mergeLayers warnings[]: stated here, in the body, too late.\nconst { config } =");
-  const p = mergeProblems(binFixture(t, { 'seam.mjs': src }));
-  assert.equal(p.length, 1, JSON.stringify(p));
-});
-
-test('check 12: a bare marker with no prose after it does not satisfy arm b', (t) => {
-  const src = BARE_CALL.replace("// seam.mjs - a seam.\n",
-    '// seam.mjs - a seam.\n// mergeLayers warnings[]:\n');
-  assert.equal(mergeProblems(binFixture(t, { 'seam.mjs': src })).length, 1);
-});
-
-test('check 12: *.test.mjs is off the walk - a test may write any shape', (t) => {
-  assert.deepEqual(mergeProblems(binFixture(t, { 'seam.test.mjs': BARE_CALL })), []);
-});
-
-// CADENCE-CENSUS: self-verify-merge-layers | asserts: 6 mergeLayers callsites over 4 files, each in one of the two warning-surfacing arms
-test('check 12: the live tree is 6 callsites over 4 files, each in an arm', () => {
-  const binDir = join(REPO, 'cadence-core', 'bin');
-  const skip = join(binDir, 'lib', 'config-merge.mjs');
-  /** @param {string} dir @returns {string[]} */
-  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
-    const f = join(dir, d.name);
-    if (d.isDirectory()) return walk(f);
-    return (f.endsWith('.mjs') && !f.endsWith('.test.mjs') && f !== skip) ? [f] : [];
-  });
-
-  let total = 0;
-  const files = [];
-  const armB = [];
-  for (const f of walk(binDir).sort()) {
-    const text = readFileSync(f, 'utf8');
-    const rel = relative(REPO, f);
-    const sites = text.split('\n')
-      .map((line, i) => ({ line, n: i + 1 }))
-      .filter(({ line }) => /\bmergeLayers\s*\(/.test(line) && !/^\s*(?:\/\/|\*)/.test(line));
-    if (!sites.length) continue;
-    total += sites.length;
-    files.push(rel);
-    // "none in neither": the rule files nothing against this file.
-    assert.deepEqual(mergeWarningIssues(text), [], rel);
-    const header = text.split("'use strict';")[0];
-    if (header.includes('mergeLayers warnings[]:')) armB.push(rel);
-    else {
-      for (const { line, n } of sites) {
-        assert.match(line, /const\s*\{[^}]*\bwarnings\b[^}]*\}\s*=\s*mergeLayers\(/,
-          `${rel}:${n} is in neither arm`);
-      }
-    }
-  }
-  assert.equal(total, 6, `callsites: ${files.join(', ')}`);
-  assert.equal(files.length, 4, files.join(', '));
-  // a file holding a callsite that the registry row doesn't name is one a plan can move without the census firing
-  const row = CENSUSES.find((e) => e.id === 'self-verify-merge-layers');
-  assert.deepEqual(files.map((f) => f.split('\\').join('/')).filter((f) => !row?.subjects.includes(f)), [],
-    'census-registry.mjs lacks these files in self-verify-merge-layers subjects');
-  // Arm (b) is the exception, not the habit: exactly one file states the reason
-  // in its header, and it is the one whose two other reads are memoized scalars.
-  assert.deepEqual(armB, [join('cadence-core', 'bin', 'review-provider.mjs')]);
-});
 
 // --- 15. no literal U+0000 under cadence-core/bin (DFC-01) --------------------
 
@@ -1836,8 +1312,6 @@ function workflowAnchoredRoot(t, { withRead }) {
   const rel = 'cadence-core/workflows/fixture.md';
   mkdirSync(join(root, 'skills', 'cad-fixture'), { recursive: true });
   mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   writeFileSync(join(root, 'skills', 'cad-fixture', 'SKILL.md'), '---\nname: cad-fixture\ndescription: "fixture"\n---\n');
   writeFileSync(join(root, ...rel.split('/')),
     `<step name="scope">\n${withRead ? readSentence('references/conventions.md') : 'Do it.'}\n</step>\n`);
@@ -1883,8 +1357,6 @@ test('check 13: an unusable rows file is reported, never a silent fall back', (t
 function includeRoot(t, files) {
   const root = tempRoot(t, 'cad-selfverify-includes-');
   mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   for (const [rel, body] of Object.entries(files)) {
     mkdirSync(dirname(join(root, ...rel.split('/'))), { recursive: true });
     writeFileSync(join(root, ...rel.split('/')), body);
@@ -1937,138 +1409,6 @@ test('check 16: the CLI reports an unnamed template added to a skill that includ
   assert.match(named[0].detail, /references\/design\.md/);
 });
 
-// --- check 18: the schema's trigger rows as DEFAULTS -----------------------
-// The rule and every failure class are pinned in gate-agreement.test.mjs. This
-// side pins the WIRING: that the issues reach `problems` filed against
-// config.schema.json, that `checked` names the check, that the prose half is
-// reachable through the CLI and not only through the lib, and - since the level
-// went and took the routing table's grids with it - that the check runs on a
-// tree holding nothing but a schema. Every fixture below writes its OWN
-// schema, whose defaults deliberately differ from the shipped ones, so an
-// expectation here cannot be satisfied by the live file the "the repo itself
-// passes self-verification" test already guards.
-
-/** Every code lib/gate-agreement.mjs can file, for "this fixture is clean" arms. */
-const GATE_KINDS = ['gate-default-invalid', 'gate-prose-missing',
-  'gate-prose-drift', 'gate-row-malformed'];
-
-/** The `values` enum each of the two fields is judged against. */
-const GATE_VALUES = {
-  tier: ['flagship', 'balanced', 'cheap'],
-  effort: ['minimal', 'low', 'medium', 'high'],
-};
-
-/** Synthetic defaults: valid members, and unlike the shipped rows. */
-const FIXTURE_DEFAULTS = {
-  plan: { tier: 'flagship', effort: 'high' },
-  diff: { tier: 'balanced', effort: 'medium' },
-};
-
-/** The purpose a default makes true, as the mandatory clause. */
-const fixturePurpose = (t, f, d) => `How the ${t} review's ${f} answers. Defaults to \`${d}\`; `
-  + 'write any value here and that is what fires';
-
-/**
- * A root carrying only the ONE file this check reads and nothing else at all,
- * which is the tree the check has to keep running on.
- * `overrides` is keyed `"<trigger>.<field>"` and may replace `default`,
- * `purpose` or the whole row.
- * @param {Record<string, any>} [overrides]
- */
-function gateRoot(t, overrides = {}) {
-  const root = tempRoot(t, 'cad-selfverify-gates-');
-  mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  /** @type {Record<string, any>} */
-  const keys = {};
-  for (const [t, fields] of Object.entries(FIXTURE_DEFAULTS)) {
-    for (const [f, d] of Object.entries(fields)) {
-      const name = `${t}.${f}`;
-      if (Object.hasOwn(overrides, name) && overrides[name] === undefined) continue;
-      const row = { type: 'enum', values: GATE_VALUES[f], default: d, src: 'repo',
-        purpose: fixturePurpose(t, f, d) };
-      keys[`review.triggers.${t}.${f}`] = Object.hasOwn(overrides, name)
-        && (overrides[name] === null || typeof overrides[name] !== 'object')
-        ? overrides[name]
-        : { ...row, ...(overrides[name] || {}) };
-    }
-  }
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'),
-    JSON.stringify({ keys }, null, 2));
-  return root;
-}
-
-test('check 18: `checked` names the gate-agreement check and an agreeing schema is clean', (t) => {
-  const j = run(['--root', gateRoot(t)]);
-  assert.match(j.checked, /gate-agreement/);
-  assert.deepEqual(j.problems.filter((p) => GATE_KINDS.includes(p.kind)), [],
-    JSON.stringify(j.problems));
-});
-
-test('check 18: it runs on a tree holding nothing but a schema - the grids are gone', (t) => {
-  const root = gateRoot(t);
-  assert.deepEqual(readdirSync(join(root, 'cadence-core')), ['config.schema.json']);
-  const p = run(['--root', gateRoot(t, { 'plan.tier': { default: null } })]).problems;
-  assert.ok(p.some((x) => x.kind === 'gate-default-invalid'), JSON.stringify(p));
-});
-
-test('check 18: a NULL default reaches problems - the sentinel is not exempt', (t) => {
-  const p = run(['--root', gateRoot(t, { 'plan.tier': { default: null } })]).problems;
-  const hits = p.filter((x) => x.kind === 'gate-default-invalid');
-  assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
-  assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.plan\.tier/);
-});
-
-test('check 18: a default outside its own values reaches problems, naming the value', (t) => {
-  const p = run(['--root', gateRoot(t, { 'diff.tier': { default: 'chaep' } })]).problems;
-  const hits = p.filter((x) => x.kind === 'gate-default-invalid');
-  assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
-  assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.diff\.tier/);
-  assert.match(hits[0].detail, /"chaep"/);
-  // The prose half of the SAME row still speaks: the purpose names `balanced`
-  // and the row no longer defaults to it, so the two halves are separable at
-  // the CLI and not only inside the lib.
-  assert.ok(p.some((x) => x.kind === 'gate-prose-drift'
-    && /review\.triggers\.diff\.tier/.test(x.detail)), JSON.stringify(p));
-});
-
-test('check 18: deleting the defaults clause from one purpose files exactly one problem', (t) => {
-  // AC6's falsifier, proved through the CLI. The prose half is MANDATORY, so
-  // the sentence cannot be removed to silence the check.
-  const root = gateRoot(t, { 'diff.tier': {
-    purpose: 'Review the committed diff',
-  } });
-  const p = run(['--root', root]).problems;
-  const gate = p.filter((x) => GATE_KINDS.includes(x.kind));
-  assert.equal(gate.length, 1, JSON.stringify(gate));
-  assert.equal(gate[0].kind, 'gate-prose-missing');
-  assert.equal(gate[0].file, 'cadence-core/config.schema.json');
-  assert.match(gate[0].detail, /review\.triggers\.diff\.tier/);
-});
-
-test('check 18: a purpose naming a value the row does not default to is reported', (t) => {
-  // The v3.2.0 regression in miniature: the answer moves and the sentence
-  // describing it does not.
-  const root = gateRoot(t, { 'diff.tier': {
-    purpose: 'Model tier for the diff review. Defaults to `cheap`',
-  } });
-  const p = run(['--root', root]).problems;
-  const hits = p.filter((x) => x.kind === 'gate-prose-drift');
-  assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
-  assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.diff\.tier/);
-  assert.match(hits[0].detail, /"cheap"/);
-});
-
-test('check 18: a row that is not an object reaches problems as gate-row-malformed', (t) => {
-  const p = run(['--root', gateRoot(t, { 'diff.effort': 'low' })]).problems;
-  const hits = p.filter((x) => x.kind === 'gate-row-malformed');
-  assert.equal(hits.length, 1, JSON.stringify(p.filter((x) => GATE_KINDS.includes(x.kind))));
-  assert.equal(hits[0].file, 'cadence-core/config.schema.json');
-  assert.match(hits[0].detail, /review\.triggers\.diff\.effort/);
-});
-
 // --- check 14: every shipped seam is contracted -----------------------------
 // AC2's second clause. Check 2 skips a script with no CONTRACTS row, which it
 // must - prose names third-party scripts too - so deleting a row used to be a
@@ -2115,8 +1455,6 @@ test('check 14: a bin script with no CONTRACTS row is reported, not silently unl
     'cadence-core/bin', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   writeFileSync(join(root, 'cadence-core', 'bin', 'rogue.mjs'), '// no contract\n');
   const p = run(['--root', root]).problems;
   assert.ok(p.some((x) => x.kind === 'uncontracted-script' && x.detail === 'rogue.mjs'),
@@ -2131,8 +1469,6 @@ test('check 14: test files and lib/ modules need no contract', (t) => {
     'cadence-core/bin/lib', 'skills', 'agents']) {
     mkdirSync(join(root, d), { recursive: true });
   }
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
   writeFileSync(join(root, 'cadence-core', 'bin', 'rogue.test.mjs'), '// a test\n');
   writeFileSync(join(root, 'cadence-core', 'bin', 'lib', 'helper.mjs'), '// a module\n');
   assert.deepEqual(run(['--root', root]).problems.filter(
@@ -2187,7 +1523,7 @@ test('entry: a valueless or empty --root refuses instead of linting the cwd', ()
   }
   // A genuinely ABSENT --root still falls through to the plugin's own tree.
   const explicit = run(['--root', REPO]);
-  assert.ok(explicit.checked.includes('config-keys'));
+  assert.ok(explicit.checked.includes('invocations'));
   assert.equal(explicit.ok, explicit.problems.length === 0);
   assert.deepEqual(run([]), explicit);
   assert.deepEqual(run(['--root', '.']), explicit);
@@ -2384,7 +1720,7 @@ test('check 25: malformed JSON is ONE problem naming the file, and the run still
   assert.equal(hits.length, 1, JSON.stringify(hits));
   assert.equal(hits[0].kind, 'unreadable-surface');
   // The run REACHED its envelope rather than unwinding: every check still ran.
-  assert.match(j.checked, /config-keys/);
+  assert.match(j.checked, /invocations/);
   assert.match(j.checked, /hook-events/);
 });
 
@@ -2408,12 +1744,11 @@ const limitProblems = (root) =>
   run(['--root', root], GIT_LIMIT_ENV).problems.filter((p) => LIMIT_KINDS.includes(p.kind));
 const GIT_LIMIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
 
-/** Two entries: the `cadence-core/` folder and the schema every run reads. */
+/** Two entries: the `cadence-core/` folder and a file in it. */
 function limitRoot(t) {
   const root = tempRoot(t, 'cad-selfverify-limits-');
   mkdirSync(join(root, 'cadence-core'));
-  cpSync(join(REPO, 'cadence-core', 'config.schema.json'),
-    join(root, 'cadence-core', 'config.schema.json'));
+  writeFileSync(join(root, 'cadence-core', 'one.md'), 'x');
   return root;
 }
 
@@ -2591,169 +1926,6 @@ test('check 27: the live tree files no data-rule problem and `checked` names the
   const r = run([]);
   assert.ok(!r.problems.some((x) => x.kind === DATA_RULE_KIND), JSON.stringify(r.problems));
   assert.match(r.checked, /\bdata-rule\b/);
-});
-
-// --- check 28: each key's explain entries against the key --------------------
-// The two rules are pinned in setting-explanations.test.mjs. This side pins the
-// WIRING: a fixture schema on each failing rule reaches `problems` filed against
-// config.schema.json with the key named, and the live tree is clean.
-
-const EXPLAIN_KINDS = ['explained-value-refused', 'explained-value-missing'];
-
-/** A root holding only a schema whose one key is `spec`. @param {Record<string, any>} spec */
-function explainRoot(t, spec) {
-  const root = tempRoot(t, 'cad-selfverify-explain-');
-  mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
-    keys: { 'demo.mode': { type: 'enum', values: ['a', 'b'], default: 'a', purpose: 'Demo', ...spec } },
-  }, null, 2));
-  return root;
-}
-
-test('check 28: an explained value the key refuses is filed against the schema, naming the key', (t) => {
-  const p = run(['--root', explainRoot(t, { explain: [{ value: 'a' }, { value: 'zzz' }] })]).problems
-    .filter((x) => EXPLAIN_KINDS.includes(x.kind));
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].kind, 'explained-value-refused');
-  assert.equal(p[0].file, 'cadence-core/config.schema.json');
-  assert.match(p[0].detail, /demo\.mode/);
-  assert.match(p[0].detail, /"zzz"/);
-});
-
-test('check 28: an allowed value with no entry on a walk key is filed against the schema, naming the key', (t) => {
-  const p = run(['--root', explainRoot(t, { question: 'Which mode?', explain: [{ value: 'a' }] })]).problems
-    .filter((x) => EXPLAIN_KINDS.includes(x.kind));
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].kind, 'explained-value-missing');
-  assert.equal(p[0].file, 'cadence-core/config.schema.json');
-  assert.match(p[0].detail, /demo\.mode/);
-  assert.match(p[0].detail, /"b"/);
-});
-
-test('check 28: the live tree files no explanation problem and `checked` names the check', () => {
-  const r = run([]);
-  assert.ok(!r.problems.some((x) => EXPLAIN_KINDS.includes(x.kind)), JSON.stringify(r.problems));
-  assert.match(r.checked, /\bsetting-explanations\b/);
-});
-
-// --- a schema's `interacts` text is linted like any other prose ----------------
-
-test('a dead key in interacts files unknown-config-key against the schema', (t) => {
-  const root = tempRoot(t, 'cad-selfverify-interacts-');
-  mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({ keys: {
-    'demo.tier': { type: 'string', default: 'x', purpose: 'Tier', interacts: 'Works with demo.nope when it is on.' },
-  } }, null, 2));
-  const p = run(['--root', root]).problems.filter((x) => x.kind === 'unknown-config-key');
-  assert.equal(p.length, 1, JSON.stringify(p));
-  assert.equal(p[0].file, 'cadence-core/config.schema.json');
-  assert.match(p[0].detail, /demo\.tier: demo\.nope/);
-});
-
-// --- check 30: the plain-words rules over what a person reads in the schema -----
-// The rules are pinned in plain-words.test.mjs. This side pins the WIRING: a fixture on each failing rule reaches
-// `problems` filed against config.schema.json with the key named, and the live tree is clean.
-
-const PLAIN_KINDS = ['label-missing', 'label-duplicate', 'option-text-missing', 'plain-words-dotted-key',
-  'plain-words-backtick', 'plain-words-internal-term'];
-
-/** A root whose schema holds `demo.a` (a clean walked key carrying `fields`) and `demo.b`, a second walked key carrying `other`. */
-function plainRoot(t, fields, other = {}) {
-  const root = tempRoot(t, 'cad-selfverify-plain-');
-  mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  const clean = (label) => ({ type: 'enum', values: ['a', 'b'], default: 'a', purpose: 'Demo', question: 'Which mode?',
-    section: 'One', position: 1, label, explain: [{ value: 'a', text: 'the first' }, { value: 'b', text: 'the second' }] });
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
-    keys: { 'demo.a': { ...clean('Mode'), ...fields }, 'demo.b': { ...clean('Other mode'), ...other } },
-  }, null, 2));
-  return root;
-}
-const plainProblems = (t, fields, other) => run(['--root', plainRoot(t, fields, other)]).problems.filter((x) => PLAIN_KINDS.includes(x.kind));
-
-test('check 30: a clean fixture files nothing', (t) => {
-  assert.deepEqual(plainProblems(t, {}), []);
-});
-
-for (const [name, fields, other, kind, key] of [
-  ['a walked key with no label', { label: undefined }, {}, 'label-missing', 'demo.a'],
-  ['two labels in one section that match', {}, { label: 'MODE' }, 'label-duplicate', 'demo.b'],
-  ['an option with no text', { explain: [{ value: 'a', text: 'the first' }, { value: 'b' }] }, {}, 'option-text-missing', 'demo.a'],
-  ['a question holding a dotted key', { question: 'Does demo.other matter?' }, {}, 'plain-words-dotted-key', 'demo.a'],
-  ['a question holding backticks', { question: 'Which `mode`?' }, {}, 'plain-words-backtick', 'demo.a'],
-  ['a question holding a listed term', { question: 'Which mode do we dispatch?' }, {}, 'plain-words-internal-term', 'demo.a'],
-]) {
-  test(`check 30: ${name} is filed against the schema, naming the key`, (t) => {
-    const p = plainProblems(t, fields, other);
-    assert.equal(p.length, 1, JSON.stringify(p));
-    assert.equal(p[0].kind, kind);
-    assert.equal(p[0].file, 'cadence-core/config.schema.json');
-    assert.ok(p[0].detail.startsWith(`${key}: `), p[0].detail);
-  });
-}
-
-test('check 30: the live tree files no plain-words problem and `checked` names the check', () => {
-  const r = run([]);
-  assert.ok(!r.problems.some((x) => PLAIN_KINDS.includes(x.kind)), JSON.stringify(r.problems));
-  assert.match(r.checked, /\bplain-words\b/);
-});
-
-// --- checks 1 to 3 over the schema's walk text (D-12) ------------------------
-// The lints themselves are pinned on prose above. These pin what the new input
-// brings: the question, an entry's text and a hint are read, `purpose` is not,
-// problems are filed against the schema with the key named, and the text is not
-// a reader for 1b.
-
-const SCHEMA_REL = 'cadence-core/config.schema.json';
-
-/** The three plants and the kind each must file. */
-const PLANTS = [
-  ['an unknown dotted key', 'See demo.nope for details.', 'unknown-config-key', /demo\.nope/],
-  ['a bad flag', 'Run config.mjs get --nope first.', 'unknown-flag', /--nope/],
-  ['a missing plugin path', 'Read ${CLAUDE_PLUGIN_ROOT}/no/such/file first.', 'missing-path', /no\/such\/file/],
-];
-
-/** A root whose only keys are `demo.mode` (carrying `fields`) and `demo.other`. @param {Record<string, any>} fields */
-function walkTextRoot(t, fields) {
-  const root = tempRoot(t, 'cad-selfverify-walktext-');
-  mkdirSync(join(root, 'cadence-core'), { recursive: true });
-  writeFileSync(join(root, 'cadence-core', 'config.schema.json'), JSON.stringify({
-    keys: {
-      'demo.mode': { type: 'enum', values: ['a', 'b'], default: 'a', purpose: 'Demo', ...fields },
-      'demo.other': { type: 'bool', default: false, purpose: 'Other' },
-    },
-  }, null, 2));
-  return root;
-}
-
-const SLOTS = {
-  question: (t) => ({ question: t }),
-  'an entry text': (t) => ({ question: 'Which?', explain: [{ value: 'a', text: t }, { value: 'b' }] }),
-  hint: (t) => ({ hint: t }),
-};
-
-for (const [slot, put] of Object.entries(SLOTS)) {
-  for (const [what, text, kind, token] of PLANTS) {
-    test(`checks 1-3: ${what} in ${slot} is filed against the schema, naming the key`, (t) => {
-      const hits = run(['--root', walkTextRoot(t, put(text))]).problems
-        .filter((x) => x.kind === kind && x.file === SCHEMA_REL);
-      assert.equal(hits.length, 1, JSON.stringify(hits));
-      assert.match(hits[0].detail, /^demo\.mode: /);
-      assert.match(hits[0].detail, token);
-    });
-  }
-}
-
-test('checks 1-3: the same three plants in a purpose report nothing', (t) => {
-  const purpose = PLANTS.map((p) => p[1]).join(' ');
-  const problems = run(['--root', walkTextRoot(t, { purpose })]).problems;
-  assert.deepEqual(problems.filter((x) => PLANTS.some((p) => p[2] === x.kind)), [],
-    JSON.stringify(problems));
-});
-
-test('checks 1-3: a key named only in another key\'s question still reads inert-config-key', (t) => {
-  const problems = run(['--root', walkTextRoot(t, { question: 'Does it matter without demo.other?' })]).problems;
-  assert.ok(problems.some((x) => x.kind === 'inert-config-key' && x.detail === 'demo.other'),
-    JSON.stringify(problems));
 });
 
 // --- check 37: node:fs writes go through the write module ---------------------

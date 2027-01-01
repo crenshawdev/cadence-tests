@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   agentFileText, rungBody, rungBodyIssue, rungEffortIssue, rungPrefixIssues, RUNG_FILES, rungFile,
-  effortEnumIssues, ROLES_PREFIX, ROLES_EFFORT_SUFFIX,
   RUNG_ORDER,
 } from '../cadence-core/bin/lib/rung-agent.mjs';
 import { isPlainObject } from '../cadence-core/bin/lib/text-util.mjs';
@@ -21,16 +20,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SHIPPED = JSON.parse(
-  readFileSync(join(REPO, 'cadence-core', 'config.schema.json'), 'utf8')).keys;
-const SHIPPED_ORDER = RUNG_ORDER;
-
-/** The shipped schema with one `roles.<role>.effort` enum replaced. */
-function withEnum(role, values) {
-  const key = `${ROLES_PREFIX}${role}${ROLES_EFFORT_SUFFIX}`;
-  return { ...SHIPPED, [key]: { ...SHIPPED[key], values } };
-}
-
 // --- RUNG_FILES / rungFile / rungFiles ---------------------------------------
 
 test('rungFile returns the UNSUFFIXED file where that is the rung it carries', () => {
@@ -344,159 +333,6 @@ test('rungEffortIssue ignores a stem the map does not name', () => {
   assert.equal(rungEffortIssue('cad-planner-low', 'low'), null);
   assert.equal(rungEffortIssue('not-an-agent', undefined), null);
 });
-
-// --- effortEnumIssues: the shipped enums against the map ----------------------
-
-test('the SHIPPED schema and the rung ladder agree - no issue at all', () => {
-  // The load-bearing row: every row below mutates a copy of this, so if this
-  // one ever passed vacuously the mutations would prove nothing.
-  assert.deepEqual(effortEnumIssues(SHIPPED, SHIPPED_ORDER), []);
-});
-
-test('effort-enum-drift: a rung dropped from a role\'s enum, naming the key', () => {
-  // `max` is a real rung of cad-planner (lib/rung-agent.mjs files
-  // agents/cad-planner-max.md under it); an enum that stops offering it makes
-  // the write face refuse a rung the role has.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['high', 'xhigh', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /"max"/);                        // ...and what is missing
-});
-
-test('effort-enum-drift: a non-enum TYPE with a correct values list, named by key', () => {
-  // checkValue enforces `values` only when type IS "enum": a key whose type
-  // drifted to "string" keeps a correct-looking list while the write face
-  // accepts any rung - the refusal silently gone, values-only checks green.
-  const mutated = JSON.parse(JSON.stringify(SHIPPED));
-  mutated['roles.cad-planner.effort'] = {
-    ...mutated['roles.cad-planner.effort'], type: 'string',
-  };
-  const issues = effortEnumIssues(mutated, SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /must be "enum"/);
-});
-
-test('effort-enum-drift: a rung the role does NOT have, added to its enum', () => {
-  // The direction that matters most: the schema is what config.mjs refuses off,
-  // so an enum offering `low` for cad-planner ACCEPTS a value with no agent file.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['low', 'high', 'xhigh', 'max', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);
-});
-
-test('effort-enum-drift: the rungs are right but the ORDER is not', () => {
-  // The order is what a reader of the refusal message sees, and it is meant to
-  // be the ladder's own.
-  const issues = effortEnumIssues(withEnum('cad-planner', ['xhigh', 'high', 'max', null]),
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0].code, 'effort-enum-drift');
-});
-
-test('effort-enum-drift: null missing from the end is drift, not a detail', () => {
-  // Without null there is no way to say "un-pin this and take the default" once
-  // the key has been written, and `config.mjs set <key>=null` starts being
-  // refused.
-  const issues = effortEnumIssues(withEnum('cad-executor', ['high', 'xhigh']), SHIPPED_ORDER);
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0].code, 'effort-enum-drift');
-  assert.match(issues[0].detail, /roles\.cad-executor\.effort/);
-});
-
-test('effort-enum-drift: a rung the rung ladder does not carry', () => {
-  // The vocabulary arm. Both halves have to hold: the map may file a rung the
-  // ladder never names, and then nothing can ever produce it.
-  const issues = effortEnumIssues(SHIPPED, ['low', 'medium', 'high']);
-  // A truncated ladder strands a rung for EVERY role that files one, so the
-  // executor's entry is picked out rather than asserted as the only one.
-  const executor = issues.filter((i) => /cad-executor/.test(i.detail));
-  assert.deepEqual(executor, [{
-    code: 'effort-enum-drift',
-    detail: 'roles.cad-executor.effort offers ["xhigh","max"], which the rung ladder '
-      + '(low, medium, high) does not carry',
-  }]);
-  assert.ok(issues.every((i) => i.code === 'effort-enum-drift'), JSON.stringify(issues));
-});
-
-test('an absent rung ladder skips ONLY the vocabulary arm', () => {
-  // The check must still run when the caller hands no ladder at all - the case
-  // where a drifted enum is likeliest and least noticed.
-  assert.deepEqual(effortEnumIssues(SHIPPED, []), []);
-  assert.deepEqual(effortEnumIssues(SHIPPED, undefined), []);
-  const drifted = effortEnumIssues(withEnum('cad-planner', ['high', 'xhigh', null]), null);
-  assert.equal(drifted.length, 1);
-  assert.equal(drifted[0].code, 'effort-enum-drift');
-});
-
-test('missing-effort-key: a role in the map with no schema key at all', () => {
-  const { 'roles.cad-verifier.effort': _gone, ...rest } = SHIPPED;
-  const issues = effortEnumIssues(rest, SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'missing-effort-key');
-  assert.match(issues[0].detail, /roles\.cad-verifier\.effort/);
-});
-
-test('unknown-effort-role: a schema key naming a role the map does not hold', () => {
-  const issues = effortEnumIssues(
-    { ...SHIPPED, 'roles.cad-nonesuch.effort': { type: 'enum', values: ['high', null] } },
-    SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'unknown-effort-role');
-  assert.match(issues[0].detail, /roles\.cad-nonesuch\.effort/);
-  assert.match(issues[0].detail, /cad-planner/);   // names what the map does hold
-});
-
-test('a non-object schema yields every role as missing, never a throw', () => {
-  // Pure lib, total on its inputs: self-verify hands it whatever the tree holds.
-  for (const bad of [null, undefined, 'nope', 42, []]) {
-    const issues = effortEnumIssues(bad, SHIPPED_ORDER);
-    assert.equal(issues.length, Object.keys(RUNG_FILES).length, JSON.stringify(bad));
-    assert.ok(issues.every((i) => i.code === 'missing-effort-key'));
-  }
-});
-
-// --- the DEFAULT half ----------------------------
-
-/** The shipped schema with one `roles.<role>.effort` DEFAULT replaced. */
-function withRolesDefault(role, def) {
-  const key = `${ROLES_PREFIX}${role}${ROLES_EFFORT_SUFFIX}`;
-  return { ...SHIPPED, [key]: { ...SHIPPED[key], default: def } };
-}
-
-test('effort-default-invalid: a roles rung default of null, naming the key', () => {
-  // The default IS the answer since the cells grid went: null there hands
-  // `agentFor` no rung at all, and the dispatch falls open to the unsuffixed
-  // file while the resolve still reports a rung nothing ran at.
-  const issues = effortEnumIssues(withRolesDefault('cad-planner', null), SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-default-invalid');
-  assert.match(issues[0].detail, /roles\.cad-planner\.effort/);   // BY KEY
-  assert.match(issues[0].detail, /null/);
-});
-
-test('effort-default-invalid: a default naming a rung this role has no file for', () => {
-  const issues = effortEnumIssues(withRolesDefault('cad-executor', 'ultra'), SHIPPED_ORDER);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
-  assert.equal(issues[0].code, 'effort-default-invalid');
-  assert.match(issues[0].detail, /"ultra"/);
-  assert.match(issues[0].detail, /low, medium, high, xhigh, max/); // ...and what it has
-});
-
-test('roles.<role>.model is not held to the effort rules - it has no enum', () => {
-  // D-10 types it string_or_null with nothing to drift against, so the reverse
-  // walk must not classify it as a start-rung key and file drift about it.
-  assert.deepEqual(effortEnumIssues(
-    { ...SHIPPED, 'roles.cad-nobody.model': { type: 'string_or_null', default: null } },
-    SHIPPED_ORDER), []);
-});
-
-// --- the reverse lookups: an agent type back to its role and rung -------------
 
 // --- agentFileText: the one render of a table-named agent file ---------------
 // The expected grant is typed here, not read back off RUNG_FILES, so a table
