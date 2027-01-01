@@ -1027,3 +1027,40 @@ test("a reminder waits for Cadence's agents and for an answer of Claude's own", 
   await endTurn($)
   expect(at.shown).toEqual([reminder(36)])
 })
+
+// The kit runs each register apart from this file, so they can't share anything.
+const HEADROOM_AND_ANOTHER = [
+  {
+    name: 'headroom',
+    register: (on: On) => {
+      on('turn.complete', async ($, e, next) => {
+        $.ui.toast('Headroom: time to clear')
+        await $.command.run({ command: 'clear' })
+        return next(e)
+      })
+    },
+  },
+  {
+    name: 'another',
+    register: (on: On) => {
+      on('turn.complete', async ($, e, next) => {
+        $.ui.toast('Another message')
+        await $.command.run({ command: 'compact' })
+        return next(e)
+      })
+    },
+  },
+]
+
+test('Headroom shows nothing and runs nothing, and another plugin does both', { plugins: HEADROOM_AND_ANOTHER }, async ($, on) => {
+  const at = filling(on)
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(e.command)
+    return {}
+  })
+  at.percent = 35
+  await endTurn($)
+  expect(at.shown.map(one => one.text).sort()).toEqual(['Another message', reminder(35).text])
+  expect(ran).toEqual(['compact'])
+})
