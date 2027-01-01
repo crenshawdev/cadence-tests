@@ -99,7 +99,7 @@ function project(t, branch, settings) {
 // --- Scope. -----------------------------------------------------------------
 
 test('the guard leaves an unstamped planning folder byte-identical and exits 0', (t) => {
-  const root = project(t, 'main', { on_protected: 'ask' });
+  const root = project(t, 'main');
   const dir = join(root, '.planning');
   const before = treeOf(dir);
   for (const command of ['git commit -m x', 'git push origin main', 'ls']) {
@@ -122,11 +122,30 @@ test('silent for non-git commands inside a project', (t) => {
   assert.equal(guard('ls -la', project(t, 'main')), null);
 });
 
+test('on bypass it never asks', (t) => {
+  const dir = project(t, 'main');
+  for (const command of ['git push origin main', 'cd $d && git push', 'gh pr create --fill', 'gh pr merge 5']) {
+    const input = { tool_input: { command }, cwd: dir };
+    assert.equal(guardRaw(JSON.stringify({ ...input, permission_mode: 'bypassPermissions' })), '', command);
+    assert.notEqual(guardRaw(JSON.stringify({ ...input, permission_mode: 'default' })), '', command);
+  }
+});
+
+test('a commit or a merge never asks, on a protected branch or after any other command', (t) => {
+  const dir = project(t, 'main', { on_protected: 'refuse' });
+  for (const command of ['git commit -m x', 'git merge feat', 'git switch main && git merge feat',
+    'cd $d && git init -q . && git add . && git commit -qm a; git config user.name t; git commit -qm b',
+    'git commit -m "fix the push rail"']) {
+    assert.equal(guard(command, dir), null, command);
+  }
+  assert.equal(guard('git commit -m x', dir, NOT_BUILT), null);
+});
+
 test('guard applies from a subdirectory of the project (walk-up)', (t) => {
   const dir = project(t, 'main');
   const sub = join(dir, 'src', 'deep');
   mkdirSync(sub, { recursive: true });
-  const d = guard('git commit -m "x"', sub);
+  const d = guard('git push origin main', sub);
   assert.equal(d.permissionDecision, 'ask');
   assert.match(d.permissionDecisionReason, /protected/);
 });
@@ -182,15 +201,6 @@ test('a worktree created OUTSIDE the project stays unguarded (D-03)', (t) => {
   assert.equal(guard('git push origin x', wt), null);
 });
 
-test('a commit from a linked worktree is judged exactly as before: silent', (t) => {
-  // The commit rail keeps its own lookup, so it does not start judging worktree
-  // commits even on a branch the project lists as protected.
-  const dir = project(t, 'main', { protected_branches: ['agent-x'] });
-  const wt = join(dir, '.claude', 'worktrees', 'agent-x');
-  git(['-C', dir, 'worktree', 'add', '-q', '-b', 'agent-x', wt]);
-  assert.equal(guard('git commit -m x', wt), null);
-});
-
 test('a push asks only when it reaches a protected branch', (t) => {
   const dir = project(t, 'feature');
   assert.equal(guard('git push origin feature', dir), null);
@@ -221,44 +231,12 @@ test('push as an argument or inside quotes never fires the rail', (t) => {
   assert.equal(guard('echo "git push"', p), null);
 });
 
-// --- Rail 1: the protected-branch commit guard, the only deny surface. ------
-
-test('commit on a protected branch asks by default, silent on a task branch', (t) => {
-  const d = guard('git commit -m "x"', project(t, 'main'));
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /protected/);
-  assert.equal(guard('git commit -m "x"', project(t, 'improve/thing')), null);
-});
-
-test('a merge into an agile release branch is neither asked about nor refused, and a merge into main still is (D-09)', (t) => {
-  const release = project(t, 'release/v5.0');
-  assert.equal(guard('git merge cadence/sprint-1', release), null);
-  assert.equal(guard('git merge main', release), null);
-  assert.equal(guard('git merge cadence/fix-login', project(t, 'main')).permissionDecision, 'ask');
-});
-
-test('git.on_protected=refuse denies; =allow stays silent', (t) => {
-  const refuse = guard('git commit -m "x"',
-    project(t, 'main', { on_protected: 'refuse' }));
-  assert.equal(refuse.permissionDecision, 'deny');
-  assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { on_protected: 'allow' })), null);
-});
+// --- Which branches are protected. -------------------------------------------
 
 test('custom protected_branches list is honored', (t) => {
-  const d = guard('git commit -m "x"',
-    project(t, 'release', { protected_branches: ['release'] }));
-  assert.equal(d.permissionDecision, 'ask');
-  assert.equal(guard('git commit -m "x"',
-    project(t, 'main', { protected_branches: ['release'] })), null);
-});
-
-test('a commit message naming the push rail is a commit, not a push', (t) => {
-  // Only the verb is read, so `push` as message content cannot reach rail 3.
-  const d = guard('git commit -m "fix the push rail"',
-    project(t, 'main', { on_protected: 'refuse' }));
-  assert.equal(d.permissionDecision, 'deny');
-  assert.match(d.permissionDecisionReason, /protected branch/);
+  const dir = project(t, 'feat', { protected_branches: ['release'] });
+  assert.equal(guard('git push origin release', dir)?.permissionDecision, 'ask');
+  assert.equal(guard('git push origin main', dir), null);
 });
 
 // The deny gate is GONE, and this is the suite that replaces it. Detection used
@@ -322,14 +300,6 @@ test('payload without a command stays silent inside a project', (t) => {
   assert.equal(guardRaw(JSON.stringify({ tool_input: {}, cwd: dir })), '');
 });
 
-test('commit guard degrades silently when .planning has no git repo', (t) => {
-  // planningRoot finds the project, but `git rev-parse` fails - the guard
-  // must swallow that and never block (a broken guard blocks nothing).
-  const dir = tmp(t, 'cad-guard-norepo-');
-  mkdirSync(join(dir, '.planning'));
-  assert.equal(guard('git commit -m "x"', dir), null);
-});
-
 test('detached HEAD is not a protected branch (rev-parse says HEAD)', (t) => {
   const dir = project(t, 'main');
   git(['-C', dir, 'checkout', '-q', '--detach']);
@@ -349,80 +319,25 @@ test('the payload size that OOMed the deleted reader still decides', (t) => {
   assert.equal(d.permissionDecision, 'ask');
 });
 
-// --- The commit rail follows `-C` to the repository the commit lands in. ----
-
-/** A plain git repo, not a Cadence project, on `branch`. */
-function scratch(t, branch) {
-  const dir = tmp(t, 'cad-guard-scratch-');
-  git(['-C', dir, 'init', '-q', '-b', branch]);
-  return dir;
-}
-
-test('-C into a scratch repo on main is silent, even from a project on main', (t) => {
-  const s = scratch(t, 'main');
-  assert.equal(guard(`git -C ${s} commit -q --allow-empty -m base`, project(t, 'main')), null);
-  assert.equal(guard(`git -C "${s}" commit -m x`, project(t, 'main')), null);
-  assert.equal(guard(`git -C '${s}' commit -m x`, project(t, 'main')), null);
-});
-
-test('-C into a Cadence project on main asks, from a project on a task branch', (t) => {
-  const target = project(t, 'main');
-  const d = guard(`git -C ${target} commit -m x`, project(t, 'improve/thing'));
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /"main" is a protected branch/);
-});
-
-test('-C into a project on a task branch is silent, from a project on main', (t) => {
-  const target = project(t, 'improve/thing');
-  assert.equal(guard(`git -C ${target} commit -m x`, project(t, 'main')), null);
-});
-
-test('-C applies cumulatively, as git applies it', (t) => {
-  const target = project(t, 'main');
-  const d = guard(`git -C ${dirname(target)} -C ${target.slice(dirname(target).length + 1)} commit -m x`,
-    project(t, 'improve/thing'));
-  assert.equal(d.permissionDecision, 'ask');
-});
-
-test('an unresolvable -C keeps reading the session directory, and says so', (t) => {
-  const d = guard('git -C "$S" commit -m x', project(t, 'main'));
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /cannot tell which repository `git -C "\$S"` commits in/);
-  assert.match(d.permissionDecisionReason, /"main" is a protected branch/);
-  // No new prompt: the same command from a task branch stays silent, as before.
-  assert.equal(guard('git -C "$S" commit -m x', project(t, 'improve/thing')), null);
-  assert.equal(guard('git -C ~/x commit -m x', project(t, 'improve/thing')), null);
-});
+// --- A push is judged in the repository its `-C` names. -----------------------
 
 test('-C into a Cadence project is policed even from outside any project', (t) => {
   const target = project(t, 'main');
   const outside = tmp(t, 'cad-guard-outside-');
-  const d = guard(`git -C ${target} commit -m x`, outside);
-  assert.equal(d.permissionDecision, 'ask');
-  // and a push into it is judged there too, the way the commit rail follows -C
   assert.equal(guard(`git -C ${target} push`, outside).permissionDecision, 'ask');
 });
 
-test('several commits in one command: a deny beats an ask', (t) => {
-  const refuse = project(t, 'main', { on_protected: 'refuse' });
-  const d = guard(`git commit -m a && git -C ${refuse} commit -m b`, project(t, 'main'));
-  assert.equal(d.permissionDecision, 'deny');
-});
+// --- git.guard_bypass turns the push rail off. --------------------------------
 
-// --- The bypass: git.guard_bypass turns the push and commit rails off. ---
-
-test('with the bypass on, a push and a commit say nothing, and a merge and a request still ask', (t) => {
+test('with git.guard_bypass on, a push says nothing, and a request still asks', (t) => {
   const dir = project(t, 'main', { guard_bypass: true });
-  for (const command of ['git push origin main', 'git commit -m x']) assert.equal(guard(command, dir), null, command);
-  for (const command of ['git merge feat', 'gh pr create', 'gh pr merge 5']) {
+  assert.equal(guard('git push origin main', dir), null);
+  for (const command of ['gh pr create', 'gh pr merge 5']) {
     assert.equal(guard(command, dir)?.permissionDecision, 'ask', command);
   }
-  const refused = project(t, 'main', { guard_bypass: true, on_protected: 'refuse' });
-  assert.equal(guard('git commit -m x', refused), null);
-  assert.equal(guard('git merge feat', refused).permissionDecision, 'deny');
 });
 
-// --- The request and merge rails: what the bypass leaves on (E-03-2). ---------
+// --- The request rail: what git.guard_bypass leaves on (E-03-2). --------------
 
 const OPENS_AND_MERGES = ['gh pr create --fill', 'gh pr merge 5', 'glab mr create', 'glab mr merge 5',
   'tea pr create', 'tea pulls merge 3'];
@@ -451,33 +366,6 @@ test('the request rail says whether it opens or merges, and which command line',
     'Cadence rail: this opens a pull or merge request (gh). Approve only if you mean to open it yourself now.');
   assert.equal(guard('gh pr merge 5', dir).permissionDecisionReason,
     'Cadence rail: this merges a pull or merge request (gh). Approve only if you mean to merge it yourself now.');
-});
-
-test('git merge onto a protected branch asks, and onto a task branch is silent', (t) => {
-  const onMain = project(t, 'main');
-  const d = guard('git merge feat', onMain);
-  assert.equal(d.permissionDecision, 'ask');
-  assert.match(d.permissionDecisionReason, /"main" is a protected branch[\s\S]*approve to merge here/);
-  assert.equal(guard('git merge feat', project(t, 'feat2')), null);
-});
-
-test('git merge follows on_protected', (t) => {
-  const refused = project(t, 'main', { on_protected: 'refuse' });
-  assert.equal(guard('git merge feat', refused).permissionDecision, 'deny');
-  assert.equal(guard('git merge feat', project(t, 'main', { on_protected: 'allow' })), null);
-});
-
-test('across the rails a deny beats an ask: a request ask does not hide a refused commit', (t) => {
-  const dir = project(t, 'main', { on_protected: 'refuse' });
-  assert.equal(guard('gh pr create --fill && git commit -m x', dir).permissionDecision, 'deny');
-  assert.equal(guard('git push origin feat && git merge feat', dir).permissionDecision, 'deny');
-});
-
-test('git merge --abort and --quit land nothing, so a refused protected branch still lets them run; --continue is judged', (t) => {
-  const dir = project(t, 'main', { guard_bypass: true, on_protected: 'refuse' });
-  assert.equal(guard('git merge --abort', dir), null);
-  assert.equal(guard('git merge --quit', dir), null);
-  assert.equal(guard('git merge --continue', dir).permissionDecision, 'deny');
 });
 
 // --- The push rail asks only where a protected branch can be reached (E-03-3). ---
@@ -546,93 +434,6 @@ test('a push whose destination git config picks asks when the config can send it
   assert.match(guard('git -c push.default=matching push origin', plain)?.permissionDecisionReason ?? '', /carries git -c/);
 });
 
-// --- The commit and merge rails read what runs before them (E-03-4). ----------
-
-test('a commit or merge after a command that can move the branch or the repository asks', (t) => {
-  const feat = project(t, 'feat');
-  const main = project(t, 'main');
-  for (const command of ['git switch main && git merge feat', 'git switch main && git commit -m x',
-    'git checkout main; git merge feat', `cd ${main} && git commit -m x`, 'cd && git commit -m x', 'cd - && git commit -m x',
-    'cd $D && git commit -m x', 'pushd x && git commit -m x', 'gh pr checkout 5 && git commit -m x']) {
-    assert.equal(guard(command, feat)?.permissionDecision, 'ask', command);
-  }
-  assert.match(guard('git switch main && git commit -m x', feat).permissionDecisionReason, /comes after a command/);
-});
-
-test('a cd is followed only when it surely ran and its path is absolute, and a wrapped switch still counts', (t) => {
-  const feat = project(t, 'feat');
-  const main = project(t, 'main');
-  for (const command of [`cd ${feat} || git commit -m x`, `cd ${feat} & git commit -m x`,
-    `cd ${feat} | git commit -m x`, 'cd nosuch; git commit -m x', `true || cd ${feat} && git commit -m x`,
-    `echo x | cd ${feat} && git commit -m x`, `CDPATH=${dirname(feat)}; cd ${basename(feat)} && git commit -m x`]) {
-    assert.equal(guard(command, main)?.permissionDecision, 'ask', command);
-  }
-  assert.equal(guard(`x; cd ${feat} && git commit -m x`, main), null);
-  assert.equal(guard('env git switch main && git merge feat', feat)?.permissionDecision, 'ask');
-  for (const command of ['(git switch main) && git commit -m x', '{ git switch main; } && git commit -m x',
-    'command git switch main && git commit -m x', 'bash -c "git checkout main" && git merge feat']) {
-    assert.equal(guard(command, feat)?.permissionDecision, 'ask', command);
-  }
-  for (const command of ['[ -n "$(git status --porcelain)" ] && git commit -m x',
-    '[ "$(git cat-file blob HEAD:x)" = y ] || git commit -m x', '{ git add .; } && git commit -m x']) {
-    assert.equal(guard(command, feat), null, command);
-  }
-});
-
-test('a cd to a folder that exists is followed past a ; or a new line', (t) => {
-  const feat = project(t, 'feat');
-  const main = project(t, 'main');
-  for (const after of ['; ', '\n']) {
-    assert.equal(guard(`cd ${feat}${after}git commit -m x`, feat), null);
-    assert.equal(guard(`cd ${main}${after}git commit -m x`, feat)?.permissionDecision, 'ask');
-    assert.equal(guard(`cd ${feat}/nosuch${after}git commit -m x`, feat)?.permissionDecision, 'ask');
-    assert.equal(guard(`cd ${feat}${after}git switch main; git commit -m x`, feat)?.permissionDecision, 'ask');
-  }
-});
-
-test('a second commit in one command lands on the same branch as the first', (t) => {
-  const command = 'git commit -m x a; git show --stat HEAD; git commit -m y b';
-  assert.equal(guard(command, project(t, 'feat')), null);
-  assert.equal(guard(command, project(t, 'main'))?.permissionDecision, 'ask');
-});
-
-test('the moved-branch ask is judged in the project the commit lands in, not the session directory', (t) => {
-  const feat = project(t, 'feat');
-  const plain = tmp(t, 'cad-guard-plain-');
-  assert.equal(guard(`cd ${feat} && git switch main && git commit -m x`, plain)?.permissionDecision, 'ask');
-  assert.equal(guard(`git -C ${feat} switch main && git -C ${feat} commit -m x`, plain)?.permissionDecision, 'ask');
-  assert.equal(guard('git switch main && git commit -m x', plain), null);
-});
-
-test('a commit or merge after a plain cd, a stage or a read, or any other command lands where it is judged', (t) => {
-  const feat = project(t, 'feat');
-  const main = project(t, 'main');
-  assert.equal(guard(`cd ${feat} && git commit -m x`, main), null);
-  for (const command of ['set -- a && git add -A -- "$@" && git commit -m x -- "$@"', 'npm test && git merge feat2',
-    'git add -A && git rm x && git commit -m y', 'git status; git diff && git commit -m x']) {
-    assert.equal(guard(command, feat), null, command);
-  }
-  // Cadence's own record commit, shaped as agile-build.md section 8 runs it
-  const record = "set -- 'a.md'\n[ -d 'b' ] && set -- \"$@\" 'b'\nfor f in c d; do [ -f \"$f\" ] && set -- \"$@\" \"$f\"; done\n"
-    + 'git add -A -- "$@"\ngit commit -m "docs: record" -- "$@"';
-  assert.equal(guard(record, feat), null);
-  assert.equal(guard(record, main)?.permissionDecision, 'ask');
-});
-
-test('the bypass and on_protected allow turn the moved-branch ask off where they turn the rail off', (t) => {
-  const dir = project(t, 'feat', { guard_bypass: true });
-  assert.equal(guard('git switch main && git commit -m x', dir), null);
-  assert.equal(guard('git switch main && git merge feat', dir)?.permissionDecision, 'ask');
-  const allow = project(t, 'feat', { on_protected: 'allow' });
-  assert.equal(guard('git switch main && git merge feat', allow), null);
-  assert.equal(guard('git switch main && git commit -m x', tmp(t, 'cad-guard-plain-')), null);
-});
-
-test('a commit on a protected branch still asks after the push rail narrowed', (t) => {
-  assert.equal(guard('git commit -m x', project(t, 'main')).permissionDecision, 'ask');
-  assert.equal(guard('git commit -m x', project(t, 'feat')), null);
-});
-
 // --- A project only version 7 knows: no .planning, and the program says so. --
 
 /** The env where the program says the folder is in the project at `folder`, in its own repository or one inside it. */
@@ -663,7 +464,7 @@ test('in a project without .planning, a push that can reach a protected branch a
 
   const refusal = { ok: false, reason: 'database', detail: 'the database is locked', hint: 'try again' };
   const refuses = { CADENCE_PROGRAM: answers(tmp(t, 'cad-guard-program-'), refusal, 1) };
-  const { on_protected: _, ...older } = DEFAULTS;
+  const { guard_bypass: _, ...older } = DEFAULTS;
   const lacks = { CADENCE_PROGRAM: answers(tmp(t, 'cad-guard-program-'), older) };
   for (const [env, why] of /** @type {[object, RegExp][]} */ ([[NOT_BUILT, /not-built isn't there, so run cargo build --release/],
     [refuses, /the database is locked/], [lacks, /the program gave no answer/]])) {
@@ -672,23 +473,6 @@ test('in a project without .planning, a push that can reach a protected branch a
     assert.match(d.permissionDecisionReason, /couldn't check whether this push can reach a protected branch/);
     assert.match(d.permissionDecisionReason, why);
   }
-});
-
-test('in a project without .planning, a commit or merge on a protected branch follows git.on_protected', (t) => {
-  const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
-  for (const command of ['git commit -m x', 'git merge feat']) {
-    for (const [setting, decision] of [['ask', 'ask'], ['refuse', 'deny'], ['allow', undefined]]) {
-      const env = knows(t, dir, true, { on_protected: setting });
-      assert.equal(guard(command, dir, env)?.permissionDecision, decision, `${command} on ${setting}`);
-    }
-    const unchecked = printed(command, dir, NOT_BUILT);
-    assert.equal(unchecked.hookSpecificOutput, undefined);
-    assert.match(unchecked.systemMessage, /wasn't checked for a protected branch: .*isn't there/);
-  }
-  // the line goes along with what another part of the command asks about
-  const both = printed('git commit -m x && git push', dir, NOT_BUILT);
-  assert.equal(both.hookSpecificOutput.permissionDecision, 'ask');
-  assert.match(both.systemMessage, /this commit wasn't checked/);
 });
 
 test('in a project without .planning, opening or merging a request asks', (t) => {
@@ -719,21 +503,12 @@ test('a .planning folder inside a project goes by the settings of the project ar
   const dir = repository(tmp(t, 'cad-guard-v7-'), 'main');
   mkdirSync(join(dir, 'tests', '.planning'), { recursive: true });
   const inner = repository(join(dir, 'tests'), 'trunk');
-  const env = knows(t, dir, false, { protected_branches: ['trunk'], on_protected: 'refuse' });
+  const env = knows(t, dir, false, { protected_branches: ['trunk'] });
   assert.match(guard('git push origin trunk', inner, env)?.permissionDecisionReason ?? '', /protected branch "trunk"/);
-  for (const command of ['git commit -m x', 'git merge feat']) {
-    assert.equal(guard(command, inner, env)?.permissionDecision, 'deny', command);
-  }
 });
 
-test('in a .planning folder, a push, a commit and a merge all ask when the program cannot answer', (t) => {
+test('in a .planning folder, a push asks when the program cannot answer', (t) => {
   const dir = project(t, 'feat');
-  for (const verb of ['commit', 'merge']) {
-    const { permissionDecision, permissionDecisionReason } = guard(`git ${verb} -m x`, dir, NOT_BUILT);
-    assert.equal(permissionDecision, 'ask');
-    assert.match(permissionDecisionReason, new RegExp(`^Cadence rail: this ${verb} wasn't checked for a protected branch: `
-      + `.*isn't there.*\\. Approve only if you mean to ${verb} here\\.$`));
-  }
   const push = guard('git push origin feat', dir, NOT_BUILT);
   assert.equal(push.permissionDecision, 'ask');
   assert.match(push.permissionDecisionReason, /couldn't check whether this push can reach a protected branch: .*isn't there/);
