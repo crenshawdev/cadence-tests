@@ -14,7 +14,7 @@ const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JS
 
 // Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
 function terminal(on: On, isPlaced = true) {
-  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], isPlaced }
+  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], session: 'own', isPlaced }
   let close = (_: unknown) => {}
   const closed = () => new Promise(resolve => { close = resolve })
   const without = (id: string) => seen.panes.filter(pane => pane.id !== id)
@@ -32,7 +32,7 @@ function terminal(on: On, isPlaced = true) {
   }) as never)
   on('ui.panes', (() => ({ value: seen.panes })) as never)
   on('session.info', (() => ({ value: { platform: 'linux' } })) as never)
-  on('session.id', (() => ({ value: 'own' })) as never)
+  on('session.id', (() => ({ value: seen.session })) as never)
   on('agent.list', (() => ({ value: seen.agents })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
   on('env.set', { name: 'CADENCE_AFTER_CLEAR' }, (() => ({ value: {} })) as never)
@@ -874,7 +874,7 @@ function session(on: On) {
         return { stdout: JSON.stringify({ ok: true, ...at.line }), stderr: '' }
       },
     },
-    ui: { panes: async () => [], close: async () => {}, log: (text: string) => at.happened.push(text) },
+    ui: { panes: async () => [], close: async () => {}, log: (text: string) => at.happened.push(text), toast: (text: string) => at.happened.push(text) },
     command: { run: async ({ command, args }: { command: string; args: string }) => at.happened.push(command + ' ' + args) },
   }
   const next = async () => ({})
@@ -981,4 +981,100 @@ test('after Escape, an answer that never came or a refused clear you read why, a
     expect(await ended(reason)).toEqual(["Claude's last answer never came, so Cadence didn't clear the session. " + CARRIES_ON])
   at.skip = 'a hook holds it'
   expect(await ended('answer')).toEqual(['clear', "Claude Code didn't clear the session: a hook holds it", 'Everything is saved. ' + CARRIES_ON])
+})
+
+// Claude's turns in a session that fills up, and every message they show.
+function filling(on: On) {
+  const at = Object.assign(terminal(on), { percent: undefined as number | undefined, shown: [] as { text: string; timeoutMs?: number }[] })
+  on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent: at.percent } } })) as never)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('ui.toast', ((_: unknown, { text, timeoutMs }: { text: string; timeoutMs?: number }) => {
+    at.shown.push({ text, timeoutMs })
+    return { value: undefined }
+  }) as never)
+  return at
+}
+
+const endTurn = ($: Engine, more: object = {}) => $.turn.complete({ answer: '', reason: 'answer', ...more } as never)
+const reminder = (percent: number) => ({ text: 'The session is ' + percent + '% full. Consider /clear to start fresh.', timeoutMs: 15_000 })
+
+test('a reminder comes at 33%, then each time the session is 10 points fuller, and starts over after a clear or under 33%', async ($, on) => {
+  const at = filling(on)
+  const shownAt = async (...percents: (number | undefined)[]) => {
+    at.shown.length = 0
+    for (const percent of percents) {
+      at.percent = percent
+      await endTurn($)
+    }
+    return at.shown
+  }
+  expect(await shownAt(undefined, 32, 33, 42, 45, 54, 55)).toEqual([reminder(33), reminder(45), reminder(55)])
+  at.session = 'after a clear'
+  expect(await shownAt(40, 49)).toEqual([reminder(40)])
+  expect(await shownAt(20, 33)).toEqual([reminder(33)])
+})
+
+test('the reminders start over when a step in the middle of a turn is under 33%', async ($, on) => {
+  const at = filling(on)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [] } as never
+  })
+  at.percent = 80
+  await endTurn($)
+  at.percent = 20
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'opus', messageCount: 1 } as never));
+  at.percent = 38
+  await endTurn($)
+  expect(at.shown).toEqual([reminder(80), reminder(38)])
+})
+
+test("a reminder waits for Cadence's agents and for an answer of Claude's own", async ($, on) => {
+  const at = filling(on)
+  at.percent = 35
+  at.agents = [{ type: 'cadence:cad-executor', status: 'running' }]
+  await endTurn($)
+  at.agents = [{ type: 'cadence:cad-executor', status: 'completed' }]
+  await endTurn($, { agentId: 'a1' })
+  await endTurn($, { reason: 'aborted' })
+  expect(at.shown).toEqual([])
+  at.percent = 36
+  await endTurn($)
+  expect(at.shown).toEqual([reminder(36)])
+})
+
+// The kit runs each register apart from this file, so they can't share anything.
+const HEADROOM_AND_ANOTHER = [
+  {
+    name: 'headroom',
+    register: (on: On) => {
+      on('turn.complete', async ($, e, next) => {
+        $.ui.toast('Headroom: time to clear')
+        await $.command.run({ command: 'clear' })
+        return next(e)
+      })
+    },
+  },
+  {
+    name: 'another',
+    register: (on: On) => {
+      on('turn.complete', async ($, e, next) => {
+        $.ui.toast('Another message')
+        await $.command.run({ command: 'compact' })
+        return next(e)
+      })
+    },
+  },
+]
+
+test('Headroom shows nothing and runs nothing, and another plugin does both', { plugins: HEADROOM_AND_ANOTHER }, async ($, on) => {
+  const at = filling(on)
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(e.command)
+    return {}
+  })
+  at.percent = 35
+  await endTurn($)
+  expect(at.shown.map(one => one.text).sort()).toEqual(['Another message', reminder(35).text])
+  expect(ran).toEqual(['compact'])
 })
