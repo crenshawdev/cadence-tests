@@ -3,6 +3,7 @@ import type { EngineInterface, On, RenderInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { register } from '../hooks/panel'
+import { press as pressSettings } from '../hooks/settings'
 
 const PANE = {
   plugin: 'cadence', component: 'Pane', requestId: 'ask', surface: 'terminal',
@@ -54,6 +55,33 @@ const program = (on: On, answer: (request: { typed?: string }) => object) =>
   on('process.run', ((_: unknown, e: { init?: { stdin?: string } }) => ({
     value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? '')) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })) as never)
+
+type Hook = (...args: unknown[]) => Promise<unknown>
+type Matcher = { requestId?: string; id?: string; key?: string; tool?: unknown; command?: unknown; component?: string }
+
+// The panel's own hooks, for what the test kit can't do, such as press a key in a pane. Each is kept under the name
+// it's given here, and left out without one.
+function ownHooks(nameOf: (event: string, matcher: Matcher) => string | false | undefined) {
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: Matcher, hook: Hook) => {
+    const name = nameOf(event, matcher)
+    if (name) hooks[name] = typeof matcher === 'function' ? (matcher as Hook) : hook
+  }) as never, {})
+  return hooks
+}
+
+// Stands in for what the plugin remembers, where `held` is what's in it.
+function memory() {
+  const held = new Map<string, unknown>()
+  const state = {
+    get: async (at: { key: string }) => ({ value: held.get(at.key), version: 0 }),
+    set: async (at: { key: string }, value: unknown) => {
+      held.set(at.key, value)
+      return { isSet: true, version: 0 }
+    },
+  }
+  return { held, state }
+}
 
 const ask = async ($: Engine, ...questions: object[]) =>
   String((await $.tool.call({ tool: 'mcp__cadence__ask', title: 'Orders', questions } as never)).result)
@@ -125,20 +153,10 @@ test('a required text box is not saved empty, and Done hands over what was typed
 })
 
 test('Left moves inside the text box, and is held when the keyboard is on a button below it', async () => {
-  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
-  const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
-  register(((event: string, matcher: { requestId?: string }, hook: never) => {
-    if (matcher.requestId === 'ask' || event === 'tool.call') hooks[event] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => (matcher.requestId === 'ask' || event === 'tool.call') && event)
+  const { state } = memory()
   const $ = {
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     ui: { panes: async () => [], focus: async () => ({}), scroll: async () => ({}), open: async () => ({ isPlaced: true }) },
   }
   const next = async () => ({ isPassed: true })
@@ -322,27 +340,214 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   await ui.unmount()
 })
 
+const PLANNER = {
+  setting: 'roles.cad-planner.model', tab: 'Plan', plain: { name: "Planner's model", about: 'What the agent that writes the plan runs on' }, takes: 'session or opus', instead: null,
+  choices: [{ value: 'session', about: 'the model your session runs on' }, { value: 'opus', about: 'for most coding and other complex work' }],
+  here: { value: 'session', from: 'Cadence' }, for_all: { value: 'session', from: 'Cadence' },
+}
+const PROTECTED = {
+  ...PLANNER, setting: 'git.on_protected', tab: 'Git', plain: { name: 'Commit or merge on a protected branch', about: 'What happens when Claude commits on one' },
+  choices: [{ value: 'ask', about: 'asks you each time' }, { value: 'refuse', about: 'blocks it' }],
+  here: { value: 'refuse', from: 'all projects' }, for_all: { value: 'refuse', from: 'all projects' },
+}
+const BYPASS = {
+  ...PLANNER, setting: 'git.guard_bypass', tab: 'Git', plain: { name: 'Skip the check before a push or commit', about: 'Whether pushes go through unchecked' },
+  choices: [{ value: 'true', about: 'they go through' }, { value: 'false', about: 'they are checked' }],
+  here: { value: 'false', from: 'Cadence' }, for_all: null,
+}
+
+const TESTS = {
+  ...PLANNER, setting: 'workflow.test_command', tab: 'Build', plain: { name: 'Test command', about: 'Runs the whole test suite' }, takes: 'any command on one line',
+  instead: "the project's own test script", choices: [], here: { value: null, from: 'Cadence' }, for_all: { value: null, from: 'Cadence' },
+}
+
+// The settings with their panel open, and a program that saves each change into them unless `refuse` says why not.
+async function openedSettings($: Engine, on: On, { typed = '', refuse = '', placement = 'full' as 'full' | 'inline' } = {}) {
+  const seen = terminal(on)
+  let lines: (typeof PLANNER | typeof BYPASS | typeof TESTS)[] = [PLANNER, TESTS, PROTECTED, BYPASS]
+  const sent: object[] = []
+  const opening = typed ? { tab: 'Git', setting: typed } : { tab: 'Plan', setting: null }
+  program(on, ({ session, agentsWorking, ...request }: { typed?: string; answers?: Record<string, string>; session?: string; agentsWorking?: boolean }) => {
+    const settings = () => ({ opening, has_project: true, lines })
+    const { typed: line = '', answers } = request
+    if (!answers && (line === '' || line === typed)) return { needs: 'questions', title: 'Change a setting', settings: settings() }
+    sent.push(request)
+    if (refuse) return { ok: false, detail: refuse }
+    const isForAll = answers ? answers.Where === 'all projects' : line.startsWith('--global ')
+    const [setting, value] = answers ? [answers.Setting, answers['New value']] : line.replace('--global ', '').split('=')
+    const now = { value: value!, from: isForAll ? 'all projects' : 'this project' }
+    lines = lines.map(one => (one.setting !== setting ? one : isForAll ? { ...one, for_all: now } : { ...one, here: now }) as typeof one)
+    return { done: true, saved: 'Saved ' + (answers ? setting : line), settings: settings() }
+  })
+  const said = await $.command.run({ command: 'cadence:cad-config', args: typed, origin: { kind: 'composer' }, presentation: { isFullscreen: placement === 'full', columns: 150 } } as never) as { text: string }
+  const ui = await $.ui.mount({ ...PANE, requestId: 'settings', props: { ...PANE.props, title: 'Settings', placement, bodyColumns: 150, scroll: { offset: 0, bodyRows: 30 } } })
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await ui.key({ key })
+  }
+  const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text })).map(one => one.text)
+  return { seen, sent, said: said.text, ui, press, drawn }
+}
+
+test('/cad-config opens its panel on the tab and the setting of the word, and the arrows look through it', async ($, on) => {
+  const { seen, said, ui, press, drawn } = await openedSettings($, on, { typed: 'git.guard_bypass' })
+  expect(said).toBe('The settings are open in a panel.')
+  expect(seen.panes).toEqual([{ id: 'settings', isPlaced: true }])
+  expect(await drawn(/^Whether pushes go through unchecked\nfalse: they are checked$/)).toHaveLength(1)
+  expect(await drawn(/^● Commit or merge on a protected branch +git\.on_protected +refuse  all projects/)).toHaveLength(1)
+  expect(await drawn(/^  Skip the check before a push or commit  git\.guard_bypass +false +Cadence/)).toHaveLength(1)
+  await press('up')
+  expect(await drawn(/^What happens when Claude commits on one\nrefuse: blocks it$/)).toHaveLength(1)
+  await press('left', 'left')
+  expect(await drawn(/^  Planner's model  roles\.cad-planner\.model  session  Cadence/)).toHaveLength(1)
+  expect(await drawn(/git\.on_protected/)).toHaveLength(0)
+  await press('right', 'right', 'down')
+  expect(await drawn(/^Whether pushes go through unchecked/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('a choice is saved as the line you would type, for this project or for all, and d takes it out', async ($, on) => {
+  const { sent, ui, press, drawn } = await openedSettings($, on)
+  await press('return')
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await press('down', 'return')
+  expect(await drawn(/^● Planner's model .* opus +this project/)).toHaveLength(1)
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(0)
+  expect(await drawn(/^✓ Saved roles\.cad-planner\.model=opus$/)).toHaveLength(1)
+  await press('s')
+  expect(await drawn(/^  Planner's model .* session +Cadence, but this project has opus/)).toHaveLength(1)
+  await press('return', 'down', 'return', 's', 'd')
+  expect(sent).toEqual([
+    { typed: 'roles.cad-planner.model=opus' }, { typed: '--global roles.cad-planner.model=opus' }, { typed: 'roles.cad-planner.model=' },
+  ])
+  await press('right', 'right', 'd')
+  expect(await drawn(/^✗ This value is the one for all projects\. Press s first, then d\.$/)).toHaveLength(1)
+  await press('s', 'down', 'return', 'd')
+  expect(await drawn(/^    true/)).toHaveLength(0)
+  expect(await drawn(/It's only for one project, so it can't be changed from here\./)).toHaveLength(1)
+  expect(sent).toHaveLength(3)
+  await ui.unmount()
+})
+
+test('a refused choice says why and leaves the choices open', async ($, on) => {
+  const { ui, press, drawn } = await openedSettings($, on, { refuse: 'the disk is full' })
+  await press('return', 'down', 'return')
+  expect(await drawn(/^✗ the disk is full$/)).toHaveLength(1)
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('what you type in the field is saved whole, and nothing in it does what d does', async ($, on) => {
+  const { sent, ui, press, drawn } = await openedSettings($, on)
+  await press('right', 'return')
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: '', placeholder: 'any command on one line' })
+  await ui.input({ key: 'value', text: 'cargo test --global' })
+  expect(await ui.find({ key: 'value' })).toBeUndefined()
+  expect(await drawn(/^● Test command  workflow\.test_command  cargo test --global  this project/)).toHaveLength(1)
+  await press('return')
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: 'cargo test --global' })
+  await ui.input({ key: 'value', text: '' })
+  expect(sent).toEqual([
+    { typed: '', answers: { Setting: 'workflow.test_command', 'New value': 'cargo test --global', Where: 'this project' } },
+    { typed: 'workflow.test_command=' },
+  ])
+  await ui.unmount()
+})
+
+test('a refused value stays in the field with the reason', async ($, on) => {
+  const { ui, press, drawn } = await openedSettings($, on, { refuse: 'the disk is full' })
+  await press('right', 'return')
+  await ui.input({ key: 'value', text: 'make test' })
+  expect(await drawn(/^✗ the disk is full$/)).toHaveLength(1)
+  expect((await ui.find({ key: 'value' }))?.props).toMatchObject({ value: 'make test' })
+  await ui.unmount()
+})
+
+test('up or down leaves the field and saves nothing', async ($, on) => {
+  const { sent, ui, press } = await openedSettings($, on)
+  await press('right', 'return')
+  const move = (kind: string, element: string) => $.ui.focus({ plugin: 'cadence', component: 'Pane', requestId: 'settings', element, origin: { kind, name: 'cadence' } } as never)
+  await move('plugin', 'keys')
+  expect(await ui.find({ key: 'value' })).toBeDefined()
+  await move('person', 'keys')
+  expect(await ui.find({ key: 'value' })).toBeUndefined()
+  expect(sent).toEqual([])
+  await ui.unmount()
+})
+
+test('outside the full window the line with the keys is a button that does what Enter does', async ($, on) => {
+  const { sent, ui, drawn } = await openedSettings($, on, { placement: 'inline' })
+  await ui.press({ key: 'keys' })
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await ui.press({ key: 'keys' })
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(0)
+  expect(sent).toEqual([{ typed: 'roles.cad-planner.model=session' }])
+  // a typed change shows in the open panel, which stays where it is
+  await $.command.run({ command: 'cadence:cad-config', args: 'roles.cad-planner.model=opus', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 150 } } as never)
+  expect(await drawn(/^● Planner's model .* opus +this project/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('outside the full window the keys are the panel\'s, and Escape and what you type in the field are not', async () => {
+  const hooks = ownHooks((event, matcher) => (matcher.requestId === 'settings' || matcher.command === 'cadence:cad-config') && event)
+  const { held, state } = memory()
+  const reply = { ok: true, needs: 'questions', settings: { opening: { tab: 'Plan', setting: null }, has_project: true, lines: [PLANNER, TESTS] } }
+  const $ = {
+    state,
+    plugin: { root: '/cadence' },
+    env: { set: async () => ({}) },
+    session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
+    agent: { list: async () => [] },
+    process: { run: async () => ({ stdout: JSON.stringify(reply), stderr: '' }) },
+    ui: { panes: async () => [], focus: async () => ({}), open: async () => ({ isPlaced: true }) },
+  }
+  const next = async () => ({ isPassed: true })
+  await hooks['command.run']!($, { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } }, next)
+  const press = (key: string) => hooks['ui.key']!($, { key }, next)
+  expect(await press('escape')).toEqual({ isPassed: true })
+  expect(await press('return')).toEqual({ isPassed: true })
+  expect(await press('x')).toEqual({})
+  expect(await press('right')).toEqual({})
+  // the button under the keyboard does this one
+  await pressSettings($ as never, { key: 'return' })
+  expect(held.get('settings')).toMatchObject({ tab: 'Build', setting: 'workflow.test_command', open: { text: '' } })
+
+  expect(await press('s')).toEqual({ isPassed: true })
+  expect(await press('left')).toEqual({ isPassed: true })
+  expect(await press('down')).toEqual({})
+  // s only flips the switch once the field is closed
+  await pressSettings($ as never, { key: 's' })
+  expect(held.get('settings')).toMatchObject({ tab: 'Build', isForAll: true, open: null })
+})
+
+test('without a place for the panel, and from the phone, the settings go to Claude for the question box', async ($, on) => {
+  const seen = terminal(on, false)
+  on('tool.list', (() => ({ value: [{ name: 'AskUserQuestion' }] })) as never)
+  program(on, () => ({ needs: 'questions', title: 'Change a setting', settings: { opening: { tab: 'Plan', setting: null }, has_project: true, lines: [PLANNER] } }))
+  let toClaude = 0
+  on('command.run', (() => {
+    toClaude += 1
+    return {}
+  }) as never)
+  const type = (kind: string) => $.command.run({ command: 'cadence:cad-config', args: '', origin: { kind }, presentation: { isFullscreen: true, columns: 150 } } as never)
+  await type('composer')
+  // only the settings' own panel was tried
+  expect([toClaude, seen.opened, seen.panes]).toEqual([1, 1, []])
+  await type('bridge')
+  expect([toClaude, seen.opened]).toEqual([2, 1])
+})
+
 test('closing a panel asks first when something would be lost, from Escape in the panel or the chat and from the ✕', async () => {
-  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
-  type Hook = (...args: unknown[]) => Promise<unknown>
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { requestId?: string; id?: string; key?: string; tool?: string; component?: string }, hook: Hook) => {
-    if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') hooks[event] = hook
-    if (matcher.key === 'escape') hooks['chat'] = hook
-    if (matcher.component === 'Prompt' && !matcher.key) hooks['typed'] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => {
+    if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') return event
+    if (matcher.key === 'escape') return 'chat'
+    return matcher.component === 'Prompt' && !matcher.key && 'typed'
+  })
+  const { held, state } = memory()
   const focused: string[] = []
   let isOpen = false
   let close = (_: unknown) => {}
   const $ = {
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     ui: {
       panes: async () => (isOpen ? [{ id: 'ask' }] : []),
       focus: async ({ key }: { key: string }) => {
@@ -376,18 +581,18 @@ test('closing a panel asks first when something would be lost, from Escape in th
     await hooks['ui.focus']!($, { element: 'next' }, next)
     focused.length = 0
     expect(await way()).not.toEqual({ isPassed: true })
-    expect([state.get('leaving'), isOpen]).toEqual(['the drafted text', true])
+    expect([held.get('leaving'), isOpen]).toEqual(['the drafted text', true])
     // opening it again puts the keyboard on the first choice, so it's put back where it was
     expect(focused).toEqual(['next'])
     expect(await press('n')).toEqual({})
-    expect([state.get('leaving'), isOpen]).toEqual(['', true])
+    expect([held.get('leaving'), isOpen]).toEqual(['', true])
   }
   // with text in the chat box the keyboard stays there, and the next key answers without ending up in it
   for (const [key, staysOpen] of [['n', true], ['y', false]] as const) {
     await mark()
     expect(await typeInChat(key)).toEqual({})
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect([state.get('leaving'), isOpen]).toEqual(['', staysOpen])
+    expect([held.get('leaving'), isOpen]).toEqual(['', staysOpen])
     if (staysOpen) expect(await typeInChat(key)).toEqual({ isPassed: true })
   }
   expect((await asked).result).toContain('The panel was closed. Nothing from it was saved. What was saved earlier stays saved. Stop here')
@@ -787,13 +992,11 @@ test('a version typed on the line or given in the panel gets the same question a
 
 test('closing the panel on the question about a patch says it is not in yet', async () => {
   // The test kit can't close a pane the way a person does, so this runs the panel's own hooks.
-  type Hook = (...args: unknown[]) => Promise<unknown>
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { command?: string; id?: string }, hook: Hook) => {
-    if (matcher.command === 'cadence:cad-release') hooks['typed'] = hook
-    if (event === 'ui.close' && matcher.id === 'ask') hooks['close'] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => {
+    if (matcher.command === 'cadence:cad-release') return 'typed'
+    return event === 'ui.close' && matcher.id === 'ask' && 'close'
+  })
+  const { state } = memory()
   const logged: string[] = []
   const replies = [LEFT_ON_LINE, { ...LEFT, saved: '' }]
   // the panel puts the keyboard on the question last of all
@@ -801,13 +1004,7 @@ test('closing the panel on the question about a patch says it is not in yet', as
   const shown = new Promise<void>(resolve => { isShown = resolve })
   const $ = {
     plugin: { root: '/plugin' },
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
     agent: { list: async () => [] },
     env: { set: async () => ({}) },
@@ -949,12 +1146,8 @@ test("Claude's calls of the program get how full the session is, and nothing whi
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
-  type Hook = (...args: unknown[]) => unknown
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { command?: unknown; tool?: unknown } | Hook, hook: Hook) => {
-    if (typeof matcher === 'function') hooks[event] = matcher
-    else if (matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') hooks[event] = hook
-  }) as never, {})
+  const hooks = ownHooks((event, matcher) =>
+    (typeof matcher === 'function' || matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') && event)
   const clock = mock.clock(on)
   const timers: (() => void)[] = []
   const at = {
