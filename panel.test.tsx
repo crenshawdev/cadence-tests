@@ -14,7 +14,7 @@ const FORMAT = { name: 'Format', ask: 'Which file format?', choices: ['CSV', 'JS
 
 // Stands in for the terminal: a pane opens when it's allowed to, and a waiting open ends when the pane closes.
 function terminal(on: On, isPlaced = true) {
-  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], isPlaced }
+  const seen = { panes: [] as { id: string; isPlaced: boolean }[], opened: 0, tools: [] as string[], agents: [] as { type: string; status: string }[], isPlaced }
   let close = (_: unknown) => {}
   const closed = () => new Promise(resolve => { close = resolve })
   const without = (id: string) => seen.panes.filter(pane => pane.id !== id)
@@ -33,7 +33,7 @@ function terminal(on: On, isPlaced = true) {
   on('ui.panes', (() => ({ value: seen.panes })) as never)
   on('session.info', (() => ({ value: { platform: 'linux' } })) as never)
   on('session.id', (() => ({ value: 'own' })) as never)
-  on('agent.list', (() => ({ value: [] })) as never)
+  on('agent.list', (() => ({ value: seen.agents })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', ((_: unknown, e: { name: string }) => {
@@ -503,7 +503,7 @@ test('the release panel counts every second and looks every five, also once clos
   await question.press({ key: 'next' })
   expect(requests.at(-1)).toEqual({ typed: '', answers: { Version: 'v8.0.0' }, ...own })
   expect(open.at(-1)).toBe('ask release')
-  expect(logged.join('\n')).toBe(local.replace('\n\n', '\n'))
+  expect(logged.join('\n')).toBe(local)
   expect(seen.panes).toEqual([])
   await question.unmount()
 })
@@ -776,4 +776,190 @@ test('from a phone or a headless run, /cad-release goes straight to Claude', asy
   for (const kind of ['bridge', 'sdk']) await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind } } as never)
   expect(passed).toEqual(['cadence:cad-release v7.0.0', 'cadence:cad-release v7.0.0'])
   expect(called).toEqual([])
+})
+
+// Claude's call of the program, the way the workflows write it, and an agent's.
+const bash = (call: string) => ({ tool: 'Bash' as const, command: '"/cadence/database/target/release/cadence-database" cad-next ' + call + " <<'CADENCE'\n{}\nCADENCE" })
+
+const CLEARED = 'The session was 34% full, so Cadence cleared it.'
+const TYPED = "You typed something during this step, and only this conversation has it, so Cadence didn't clear the session."
+const CARRIES_ON = "Type /clear when you're ready, and /cad-next 8 carries on."
+
+test("Claude's calls of the program get how full the session is, and nothing while something of Cadence's is at work", async ($, on) => {
+  const seen = terminal(on)
+  mock.clock(on)
+  let percent: number | undefined = 34
+  let surfaces = ['terminal']
+  const fills: (string | undefined)[] = []
+  on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent } } })) as never)
+  on('session.surfaces', (() => ({ value: surfaces })) as never)
+  on('env.set', ((_: unknown, e: { name: string; value?: string }) => {
+    if (e.name === 'CADENCE_SESSION_FILL') fills.push(e.value)
+    return { value: {} }
+  }) as never)
+  on('ui.status', (() => ({ value: undefined })) as never)
+  on('ui.log', (() => ({ value: undefined })) as never)
+  on('tool.call', (() => ({ result: { stdout: '{"ok":true}', stderr: '', interrupted: false } })) as never)
+  program(on, () => ({ saved: '', text: 'on its way', lines: [], follow: { version: 'v7.0.0' } }))
+  const call = () => $.tool.call(bash('panel'))
+
+  await call()
+  // an agent's own call is left alone
+  await $.tool.call(bash('agent'))
+  await $.tool.call({ ...bash('panel'), agentId: 'a1' })
+  expect(fills).toEqual(['34'])
+
+  fills.length = 0
+  seen.agents = [{ type: 'cadence:cad-planner', status: 'running' }]
+  await call()
+  seen.agents = []
+  seen.panes = [{ id: 'backlog', isPlaced: true }]
+  await call()
+  seen.panes = []
+  surfaces = []
+  await call()
+  surfaces = ['terminal']
+  percent = undefined
+  await call()
+  percent = 34
+  await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind: 'composer' } } as never)
+  // closed, and the release is still on its way
+  seen.panes = []
+  await call()
+  expect(fills).toEqual([undefined, undefined, undefined, undefined, undefined])
+})
+
+// A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
+// The test kit can't answer a clear that works, so this runs the panel's own hooks.
+function session(on: On) {
+  type Hook = (...args: unknown[]) => unknown
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: { command?: unknown; tool?: unknown } | Hook, hook: Hook) => {
+    if (typeof matcher === 'function') hooks[event] = matcher
+    else if (matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') hooks[event] = hook
+  }) as never, {})
+  const clock = mock.clock(on)
+  const timers: (() => void)[] = []
+  const at = {
+    happened: [] as string[],
+    // why Claude Code won't clear, when it won't
+    skip: undefined as string | undefined,
+    // what the program says to a typed line
+    line: { needs: 'claude', saved: '' },
+  }
+  const $ = {
+    plugin: { root: '/cadence' },
+    session: {
+      id: async () => 'own',
+      info: async () => ({ platform: 'linux' }),
+      usage: async () => ({ context: { percent: 34 } }),
+      surfaces: async () => ['terminal'],
+      load: async ({ messages }: { messages: unknown[] }) => {
+        at.happened.push(messages.length === 0 ? 'clear' : 'load')
+        return { skip: at.skip }
+      },
+    },
+    agent: { list: async () => [] },
+    env: { set: async () => ({}) },
+    clock: { after: (_: number, run: () => void) => timers.push(run) },
+    process: {
+      run: async (_: string[], { stdin }: { stdin: string }) => {
+        at.happened.push('line ' + JSON.parse(stdin).typed)
+        return { stdout: JSON.stringify({ ok: true, ...at.line }), stderr: '' }
+      },
+    },
+    ui: { panes: async () => [], close: async () => {}, log: (text: string) => at.happened.push(text) },
+    command: { run: async ({ command, args }: { command: string; args: string }) => at.happened.push(command + ' ' + args) },
+  }
+  const next = async () => ({})
+  const origin = { kind: 'composer' }
+  // Claude Code sends a command on as a message, so that's done here too
+  const typed = async (args: string) => {
+    await hooks['command.run']!($, { command: 'cadence:cad-next', args, origin }, next)
+    await hooks['prompt.submit']!($, { text: '/cad-next ' + args, origin, command: { name: 'cadence:cad-next', args } }, next)
+    at.happened.length = 0
+    at.line = { needs: 'claude', saved: '' }
+  }
+  const call = (answer: object) =>
+    hooks['tool.call']!($, bash('panel'), async () => ({ result: { stdout: JSON.stringify({ ok: true, ...answer }) + '\n' } }))
+  const say = (from: object) => hooks['prompt.submit']!($, { text: 'go on', origin: from }, next)
+  // the end of Claude's turn, and what's left to do after it
+  const end = async (reason = 'answer') => {
+    const before = at.happened.length
+    await hooks['turn.complete']!($, { answer: '', reason }, next)
+    // nothing happens while the turn is still ending
+    expect(at.happened).toHaveLength(before)
+    timers.splice(0).forEach(run => run())
+    await clock.settle()
+  }
+  // what one call that reaches a safe point, and the end of its turn, come to
+  const clears = async (saved = '', point: object = { clears: true, item: '8' }) => {
+    at.happened.length = 0
+    await call({ saved, done: true, safe_point: point })
+    await end()
+    return at.happened
+  }
+  return Object.assign(at, { typed, call, say, end, clears })
+}
+
+test('a safe point clears once the turn is over, shows the lines again and goes on with the item', async (_, on) => {
+  const at = session(on)
+  at.line = { needs: 'claude', saved: 'Switched to v7' }
+  await at.typed('8')
+  expect(await at.clears('Saved 5 tasks for item 8.')).toEqual(['clear', CLEARED, 'Switched to v7', 'Saved 5 tasks for item 8.', 'line 8', 'cadence:cad-next 8'])
+
+  // after a merge there's nothing left to start
+  await at.typed('8')
+  expect(await at.clears('Item 8 is finished and merged into v7.\n\nMet: It works - It does.', { clears: true })).toEqual(
+    ['clear', CLEARED, 'Item 8 is finished and merged into v7.', '', 'Met: It works - It does.'],
+  )
+})
+
+test("an epic's run clears at the call that has the answer to Start, and the stories' lines come back", async (_, on) => {
+  const at = session(on)
+  await at.typed('epic 1')
+  await at.call({ saved: 'Saved item 1: Write CSV\nSaved item 2: Write PDF', ask: { title: 'Break up epic 1', questions: [] } })
+  expect(await at.clears('', { clears: true, item: '1' })).toEqual(['clear', CLEARED, 'Saved item 1: Write CSV', 'Saved item 2: Write PDF', 'line 1', 'cadence:cad-next 1'])
+})
+
+test('something typed during the step leaves the clear to you', async (_, on) => {
+  const at = session(on)
+  for (const kind of ['composer', 'bridge']) {
+    await at.typed('8')
+    await at.say({ kind })
+    expect(await at.clears()).toEqual([TYPED + ' ' + CARRIES_ON])
+  }
+  await at.typed('8')
+  await at.say({ kind: 'composer' })
+  expect(await at.clears('', { clears: true })).toEqual([TYPED + " Type /clear when you're ready, and /cad-next for what comes next."])
+
+  // typed before /cad-next, or through a channel you connected, holds nothing back
+  await at.say({ kind: 'composer' })
+  await at.typed('8')
+  await at.say({ kind: 'channel', server: 'discord' })
+  expect((await at.clears())[0]).toBe('clear')
+
+  // typed before a safe point that didn't clear is behind it, and so are the lines of the calls before
+  await at.typed('8')
+  await at.call({ saved: 'Planning item 8.' })
+  await at.say({ kind: 'composer' })
+  await at.call({ saved: 'Building item 8: 0 of 5 tasks are done.', safe_point: { clears: false, item: '8' } })
+  expect(await at.clears('Item 8 is built. The review comes next.')).toEqual(
+    ['clear', CLEARED, 'Building item 8: 0 of 5 tasks are done.', 'Item 8 is built. The review comes next.', 'line 8', 'cadence:cad-next 8'],
+  )
+})
+
+test('after Escape, an answer that never came or a refused clear you read why, and nothing starts', async (_, on) => {
+  const at = session(on)
+  const ended = async (reason: string) => {
+    await at.typed('8')
+    await at.call({ saved: '', done: true, safe_point: { clears: true, item: '8' } })
+    await at.end(reason)
+    return at.happened
+  }
+  expect(await ended('aborted')).toEqual(["You pressed Escape, so Cadence didn't clear the session. " + CARRIES_ON])
+  for (const reason of ['error', 'refusal'])
+    expect(await ended(reason)).toEqual(["Claude's last answer never came, so Cadence didn't clear the session. " + CARRIES_ON])
+  at.skip = 'a hook holds it'
+  expect(await ended('answer')).toEqual(['clear', "Claude Code didn't clear the session: a hook holds it", 'Everything is saved. ' + CARRIES_ON])
 })
