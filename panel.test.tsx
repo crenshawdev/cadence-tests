@@ -56,6 +56,33 @@ const program = (on: On, answer: (request: { typed?: string }) => object) =>
     value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? '')) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })) as never)
 
+type Hook = (...args: unknown[]) => Promise<unknown>
+type Matcher = { requestId?: string; id?: string; key?: string; tool?: unknown; command?: unknown; component?: string }
+
+// The panel's own hooks, for what the test kit can't do, such as press a key in a pane. Each is kept under the name
+// it's given here, and left out without one.
+function ownHooks(nameOf: (event: string, matcher: Matcher) => string | false | undefined) {
+  const hooks: Record<string, Hook> = {}
+  register(((event: string, matcher: Matcher, hook: Hook) => {
+    const name = nameOf(event, matcher)
+    if (name) hooks[name] = typeof matcher === 'function' ? (matcher as Hook) : hook
+  }) as never, {})
+  return hooks
+}
+
+// Stands in for what the plugin remembers, where `held` is what's in it.
+function memory() {
+  const held = new Map<string, unknown>()
+  const state = {
+    get: async (at: { key: string }) => ({ value: held.get(at.key), version: 0 }),
+    set: async (at: { key: string }, value: unknown) => {
+      held.set(at.key, value)
+      return { isSet: true, version: 0 }
+    },
+  }
+  return { held, state }
+}
+
 const ask = async ($: Engine, ...questions: object[]) =>
   String((await $.tool.call({ tool: 'mcp__cadence__ask', title: 'Orders', questions } as never)).result)
 
@@ -126,20 +153,10 @@ test('a required text box is not saved empty, and Done hands over what was typed
 })
 
 test('Left moves inside the text box, and is held when the keyboard is on a button below it', async () => {
-  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
-  const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
-  register(((event: string, matcher: { requestId?: string }, hook: never) => {
-    if (matcher.requestId === 'ask' || event === 'tool.call') hooks[event] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => (matcher.requestId === 'ask' || event === 'tool.call') && event)
+  const { state } = memory()
   const $ = {
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     ui: { panes: async () => [], focus: async () => ({}), scroll: async () => ({}), open: async () => ({ isPlaced: true }) },
   }
   const next = async () => ({ isPassed: true })
@@ -471,22 +488,11 @@ test('outside the full window the line with the keys is a button that does what 
 })
 
 test('outside the full window the keys are the panel\'s, and Escape and what you type in the field are not', async () => {
-  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
-  type Hook = (...args: unknown[]) => Promise<unknown>
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { requestId?: string; command?: string }, hook: Hook) => {
-    if (matcher.requestId === 'settings' || matcher.command === 'cadence:cad-config') hooks[event] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => (matcher.requestId === 'settings' || matcher.command === 'cadence:cad-config') && event)
+  const { held, state } = memory()
   const reply = { ok: true, needs: 'questions', settings: { opening: { tab: 'Plan', setting: null }, has_project: true, lines: [PLANNER, TESTS] } }
   const $ = {
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     plugin: { root: '/cadence' },
     env: { set: async () => ({}) },
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
@@ -503,14 +509,14 @@ test('outside the full window the keys are the panel\'s, and Escape and what you
   expect(await press('right')).toEqual({})
   // the button under the keyboard does this one
   await pressSettings($ as never, { key: 'return' })
-  expect(state.get('settings')).toMatchObject({ tab: 'Build', setting: 'workflow.test_command', open: { text: '' } })
+  expect(held.get('settings')).toMatchObject({ tab: 'Build', setting: 'workflow.test_command', open: { text: '' } })
 
   expect(await press('s')).toEqual({ isPassed: true })
   expect(await press('left')).toEqual({ isPassed: true })
   expect(await press('down')).toEqual({})
   // s only flips the switch once the field is closed
   await pressSettings($ as never, { key: 's' })
-  expect(state.get('settings')).toMatchObject({ tab: 'Build', isForAll: true, open: null })
+  expect(held.get('settings')).toMatchObject({ tab: 'Build', isForAll: true, open: null })
 })
 
 test('without a place for the panel, and from the phone, the settings go to Claude for the question box', async ($, on) => {
@@ -531,26 +537,17 @@ test('without a place for the panel, and from the phone, the settings go to Clau
 })
 
 test('closing a panel asks first when something would be lost, from Escape in the panel or the chat and from the ✕', async () => {
-  // The test kit can't press a key in a pane, so this runs the panel's own hooks.
-  type Hook = (...args: unknown[]) => Promise<unknown>
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { requestId?: string; id?: string; key?: string; tool?: string; component?: string }, hook: Hook) => {
-    if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') hooks[event] = hook
-    if (matcher.key === 'escape') hooks['chat'] = hook
-    if (matcher.component === 'Prompt' && !matcher.key) hooks['typed'] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => {
+    if (matcher.tool || matcher.id === 'ask' || matcher.requestId === 'ask') return event
+    if (matcher.key === 'escape') return 'chat'
+    return matcher.component === 'Prompt' && !matcher.key && 'typed'
+  })
+  const { held, state } = memory()
   const focused: string[] = []
   let isOpen = false
   let close = (_: unknown) => {}
   const $ = {
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     ui: {
       panes: async () => (isOpen ? [{ id: 'ask' }] : []),
       focus: async ({ key }: { key: string }) => {
@@ -584,18 +581,18 @@ test('closing a panel asks first when something would be lost, from Escape in th
     await hooks['ui.focus']!($, { element: 'next' }, next)
     focused.length = 0
     expect(await way()).not.toEqual({ isPassed: true })
-    expect([state.get('leaving'), isOpen]).toEqual(['the drafted text', true])
+    expect([held.get('leaving'), isOpen]).toEqual(['the drafted text', true])
     // opening it again puts the keyboard on the first choice, so it's put back where it was
     expect(focused).toEqual(['next'])
     expect(await press('n')).toEqual({})
-    expect([state.get('leaving'), isOpen]).toEqual(['', true])
+    expect([held.get('leaving'), isOpen]).toEqual(['', true])
   }
   // with text in the chat box the keyboard stays there, and the next key answers without ending up in it
   for (const [key, staysOpen] of [['n', true], ['y', false]] as const) {
     await mark()
     expect(await typeInChat(key)).toEqual({})
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect([state.get('leaving'), isOpen]).toEqual(['', staysOpen])
+    expect([held.get('leaving'), isOpen]).toEqual(['', staysOpen])
     if (staysOpen) expect(await typeInChat(key)).toEqual({ isPassed: true })
   }
   expect((await asked).result).toContain('The panel was closed. Nothing from it was saved. What was saved earlier stays saved. Stop here')
@@ -995,13 +992,11 @@ test('a version typed on the line or given in the panel gets the same question a
 
 test('closing the panel on the question about a patch says it is not in yet', async () => {
   // The test kit can't close a pane the way a person does, so this runs the panel's own hooks.
-  type Hook = (...args: unknown[]) => Promise<unknown>
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { command?: string; id?: string }, hook: Hook) => {
-    if (matcher.command === 'cadence:cad-release') hooks['typed'] = hook
-    if (event === 'ui.close' && matcher.id === 'ask') hooks['close'] = hook
-  }) as never, {})
-  const state = new Map<string, unknown>()
+  const hooks = ownHooks((event, matcher) => {
+    if (matcher.command === 'cadence:cad-release') return 'typed'
+    return event === 'ui.close' && matcher.id === 'ask' && 'close'
+  })
+  const { state } = memory()
   const logged: string[] = []
   const replies = [LEFT_ON_LINE, { ...LEFT, saved: '' }]
   // the panel puts the keyboard on the question last of all
@@ -1009,13 +1004,7 @@ test('closing the panel on the question about a patch says it is not in yet', as
   const shown = new Promise<void>(resolve => { isShown = resolve })
   const $ = {
     plugin: { root: '/plugin' },
-    state: {
-      get: async (at: { key: string }) => ({ value: state.get(at.key), version: 0 }),
-      set: async (at: { key: string }, value: unknown) => {
-        state.set(at.key, value)
-        return { isSet: true, version: 0 }
-      },
-    },
+    state,
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
     agent: { list: async () => [] },
     env: { set: async () => ({}) },
@@ -1157,12 +1146,8 @@ test("Claude's calls of the program get how full the session is, and nothing whi
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
-  type Hook = (...args: unknown[]) => unknown
-  const hooks: Record<string, Hook> = {}
-  register(((event: string, matcher: { command?: unknown; tool?: unknown } | Hook, hook: Hook) => {
-    if (typeof matcher === 'function') hooks[event] = matcher
-    else if (matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') hooks[event] = hook
-  }) as never, {})
+  const hooks = ownHooks((event, matcher) =>
+    (typeof matcher === 'function' || matcher.tool === 'Bash' || matcher.command === 'cadence:cad-next') && event)
   const clock = mock.clock(on)
   const timers: (() => void)[] = []
   const at = {
