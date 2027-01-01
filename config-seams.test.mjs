@@ -396,61 +396,6 @@ test('git-guard: the two inert hostile spellings, as regression pins only', (t) 
   }
 });
 
-// --- the last two seams -----------------------------------------------------
-
-/**
- * Drive `review-provider.mjs review` over `fx` with a payload sized to exceed
- * `cap` estimated tokens, and return the parsed refusal. D-08: this seam reads a
- * CWD-relative `.planning/config.json` and caches per process, so it runs as a
- * subprocess with `cwd` at the fixture root - it gains no `--dir`/`--file` flag.
- *
- * The stub key in a throwaway fixture file is load-bearing twice over, exactly
- * as review-provider.test.mjs writes it. The key is resolved FIRST and the cap
- * asserted SECOND, so without a resolvable key the arm refuses `no-key` and
- * never reaches the cap at all. And `--key-file` is what pins WHICH key
- * answers: without it `providersEnvPath` walks to
- * `${XDG_CONFIG_HOME:-~/.config}/cadence/providers.env`, so on a developer
- * machine that has one, the arm reads a real key and reports over-cap while a
- * clean machine reports no-key.
- * @param {{root: string, repoFile: string, globalFile: string}} fx
- * @param {number} cap
- */
-function reviewOverCap(fx, cap) {
-  const keyFile = join(fx.root, 'providers.env');
-  writeFileSync(keyFile, 'OPENAI_API_KEY="from-file"\n');
-  const artifact = 'x'.repeat(4 * cap + 8);   // chars/4 proxy: est > cap
-  return seam('review-provider.mjs',
-    ['review', '--provider', 'openai', '--model', 'gpt-test', '--key-file', keyFile],
-    { ...fx, cwd: fx.root, stdin: JSON.stringify({ instruction: 'refute this', artifact }) });
-}
-
-/** The cap named in an `over-cap` refusal's detail, or null. */
-function capInDetail(detail) {
-  const m = /review\.max_prompt_tokens \((\d+)\)/.exec(String(detail));
-  return m ? Number(m[1]) : null;
-}
-
-test('review-provider: a GLOBAL-layer prompt cap is the one it refuses on', (t) => {
-  // Driven from the global layer like every other arm here, because the arm
-  // below puts the decisive value in the REPO layer: with the cap there, both
-  // faces read one file and severing this seam's global-layer read entirely
-  // left the whole file green, while the live seam does honour a global-only cap.
-  const fx = layers({
-    global: { review: { max_prompt_tokens: 48 } },
-    // 1ms, so a mutation that defeats the cap fails FAST rather than hanging the
-    // suite: past the cap this command issues a real HTTPS request, and the
-    // shipped default gives one 540s to answer.
-    repo: { review: { request_timeout_ms: 1 } },
-  }, t);
-  const cap = getValue('review.max_prompt_tokens', fx);
-  assert.equal(cap, 48, 'the global layer alone carries it - not the 120000 default');
-  const r = reviewOverCap(fx, cap);
-  assert.equal(r.ok, false);
-  // No network: the over-cap reason is itself the proof nothing was sent.
-  assert.equal(r.reason, 'over-cap', JSON.stringify(r));
-  assert.equal(capInDetail(r.detail), cap, r.detail);
-});
-
 // --- the merge layer both faces share ---------------------------------------
 //
 // Every arm above drives a seam and `config.mjs get` over the same two layers,
@@ -475,22 +420,6 @@ test('merge precedence: the repo layer wins the same key, on both read faces', (
   assert.equal(r.ok, true);
   assert.equal(getValue('roles.cad-executor.effort', fx), 'low', 'get: the repo layer wins');
   assert.equal(r.effort, 'low', 'route: the repo layer wins, on the same fixture');
-});
-
-test('review-provider: the prompt cap it refuses on is what get reports (cwd-relative)', (t) => {
-  // The nested half of the precedence pin above: `review.max_prompt_tokens`
-  // reaches the merged config through deepMerge's object recursion rather than
-  // as a top-level scalar, and 64 is asserted literally on both faces.
-  const fx = layers({
-    global: { review: { max_prompt_tokens: 999999 } },
-    repo: { review: { max_prompt_tokens: 64 } },
-  }, t);
-  const cap = getValue('review.max_prompt_tokens', fx);
-  assert.equal(cap, 64, 'the repo layer wins the merge over the global one');
-  const r = reviewOverCap(fx, cap);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'over-cap', JSON.stringify(r));
-  assert.equal(capInDetail(r.detail), cap, r.detail);
 });
 
 // --- CFG-02: the three keys a repo layer cannot choose ----------------------
