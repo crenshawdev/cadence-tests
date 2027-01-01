@@ -559,10 +559,10 @@ test('a commit or merge after a command that can move the branch or the reposito
   assert.match(guard('git switch main && git commit -m x', feat).permissionDecisionReason, /comes after a command/);
 });
 
-test('a cd is followed only when it surely ran, && joins it and its path is absolute, and a wrapped switch still counts', (t) => {
+test('a cd is followed only when it surely ran and its path is absolute, and a wrapped switch still counts', (t) => {
   const feat = project(t, 'feat');
   const main = project(t, 'main');
-  for (const command of [`cd ${feat}; git commit -m x`, `cd ${feat} || git commit -m x`, `cd ${feat} & git commit -m x`,
+  for (const command of [`cd ${feat} || git commit -m x`, `cd ${feat} & git commit -m x`,
     `cd ${feat} | git commit -m x`, 'cd nosuch; git commit -m x', `true || cd ${feat} && git commit -m x`,
     `echo x | cd ${feat} && git commit -m x`, `CDPATH=${dirname(feat)}; cd ${basename(feat)} && git commit -m x`]) {
     assert.equal(guard(command, main)?.permissionDecision, 'ask', command);
@@ -577,6 +577,23 @@ test('a cd is followed only when it surely ran, && joins it and its path is abso
     '[ "$(git cat-file blob HEAD:x)" = y ] || git commit -m x', '{ git add .; } && git commit -m x']) {
     assert.equal(guard(command, feat), null, command);
   }
+});
+
+test('a cd to a folder that exists is followed past a ; or a new line', (t) => {
+  const feat = project(t, 'feat');
+  const main = project(t, 'main');
+  for (const after of ['; ', '\n']) {
+    assert.equal(guard(`cd ${feat}${after}git commit -m x`, feat), null);
+    assert.equal(guard(`cd ${main}${after}git commit -m x`, feat)?.permissionDecision, 'ask');
+    assert.equal(guard(`cd ${feat}/nosuch${after}git commit -m x`, feat)?.permissionDecision, 'ask');
+    assert.equal(guard(`cd ${feat}${after}git switch main; git commit -m x`, feat)?.permissionDecision, 'ask');
+  }
+});
+
+test('a second commit in one command lands on the same branch as the first', (t) => {
+  const command = 'git commit -m x a; git show --stat HEAD; git commit -m y b';
+  assert.equal(guard(command, project(t, 'feat')), null);
+  assert.equal(guard(command, project(t, 'main'))?.permissionDecision, 'ask');
 });
 
 test('the moved-branch ask is judged in the project the commit lands in, not the session directory', (t) => {
