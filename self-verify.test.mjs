@@ -1714,12 +1714,10 @@ const CLEAN_B = ['<process>', '2. Fire the plan trigger.',
 
 test('check 13: the live tree satisfies every register row', () => {
   assert.deepEqual(deferredReadIssues(REPO), []);
-  const roles = DEFERRED_READS.find((r) => r.reference === 'workflows/config-roles.md');
-  assert.deepEqual(roles.anchors, ['Roles interview (`--roles`)', 'Stakes migration']);
   for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 2);
+  assert.equal(DEFERRED_READS.length, 1);
   assert.throws(() => DEFERRED_READS.push({}));
-  assert.throws(() => roles.anchors.push('elsewhere'));
+  assert.throws(() => DEFERRED_READS[0].anchors.push('elsewhere'));
 });
 
 test('check 13: a clean pair passes', (t) => {
@@ -1739,31 +1737,34 @@ test('check 13: deferred-read-unread when a Read sentence is missing', (t) => {
   assert.match(issues[0].detail, /references\/review\.md/);
 });
 
-const rolesRead = readSentence('workflows/config-roles.md');
+/** A reference two arms of one workflow need, each with a Read of its own. */
+const TWO_ARMS = {
+  skill: 'cad-c', reference: 'workflows/roles.md', anchors: ['Interview', 'Migration'],
+  read_paragraphs: 2, file: 'cadence-core/workflows/c.md',
+};
+const armRead = readSentence(TWO_ARMS.reference);
 
-function rolesIssues(t, migration) {
-  const root = deferredFixture(t, { 'cad-config': '' });
+function armsIssues(t, migration) {
+  const root = deferredFixture(t, { 'cad-c': '' });
   const workflow = join(root, 'cadence-core', 'workflows');
   mkdirSync(workflow, { recursive: true });
-  writeFileSync(join(workflow, 'config.md'), [
-    '## Roles interview (`--roles`)', rolesRead, migration,
-  ].join('\n'));
-  return deferredReadIssues(root);
+  writeFileSync(join(workflow, 'c.md'), ['## Interview', armRead, migration].join('\n'));
+  return deferredReadIssues(root, [TWO_ARMS]);
 }
 
-test('check 13: both routes into the roles workflow need a read', (t) => {
-  const migration = '## Stakes migration\n';
-  assert.deepEqual(rolesIssues(t, migration + rolesRead), []);
-  const issues = rolesIssues(t, migration);
+test('check 13: both arms that need a reference need a read', (t) => {
+  const migration = '## Migration\n';
+  assert.deepEqual(armsIssues(t, migration + armRead), []);
+  const issues = armsIssues(t, migration);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Stakes migration/);
+  assert.match(issues[0].detail, /Migration/);
   assert.match(issues[0].detail, /1 of 2/);
 });
 
 test('check 13: moving a read into a different block leaves the migration uncovered', (t) => {
-  const issues = rolesIssues(t, `## Stakes migration\n<guardrails>\n${rolesRead}\n</guardrails>`);
+  const issues = armsIssues(t, `## Migration\n<guardrails>\n${armRead}\n</guardrails>`);
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Stakes migration/);
+  assert.match(issues[0].detail, /Migration/);
 });
 
 test('check 13: a read in the wrong step does not answer for the right one', (t) => {
@@ -1775,9 +1776,9 @@ test('check 13: a read in the wrong step does not answer for the right one', (t)
 });
 
 test('check 13: deleting the migration itself is reported', (t) => {
-  const issues = rolesIssues(t, '');
+  const issues = armsIssues(t, '');
   assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Stakes migration/);
+  assert.match(issues[0].detail, /Migration/);
 });
 
 test('check 13: restating a reference inline instead of Reading it is caught', (t) => {
@@ -2237,16 +2238,6 @@ function assertUnregistered(t, prose, checked, kind, detail) {
   assert.match(hits[0].detail, detail);
 }
 
-/** A registered `file` carrying `line` gets exactly one `kind` problem, pointing at conventions.md. */
-function assertRegisteredInline(t, file, line, kind) {
-  const root = fixture(t, 'nothing to see\n');
-  writeFileSync(join(root, file), line);
-  const hits = run(['--root', root]).problems.filter((p) => p.kind === kind);
-  assert.equal(hits.length, 1, JSON.stringify(hits));
-  assert.equal(hits[0].file, file);
-  assert.match(hits[0].detail, /conventions\.md/);
-}
-
 /** Prose that merely names the thing reports no kind under `prefix`. */
 function assertQuiet(t, prose, prefix) {
   assert.deepEqual(run(['--root', fixture(t, prose)]).problems
@@ -2259,27 +2250,21 @@ function assertLiveClean(kinds) {
   for (const kind of kinds) assert.deepEqual(p.filter((x) => x.kind === kind), []);
 }
 
-test('check 20: a registered site back on the transcript reports the inline kind', (t) => {
-  // Removing the redirect would print the entire catalog.
-  assertRegisteredInline(t, 'cadence-core/workflows/config-menu.md',
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog\n', 'bulk-output-inline');
-});
-
 test('check 20: a prescribed bulk call no register row classifies is reported', (t) => {
   // `cadence-core/workflows/x.md` is a synthetic surface, so nothing in the
   // shipped register speaks for it - which is exactly the new site.
-  assertUnregistered(t, 'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog --all\n',
-    /bulk-output/, 'bulk-output-unregistered', /--all/);
+  assertUnregistered(t, 'git diff main..HEAD\n',
+    /bulk-output/, 'bulk-output-unregistered', /main\.\.HEAD/);
 });
 
 test('check 20: prose that merely names a bulk call stays green through the CLI', (t) => {
-  assertQuiet(t, 'the sentence match reads what `catalog` answers.\n', 'bulk-output-');
+  assertQuiet(t, 'the reviewer reads what `git diff` prints.\n', 'bulk-output-');
 });
 
 test('check 20: the LIVE tree is clean of all three bulk-output codes', () => {
   // The synthetic roots above prove the check can fail. This one proves the
   // TREE passes it, which is the half a fixture can never state - and it is
-  // what makes a site that goes back to reading the whole catalog into the
+  // what makes a site that goes back to reading a whole diff into the
   // transcript redden the suite as well as the linter.
   assertLiveClean(['bulk-output-inline', 'bulk-output-unregistered', 'bulk-output-unclear']);
 });
@@ -2293,19 +2278,13 @@ test('check 20: the LIVE tree is clean of all three bulk-output codes', () => {
 // something and this is the something.
 
 test('check 21: a fixed shared scratch path reaches problems, naming the surface', (t) => {
-  // Synthetic prose at a REGISTERED path, so check 20 stays quiet about it -
-  // the line carries the redirect that check demands and shares the fixed name
-  // this one refuses, which is exactly the pair the two checks split.
-  const root = fixture(t, 'nothing to see\n');
-  writeFileSync(join(root, 'cadence-core', 'workflows', 'config-menu.md'),
-    'node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" catalog > "${TMPDIR:-/tmp}/cad-catalog.json"\n');
+  const root = fixture(t, 'git log > "${TMPDIR:-/tmp}/cad-log.txt"\n');
   const j = run(['--root', root]);
   assert.match(j.checked, /scratch-path/);
   const hits = j.problems.filter((p) => p.kind === 'scratch-shared-path');
   assert.equal(hits.length, 1, JSON.stringify(j.problems));
-  assert.equal(hits[0].file, 'cadence-core/workflows/config-menu.md');
+  assert.equal(hits[0].file, 'cadence-core/workflows/x.md');
   assert.match(hits[0].detail, /mktemp/);
-  assert.deepEqual(j.problems.filter((p) => p.kind === 'bulk-output-inline'), []);
 });
 
 test('check 21: an unguarded read-back reaches problems through the CLI', (t) => {

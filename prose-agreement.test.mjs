@@ -5,7 +5,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { weighAll } from '../cadence-core/bin/lib/surface-weight.mjs';
 import { DEFERRED_READS, deferredReadIssues } from '../cadence-core/bin/lib/deferred-reads.mjs';
-import { BULK_OUTPUT } from '../cadence-core/bin/lib/bulk-output.mjs';
 import { DATA_RULE } from '../cadence-core/bin/lib/data-rule.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
@@ -69,13 +68,6 @@ test('the reviewer brief costs under 1% of the default review.max_prompt_tokens'
 
   assert.ok(brief.estTokens < cap / 100,
     `the brief estimates ${brief.estTokens} tokens, over 1% of the ${cap} default cap`);
-});
-
-test('the catalog goes to a fresh file before the menu reads it back', () => {
-  assert.match(reference('conventions'), /> "\$D\/<name>"/);
-  const redirects = BULK_OUTPUT.filter((row) => row.transport === 'redirect');
-  assert.deepEqual(redirects.map((row) => row.call), ['catalog']);
-  ordered(doc(redirects[0].surface), 'mktemp -d', 'config.mjs" catalog > "$D/catalog.json"', "node -e '");
 });
 
 test('a question waits for its answer: four options at most, a recommended one first, nothing pre-selected', () => {

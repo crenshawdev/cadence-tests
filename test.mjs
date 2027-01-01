@@ -48,7 +48,7 @@ const GROUPS = Object.freeze({
   routing: ['route', 'rung-agent', 'retired-keys',
     'config', 'config-seams', 'dispatch-phrasing'],
   // Everything that touches a real repository.
-  git: ['git-guard', 'git-segments', 'worktree-base',
+  git: ['git-guard', 'git-segments',
     'redact-url'],
   // Include every planning-* test so the planning group covers all subcommands.
   planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],

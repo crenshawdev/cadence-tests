@@ -19,9 +19,9 @@ const X = 'cadence-core/workflows/x.md';
 /** A synthetic register row. */
 const row = (over = {}) => ({
   surface: X,
-  shape: 'config catalog',
-  call: 'catalog --group <name>',
-  bytes: 60763,
+  shape: 'git diff',
+  call: 'git diff <a>..<b>',
+  bytes: 'unbounded',
   measured: '2026-11-08',
   transport: 'redirect',
   ...over,
@@ -29,9 +29,6 @@ const row = (over = {}) => ({
 
 /** Run the rule over one synthetic surface. */
 const issues = (text, rows) => bulkOutputIssues(X, text, rows);
-
-/** A prescribing line for the `config.mjs` shape. */
-const seamLine = (args) => `node "\${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" ${args}`;
 
 // --- the register itself -----------------------------------------------------
 
@@ -46,11 +43,9 @@ test('the register and the shape list are frozen, rows and all', () => {
   for (const s of BULK_SHAPES) assert.equal(Object.isFrozen(s), true, `${s.shape} is a mutable shape`);
 });
 
-// CADENCE-CENSUS: bulk-output-register | asserts: the register is 1 row, 1 redirect and 0 file
+// CADENCE-CENSUS: bulk-output-register | asserts: the register has no rows
 test('the register pins its row count', () => {
-  assert.equal(BULK_OUTPUT.length, 1);
-  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'redirect').length, 1);
-  assert.equal(BULK_OUTPUT.filter((r) => r.transport === 'file').length, 0);
+  assert.equal(BULK_OUTPUT.length, 0);
 });
 
 test('every row is well formed, and every row owing no redirect carries a reason', () => {
@@ -88,38 +83,37 @@ test('a converted row reports the site that goes back to riding the transcript',
   // states, so the tree holds no illustration of the fixed shared path SCR-01
   // removed - check 21 (lib/scratch-path.mjs) is what enforces that shape, and
   // this check is blind to it either way.
-  const clean = issues(seamLine('catalog --group <name> > "$D/catalog.json"'), rows);
+  const clean = issues('git diff <a>..<b> > "$D/x.diff"', rows);
   assert.deepEqual(clean, [], JSON.stringify(clean));
-  const back = issues(seamLine('catalog --group <name>'), rows);
+  const back = issues('git diff <a>..<b>', rows);
   assert.equal(back.length, 1, JSON.stringify(back));
   assert.equal(back[0].kind, CODES.inline);
   assert.match(back[0].detail, /conventions\.md/);
 });
 
 test('a prescribed call no row classifies is reported, never passed over', () => {
-  const out = issues(seamLine('catalog --group <current>'), []);
+  const out = issues('git diff <a>..<current>', []);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
-  assert.match(out[0].detail, /--group <current>/);
+  assert.match(out[0].detail, /<a>\.\.<current>/);
 });
 
 test('a call is matched on the call, not on the shape alone', () => {
   // Two prescriptions of one shape in one surface: the redirected one is
   // registered, the other is not, and the register must tell them apart.
-  const rows = [row({ call: 'catalog --group <name>' })];
-  const out = issues(seamLine('catalog --advanced'), rows);
+  const rows = [row()];
+  const out = issues('git diff --cached', rows);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
 });
 
 test('a reasoned no-transport row is silent, redirect or not', () => {
   const rows = [row({ transport: 'none', reason: 'measured under the threshold' })];
-  assert.deepEqual(issues(seamLine('catalog --group <name>'), rows), []);
+  assert.deepEqual(issues('git diff <a>..<b>', rows), []);
 });
 
 test('a `file` row settles a site whose destination is named off the call line', () => {
   const rows = [row({
-    shape: 'git diff', call: 'git diff <a>..<b>', bytes: 'unbounded',
     transport: 'file', reason: 'the step writes it to a path named on the next line',
   })];
   assert.deepEqual(issues('On a fire, write `git diff <a>..<b>` to\n`<plandir>/x.diff`.\n', rows), []);
@@ -134,18 +128,14 @@ test('an occurrence the scan cannot delimit is reported as its own kind', () => 
 
 test('a register row for that surface and shape settles an undelimitable one', () => {
   const rows = [row({
-    shape: 'git diff', call: 'git diff <a>..<b>', bytes: 'unbounded',
     transport: 'none', reason: 'a prose mention wrapped across two lines, issuing nothing',
   })];
   assert.deepEqual(issues('and independent; only the `git diff\n<a>..<b>` waits, since\n', rows), []);
 });
 
 test('prose that merely NAMES a call needs no row and is never reported', () => {
-  // Both discriminators at once: a sentence with no `config.mjs` on it, and
-  // one that has it but closes the call with a backtick.
-  assert.deepEqual(issues('the sentence match reads what `catalog` answers\n', []), []);
-  assert.deepEqual(issues('| `memory.backend` | universal | `bin/config.mjs catalog` - every setting |\n', []), []);
-  assert.deepEqual(issues('`config.mjs catalog`. Every claim below about the TAG is pinned.\n', []), []);
+  assert.deepEqual(issues('the reviewer reads what `git diff` prints\n', []), []);
+  assert.deepEqual(issues('`git diff`. Every claim below about the range is pinned.\n', []), []);
 });
 
 test('a `git diff` its own flags already bound is never reported', () => {
@@ -162,22 +152,22 @@ test('a `git diff` that is neither a range nor --cached is out of the watched se
 
 test('a row classifies its own surface only', () => {
   const out = bulkOutputIssues('cadence-core/workflows/y.md',
-    seamLine('catalog --group <name>'), [row()]);
+    'git diff <a>..<b>', [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.unregistered);
   assert.equal(out[0].file, 'cadence-core/workflows/y.md');
 });
 
 test('an angle-bracket placeholder is not read as a redirect', () => {
-  // The closing bracket of <file> is part of the placeholder.
-  const out = issues(seamLine('catalog --group <name>'), [row()]);
+  // The closing bracket of <b> is part of the placeholder.
+  const out = issues('git diff <a>..<b>', [row()]);
   assert.equal(out.length, 1, JSON.stringify(out));
   assert.equal(out[0].kind, CODES.inline);
 });
 
 test('two occurrences of one registered call are one row, not a second site', () => {
   const rows = [row({
-    shape: 'git diff', call: 'git diff --cached', bytes: 'unbounded',
+    call: 'git diff --cached',
     transport: 'none', reason: 'the reviewer re-runs it in the cwd it inherits',
   })];
   assert.deepEqual(issues('shape (b) is `git diff --cached` plus the paths\nand `git diff --cached` again below\n', rows), []);
