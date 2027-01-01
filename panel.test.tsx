@@ -322,6 +322,96 @@ test('/cad-next opens the window with the marks and the epics, and c starts the 
   await ui.unmount()
 })
 
+const PLANNER = {
+  setting: 'roles.cad-planner.model', tab: 'Plan', plain: { name: "Planner's model", about: 'What the agent that writes the plan runs on' }, takes: 'session or opus', instead: null,
+  choices: [{ value: 'session', about: 'the model your session runs on' }, { value: 'opus', about: 'for most coding and other complex work' }],
+  here: { value: 'session', from: 'Cadence' }, for_all: { value: 'session', from: 'Cadence' },
+}
+const PROTECTED = {
+  ...PLANNER, setting: 'git.on_protected', tab: 'Git', plain: { name: 'Commit or merge on a protected branch', about: 'What happens when Claude commits on one' },
+  choices: [{ value: 'ask', about: 'asks you each time' }, { value: 'refuse', about: 'blocks it' }],
+  here: { value: 'refuse', from: 'all projects' }, for_all: { value: 'refuse', from: 'all projects' },
+}
+const BYPASS = {
+  ...PLANNER, setting: 'git.guard_bypass', tab: 'Git', plain: { name: 'Skip the check before a push or commit', about: 'Whether pushes go through unchecked' },
+  choices: [{ value: 'true', about: 'they go through' }, { value: 'false', about: 'they are checked' }],
+  here: { value: 'false', from: 'Cadence' }, for_all: null,
+}
+
+// The settings with their panel open, and a program that saves each change into them unless `refuse` says why not.
+async function openedSettings($: Engine, on: On, { typed = '', refuse = '' } = {}) {
+  const seen = terminal(on)
+  let lines: (typeof PLANNER | typeof BYPASS)[] = [PLANNER, PROTECTED, BYPASS]
+  const sent: object[] = []
+  const opening = typed ? { tab: 'Git', setting: typed } : { tab: 'Plan', setting: null }
+  program(on, ({ session, agentsWorking, ...request }: { typed?: string; session?: string; agentsWorking?: boolean }) => {
+    const settings = () => ({ opening, has_project: true, lines })
+    if (!request.typed || request.typed === typed) return { needs: 'questions', title: 'Change a setting', settings: settings() }
+    sent.push(request)
+    if (refuse) return { ok: false, detail: refuse }
+    const isForAll = request.typed.startsWith('--global ')
+    const [setting, value] = request.typed.replace('--global ', '').split('=')
+    const now = { value: value!, from: isForAll ? 'all projects' : 'this project' }
+    lines = lines.map(line => (line.setting !== setting ? line : isForAll ? { ...line, for_all: now } : { ...line, here: now }) as typeof line)
+    return { done: true, saved: 'Saved ' + request.typed, settings: settings() }
+  })
+  const said = await $.command.run({ command: 'cadence:cad-config', args: typed, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 150 } } as never) as { text: string }
+  const ui = await $.ui.mount({ ...PANE, requestId: 'settings', props: { ...PANE.props, title: 'Settings', placement: 'full', bodyColumns: 150, scroll: { offset: 0, bodyRows: 30 } } })
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await ui.key({ key })
+  }
+  const drawn = async (text: RegExp) => (await ui.findAll({ type: 'Text', text })).map(one => one.text)
+  return { seen, sent, said: said.text, ui, press, drawn }
+}
+
+test('/cad-config opens its panel on the tab and the setting of the word, and the arrows look through it', async ($, on) => {
+  const { seen, said, ui, press, drawn } = await openedSettings($, on, { typed: 'git.guard_bypass' })
+  expect(said).toBe('The settings are open in a full window.')
+  expect(seen.panes).toEqual([{ id: 'settings', isPlaced: true }])
+  expect(await drawn(/^Whether pushes go through unchecked\nfalse: they are checked$/)).toHaveLength(1)
+  expect(await drawn(/^● Commit or merge on a protected branch +git\.on_protected +refuse  all projects/)).toHaveLength(1)
+  expect(await drawn(/^  Skip the check before a push or commit  git\.guard_bypass +false +Cadence/)).toHaveLength(1)
+  await press('up')
+  expect(await drawn(/^What happens when Claude commits on one\nrefuse: blocks it$/)).toHaveLength(1)
+  await press('left')
+  expect(await drawn(/^  Planner's model  roles\.cad-planner\.model  session  Cadence/)).toHaveLength(1)
+  expect(await drawn(/git\.on_protected/)).toHaveLength(0)
+  await press('right', 'down')
+  expect(await drawn(/^Whether pushes go through unchecked/)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('a choice is saved as the line you would type, for this project or for all, and d takes it out', async ($, on) => {
+  const { sent, ui, press, drawn } = await openedSettings($, on)
+  await press('return')
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await press('down', 'return')
+  expect(await drawn(/^● Planner's model .* opus +this project/)).toHaveLength(1)
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(0)
+  expect(await drawn(/^✓ Saved roles\.cad-planner\.model=opus$/)).toHaveLength(1)
+  await press('s')
+  expect(await drawn(/^  Planner's model .* session +Cadence, but this project has opus/)).toHaveLength(1)
+  await press('return', 'down', 'return', 's', 'd')
+  expect(sent).toEqual([
+    { typed: 'roles.cad-planner.model=opus' }, { typed: '--global roles.cad-planner.model=opus' }, { typed: 'roles.cad-planner.model=' },
+  ])
+  await press('right', 'd')
+  expect(await drawn(/^✗ This value is the one for all projects\. Press s first, then d\.$/)).toHaveLength(1)
+  await press('s', 'down', 'return', 'd')
+  expect(await drawn(/^    true/)).toHaveLength(0)
+  expect(await drawn(/It's only for one project, so it can't be changed from here\./)).toHaveLength(1)
+  expect(sent).toHaveLength(3)
+  await ui.unmount()
+})
+
+test('a refused choice says why and leaves the choices open', async ($, on) => {
+  const { ui, press, drawn } = await openedSettings($, on, { refuse: 'the disk is full' })
+  await press('return', 'down', 'return')
+  expect(await drawn(/^✗ the disk is full$/)).toHaveLength(1)
+  expect(await drawn(/^    opus     for most coding/)).toHaveLength(1)
+  await ui.unmount()
+})
+
 test('closing a panel asks first when something would be lost, from Escape in the panel or the chat and from the ✕', async () => {
   // The test kit can't press a key in a pane, so this runs the panel's own hooks.
   type Hook = (...args: unknown[]) => Promise<unknown>
