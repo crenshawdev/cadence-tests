@@ -1356,6 +1356,44 @@ test("the builder's row follows what the program says it's doing", async ($, on)
   await ui.unmount()
 })
 
+// The prompt an agent gets from Claude.
+const PROMPT = '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n{"role":"cad-planner","typed":"34"}\nCADENCE'
+
+// Stands in for Claude Code, and keeps the prompt of each agent that starts.
+function started(on: On) {
+  const prompts: string[] = []
+  on('agent.spawn', (_, e) => {
+    prompts.push(e.prompt)
+    return { model: 'opus' }
+  })
+  return prompts
+}
+
+test('an agent of Cadence starts with its whole order under the command, and any other with its own prompt', async ($, on) => {
+  terminal(on)
+  const asked: unknown[] = []
+  const order = { item: { id: 34 }, pages: ['a long page\n'.repeat(3000)] }
+  program(on, (request, argv) => {
+    asked.push([...argv.slice(-2), request])
+    return order
+  })
+  const prompts = started(on)
+  await $.agent.spawn({ prompt: PROMPT, subagentType: 'cadence:cad-planner' } as never)
+  expect(prompts).toEqual([PROMPT + '\n\n' + JSON.stringify({ ok: true, ...order })])
+  await $.agent.spawn({ prompt: PROMPT, subagentType: 'general-purpose' } as never)
+  expect(prompts[1]).toBe(PROMPT)
+  expect(asked).toEqual([['cad-next', 'agent', { role: 'cad-planner', typed: '34' }]])
+})
+
+test("an agent the program has no order for doesn't start, and the error says why", async ($, on) => {
+  terminal(on)
+  program(on, () => ({ ok: false, detail: "Item 34 isn't waiting for cad-planner", hint: 'stop here' }))
+  const prompts = started(on)
+  const answer = await $.agent.spawn({ prompt: PROMPT, subagentType: 'cadence:cad-planner' } as never)
+  expect(answer.deny).toBe("Item 34 isn't waiting for cad-planner\nstop here")
+  expect(prompts).toEqual([])
+})
+
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
