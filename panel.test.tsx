@@ -1265,6 +1265,62 @@ test("after a reload the plugin's own copy isn't taken for one the session start
   expect(ran).toEqual(['unset CADENCE_COPY\n' + bash('agent').command])
 })
 
+// What the program answers to an agent's result, and everything the chat shows after that. "a" is one of Cadence's agents.
+function handingIn($: Engine, on: On) {
+  const seen = terminal(on)
+  const { logged } = chat(on)
+  seen.copy = COPY
+  seen.agents = [
+    { id: 'a', type: 'cadence:cad-planner', status: 'running' },
+    { id: 'other', type: 'general-purpose', status: 'running' },
+  ]
+  let stdout = ''
+  on('tool.run', (() => ({ result: { stdout, stderr: '', interrupted: false } })) as never)
+  on('agent.report', (_, e) => ({ text: e.text }))
+  // whether this ended the agent
+  const handIn = async (answer: object, by: { agentId?: string } = { agentId: 'a' }, after = '') => {
+    stdout = JSON.stringify({ ok: true, saved: 'Saved.', copy: COPY, ...answer }) + '\n' + after
+    const ran = await $.tool.run({ ...bash('agent'), ...by } as never)
+    return ran.isEnd === true
+  }
+  const report = async (agentId: string, text: string) =>
+    (await $.agent.report({ agentId, text, subagentType: 'cadence:cad-planner', status: 'completed' } as never)).text
+  return { logged, handIn, report }
+}
+
+const LINES = ['Will be fixed: Task 1: No header.', '2 findings were wrong.']
+
+test('an agent ends once its last result is saved, and the chat shows what the program says about it', async ($, on) => {
+  const { logged, handIn } = handingIn($, on)
+  expect(await handIn({ chat: LINES })).toBe(false)
+  expect(logged).toEqual(LINES)
+  logged.length = 0
+  expect(await handIn({ chat: LINES, agent_done: true })).toBe(true)
+  expect(logged).toEqual(LINES)
+  logged.length = 0
+
+  const last = { chat: LINES, agent_done: true }
+  expect(await handIn({ ...last, ok: false })).toBe(false)
+  expect(await handIn(last, { agentId: 'other' })).toBe(false)
+  expect(await handIn(last, {})).toBe(false)
+  expect(await handIn(last, { agentId: 'a' }, 'and more')).toBe(false)
+  expect(await handIn({ ...last, copy: copyOf(34) })).toBe(false)
+  expect(await handIn({ done: true })).toBe(false)
+  expect(logged).toEqual([])
+})
+
+test('Claude hears that the result of an ended agent is saved, and every other report as it is', async ($, on) => {
+  const { handIn, report } = handingIn($, on)
+  const none = 'No report was delivered. Ask the agent for it.'
+  await handIn({})
+  expect(await report('a', none)).toBe(none)
+  await handIn({ agent_done: true })
+  expect(await report('other', none)).toBe(none)
+  expect(await report('a', none)).toBe("Its result is saved, so there's no report to ask it for.")
+  // a message woke it up again
+  expect(await report('a', 'The README has it.')).toBe('The README has it.')
+})
+
 // Gives one answer that read this much. `by` says whose it is, and without an agent it's the session's own.
 function answering($: Engine, on: On) {
   let usage: object | null = null
@@ -1769,7 +1825,7 @@ test("an agent whose copy nobody knows anymore isn't woken up, and you hear what
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
   const hooks = ownHooks((event, matcher) =>
-    (typeof matcher === 'function' || matcher.command === NEXT_CALL || matcher.command === 'cadence:cad-next') && event)
+    (typeof matcher === 'function' || event === 'tool.run' || matcher.command === NEXT_CALL || matcher.command === 'cadence:cad-next') && event)
   const clock = mock.clock(on)
   const timers: (() => void)[] = []
   const at = {
@@ -1794,7 +1850,7 @@ function session(on: On) {
         return { skip: at.skip }
       },
     },
-    agent: { list: async () => [] },
+    agent: { list: async () => [{ id: 'a', type: 'cadence:cad-planner', status: 'completed' }] },
     state: memory().state,
     env: { get: async (name: string) => env[name], set: async (name: string, value?: string) => { env[name] = value } },
     clock: { after: (_: number, run: () => void) => timers.push(run) },
@@ -1822,6 +1878,12 @@ function session(on: On) {
       at.marks.push(env.CADENCE_AFTER_CLEAR)
       return { result: { stdout: JSON.stringify({ ok: true, ...answer }) + '\n' } }
     })
+  // an agent's result that's saved, with these lines for the chat
+  const handIn = (...chat: string[]) => {
+    env.CADENCE_COPY = COPY
+    return hooks['tool.run']!($, { ...bash('agent'), agentId: 'a' }, async () =>
+      ({ result: { stdout: JSON.stringify({ ok: true, copy: COPY, agent_done: true, chat }) } }))
+  }
   const say = (from: object) => hooks['prompt.submit']!($, { text: 'go on', origin: from }, next)
   // the end of Claude's turn, and what's left to do after it
   const end = async (reason = 'answer') => {
@@ -1839,7 +1901,7 @@ function session(on: On) {
     await end()
     return at.happened
   }
-  return Object.assign(at, { typed, call, say, end, clears })
+  return Object.assign(at, { typed, call, handIn, say, end, clears })
 }
 
 test('a safe point clears once the turn is over, shows the lines again and goes on with the item', async (_, on) => {
@@ -1852,6 +1914,18 @@ test('a safe point clears once the turn is over, shows the lines again and goes 
   await at.typed('8')
   expect(await at.clears('Item 8 is finished and merged into v7.\n\nMet: It works - It does.', { clears: true })).toEqual(
     ['clear', CLEARED, 'Item 8 is finished and merged into v7.', '', 'Met: It works - It does.'],
+  )
+})
+
+test("an agent's lines come back after a clear, between the other lines of that step", async (_, on) => {
+  const at = session(on)
+  await at.typed('8')
+  await at.call({ saved: 'Trying to prove 3 findings wrong.' })
+  await at.handIn(...LINES)
+  // nothing to say, so no blank line comes back
+  await at.handIn()
+  expect(await at.clears('Item 8 is built.')).toEqual(
+    ['clear', CLEARED, 'Trying to prove 3 findings wrong.', ...LINES, 'Item 8 is built.', 'line 8', 'cadence:cad-next 8'],
   )
 })
 
