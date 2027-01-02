@@ -1397,6 +1397,19 @@ test("an agent the program has no order for doesn't start, and the error says wh
   expect(prompts).toEqual([])
 })
 
+test("an agent whose order is too big to pass on doesn't start, and the error says so", async ($, on) => {
+  terminal(on)
+  on('process.run', (() => ({
+    value: { exitCode: 0, stdout: '{"ok":true,"changed":[{"fol', stderr: '', isStdoutTruncated: true, isStderrTruncated: false },
+  })) as never)
+  on('fs.exists', (() => ({ value: true })) as never)
+  const prompts = started(on)
+  const prompt = promptFor('cad-verifier', 37)
+  const answer = await $.agent.spawn({ prompt, subagentType: 'cadence:cad-verifier' } as never)
+  expect(answer.deny).toBe("the program's answer is too big: it's over 4 MB, the most Claude Code passes on")
+  expect(prompts).toEqual([])
+})
+
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
