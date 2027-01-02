@@ -58,9 +58,9 @@ function terminal(on: On, isPlaced = true) {
 }
 
 // Stands in for the program: what each request gets back.
-const program = (on: On, answer: (request: { typed?: string }) => object) =>
-  on('process.run', ((_: unknown, e: { init?: { stdin?: string } }) => ({
-    value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? '')) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+const program = (on: On, answer: (request: { typed?: string }, argv: string[]) => object) =>
+  on('process.run', ((_: unknown, e: { argv: string[]; init?: { stdin?: string } }) => ({
+    value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? ''), e.argv) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })) as never)
 
 type Hook = (...args: unknown[]) => Promise<unknown>
@@ -1214,10 +1214,10 @@ async function strip($: Engine) {
 // Stands in for the program where only the builder's words are asked for.
 function builderSays(on: On) {
   const said = { reply: { ok: true, doing: 'task 3 of 9' } as object, asked: new Set<string>() }
-  on('process.run', ((_: unknown, e: { argv: string[] }) => {
-    said.asked.add(e.argv.slice(-2).join(' '))
-    return { value: { exitCode: 0, stdout: JSON.stringify(said.reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  }) as never)
+  program(on, (_, argv) => {
+    said.asked.add(argv.slice(-2).join(' '))
+    return said.reply
+  })
   return said
 }
 
