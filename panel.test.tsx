@@ -1146,7 +1146,8 @@ test("Claude's calls of the program get how full the session is, and nothing whi
   expect(fills).toEqual([undefined, undefined, undefined, undefined, undefined])
 })
 
-const COPY = '/home/me/.claude/cadence/agents/item-33'
+const copyOf = (item: number | string) => '/home/me/.claude/cadence/agents/item-' + item
+const COPY = copyOf(33)
 
 // Claude Code's shell, which keeps every command it runs.
 function shell(on: On) {
@@ -1540,7 +1541,7 @@ test("without its copy of the database an agent of Cadence doesn't start, and th
   program(on, () => order)
   const prompts = started(on)
   const refused = async (prompt?: string) => (await spawn($, 'cadence:cad-planner', prompt)).deny
-  const noCopy = "Cadence couldn't give this agent its copy of the database, so it didn't start: "
+  const noCopy = "Cadence couldn't give this agent its copy of the database: "
   expect(await refused()).toBe(noCopy + 'your organization holds it')
   set = { deny: 'another plugin holds it' }
   expect(await refused()).toMatch(/^Cadence couldn't give this agent its copy of the database.*another plugin holds it/)
@@ -1577,6 +1578,100 @@ test("anybody else's agent starts with no copy set", async ($, on) => {
   await spawn($, 'general-purpose')
   expect(atStart).toEqual([undefined])
   expect(seen.copy).toBe(undefined)
+})
+
+// Agents of more than one item that start, get done and are woken up with a message. Each start can be held up.
+function wakingUp($: Engine, on: On) {
+  const seen = terminal(on)
+  const { clock, logged } = chat(on)
+  program(on, ({ typed }) => ({ copy: copyOf(typed!) }))
+  const at = { seen, clock, logged, held: undefined as Promise<void> | undefined, copies: [] as (string | undefined)[] }
+  on('agent.spawn', async (_, e) => {
+    await at.held
+    at.copies.push(seen.copy)
+    const id = e.resume?.agentId ?? e.description
+    seen.agents = [...seen.agents.filter(agent => agent.id !== id), { id, type: e.subagentType, status: 'running' }]
+    return { model: 'opus', agentId: id }
+  })
+  const type = 'cadence:cad-planner'
+  const start = (id: string, item: number) =>
+    $.agent.spawn({ prompt: promptFor('cad-planner', item), subagentType: type, description: id } as never)
+  const wake = (agentId: string, subagentType = type) =>
+    $.agent.spawn({ prompt: 'One more thing', subagentType, resume: { agentId } } as never)
+  const done = async (id: string) => {
+    seen.agents = seen.agents.map(agent => (agent.id === id ? { ...agent, status: 'completed' } : agent))
+    await clock.advance(1000)
+  }
+  return Object.assign(at, { start, wake, done })
+}
+
+const OTHER_ITEM = "An agent of another item is still at work on its own copy of the database. Once it's done, "
+
+test('an agent that a message wakes up has its copy of the database again before it goes on', async ($, on) => {
+  const at = wakingUp($, on)
+  await at.start('a', 33)
+  await at.done('a')
+  expect(at.seen.copy).toBe(undefined)
+  expect((await at.wake('a')).deny).toBe(undefined)
+  expect(at.copies).toEqual([COPY, COPY])
+  expect(at.logged).toEqual([])
+})
+
+test("an agent isn't woken up while one of another item is at work or being started, and it is after that", async ($, on) => {
+  const at = wakingUp($, on)
+  await at.start('twelve', 12)
+  await at.done('twelve')
+  const refused = async () => {
+    at.logged.length = 0
+    const { deny } = await at.wake('twelve')
+    expect(deny).toBe(OTHER_ITEM + 'send the message again.')
+    expect(at.logged).toEqual([deny])
+    expect(at.seen.copy).toBe(COPY)
+  }
+  let goOn = () => {}
+  at.held = new Promise(resolve => { goOn = resolve })
+  const starting = at.start('a', 33)
+  await at.clock.settle()
+  await refused()
+  goOn()
+  await starting
+  await refused()
+  await at.done('a')
+  expect((await at.wake('twelve')).deny).toBe(undefined)
+  expect(at.seen.copy).toBe(copyOf(12))
+})
+
+test("while a woken up agent is at work, one of another item doesn't start and one of its own item does", async ($, on) => {
+  const at = wakingUp($, on)
+  await at.start('twelve', 12)
+  await at.done('twelve')
+  await at.wake('twelve')
+  expect((await at.start('a', 33)).deny).toBe(OTHER_ITEM + '/cad-next 33 carries on.')
+  expect(at.seen.copy).toBe(copyOf(12))
+  expect((await at.start('b', 12)).deny).toBe(undefined)
+  expect(at.copies).toEqual([copyOf(12), copyOf(12), copyOf(12)])
+})
+
+test("an agent whose copy nobody knows anymore isn't woken up, and you hear what carries on", async ($, on) => {
+  const at = wakingUp($, on)
+  let messages: object = { value: [{ role: 'user', text: promptFor('cad-planner', 33) + '\n\n{}', toolUses: [] }] }
+  on('session.messages', (() => messages) as never)
+  const refused = async () => {
+    at.logged.length = 0
+    const { deny } = await at.wake('old')
+    expect(at.logged).toEqual([deny])
+    return deny
+  }
+  const unknown = "Cadence doesn't know this agent's copy of the database anymore, so it isn't woken up. "
+  expect(await refused()).toBe(unknown + '/cad-next 33 carries on.')
+  messages = { value: { deny: 'no transcript' } }
+  expect(await refused()).toBe(unknown + '/cad-next carries on.')
+  // this one breaks the hook
+  messages = { deny: 'the disk is gone' }
+  expect(await refused()).toMatch(/^Cadence couldn't give this agent its copy of the database: .*the disk is gone/)
+  expect(at.copies).toEqual([])
+  expect((await at.wake('other', 'general-purpose')).deny).toBe(undefined)
+  expect(at.copies).toEqual([undefined])
 })
 
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
