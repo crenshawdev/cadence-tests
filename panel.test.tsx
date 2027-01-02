@@ -1585,12 +1585,13 @@ function wakingUp($: Engine, on: On) {
   const seen = terminal(on)
   const { clock, logged } = chat(on)
   program(on, ({ typed }) => ({ copy: copyOf(typed!) }))
-  const at = { seen, clock, logged, held: undefined as Promise<void> | undefined, copies: [] as (string | undefined)[] }
+  const at = { seen, clock, logged, held: undefined as Promise<void> | undefined, isListed: true, copies: [] as (string | undefined)[] }
+  on('turn.complete', (_, e) => ({ text: e.answer }))
   on('agent.spawn', async (_, e) => {
     await at.held
     at.copies.push(seen.copy)
     const id = e.resume?.agentId ?? e.description
-    seen.agents = [...seen.agents.filter(agent => agent.id !== id), { id, type: e.subagentType, status: 'running' }]
+    if (at.isListed) seen.agents = [...seen.agents.filter(agent => agent.id !== id), { id, type: e.subagentType, status: 'running' }]
     return { model: 'opus', agentId: id }
   })
   const type = 'cadence:cad-planner'
@@ -1600,6 +1601,7 @@ function wakingUp($: Engine, on: On) {
     $.agent.spawn({ prompt: 'One more thing', subagentType, resume: { agentId } } as never)
   const done = async (id: string) => {
     seen.agents = seen.agents.map(agent => (agent.id === id ? { ...agent, status: 'completed' } : agent))
+    await endTurn($, { agentId: id })
     await clock.advance(1000)
   }
   return Object.assign(at, { start, wake, done })
@@ -1639,6 +1641,37 @@ test("an agent isn't woken up while one of another item is at work or being star
   await at.done('a')
   expect((await at.wake('twelve')).deny).toBe(undefined)
   expect(at.seen.copy).toBe(copyOf(12))
+})
+
+test("an agent that started and isn't on the list yet keeps its copy until it's listed or its turn ends, and never for good", async ($, on) => {
+  const at = wakingUp($, on)
+  await at.start('twelve', 12)
+  await at.done('twelve')
+  const startUnlisted = async () => {
+    at.isListed = false
+    await at.start('a', 33)
+    at.isListed = true
+    await at.clock.advance(3000)
+    expect((await at.wake('twelve')).deny).toBe(OTHER_ITEM + 'send the message again.')
+    expect(at.seen.copy).toBe(COPY)
+  }
+  const others = at.seen.agents
+  await startUnlisted()
+  at.seen.agents = [...others, { id: 'a', type: 'cadence:cad-planner', status: 'running' }]
+  await at.clock.advance(1000)
+  expect(at.seen.copy).toBe(COPY)
+  at.seen.agents = others
+  await at.clock.advance(1000)
+  expect(at.seen.copy).toBe(undefined)
+
+  await startUnlisted()
+  await at.done('a')
+  expect(at.seen.copy).toBe(undefined)
+
+  await startUnlisted()
+  await at.clock.advance(60_000)
+  expect(at.seen.copy).toBe(undefined)
+  expect((await at.wake('twelve')).deny).toBe(undefined)
 })
 
 test("while a woken up agent is at work, one of another item doesn't start and one of its own item does", async ($, on) => {
