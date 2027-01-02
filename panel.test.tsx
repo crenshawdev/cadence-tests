@@ -63,7 +63,7 @@ function terminal(on: On, isPlaced = true) {
 }
 
 // Stands in for the program: what each request gets back.
-const program = (on: On, answer: (request: { typed?: string }, argv: string[]) => object) =>
+const program = (on: On, answer: (request: { typed?: string; role?: string }, argv: string[]) => object) =>
   on('process.run', ((_: unknown, e: { argv: string[]; init?: { stdin?: string } }) => ({
     value: { exitCode: 0, stdout: JSON.stringify({ ok: true, ...answer(JSON.parse(e.init?.stdin ?? ''), e.argv) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })) as never)
@@ -1149,6 +1149,20 @@ test("Claude's calls of the program get how full the session is, and nothing whi
 const copyOf = (item: number | string) => '/home/me/.claude/cadence/agents/item-' + item
 const COPY = copyOf(33)
 
+// What the program's order says about the agent itself.
+const NAMES: Record<string, string> = {
+  'cad-planner': 'Planner', 'cad-plan-checker': 'Plan checker', 'cad-executor': 'Builder',
+  'cad-reviewer': 'Reviewer', 'page-reviewer': 'Code rules', 'cad-verifier': 'Verifier',
+}
+const orderFor = ({ role = '' }: { role?: string }) => ({ name: NAMES[role], copy: COPY })
+
+// Stands in for Claude Code starting an agent, which gets its description for an id.
+const startsAgents = (on: On) => on('agent.spawn', (_, e) => ({ model: 'opus', agentId: e.description }))
+
+// Starts an agent for this role the way Claude does.
+const startAgent = ($: Engine, id: string, role: string, item = 33) =>
+  $.agent.spawn({ prompt: promptFor(role, item), subagentType: 'cadence:' + role, description: id } as never)
+
 // Claude Code's shell, which keeps every command it runs.
 function shell(on: On) {
   const ran: string[] = []
@@ -1164,7 +1178,8 @@ const begin = ($: Engine) => $.session.start({ cwd: '/', surface: null, isIntera
 test("while an agent's copy of the database is set, only Cadence's agents run the program on it", async ($, on) => {
   const seen = terminal(on)
   mock.clock(on)
-  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  program(on, orderFor)
+  startsAgents(on)
   const ran = shell(on)
   await begin($)
   seen.copy = COPY
@@ -1184,7 +1199,7 @@ test("while an agent's copy of the database is set, only Cadence's agents run th
   expect(await runs(undefined, { tool: 'Bash', command: 'ls' })).toBe('ls')
 
   // neither is on the list
-  await $.turn.start({ text: promptFor('cad-planner', 33), turnId: 't-new', agentId: 'new' } as never)
+  await startAgent($, 'new', 'cad-planner')
   expect(await runs('new')).toBe(saves.command)
   expect(await runs('workflow')).toBe(kept)
 
@@ -1250,6 +1265,62 @@ test("after a reload the plugin's own copy isn't taken for one the session start
   expect(ran).toEqual(['unset CADENCE_COPY\n' + bash('agent').command])
 })
 
+// What the program answers to an agent's result, and everything the chat shows after that. "a" is one of Cadence's agents.
+function handingIn($: Engine, on: On) {
+  const seen = terminal(on)
+  const { logged } = chat(on)
+  seen.copy = COPY
+  seen.agents = [
+    { id: 'a', type: 'cadence:cad-planner', status: 'running' },
+    { id: 'other', type: 'general-purpose', status: 'running' },
+  ]
+  let stdout = ''
+  on('tool.run', (() => ({ result: { stdout, stderr: '', interrupted: false } })) as never)
+  on('agent.report', (_, e) => ({ text: e.text }))
+  // whether this ended the agent
+  const handIn = async (answer: object, by: { agentId?: string } = { agentId: 'a' }, after = '') => {
+    stdout = JSON.stringify({ ok: true, saved: 'Saved.', copy: COPY, ...answer }) + '\n' + after
+    const ran = await $.tool.run({ ...bash('agent'), ...by } as never)
+    return ran.isEnd === true
+  }
+  const report = async (agentId: string, text: string) =>
+    (await $.agent.report({ agentId, text, subagentType: 'cadence:cad-planner', status: 'completed' } as never)).text
+  return { logged, handIn, report }
+}
+
+const LINES = ['Will be fixed: Task 1: No header.', '2 findings were wrong.']
+
+test('an agent ends once its last result is saved, and the chat shows what the program says about it', async ($, on) => {
+  const { logged, handIn } = handingIn($, on)
+  expect(await handIn({ chat: LINES })).toBe(false)
+  expect(logged).toEqual(LINES)
+  logged.length = 0
+  expect(await handIn({ chat: LINES, agent_done: true })).toBe(true)
+  expect(logged).toEqual(LINES)
+  logged.length = 0
+
+  const last = { chat: LINES, agent_done: true }
+  expect(await handIn({ ...last, ok: false })).toBe(false)
+  expect(await handIn(last, { agentId: 'other' })).toBe(false)
+  expect(await handIn(last, {})).toBe(false)
+  expect(await handIn(last, { agentId: 'a' }, 'and more')).toBe(false)
+  expect(await handIn({ ...last, copy: copyOf(34) })).toBe(false)
+  expect(await handIn({ done: true })).toBe(false)
+  expect(logged).toEqual([])
+})
+
+test('Claude hears that the result of an ended agent is saved, and every other report as it is', async ($, on) => {
+  const { handIn, report } = handingIn($, on)
+  const none = 'No report was delivered. Ask the agent for it.'
+  await handIn({})
+  expect(await report('a', none)).toBe(none)
+  await handIn({ agent_done: true })
+  expect(await report('other', none)).toBe(none)
+  expect(await report('a', none)).toBe("Its result is saved, so there's no report to ask it for.")
+  // a message woke it up again
+  expect(await report('a', 'The README has it.')).toBe('The README has it.')
+})
+
 // Gives one answer that read this much. `by` says whose it is, and without an agent it's the session's own.
 function answering($: Engine, on: On) {
   let usage: object | null = null
@@ -1301,6 +1372,7 @@ const promptFor = (role: string, item: number) =>
 // Cadence's agents, with what they do that the plugin hears, and the strip above the prompt.
 function agentsOf($: Engine, on: On) {
   const answer = answering($, on)
+  startsAgents(on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('env.set', (() => ({ value: {} })) as never)
   // what Claude Code draws there itself
@@ -1309,8 +1381,10 @@ function agentsOf($: Engine, on: On) {
     return <Box />
   })
   const row = (id: string, type: string, startTime: number, status = 'running') => ({ id, type, startTime, status, contextWindowSize: 100 })
-  const starts = (agentId: string, role: string) =>
-    $.turn.start({ text: promptFor(role, 36), turnId: 't-' + agentId, agentId } as never)
+  const starts = async (agentId: string, role: string) => {
+    await startAgent($, agentId, role, 36)
+    await $.turn.start({ text: promptFor(role, 36), turnId: 't-' + agentId, agentId } as never)
+  }
   const answers = (agentId: string, percent: number) =>
     answer({ input_tokens: percent, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }, { agentId, turnId: 't-' + agentId })
   return { row, starts, answers }
@@ -1325,10 +1399,11 @@ async function strip($: Engine) {
   return { ui, texts, rows }
 }
 
-// Stands in for the program where only the builder's words are asked for.
+// Stands in for the program where only orders and the builder's words are asked for.
 function builderSays(on: On) {
   const said = { reply: { ok: true, doing: 'task 3 of 9' } as object, asked: new Set<string>() }
-  program(on, (_, argv) => {
+  program(on, (request, argv) => {
+    if (argv.at(-1) === 'agent') return orderFor(request)
     said.asked.add(argv.slice(-2).join(' '))
     return said.reply
   })
@@ -1403,6 +1478,7 @@ test('each agent at work has a row above the prompt in the order they started, l
 test('a bar is green below 50%, yellow from there and red from 75%', async ($, on) => {
   const seen = terminal(on)
   mock.clock(on)
+  program(on, orderFor)
   const { row, starts, answers } = agentsOf($, on)
   const { ui, texts } = await strip($)
   seen.agents = [row('r', 'cadence:cad-reviewer', 1)]
@@ -1425,7 +1501,7 @@ test('after a reload the rows are there and the old line is gone, and without a 
   seen.agents = [row('r', 'cadence:cad-reviewer-medium', 2), row('p', 'cadence:cad-planner', 1)]
   await reload()
   expect(seen.under).toEqual([undefined])
-  expect(await rows()).toEqual(['Planner', 'Reviewer'])
+  expect(await rows()).toEqual(['cadence:cad-planner', 'cadence:cad-reviewer-medium'])
   seen.surfaces = []
   await reload()
   expect(await rows()).toEqual([])
@@ -1437,7 +1513,7 @@ test('a release that cannot draw its panel has the line under the prompt to itse
   const clock = mock.clock(on)
   const { row, starts } = agentsOf($, on)
   const lines = [{ mark: '●', text: 'Checks: 0 of 1 passed' }]
-  program(on, () => ({ saved: '', text: 'on its way', lines, follow: { version: 'v7.0.0' } }))
+  program(on, (request, argv) => (argv.at(-1) === 'agent' ? orderFor(request) : { saved: '', text: 'on its way', lines, follow: { version: 'v7.0.0' } }))
   const { ui, rows } = await strip($)
   await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind: 'composer' } } as never)
   seen.agents = [row('r', 'cadence:cad-reviewer', 1)]
@@ -1632,10 +1708,8 @@ function wakingUp($: Engine, on: On) {
     if (at.isListed) seen.agents = [...seen.agents.filter(agent => agent.id !== id), { id, type: e.subagentType, status: 'running' }]
     return { model: 'opus', agentId: id }
   })
-  const type = 'cadence:cad-planner'
-  const start = (id: string, item: number) =>
-    $.agent.spawn({ prompt: promptFor('cad-planner', item), subagentType: type, description: id } as never)
-  const wake = (agentId: string, subagentType = type) =>
+  const start = (id: string, item: number) => startAgent($, id, 'cad-planner', item)
+  const wake = (agentId: string, subagentType = 'cadence:cad-planner') =>
     $.agent.spawn({ prompt: 'One more thing', subagentType, resume: { agentId } } as never)
   const done = async (id: string) => {
     seen.agents = seen.agents.map(agent => (agent.id === id ? { ...agent, status: 'completed' } : agent))
@@ -1749,7 +1823,7 @@ test("an agent whose copy nobody knows anymore isn't woken up, and you hear what
 // The test kit can't answer a clear that works, so this runs the panel's own hooks.
 function session(on: On) {
   const hooks = ownHooks((event, matcher) =>
-    (typeof matcher === 'function' || matcher.command === NEXT_CALL || matcher.command === 'cadence:cad-next') && event)
+    (typeof matcher === 'function' || event === 'tool.run' || matcher.command === NEXT_CALL || matcher.command === 'cadence:cad-next') && event)
   const clock = mock.clock(on)
   const timers: (() => void)[] = []
   const at = {
@@ -1774,7 +1848,7 @@ function session(on: On) {
         return { skip: at.skip }
       },
     },
-    agent: { list: async () => [] },
+    agent: { list: async () => [{ id: 'a', type: 'cadence:cad-planner', status: 'completed' }] },
     state: memory().state,
     env: { get: async (name: string) => env[name], set: async (name: string, value?: string) => { env[name] = value } },
     clock: { after: (_: number, run: () => void) => timers.push(run) },
@@ -1802,6 +1876,12 @@ function session(on: On) {
       at.marks.push(env.CADENCE_AFTER_CLEAR)
       return { result: { stdout: JSON.stringify({ ok: true, ...answer }) + '\n' } }
     })
+  // an agent's result that's saved, with these lines for the chat
+  const handIn = (...chat: string[]) => {
+    env.CADENCE_COPY = COPY
+    return hooks['tool.run']!($, { ...bash('agent'), agentId: 'a' }, async () =>
+      ({ result: { stdout: JSON.stringify({ ok: true, copy: COPY, agent_done: true, chat }) } }))
+  }
   const say = (from: object) => hooks['prompt.submit']!($, { text: 'go on', origin: from }, next)
   // the end of Claude's turn, and what's left to do after it
   const end = async (reason = 'answer') => {
@@ -1819,7 +1899,7 @@ function session(on: On) {
     await end()
     return at.happened
   }
-  return Object.assign(at, { typed, call, say, end, clears })
+  return Object.assign(at, { typed, call, handIn, say, end, clears })
 }
 
 test('a safe point clears once the turn is over, shows the lines again and goes on with the item', async (_, on) => {
@@ -1832,6 +1912,18 @@ test('a safe point clears once the turn is over, shows the lines again and goes 
   await at.typed('8')
   expect(await at.clears('Item 8 is finished and merged into v7.\n\nMet: It works - It does.', { clears: true })).toEqual(
     ['clear', CLEARED, 'Item 8 is finished and merged into v7.', '', 'Met: It works - It does.'],
+  )
+})
+
+test("an agent's lines come back after a clear, between the other lines of that step", async (_, on) => {
+  const at = session(on)
+  await at.typed('8')
+  await at.call({ saved: 'Trying to prove 3 findings wrong.' })
+  await at.handIn(...LINES)
+  // nothing to say, so no blank line comes back
+  await at.handIn()
+  expect(await at.clears('Item 8 is built.')).toEqual(
+    ['clear', CLEARED, 'Trying to prove 3 findings wrong.', ...LINES, 'Item 8 is built.', 'line 8', 'cadence:cad-next 8'],
   )
 })
 
