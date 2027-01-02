@@ -1708,10 +1708,8 @@ function wakingUp($: Engine, on: On) {
     if (at.isListed) seen.agents = [...seen.agents.filter(agent => agent.id !== id), { id, type: e.subagentType, status: 'running' }]
     return { model: 'opus', agentId: id }
   })
-  const type = 'cadence:cad-planner'
-  const start = (id: string, item: number) =>
-    $.agent.spawn({ prompt: promptFor('cad-planner', item), subagentType: type, description: id } as never)
-  const wake = (agentId: string, subagentType = type) =>
+  const start = (id: string, item: number) => startAgent($, id, 'cad-planner', item)
+  const wake = (agentId: string, subagentType = 'cadence:cad-planner') =>
     $.agent.spawn({ prompt: 'One more thing', subagentType, resume: { agentId } } as never)
   const done = async (id: string) => {
     seen.agents = seen.agents.map(agent => (agent.id === id ? { ...agent, status: 'completed' } : agent))
