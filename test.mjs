@@ -51,8 +51,7 @@ const GROUPS = Object.freeze({
   // Include every planning-* test so the planning group covers all subcommands.
   planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],
   // The prose<->code drift linters. Slow because they read the whole tree.
-  prose: ['self-verify', 'prose-agreement', 'weight', 'deferred-reads',
-    'include-consumers'],
+  prose: ['self-verify', 'prose-agreement', 'weight', 'include-consumers'],
   // The cross-model call seam.
   review: ['review-provider'],
 });

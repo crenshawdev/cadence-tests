@@ -1184,6 +1184,10 @@ const STRIP = {
   props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 20, bodyColumns: 80, scroll: { offset: 0, bodyRows: 20 }, view: {} },
 } as const
 
+// The prompt an agent gets from Claude.
+const promptFor = (role: string, item: number) =>
+  '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n' + JSON.stringify({ role, typed: String(item) }) + '\nCADENCE'
+
 // Cadence's agents, with what they do that the plugin hears, and the strip above the prompt.
 function agentsOf($: Engine, on: On) {
   const answer = answering($, on)
@@ -1196,7 +1200,7 @@ function agentsOf($: Engine, on: On) {
   })
   const row = (id: string, type: string, startTime: number, status = 'running') => ({ id, type, startTime, status, contextWindowSize: 100 })
   const starts = (agentId: string, role: string) =>
-    $.turn.start({ text: '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n' + JSON.stringify({ role, typed: '36' }) + '\nCADENCE', turnId: 't-' + agentId, agentId } as never)
+    $.turn.start({ text: promptFor(role, 36), turnId: 't-' + agentId, agentId } as never)
   const answers = (agentId: string, percent: number) =>
     answer({ input_tokens: percent, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }, { agentId, turnId: 't-' + agentId })
   return { row, starts, answers }
@@ -1354,6 +1358,43 @@ test("the builder's row follows what the program says it's doing", async ($, on)
   expect(await after({ ok: true, doing: null })).toEqual(['Builder                  ███░░░░░░░  22%'])
   expect([...said.asked]).toEqual(['doing 36'])
   await ui.unmount()
+})
+
+// Stands in for Claude Code, and keeps the prompt of each agent that starts.
+function started(on: On) {
+  const prompts: string[] = []
+  on('agent.spawn', (_, e) => {
+    prompts.push(e.prompt)
+    return { model: 'opus' }
+  })
+  return prompts
+}
+
+test('an agent of Cadence starts with its whole order under the command, and any other with its own prompt', async ($, on) => {
+  terminal(on)
+  const asked: unknown[] = []
+  const order = { item: { id: 34 }, pages: ['a long page\n'.repeat(3000)] }
+  program(on, (request, argv) => {
+    asked.push([...argv.slice(-2), request])
+    return order
+  })
+  const prompts = started(on)
+  const prompt = promptFor('cad-planner', 34)
+  await $.agent.spawn({ prompt, subagentType: 'cadence:cad-planner' } as never)
+  expect(prompts).toEqual([prompt + '\n\n' + JSON.stringify({ ok: true, ...order })])
+  await $.agent.spawn({ prompt, subagentType: 'general-purpose' } as never)
+  expect(prompts[1]).toBe(prompt)
+  expect(asked).toEqual([['cad-next', 'agent', { role: 'cad-planner', typed: '34' }]])
+})
+
+test("an agent the program has no order for doesn't start, and the error says why", async ($, on) => {
+  terminal(on)
+  program(on, () => ({ ok: false, detail: "Item 34 isn't waiting for cad-planner", hint: 'stop here' }))
+  const prompts = started(on)
+  const prompt = promptFor('cad-planner', 34)
+  const answer = await $.agent.spawn({ prompt, subagentType: 'cadence:cad-planner' } as never)
+  expect(answer.deny).toBe("Item 34 isn't waiting for cad-planner\nstop here")
+  expect(prompts).toEqual([])
 })
 
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.

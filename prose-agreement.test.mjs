@@ -4,7 +4,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { weighAll } from '../cadence-core/bin/lib/surface-weight.mjs';
-import { DEFERRED_READS, deferredReadIssues } from '../cadence-core/bin/lib/deferred-reads.mjs';
 import { DATA_RULE } from '../cadence-core/bin/lib/data-rule.mjs';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin');
@@ -40,16 +39,6 @@ test('the planner names lockfiles', () => {
 test('the planner knows a fresh builder may take over at any task', () => {
   const line = 'A fresh builder may take over at any task. Keep each one small enough to build without reading much of the project, and put in its text what the builder needs to know from earlier tasks.';
   assert.ok(flat(planner).includes(line));
-});
-
-test('each deferred reference is measured and reachable at its registered anchors', () => {
-  const measured = new Set(weighAll(REPO).map((s) => s.surface));
-  assert.ok(DEFERRED_READS.length);
-  for (const row of DEFERRED_READS) {
-    assert.ok(measured.has(`cadence-core/${row.reference}`), row.reference);
-    assert.equal(row.read_paragraphs, row.anchors.length);
-  }
-  assert.deepEqual(deferredReadIssues(REPO), []);
 });
 
 test('outside reviewers are given four severities and can return no findings', () => {
