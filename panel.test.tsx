@@ -506,7 +506,7 @@ test('outside the full window the keys are the panel\'s, and Escape and what you
   const $ = {
     state,
     plugin: { root: '/cadence' },
-    env: { set: async () => ({}) },
+    env: { get: async () => undefined, set: async () => ({}) },
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
     agent: { list: async () => [] },
     process: { run: async () => ({ stdout: JSON.stringify(reply), stderr: '' }) },
@@ -1013,7 +1013,7 @@ test('closing the panel on the question about a patch says it is not in yet', as
     state,
     session: { info: async () => ({ platform: 'linux' }), id: async () => 'own' },
     agent: { list: async () => [] },
-    env: { set: async () => ({}) },
+    env: { get: async () => undefined, set: async () => ({}) },
     clock: { now: async () => 0 },
     process: { run: async () => ({ stdout: JSON.stringify({ ok: true, ...replies.shift() }), stderr: '' }) },
     ui: {
@@ -1159,12 +1159,15 @@ function shell(on: On) {
   return ran
 }
 
+const begin = ($: Engine) => $.session.start({ cwd: '/', surface: null, isInteractive: false })
+
 test("while an agent's copy of the database is set, only Cadence's agents run the program on it", async ($, on) => {
   const seen = terminal(on)
-  seen.copy = COPY
   mock.clock(on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   const ran = shell(on)
+  await begin($)
+  seen.copy = COPY
   const saves = bash('agent')
   const runs = async (agentId?: string, call: { tool: 'Bash'; command: string } = saves) => {
     await $.tool.call({ ...call, agentId })
@@ -1210,6 +1213,41 @@ test("the plugin's own calls of the program are always about your own database",
   }) as never)
   await release($, 'v7.0.0')
   expect(envs).toEqual([{ CADENCE_COPY: '' }])
+})
+
+test('a session that an agent started from its shell stays on the copy of that agent', async ($, on) => {
+  const seen = terminal(on)
+  seen.copy = COPY
+  const { clock } = chat(on)
+  const envs: unknown[] = []
+  on('process.run', ((_: unknown, e: { init?: { env?: object } }) => {
+    envs.push(e.init?.env)
+    return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true, copy: copyOf(12) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  const ran = shell(on)
+  await begin($)
+  await release($, 'v7.0.0')
+  expect(envs).toEqual([{ CADENCE_COPY: COPY }])
+  const saves = bash('agent')
+  await $.tool.call(saves)
+  expect(ran).toEqual([saves.command])
+
+  // it never points anybody at another one, and doesn't take it away either
+  expect((await spawn($, 'cadence:cad-planner')).deny).toContain("one of Cadence's agents started this session")
+  await clock.advance(3000)
+  expect(seen.copy).toBe(COPY)
+})
+
+test("after a reload the plugin's own copy isn't taken for one the session started with", async ($, on) => {
+  // what it remembered when the session started
+  on('state.get', { key: 'inherited' } as never, (() => ({ value: { value: '', version: 1 } })) as never)
+  const seen = terminal(on)
+  seen.copy = COPY
+  mock.clock(on)
+  const ran = shell(on)
+  await begin($)
+  await $.tool.call(bash('agent'))
+  expect(ran).toEqual(['unset CADENCE_COPY\n' + bash('agent').command])
 })
 
 // Gives one answer that read this much. `by` says whose it is, and without an agent it's the session's own.
@@ -1737,7 +1775,8 @@ function session(on: On) {
       },
     },
     agent: { list: async () => [] },
-    env: { set: async (name: string, value?: string) => { env[name] = value } },
+    state: memory().state,
+    env: { get: async (name: string) => env[name], set: async (name: string, value?: string) => { env[name] = value } },
     clock: { after: (_: number, run: () => void) => timers.push(run) },
     process: {
       run: async (_: string[], { stdin }: { stdin: string }) => {
