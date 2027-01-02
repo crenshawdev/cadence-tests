@@ -57,18 +57,6 @@ const HELPERS = [
       + 'the refusal surfaces as detail "[object Object]" (D-09).',
   },
   {
-    name: 'the current-branch reader (readCurrentBranch)',
-    home: 'lib/git-head.mjs',
-    // The spawn itself - the quoted argument pair as it appears in an
-    // execFileSync argument array, so git-branch.mjs's prose header naming the
-    // same git command in words is not a definition.
-    re: new RegExp("'rev-parse',\\s*'--abbrev-ref'", 'g'),
-    note: 'Import { readCurrentBranch } from ./lib/git-head.mjs. It degrades '
-      + 'to "" rather than throwing because git-guard.mjs is a PreToolUse hook '
-      + 'that swallows every throw (D-05); a reader that threw would make the '
-      + 'guard stop guarding in silence.',
-  },
-  {
     name: 'the executable-resolution predicate (onPath / executableIn)',
     home: 'lib/on-path.mjs',
     // The access probe itself, which is the whole contract: "can this NAME be
@@ -153,8 +141,7 @@ const MODULES = [...SOURCE.keys()];
 test('the census walks the whole bin tree, lib/, and the tests repository', () => {
   // A walk that silently reached nothing would make every arm below vacuous.
   assert.ok(MODULES.length > 60, `only ${MODULES.length} .mjs files found`);
-  for (const expected of ['lib/seam-input.mjs', 'lib/arg-contract.mjs', 'lib/git-head.mjs',
-    'git-guard.mjs', 'planning/core.mjs',
+  for (const expected of ['lib/seam-input.mjs', 'lib/arg-contract.mjs', 'planning/core.mjs',
     'tests/helper-census.test.mjs']) {
     assert.ok(MODULES.includes(expected), `${expected} missing from the walk`);
   }

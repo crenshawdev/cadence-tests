@@ -45,9 +45,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const GROUPS = Object.freeze({
   // The rung ladder and how agents are started.
   routing: ['rung-agent', 'dispatch-phrasing'],
-  // Everything that touches a real repository.
-  git: ['git-guard', 'git-segments',
-    'redact-url'],
+  // Keeps credentials out of what git prints.
+  git: ['redact-url'],
   // Include every planning-* test so the planning group covers all subcommands.
   planning: ['planning', 'planning-detect', 'planning-store', 'planning-writers'],
   // The prose<->code drift linters. Slow because they read the whole tree.

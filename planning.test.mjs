@@ -2,7 +2,7 @@
 import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,12 +19,6 @@ export function isEntryFile(url = import.meta.url) {
 const test = isEntryFile() ? nodeTest : () => {};
 
 export const PLANNING = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core', 'bin', 'planning.mjs');
-
-/** Every path under `dir`, folders included, as path -> bytes ('dir' for a folder): both sides of a byte-identical check. */
-export function treeOf(dir) {
-  return Object.fromEntries(readdirSync(dir, { recursive: true }).map(String).sort()
-    .map((p) => [p, statSync(join(dir, p)).isDirectory() ? 'dir' : readFileSync(join(dir, p), 'utf8')]));
-}
 
 export function scratch(prefix, t) {
   const root = mkdtempSync(join(tmpdir(), prefix));
