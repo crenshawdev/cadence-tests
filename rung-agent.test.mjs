@@ -447,11 +447,11 @@ const CONTRACT_SURFACE_DIGESTS = {
   'agents/cad-verifier-xhigh.md': '6894a50d6c32247c5b02cf04af87e4aa45ddbf8cb14add8cb2af2cec6e445de6',
   'agents/cad-verifier.md': '6bcdbc7d5236b5003fe39baad45ffdca7fd78e42efd5ab540510ebc535a7383e',
   'cadence-core/references/reviewer-brief.md': '3c9d846a0079d7b507b21f1e5ace4181adc9f51b69d400592938fc1508673b90',
-  'skills/cad-executor-contract/SKILL.md': '49313aef75f42f05edec5864113dcd8b5932e00207bfd7e859aa82609806c423',
-  'skills/cad-plan-checker-contract/SKILL.md': '62b6f5eb27efcc1826369ce02754dc971ef0a80948370471ee6288de8850bc3f',
-  'skills/cad-planner-contract/SKILL.md': 'd0c26cac4794ab7200f6318c1c97f32b757d4fa5b4ffcbdd77b4212e2ca862dc',
-  'skills/cad-reviewer-contract/SKILL.md': '934520e63a748107732dc54f5fed30b1ab7edb3110a0cda90ef0555587ed3775',
-  'skills/cad-verifier-contract/SKILL.md': '50a703132f09d1cd11f87cce2af1ead4303403f5a0dc7e6b52037a8c2e76a84c',
+  'skills/cad-executor-contract/SKILL.md': 'ddd923cbbe9dc0c80cd24e81fca16f0d82b00ce2c94568f0d6550eda85c25bbf',
+  'skills/cad-plan-checker-contract/SKILL.md': '1a0d2ae7846c9eda20544824c631e85a949200fe137b0ba4e03e05ae97feb103',
+  'skills/cad-planner-contract/SKILL.md': '675c5f71cfefb58de46207ab71472746f7289c60e07c4f7941712534742f4d8b',
+  'skills/cad-reviewer-contract/SKILL.md': '8d7df2f8d857eb002b8197724cace8dc6aace80e9b30d7e847d52b4353f022d1',
+  'skills/cad-verifier-contract/SKILL.md': '296a848702991969fda79474c3195c659ec7b51d0c3cbd3181586059eb2cdaa2',
 };
 
 test('the contract surfaces match their pinned digests', () => {
