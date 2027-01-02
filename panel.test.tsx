@@ -49,6 +49,7 @@ function terminal(on: On, isPlaced = true) {
   on('agent.list', (() => ({ value: seen.agents })) as never)
   on('ui.focus', { plugin: '*' } as never, (() => ({})) as never)
   on('env.set', { name: 'CADENCE_AFTER_CLEAR' }, (() => ({ value: {} })) as never)
+  on('env.get', (() => ({ value: undefined })) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', ((_: unknown, e: { name: string }) => {
     seen.tools.push(e.name)
@@ -73,6 +74,7 @@ function ownHooks(nameOf: (event: string, matcher: Matcher) => string | false | 
   register(((event: string, matcher: Matcher, hook: Hook) => {
     const name = nameOf(event, matcher)
     if (name) hooks[name] = typeof matcher === 'function' ? (matcher as Hook) : hook
+    return { catch: () => {} }
   }) as never, {})
   return hooks
 }
@@ -1138,6 +1140,72 @@ test("Claude's calls of the program get how full the session is, and nothing whi
   seen.panes = []
   await call()
   expect(fills).toEqual([undefined, undefined, undefined, undefined, undefined])
+})
+
+const COPY = '/home/me/.claude/cadence/agents/item-33'
+
+// Claude Code's shell, which keeps every command it runs.
+function shell(on: On) {
+  const ran: string[] = []
+  on('tool.call', ((_: unknown, e: { command: string }) => {
+    ran.push(e.command)
+    return { result: { stdout: '{"ok":true}', stderr: '', interrupted: false } }
+  }) as never)
+  return ran
+}
+
+test("while an agent's copy of the database is set, only Cadence's agents run the program on it", async ($, on) => {
+  let copy: string | undefined = COPY
+  on('env.get', { name: 'CADENCE_COPY' }, (() => ({ value: copy })) as never)
+  const seen = terminal(on)
+  mock.clock(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  const ran = shell(on)
+  const saves = bash('agent')
+  const runs = async (agentId?: string, call: { tool: 'Bash'; command: string } = saves) => {
+    await $.tool.call({ ...call, agentId })
+    return ran.at(-1)
+  }
+  const kept = 'unset CADENCE_COPY\n' + saves.command
+  seen.agents = [
+    { id: 'ours', type: 'cadence:cad-verifier', status: 'running' },
+    { id: 'other', type: 'general-purpose', status: 'running' },
+  ]
+  expect(await runs()).toBe(kept)
+  expect(await runs('other')).toBe(kept)
+  expect(await runs('ours')).toBe(saves.command)
+  expect(await runs(undefined, { tool: 'Bash', command: 'ls' })).toBe('ls')
+
+  // neither is on the list
+  await $.turn.start({ text: promptFor('cad-planner', 33), turnId: 't-new', agentId: 'new' } as never)
+  expect(await runs('new')).toBe(saves.command)
+  expect(await runs('workflow')).toBe(kept)
+
+  copy = undefined
+  for (const agentId of [undefined, 'other', 'ours', 'workflow']) expect(await runs(agentId)).toBe(saves.command)
+})
+
+test("a command with the program in it doesn't run when the plugin can't tell whose database it's for", async ($, on) => {
+  on('env.get', { name: 'CADENCE_COPY' }, (() => ({ deny: 'not in this session' })) as never)
+  terminal(on)
+  const ran = shell(on)
+  const refused = await $.tool.call(bash('agent'))
+  expect(refused.deny).toContain("Cadence couldn't find out whose database this command is for, so it didn't run: ")
+  expect(refused.deny).toContain('not in this session')
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(ran).toEqual(['ls'])
+})
+
+test("the plugin's own calls of the program are always about your own database", async ($, on) => {
+  terminal(on)
+  chat(on)
+  const envs: unknown[] = []
+  on('process.run', ((_: unknown, e: { init?: { env?: object } }) => {
+    envs.push(e.init?.env)
+    return { value: { exitCode: 0, stdout: '{"ok":true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  await release($, 'v7.0.0')
+  expect(envs).toEqual([{ CADENCE_COPY: '' }])
 })
 
 // Gives one answer that read this much. `by` says whose it is, and without an agent it's the session's own.
