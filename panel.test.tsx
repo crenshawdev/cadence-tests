@@ -1140,25 +1140,33 @@ test("Claude's calls of the program get how full the session is, and nothing whi
   expect(fills).toEqual([undefined, undefined, undefined, undefined, undefined])
 })
 
+// Gives one answer that read this much. `by` says whose it is, and without an agent it's the session's own.
+function answering($: Engine, on: On) {
+  let usage: object | null = null
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage } as never
+  })
+  return async (used: object | null, by: { agentId?: string; turnId?: string }) => {
+    usage = used
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'opus', messageCount: 1, ...by } as never));
+  }
+}
+
 test("a builder's answers pass on how full it is by what it read, and nobody else's do", async ($, on) => {
   const seen = terminal(on)
   mock.clock(on)
   const fills: (string | undefined)[] = []
-  let usage: object | null = null
+  const answers = answering($, on)
   on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent: 34 } } })) as never)
   on('env.set', { name: 'CADENCE_BUILDER_FILL' }, ((_: unknown, e: { value?: string }) => {
     fills.push(e.value)
     return { value: {} }
   }) as never)
-  on('turn.step', async function* (_, e) {
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage } as never
-  })
   const read = (input_tokens: number) => ({ input_tokens, cache_creation_input_tokens: 40_000, cache_read_input_tokens: 200_000, output_tokens: 500_000 })
-  const answer = async (type: string, used: object | null, contextWindowSize?: number, by: object = { agentId: 'a1' }) => {
+  const answer = async (type: string, used: object | null, contextWindowSize?: number, by: { agentId?: string } = { agentId: 'a1' }) => {
     fills.length = 0
-    usage = used
     seen.agents = [{ id: 'a1', type, status: 'running', contextWindowSize }]
-    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'opus', messageCount: 1, ...by } as never));
+    await answers(used, by)
     return [...fills]
   }
   const builder = 'cadence:cad-executor-medium'
@@ -1173,19 +1181,14 @@ test("a builder's answers pass on how full it is by what it read, and nobody els
 
 // Cadence's agents, with what they do that the plugin hears.
 function agentsOf($: Engine, on: On, seen: ReturnType<typeof terminal>) {
-  let usage: object | null = null
+  const answer = answering($, on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('turn.step', async function* (_, e) {
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage } as never
-  })
   on('env.set', (() => ({ value: {} })) as never)
   const row = (id: string, type: string, startTime: number, status = 'running') => ({ id, type, startTime, status, contextWindowSize: 100 })
   const starts = (agentId: string, role: string) =>
     $.turn.start({ text: '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n' + JSON.stringify({ role, typed: '36' }) + '\nCADENCE', turnId: 't-' + agentId, agentId } as never)
-  const answers = async (agentId: string, percent: number) => {
-    usage = { input_tokens: percent, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }
-    for await (const _ of $.turn.step({ turnId: 't-' + agentId, index: 0, model: 'opus', messageCount: 1, agentId } as never));
-  }
+  const answers = (agentId: string, percent: number) =>
+    answer({ input_tokens: percent, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }, { agentId, turnId: 't-' + agentId })
   return { row, starts, answers, line: () => seen.under.at(-1) }
 }
 
