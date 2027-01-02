@@ -1179,109 +1179,181 @@ test("a builder's answers pass on how full it is by what it read, and nobody els
   expect(await answer(builder, read(10_000), 1_000_000, {})).toEqual([])
 })
 
-// Cadence's agents, with what they do that the plugin hears.
-function agentsOf($: Engine, on: On, seen: ReturnType<typeof terminal>) {
+const STRIP = {
+  plugin: 'cadence', component: 'AbovePrompt', surface: 'terminal',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 20, bodyColumns: 80, scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+// Cadence's agents, with what they do that the plugin hears, and the strip above the prompt.
+function agentsOf($: Engine, on: On) {
   const answer = answering($, on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('env.set', (() => ({ value: {} })) as never)
+  // what Claude Code draws there itself
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
   const row = (id: string, type: string, startTime: number, status = 'running') => ({ id, type, startTime, status, contextWindowSize: 100 })
   const starts = (agentId: string, role: string) =>
     $.turn.start({ text: '"/cadence/cadence-database" cad-next agent <<\'CADENCE\'\n' + JSON.stringify({ role, typed: '36' }) + '\nCADENCE', turnId: 't-' + agentId, agentId } as never)
   const answers = (agentId: string, percent: number) =>
     answer({ input_tokens: percent, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }, { agentId, turnId: 't-' + agentId })
-  return { row, starts, answers, line: () => seen.under.at(-1) }
+  return { row, starts, answers }
 }
 
-test('the agents at work are on the line under the prompt in the order they started, until each is gone', async ($, on) => {
+// The strip above the prompt as it's drawn now.
+async function strip($: Engine) {
+  const ui = await $.ui.mount(STRIP)
+  const texts = () => ui.findAll({ type: 'Text' })
+  // the rows whole, without the spaces at the end of one that has no bar
+  const rows = async () => (await texts()).filter(one => one.props?.wrap).map(one => one.text.trimEnd())
+  return { ui, texts, rows }
+}
+
+// Stands in for the program where only the builder's words are asked for.
+function builderSays(on: On) {
+  const said = { reply: { ok: true, doing: 'task 3 of 9' } as object, asked: new Set<string>() }
+  on('process.run', ((_: unknown, e: { argv: string[] }) => {
+    said.asked.add(e.argv.slice(-2).join(' '))
+    return { value: { exitCode: 0, stdout: JSON.stringify(said.reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  return said
+}
+
+test('each agent at work has a row above the prompt in the order they started, lined up, until it is gone', async ($, on) => {
   const seen = terminal(on)
   const clock = mock.clock(on)
-  const { row, starts, answers, line } = agentsOf($, on, seen)
+  const said = builderSays(on)
+  const { row, starts, answers } = agentsOf($, on)
+  const { ui, texts, rows } = await strip($)
   const reviewer = row('r', 'cadence:cad-reviewer', 1)
   const page = row('p', 'cadence:cad-reviewer', 2)
   const verifier = row('v', 'cadence:cad-verifier-medium', 3)
+  const builder = row('b', 'cadence:cad-executor-medium', 4)
+  const checker = row('c', 'cadence:cad-plan-checker', 5)
   const other = row('o', 'general-purpose', 0)
 
   seen.agents = [other]
   await starts('r', 'cad-reviewer')
-  expect(line()).toBeUndefined()
+  expect(await rows()).toEqual([])
   seen.agents = [reviewer, other]
   await clock.advance(1000)
-  expect(line()).toBe('Reviewer')
+  expect(await rows()).toEqual(['Reviewer'])
 
   seen.agents = [verifier, other, page, reviewer]
   await starts('p', 'page-reviewer')
   await starts('v', 'cad-verifier')
-  expect(line()).toBe('Reviewer | Code rules | Verifier')
   await answers('r', 14)
   await answers('p', 9)
-  await answers('v', 27)
-  expect(line()).toBe('Reviewer  ctx ██░░░░░░░░ 14% | Code rules  ctx █░░░░░░░░░ 9% | Verifier  ctx ███░░░░░░░ 27%')
+  await answers('v', 100)
+  expect(await rows()).toEqual([
+    'Reviewer                 ██░░░░░░░░  14%',
+    'Code rules               █░░░░░░░░░   9%',
+    'Verifier                 ██████████ 100%',
+  ])
+  // all of them in one box, which keeps them lined up on a phone
+  const mono = (await ui.findAll({ type: 'Box' })).filter(box => box.props.mono)
+  expect(mono.map(box => box.text.match(/Reviewer|Code rules|Verifier/g))).toEqual([['Reviewer', 'Code rules', 'Verifier']])
 
-  seen.agents = [verifier, other, row('p', 'cadence:cad-reviewer', 2, 'failed'), reviewer]
+  seen.agents = [verifier, builder, row('p', 'cadence:cad-reviewer', 2, 'failed'), { ...reviewer, status: 'killed' }]
+  await starts('b', 'cad-executor')
+  await answers('b', 32)
   await clock.advance(1000)
-  expect(line()).toBe('Reviewer  ctx ██░░░░░░░░ 14% | Verifier  ctx ███░░░░░░░ 27%')
-  seen.agents = [other]
+  expect(await rows()).toEqual([
+    'Verifier                 ██████████ 100%',
+    'Builder     task 3 of 9  ████░░░░░░  32%',
+  ])
+  expect((await texts()).slice(-3)).toEqual([
+    expect.objectContaining({ text: 'Builder     ', props: expect.objectContaining({ bold: true }) }),
+    expect.objectContaining({ text: 'task 3 of 9  ', props: expect.objectContaining({ dimColor: true }) }),
+    expect.objectContaining({ text: '████░░░░░░  32%', props: expect.objectContaining({ color: 'green' }) }),
+  ])
+
+  // a longer name and longer words make room for themselves in every row
+  seen.agents = [builder, checker]
+  said.reply = { ok: true, doing: 'committing what was left' }
+  await starts('c', 'cad-plan-checker')
+  await answers('c', 9)
   await clock.advance(1000)
-  expect(line()).toBeUndefined()
-  const drawn = seen.under.length
-  await clock.advance(5000)
-  expect(seen.under).toHaveLength(drawn)
+  expect(await rows()).toEqual([
+    'Builder       committing what was left  ████░░░░░░  32%',
+    'Plan checker                            █░░░░░░░░░   9%',
+  ])
+  seen.agents = [other, { ...builder, status: 'completed' }]
+  await clock.advance(1000)
+  expect(await rows()).toEqual([])
+  await ui.unmount()
 })
 
-test('after a reload the line has whoever is at work, and without anybody or a terminal the old one goes', async ($, on) => {
+test('a bar is green below 50%, yellow from there and red from 75%', async ($, on) => {
   const seen = terminal(on)
   mock.clock(on)
-  const { row } = agentsOf($, on, seen)
+  const { row, starts, answers } = agentsOf($, on)
+  const { ui, texts } = await strip($)
+  seen.agents = [row('r', 'cadence:cad-reviewer', 1)]
+  await starts('r', 'cad-reviewer')
+  const colors: unknown[] = []
+  for (const percent of [49, 50, 74, 75]) {
+    await answers('r', percent)
+    colors.push((await texts()).at(-1)?.props?.color)
+  }
+  expect(colors).toEqual(['green', 'yellow', 'yellow', 'red'])
+  await ui.unmount()
+})
+
+test('after a reload the rows are there and the old line is gone, and without a terminal there are no rows', async ($, on) => {
+  const seen = terminal(on)
+  mock.clock(on)
+  const { row } = agentsOf($, on)
+  const { ui, rows } = await strip($)
   const reload = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await reload()
-  expect(seen.under).toEqual([undefined])
   seen.agents = [row('r', 'cadence:cad-reviewer-medium', 2), row('p', 'cadence:cad-planner', 1)]
   await reload()
-  expect(seen.under).toEqual([undefined, 'Planner | Reviewer'])
+  expect(seen.under).toEqual([undefined])
+  expect(await rows()).toEqual(['Planner', 'Reviewer'])
   seen.surfaces = []
   await reload()
-  expect(seen.under).toEqual([undefined, 'Planner | Reviewer', undefined])
+  expect(await rows()).toEqual([])
+  await ui.unmount()
 })
 
-test('a release that cannot draw its panel shares the line with the agents, and comes first', async ($, on) => {
+test('a release that cannot draw its panel has the line under the prompt to itself, with the agents above it', async ($, on) => {
   const seen = terminal(on, false)
   const clock = mock.clock(on)
-  const { row, starts, line } = agentsOf($, on, seen)
+  const { row, starts } = agentsOf($, on)
   const lines = [{ mark: '●', text: 'Checks: 0 of 1 passed' }]
   program(on, () => ({ saved: '', text: 'on its way', lines, follow: { version: 'v7.0.0' } }))
+  const { ui, rows } = await strip($)
   await $.command.run({ command: 'cadence:cad-release', args: 'v7.0.0', origin: { kind: 'composer' } } as never)
-  seen.agents = [row('b', 'cadence:cad-executor', 1)]
-  await starts('b', 'cad-executor')
-  expect(line()).toBe('v7.0.0 · checks: 0 of 1 passed · 0:00 | Builder')
-  seen.panes = [{ id: 'release', isPlaced: true }]
+  seen.agents = [row('r', 'cadence:cad-reviewer', 1)]
+  await starts('r', 'cad-reviewer')
   await clock.advance(1000)
-  expect(line()).toBe('Builder')
+  expect(seen.under.at(-1)).toBe('v7.0.0 · checks: 0 of 1 passed · 0:01')
+  expect(await rows()).toEqual(['Reviewer'])
+  await ui.unmount()
 })
 
-test("the builder's part of the line follows what the program says it's doing", async ($, on) => {
+test("the builder's row follows what the program says it's doing", async ($, on) => {
   const seen = terminal(on)
   const clock = mock.clock(on)
-  const { row, starts, answers, line } = agentsOf($, on, seen)
-  let reply: object = { ok: true, doing: 'task 3 of 9' }
-  const asked = new Set<string>()
-  on('process.run', ((_: unknown, e: { argv: string[] }) => {
-    asked.add(e.argv.slice(-2).join(' '))
-    return { value: { exitCode: 0, stdout: JSON.stringify(reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  }) as never)
-  const after = async (said: object) => {
-    reply = said
-    // one look asks and the next one has it on the line
-    await clock.advance(2000)
-    return line()
+  const said = builderSays(on)
+  const { row, starts, answers } = agentsOf($, on)
+  const { ui, rows } = await strip($)
+  const after = async (reply: object) => {
+    said.reply = reply
+    await clock.advance(1000)
+    return rows()
   }
   seen.agents = [row('b', 'cadence:cad-executor-medium', 1)]
   await starts('b', 'cad-executor')
   await answers('b', 22)
-  expect(await after({ ok: true, doing: 'task 3 of 9' })).toBe('Builder  task 3 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after({ ok: true, doing: 'task 4 of 9' })).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after({ ok: false, detail: 'the database is locked' })).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after({ ok: true, doing: null })).toBe('Builder  ctx ███░░░░░░░ 22%')
-  expect([...asked]).toEqual(['doing 36'])
+  expect(await after({ ok: true, doing: 'task 3 of 9' })).toEqual(['Builder     task 3 of 9  ███░░░░░░░  22%'])
+  expect(await after({ ok: true, doing: 'task 4 of 9' })).toEqual(['Builder     task 4 of 9  ███░░░░░░░  22%'])
+  expect(await after({ ok: false, detail: 'the database is locked' })).toEqual(['Builder     task 4 of 9  ███░░░░░░░  22%'])
+  expect(await after({ ok: true, doing: null })).toEqual(['Builder                  ███░░░░░░░  22%'])
+  expect([...said.asked]).toEqual(['doing 36'])
+  await ui.unmount()
 })
 
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
