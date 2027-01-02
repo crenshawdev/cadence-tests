@@ -1258,27 +1258,30 @@ test('a release that cannot draw its panel shares the line with the agents, and 
   expect(line()).toBe('Builder')
 })
 
-test("the builder's part of the line says what the program last said it's doing", async ($, on) => {
+test("the builder's part of the line follows what the program says it's doing", async ($, on) => {
   const seen = terminal(on)
   const clock = mock.clock(on)
   const { row, starts, answers, line } = agentsOf($, on, seen)
-  on('session.usage', (() => ({ value: { context: { window: 1_000_000, percent: 10 } } })) as never)
-  let ran: object = {}
-  on('tool.call', (() => ran) as never)
-  const after = async (call: string, stdout: string, isError?: true) => {
-    ran = { result: { stdout, stderr: '', interrupted: false }, isError }
-    await $.tool.call(bash(call))
-    await clock.advance(1000)
+  let reply: object = { ok: true, doing: 'task 3 of 9' }
+  const asked = new Set<string>()
+  on('process.run', ((_: unknown, e: { argv: string[] }) => {
+    asked.add(e.argv.slice(-2).join(' '))
+    return { value: { exitCode: 0, stdout: JSON.stringify(reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  const after = async (said: object) => {
+    reply = said
+    // one look asks and the next one has it on the line
+    await clock.advance(2000)
     return line()
   }
-  const doing = (words: string | null) => JSON.stringify({ ok: true, saved: '', doing: words }) + '\n'
   seen.agents = [row('b', 'cadence:cad-executor-medium', 1)]
   await starts('b', 'cad-executor')
   await answers('b', 22)
-  expect(await after('panel', doing('task 3 of 9'))).toBe('Builder  task 3 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after('agent', '[cadence/36 1a2b3c4] feat(36): the rows\n' + doing('task 4 of 9'))).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after('agent', doing('task 5 of 9'), true)).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
-  expect(await after('agent', doing(null))).toBe('Builder  ctx ███░░░░░░░ 22%')
+  expect(await after({ ok: true, doing: 'task 3 of 9' })).toBe('Builder  task 3 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after({ ok: true, doing: 'task 4 of 9' })).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after({ ok: false, detail: 'the database is locked' })).toBe('Builder  task 4 of 9  ctx ███░░░░░░░ 22%')
+  expect(await after({ ok: true, doing: null })).toBe('Builder  ctx ███░░░░░░░ 22%')
+  expect([...asked]).toEqual(['doing 36'])
 })
 
 // A session Claude works in, where `happened` is what you see, what gets cleared and what gets started.
