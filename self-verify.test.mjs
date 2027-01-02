@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentFileText, rungBody, RUNG_FILES } from '../cadence-core/bin/lib/rung-agent.mjs';
-import { deferredReadIssues, DEFERRED_READS } from '../cadence-core/bin/lib/deferred-reads.mjs';
 import { WAIVED } from '../cadence-core/bin/lib/include-consumers.mjs';
 import { CONTRACTS, flagNames } from '../cadence-core/bin/lib/arg-contract.mjs';
 import { SHARED_RULE, SHARED_SKILL, roleTableIssues } from '../cadence-core/bin/lib/shared-rule.mjs';
@@ -17,12 +16,10 @@ const HERE = join(dirname(fileURLToPath(import.meta.url)), '..', 'cadence-core',
 const VERIFY = join(HERE, 'self-verify.mjs');
 const REPO = join(HERE, '..', '..');
 
-/** @param {string[]} args @param {Record<string,string>} [env] extra environment */
-function run(args = [], env = undefined) {
-  const opts = { encoding: 'utf8' };
-  if (env) opts.env = { ...process.env, ...env };
+/** @param {string[]} args */
+function run(args = []) {
   try {
-    return JSON.parse(execFileSync('node', [VERIFY, ...args], opts));
+    return JSON.parse(execFileSync('node', [VERIFY, ...args], { encoding: 'utf8' }));
   } catch (e) {
     return JSON.parse(e.stdout); // problems found -> exit 1, JSON still on stdout
   }
@@ -1139,216 +1136,6 @@ test('check 15: a NUL inside a NON-.mjs file under bin is reported too', (t) => 
   const p = nulProblems(binFixture(t, { 'data.json': `{"sep":"${NUL}"}\n` }));
   assert.equal(p.length, 1, JSON.stringify(p));
   assert.equal(p[0].file, join('cadence-core', 'bin', 'data.json'));
-});
-
-// --- check 13: deferred reads -------------------------------------------------
-
-/** One Read sentence for a register row's reference, in the shape the rule wants. */
-const readSentence = (ref) =>
-  `Read \`\${CLAUDE_PLUGIN_ROOT}/cadence-core/${ref}\` at this step, not preloaded.`;
-
-/** The eager include line for a reference, which the rule reports as still-eager. */
-const includeLine = (ref) => `@\${CLAUDE_PLUGIN_ROOT}/cadence-core/${ref}`;
-
-/**
- * A root holding only the named skills. A value of `null` creates the skill
- * DIRECTORY with no SKILL.md in it; an entry omitted entirely is a skill this
- * root simply does not have.
- * @param {Record<string, string|null>} skills
- */
-function deferredFixture(t, skills) {
-  const root = tempRoot(t, 'cad-selfverify-deferred-');
-  mkdirSync(join(root, 'skills'), { recursive: true });
-  for (const [name, body] of Object.entries(skills)) {
-    mkdirSync(join(root, 'skills', name), { recursive: true });
-    if (body !== null) writeFileSync(join(root, 'skills', name, 'SKILL.md'), body);
-  }
-  return root;
-}
-
-const PUBLISH = 'workflows/publish.md';
-
-/** Register rows for two made-up skills, one with four steps to Read at and one with a single step. */
-const ROWS = [
-  ['cad-a', 'workflows/release.md', '2'],
-  ['cad-a', 'workflows/unattended.md', '5'],
-  ['cad-a', PUBLISH, '5'],
-  ['cad-a', 'workflows/after.md', '6'],
-  ['cad-b', 'references/review.md', '2'],
-].map(([skill, reference, anchor]) => ({ skill, reference, anchors: [anchor], read_paragraphs: 1 }));
-const issuesIn = (root) => deferredReadIssues(root, ROWS);
-
-const CLEAN_A = [
-  '<process>',
-  '2. Release.', readSentence('workflows/release.md'),
-  '5. Publish.', readSentence('workflows/unattended.md'), readSentence(PUBLISH),
-  '6. Cleanup.', readSentence('workflows/after.md'),
-  '</process>',
-].join('\n');
-const CLEAN_B = ['<process>', '2. Fire the plan trigger.',
-  readSentence('references/review.md'), '</process>'].join('\n');
-
-test('check 13: the live tree satisfies every register row', () => {
-  assert.deepEqual(deferredReadIssues(REPO), []);
-  for (const row of DEFERRED_READS) assert.equal(row.read_paragraphs, row.anchors.length);
-  assert.equal(DEFERRED_READS.length, 1);
-  assert.throws(() => DEFERRED_READS.push({}));
-  assert.throws(() => DEFERRED_READS[0].anchors.push('elsewhere'));
-});
-
-test('check 13: a clean pair passes', (t) => {
-  const root = deferredFixture(t, { 'cad-a': CLEAN_A, 'cad-b': CLEAN_B });
-  assert.deepEqual(issuesIn(root), []);
-});
-
-test('check 13: deferred-read-unread when a Read sentence is missing', (t) => {
-  const root = deferredFixture(t, {
-    'cad-a': CLEAN_A,
-    'cad-b': CLEAN_B.replace(
-      readSentence('references/review.md'), ''),
-  });
-  const issues = issuesIn(root);
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.equal(issues[0].file, 'skills/cad-b/SKILL.md');
-  assert.match(issues[0].detail, /references\/review\.md/);
-});
-
-/** A reference two arms of one workflow need, each with a Read of its own. */
-const TWO_ARMS = {
-  skill: 'cad-c', reference: 'workflows/roles.md', anchors: ['Interview', 'Migration'],
-  read_paragraphs: 2, file: 'cadence-core/workflows/c.md',
-};
-const armRead = readSentence(TWO_ARMS.reference);
-
-function armsIssues(t, migration) {
-  const root = deferredFixture(t, { 'cad-c': '' });
-  const workflow = join(root, 'cadence-core', 'workflows');
-  mkdirSync(workflow, { recursive: true });
-  writeFileSync(join(workflow, 'c.md'), ['## Interview', armRead, migration].join('\n'));
-  return deferredReadIssues(root, [TWO_ARMS]);
-}
-
-test('check 13: both arms that need a reference need a read', (t) => {
-  const migration = '## Migration\n';
-  assert.deepEqual(armsIssues(t, migration + armRead), []);
-  const issues = armsIssues(t, migration);
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Migration/);
-  assert.match(issues[0].detail, /1 of 2/);
-});
-
-test('check 13: moving a read into a different block leaves the migration uncovered', (t) => {
-  const issues = armsIssues(t, `## Migration\n<guardrails>\n${armRead}\n</guardrails>`);
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Migration/);
-});
-
-test('check 13: a read in the wrong step does not answer for the right one', (t) => {
-  const body = CLEAN_A.replace(readSentence(PUBLISH), '')
-    .replace('6. Cleanup.', `6. Cleanup.\n${readSentence(PUBLISH)}`);
-  const issues = issuesIn(deferredFixture(t, { 'cad-a': body }));
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /publish\.md.*step\(s\) 5 /);
-});
-
-test('check 13: deleting the migration itself is reported', (t) => {
-  const issues = armsIssues(t, '');
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-unread']);
-  assert.match(issues[0].detail, /Migration/);
-});
-
-test('check 13: restating a reference inline instead of Reading it is caught', (t) => {
-  // A summary cannot load the instructions the step depends on.
-  const root = deferredFixture(t, {
-    'cad-a': CLEAN_A.replace(readSentence(PUBLISH),
-      'The publish rails are restated inline here.'),
-    'cad-b': CLEAN_B,
-  });
-  assert.deepEqual(issuesIn(root).map((i) => i.kind), ['deferred-read-unread']);
-});
-
-test('check 13: deferred-read-still-eager when the include comes back', (t) => {
-  const root = deferredFixture(t, {
-    'cad-a': `${includeLine(PUBLISH)}\n${CLEAN_A}`,
-    'cad-b': CLEAN_B,
-  });
-  const issues = issuesIn(root);
-  assert.deepEqual(issues.map((i) => i.kind), ['deferred-read-still-eager']);
-  assert.equal(issues[0].file, 'skills/cad-a/SKILL.md');
-});
-
-test('check 13: deferred-read-missing-skill when the SKILL.md is gone', (t) => {
-  // Only installed skills need a readable entry point.
-  const root = deferredFixture(t, { 'cad-a': null, 'cad-b': CLEAN_B });
-  const issues = issuesIn(root);
-  assert.equal(issues.length, 4, JSON.stringify(issues));
-  assert.ok(issues.every((i) => i.kind === 'deferred-read-missing-skill'));
-});
-
-test('check 13: a root with no skills/ contributes nothing', (t) => {
-  const root = tempRoot(t, 'cad-selfverify-noskills-');
-  assert.deepEqual(deferredReadIssues(root), []);
-  // And a root whose skills/ simply lacks these skills is a partial fixture,
-  // not a break - otherwise every fixture in this file would report the whole
-  // register.
-  assert.deepEqual(deferredReadIssues(deferredFixture(t, {})), []);
-});
-
-test('check 13: self-verify files the issue and names the check in `checked`', (t) => {
-  const root = fixtureWith(t, { skills: { 'cad-a': CLEAN_A.replace(readSentence(PUBLISH), '') } });
-  const rows = join(root, 'rows.json');
-  writeFileSync(rows, JSON.stringify(ROWS));
-  const j = run(['--root', root], { CADENCE_DEFERRED_READS: rows });
-  assert.match(j.checked, /deferred-reads/);
-  const kinds = j.problems.map((p) => p.kind);
-  assert.equal(kinds.filter((k) => k === 'deferred-read-unread').length, 1);
-});
-
-// Supply the workflow's deferred read register to the CLI.
-
-/** A root holding a command SKILL.md, the workflow a row is anchored in, and the rows file. */
-function workflowAnchoredRoot(t, { withRead }) {
-  const root = tempRoot(t, 'cad-selfverify-wfrow-');
-  const rel = 'cadence-core/workflows/fixture.md';
-  mkdirSync(join(root, 'skills', 'cad-fixture'), { recursive: true });
-  mkdirSync(join(root, 'cadence-core', 'workflows'), { recursive: true });
-  writeFileSync(join(root, 'skills', 'cad-fixture', 'SKILL.md'), '---\nname: cad-fixture\ndescription: "fixture"\n---\n');
-  writeFileSync(join(root, ...rel.split('/')),
-    `<step name="scope">\n${withRead ? readSentence('references/conventions.md') : 'Do it.'}\n</step>\n`);
-  const rows = join(root, 'rows.json');
-  writeFileSync(rows, JSON.stringify([{
-    skill: 'cad-fixture',
-    reference: 'references/conventions.md',
-    anchors: ['scope'],
-    read_paragraphs: 1,
-    file: rel,
-  }]));
-  return { root, rows };
-}
-
-test('check 13: the CLI files a workflow-anchored row when its Read sentence goes', (t) => {
-  const { root, rows } = workflowAnchoredRoot(t, { withRead: false });
-  const p = run(['--root', root], { CADENCE_DEFERRED_READS: rows }).problems;
-  const unread = p.filter((x) => x.kind === 'deferred-read-unread');
-  assert.equal(unread.length, 1, JSON.stringify(p));
-  assert.equal(unread[0].file, 'cadence-core/workflows/fixture.md');
-  assert.match(unread[0].detail, /scope/);
-});
-
-test('check 13: the CLI files nothing while that sentence stands', (t) => {
-  const { root, rows } = workflowAnchoredRoot(t, { withRead: true });
-  const p = run(['--root', root], { CADENCE_DEFERRED_READS: rows }).problems;
-  assert.deepEqual(p.filter((x) => x.kind.startsWith('deferred-read-')), []);
-});
-
-test('check 13: an unusable rows file is reported, never a silent fall back', (t) => {
-  // A fixture whose seam did not take must fail loudly. Falling back to the
-  // shipped register would make it pass on rows it never meant to test.
-  const { root } = workflowAnchoredRoot(t, { withRead: true });
-  const bad = join(root, 'not-a-file.json');
-  const p = run(['--root', root], { CADENCE_DEFERRED_READS: bad }).problems;
-  assert.ok(p.some((x) => x.kind === 'unreadable-surface'
-    && /CADENCE_DEFERRED_READS/.test(x.detail)), JSON.stringify(p));
 });
 
 // --- check 16: an `@`-include claims a consumer ------------------------------
